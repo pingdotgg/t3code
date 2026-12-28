@@ -470,6 +470,12 @@ const config: ExpoConfig = {
           extraPods: [
             { name: "GoogleUtilities", modular_headers: true },
             { name: "RecaptchaInterop", modular_headers: true },
+            // CocoaPods stops at 3.6.2, which lacks OpenSSL's later security fixes.
+            {
+              name: "OpenSSL-Universal",
+              podspec:
+                "https://raw.githubusercontent.com/krzyzanowskim/OpenSSL/3.6.5000/OpenSSL-Universal.podspec",
+            },
           ],
         },
       },

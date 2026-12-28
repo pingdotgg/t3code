@@ -5,6 +5,11 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+import {
+  guestLinksEncryptionConflict,
+  guestLinksEncryptionPatch,
+} from "@t3tools/client-runtime/guest-links-encryption";
 import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -22,6 +27,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { GuestLinksEncryptionDialog } from "./GuestLinksEncryptionDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useHiddenSettingsState } from "./useHiddenSettings";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -300,9 +306,12 @@ function GuestLinksRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const [encryptionConflict, setEncryptionConflict] = useState(false);
   const gt = useGT();
   const messages = useMessages();
   const scope = useOptionalSettingsScope();
+  // Every environment the switch writes to counts, not only the one whose value is shown.
+  const written = scope ? scope.targets.map((target) => target.settings) : [settings];
   const primaryPolicy = usePrimaryManagedPolicy();
   // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
   const connectDenial = firstManagedDenial(
@@ -318,14 +327,33 @@ function GuestLinksRow() {
       settingKeys={["guestSharingEnabled"]}
       // Turning guest links off still works without T3 Connect.
       managed={settings.guestSharingEnabled ? undefined : connectDenial}
-      description={gt`Let guests watch and suggest messages.`}
+      description={
+        written.some((target) => target.requireEncryptedConnections)
+          ? gt`Let guests watch and suggest messages. Guest links are not encrypted end to end.`
+          : gt`Let guests watch and suggest messages.`
+      }
       control={
-        <ScopedSwitch
-          settingKeys={["guestSharingEnabled"]}
-          checked={settings.guestSharingEnabled}
-          onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
-          aria-label={gt`Guest links`}
-        />
+        <>
+          <ScopedSwitch
+            settingKeys={["guestSharingEnabled"]}
+            checked={settings.guestSharingEnabled}
+            onCheckedChange={(checked) =>
+              checked &&
+              written.some((target) => guestLinksEncryptionConflict("guest-links", target))
+                ? setEncryptionConflict(true)
+                : updateSettings({ guestSharingEnabled: Boolean(checked) })
+            }
+            aria-label={gt`Guest links`}
+          />
+          <GuestLinksEncryptionDialog
+            turningOn={encryptionConflict ? "guest-links" : null}
+            onClose={() => setEncryptionConflict(false)}
+            onChoose={(choice) => {
+              setEncryptionConflict(false);
+              updateSettings(guestLinksEncryptionPatch("guest-links", choice));
+            }}
+          />
+        </>
       }
     />
   );

@@ -84,6 +84,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const router = useRouter();
   const onRoute = useOwnerWindow() === window;
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  const trustHostIdentity = useAtomCommand(environmentCatalog.trustHostIdentity);
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
   });
@@ -204,6 +205,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         unavailableConnection.phase === "reconnecting");
     const awaitingApproval = unavailableConnection?.awaitingApproval === true;
     const signInMissing = unavailableConnection?.signInMissing === true;
+    const offeredHostKey = unavailableConnection?.offeredHostKey;
     const suppressUnavailableBanner =
       environmentReconnecting &&
       !awaitingApproval &&
@@ -232,14 +234,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         variant: unavailableConnection.phase === "error" ? "error" : "warning",
         group: "environment",
         icon: <WifiOffIcon />,
-        title: awaitingApproval
-          ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
-          : signInMissing
-            ? gt`T3 Connect sign-in did not load`
-            : environmentReconnecting
-              ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-              : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
-        description: awaitingApproval ? (
+        title: offeredHostKey
+          ? gt`Encryption key changed`
+          : unavailableConnection.hostKeyUnverified
+            ? gt`Could not verify the encryption key`
+            : awaitingApproval
+              ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
+              : signInMissing
+                ? gt`T3 Connect sign-in did not load`
+                : environmentReconnecting
+                  ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
+                  : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+        // The fingerprint is what the user compares, so it is the whole description.
+        description: offeredHostKey ? (
+          <span className="font-mono tabular-nums">{offeredHostKey.fingerprint}</span>
+        ) : awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
         ) : signInMissing ? (
           gt`Reload to reconnect ${{ environment: activeEnvironmentUnavailableState.label }}.`
@@ -251,20 +260,40 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         actions: (
           <>
             {disconnectAction}
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!signInMissing && unavailableConnection.phase === "connecting"}
-              onClick={() =>
-                signInMissing
-                  ? retryClerkLoad()
-                  : void handleReconnectActiveEnvironmentStable(
-                      activeEnvironmentUnavailableState.environmentId,
-                    )
-              }
-            >
-              {signInMissing ? gt`Reload` : environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
-            </Button>
+            {offeredHostKey ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                title={gt`Trust it only if ${{ environment: activeEnvironmentUnavailableState.label }} shows this fingerprint in Settings, under Sharing & access`}
+                onClick={() =>
+                  void trustHostIdentity({
+                    environmentId: activeEnvironmentUnavailableState.environmentId,
+                    pin: offeredHostKey.pin,
+                  })
+                }
+              >
+                <T>Trust new identity</T>
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={!signInMissing && unavailableConnection.phase === "connecting"}
+                onClick={() =>
+                  signInMissing
+                    ? retryClerkLoad()
+                    : void handleReconnectActiveEnvironmentStable(
+                        activeEnvironmentUnavailableState.environmentId,
+                      )
+                }
+              >
+                {signInMissing
+                  ? gt`Reload`
+                  : environmentReconnecting
+                    ? gt`Retry now`
+                    : gt`Reconnect`}
+              </Button>
+            )}
           </>
         ),
       });

@@ -935,6 +935,12 @@ function ThreadRouteContent(
   const routeConnectionError = routeEnvironmentRuntime
     ? runtimeConnectionErrorText(routeEnvironmentRuntime, m)
     : null;
+  const routeConnection = useEnvironmentPresentation(environmentId).presentation?.connection;
+  const routeHostKeyProblem = routeConnection?.offeredHostKey
+    ? ("changed" as const)
+    : routeConnection?.hostKeyUnverified
+      ? ("unverified" as const)
+      : undefined;
   const selectedThreadWithDraftSettings = selectedThread
     ? {
         ...selectedThread,
@@ -1775,6 +1781,10 @@ function ThreadRouteContent(
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}
+        connectionHostKeyProblem={routeHostKeyProblem}
+        onOpenEnvironmentSettings={() => {
+          if (environmentId) navigation.navigate("SettingsEnvironmentDetail", { environmentId });
+        }}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}
         onSelectUserInputOption={requests.onSelectUserInputOption}

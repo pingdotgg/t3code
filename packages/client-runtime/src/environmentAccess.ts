@@ -32,7 +32,7 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg, part as gtPart, plural, type M } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
-import type { PreparedConnection } from "./connection/model.ts";
+import { hostHttpBaseUrl, type PreparedConnection } from "./connection/model.ts";
 import {
   addressLabelText,
   connectionRoutes,
@@ -461,10 +461,14 @@ export function selectPairingEndpoint(
   );
 }
 
-export function resolveDirectPairingUrl(endpointUrl: string, credential: string): string {
+export function resolveDirectPairingUrl(
+  endpointUrl: string,
+  credential: string,
+  e2eeTunnelPin?: string,
+): string {
   const url = new URL(endpointUrl);
   url.pathname = "/pair";
-  return setPairingTokenOnUrl(url, credential).toString();
+  return setPairingTokenOnUrl(url, credential, e2eeTunnelPin).toString();
 }
 
 /** The hosted app's pairing URL, or null for an address it cannot reach: it is served over HTTPS. */
@@ -472,27 +476,29 @@ export function resolveHostedPairingUrl(
   endpointUrl: string,
   credential: string,
   hostedAppUrl: string,
+  e2eeTunnelPin?: string,
 ): string | null {
   if (new URL(endpointUrl).protocol !== "https:") {
     return null;
   }
   const url = new URL("/pair", hostedAppUrl);
   url.searchParams.set("host", endpointUrl);
-  return setPairingTokenOnUrl(url, credential).toString();
+  return setPairingTokenOnUrl(url, credential, e2eeTunnelPin).toString();
 }
 
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
   hostedAppUrl: string,
+  e2eeTunnelPin?: string,
 ): string {
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
-      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential, hostedAppUrl) ??
-      resolveDirectPairingUrl(endpoint.httpBaseUrl, credential)
+      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential, hostedAppUrl, e2eeTunnelPin) ??
+      resolveDirectPairingUrl(endpoint.httpBaseUrl, credential, e2eeTunnelPin)
     );
   }
-  return resolveDirectPairingUrl(endpoint.httpBaseUrl, credential);
+  return resolveDirectPairingUrl(endpoint.httpBaseUrl, credential, e2eeTunnelPin);
 }
 
 /** Whether `url` names the same machine on another device, rather than that device itself. */
@@ -514,9 +520,12 @@ function namesThisMachineElsewhere(url: URL): boolean {
 export function resolveCurrentOriginPairingUrl(
   credential: string,
   currentHref: string,
+  e2eeTunnelPin?: string,
 ): string | null {
   const url = new URL("/pair", currentHref);
-  return namesThisMachineElsewhere(url) ? setPairingTokenOnUrl(url, credential).toString() : null;
+  return namesThisMachineElsewhere(url)
+    ? setPairingTokenOnUrl(url, credential, e2eeTunnelPin).toString()
+    : null;
 }
 
 export function isHostedAppPairingUrl(value: string): boolean {
@@ -561,12 +570,19 @@ export function pairingShareOptions(
     readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
     readonly credential: string;
     readonly hostedAppUrl: string;
+    /** The host's own key pin, so a device that uses the link trusts it from the host itself. */
+    readonly e2eeTunnelPin?: string | undefined;
   },
   resolve: M = mSource,
 ): ReadonlyArray<PairingShareOption> {
   return input.endpoints.flatMap((endpoint) => {
     if (endpoint.status === "unavailable") return [];
-    const url = resolveAdvertisedEndpointPairingUrl(endpoint, input.credential, input.hostedAppUrl);
+    const url = resolveAdvertisedEndpointPairingUrl(
+      endpoint,
+      input.credential,
+      input.hostedAppUrl,
+      input.e2eeTunnelPin,
+    );
     return [
       {
         id: endpoint.id,
@@ -608,7 +624,10 @@ export function connectedPairingEndpoints(
   input: {
     readonly entry: ConnectionCatalogEntry;
     readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
-    readonly prepared: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
+    readonly prepared: Pick<
+      PreparedConnection,
+      "target" | "httpBaseUrl" | "addressHttpBaseUrl"
+    > | null;
     readonly connectHttpBaseUrl: string | undefined;
     /** An address only this client's own machine can open, such as a WSL distro's NAT address. */
     readonly hostOnlyHttpBaseUrl?: string | null;
@@ -623,7 +642,7 @@ export function connectedPairingEndpoints(
       ? []
       : [
           {
-            httpBaseUrl: prepared.httpBaseUrl,
+            httpBaseUrl: hostHttpBaseUrl(prepared),
             relay: prepared.target._tag === "RelayConnectionTarget",
           },
         ]),

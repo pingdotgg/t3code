@@ -54,6 +54,7 @@ import {
   AuthSessionState,
   AuthWebSocketTicketParams,
   AuthWebSocketTicketResult,
+  ConnectApprovalNonce,
   ServerAuthSessionMethod,
 } from "./auth.ts";
 import {
@@ -247,6 +248,8 @@ export class EnvironmentConnectApprovalPendingError extends Schema.TaggedError<E
   {
     code: Schema.Literal("connect_approval_pending"),
     traceId: TrimmedNonEmptyString,
+    /** The host's approval nonce, once the device has committed to its own. */
+    hostNonce: Schema.optionalKey(ConnectApprovalNonce),
   },
   { httpApiStatus: 403 },
 ) {

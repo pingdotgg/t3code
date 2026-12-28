@@ -1,5 +1,7 @@
 package expo.modules.t3previewtunnel
 
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.CompletableFuture
@@ -14,6 +16,22 @@ class T3PreviewTunnelModule : Module() {
     Function("resolveAccess") { requestId: String, url: String? ->
       TunnelAccess.resolve(requestId, url)
     }
+
+    AsyncFunction("openE2eeForwarder") { tunnelUrl: String, pin: String, promise: Promise ->
+      E2eeForwarders.open(tunnelUrl, pin) { result ->
+        result.fold({ promise.resolve(it) }) { error ->
+          val failed = error as? E2eeCheckFailed
+            ?: E2eeCheckFailed("ERR_E2EE_UNREACHABLE", error.message ?: "Could not reach the host", error)
+          promise.reject(CodedException(failed.code, failed.message, failed.cause))
+        }
+      }
+    }
+
+    Function("e2eeForwarderPort") { tunnelUrl: String, pin: String ->
+      E2eeForwarders.port(tunnelUrl, pin)
+    }
+
+    Function("closeE2eeForwarder") { port: Int -> E2eeForwarders.close(port) }
 
     View(T3TunnelWebView::class) {
       Events("onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll")

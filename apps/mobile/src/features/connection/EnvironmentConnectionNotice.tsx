@@ -9,6 +9,10 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { View } from "react-native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+
+import { environmentCatalog } from "../../connection/catalog";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
@@ -94,6 +98,7 @@ function noticeDetail(
 }
 
 export function EnvironmentConnectionNotice(props: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly environmentLabel: string;
   readonly connection: EnvironmentConnectionPresentation;
   readonly resource: ConnectionNoticeResource;
@@ -101,6 +106,12 @@ export function EnvironmentConnectionNotice(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const trustHostIdentity = useAtomCommand(
+    environmentCatalog.trustHostIdentity,
+    "trust host identity",
+  );
+  const offeredHostKey = props.connection.offeredHostKey;
+  const environmentId = props.environmentId;
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
 
@@ -119,12 +130,16 @@ export function EnvironmentConnectionNotice(props: {
         )}
 
         <Text className="text-center text-lg font-t3-bold text-foreground">
-          {noticeTitle(
-            props.connection.phase,
-            props.environmentLabel,
-            props.connection.awaitingApproval === true,
-            m,
-          )}
+          {offeredHostKey
+            ? gt`${{ environment: props.environmentLabel }}'s encryption key changed`
+            : props.connection.hostKeyUnverified
+              ? gt`Could not verify ${{ environment: props.environmentLabel }}'s encryption key`
+              : noticeTitle(
+                  props.connection.phase,
+                  props.environmentLabel,
+                  props.connection.awaitingApproval === true,
+                  m,
+                )}
         </Text>
         <Text className="text-center text-sm leading-normal text-foreground-muted">
           {noticeDetail(
@@ -139,7 +154,15 @@ export function EnvironmentConnectionNotice(props: {
           ) : null}
         </Text>
 
-        {props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
+        {offeredHostKey && environmentId !== undefined ? (
+          <View className="mt-1">
+            <Button
+              label={gt`Trust new identity`}
+              tone="secondary"
+              onPress={() => void trustHostIdentity({ environmentId, pin: offeredHostKey.pin })}
+            />
+          </View>
+        ) : props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">
             <Button label={gt`Retry now`} tone="secondary" onPress={props.onRetry} />
           </View>

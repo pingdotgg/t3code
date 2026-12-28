@@ -390,6 +390,19 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
+export const DesktopE2eeTunnelOpenInputSchema = Schema.Struct({
+  httpBaseUrl: Schema.String,
+  pin: Schema.String,
+});
+export type DesktopE2eeTunnelOpenInput = typeof DesktopE2eeTunnelOpenInputSchema.Type;
+
+export const DesktopE2eeTunnelOpenResultSchema = Schema.Union([
+  Schema.TaggedStruct("Forwarding", { httpBaseUrl: Schema.String }),
+  Schema.TaggedStruct("KeyMismatch", {}),
+  Schema.TaggedStruct("Unreachable", { detail: Schema.String }),
+]);
+export type DesktopE2eeTunnelOpenResult = typeof DesktopE2eeTunnelOpenResultSchema.Type;
+
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
@@ -1282,6 +1295,8 @@ export interface DesktopBridge {
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   releaseSshTunnelClaim: (claim: string) => Promise<void>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
+  /** Opens the main-process end of a host's encrypted tunnel; resolves its loopback base URL. */
+  openE2eeTunnel: (input: DesktopE2eeTunnelOpenInput) => Promise<DesktopE2eeTunnelOpenResult>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,

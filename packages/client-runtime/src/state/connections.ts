@@ -246,8 +246,20 @@ export function createEnvironmentCatalogAtoms<R, E>(
   });
   const checkHttpOrigin = createCheckHttpOriginCommand(runtime);
 
+  // The user compared fingerprints and chose to trust the key the host offers now.
+  const trustHostIdentity = createRuntimeCommand(runtime, {
+    label: "environment-catalog:trust-host-identity",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (input: { readonly environmentId: EnvironmentIdType; readonly pin: string }) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.trustHostIdentity(input.environmentId, input.pin)),
+      ),
+  });
+
   return {
     catalogAtom,
+    trustHostIdentity,
     catalogValueAtom,
     pullRequestRoutingPermissionsValueAtom,
     setPullRequestRoutingPermission,

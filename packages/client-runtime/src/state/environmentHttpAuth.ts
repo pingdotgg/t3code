@@ -14,7 +14,11 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpMethod from "effect/http/HttpMethod";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
+import {
+  hostHttpBaseUrl,
+  type PreparedConnection,
+  type PreparedHttpAuthorization,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -167,7 +171,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 >(input: {
   readonly prepared: Pick<
     PreparedConnection,
-    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+    "environmentId" | "httpBaseUrl" | "addressHttpBaseUrl" | "httpAuthorization" | "target"
   >;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<
@@ -266,13 +270,11 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
               ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
               ...(input.prepared.target._tag === "RelayConnectionTarget"
                 ? {}
-                : { directHttpBaseUrl: httpBaseUrl }),
+                : { directHttpBaseUrl: hostHttpBaseUrl(input.prepared) }),
             })
             .pipe(Effect.mapError(authFetchError));
-          // A learned direct route keeps its own origin; only the token renews.
-          if (input.prepared.target._tag === "RelayConnectionTarget") {
-            httpBaseUrl = current.httpBaseUrl;
-          }
+          // A learned direct route keeps its own address; its tunnel may have moved ports.
+          httpBaseUrl = current.httpBaseUrl;
           authorization = current.httpAuthorization;
         }
       }

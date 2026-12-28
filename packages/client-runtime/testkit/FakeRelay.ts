@@ -87,6 +87,8 @@ export interface LinkedRelayEnvironment {
   descriptor: ExecutionEnvironmentDescriptor | undefined;
   /** Optional override returned on `/connect` (e.g. testing mismatched environmentId). */
   connectEnvironmentIdOverride?: EnvironmentId | undefined;
+  /** Returned by every `/connect`, as a host does while a device's approval waits. */
+  bootstrapCredential?: string;
   /** Optional fault returned on `/connect`. */
   connectFault?:
     | null
@@ -327,7 +329,8 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         const response: RelayEnvironmentConnectResponse = {
           environmentId: env.connectEnvironmentIdOverride ?? env.environmentId,
           endpoint: env.endpoint,
-          credential: `relay-bootstrap-${bootstrapCredentials.length + 1}`,
+          credential:
+            env.bootstrapCredential ?? `relay-bootstrap-${bootstrapCredentials.length + 1}`,
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 300_000)),
         };
         bootstrapCredentials.push(response.credential);

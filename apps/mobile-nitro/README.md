@@ -43,3 +43,8 @@ Paste the backend pairing URL into **Add environment → Address**.
   events arrive late during interactive dismissal.
 - For push notifications, enable the capability on the app ID and use a relay APNs key
   from the same team. The registered bundle ID is the topic.
+
+The encrypted tunnel's forwarder is `apps/mobile`'s (`modules/t3-preview-tunnel`), linked from
+`e2ee/` and `android/`. `e2ee/` is its own Swift target, since OpenSSL is a plain C module.
+`T3StartupPrefetch` sends a saved token before JavaScript runs, so its `mayConnectInPlain` must
+follow client-runtime's `secureEndpoint`.

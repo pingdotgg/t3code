@@ -30,7 +30,7 @@ import {
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -237,6 +237,8 @@ export function SavedBackendListRow({
     setLastRelayHttpBaseUrl(discoveredRelayHttpBaseUrl);
   }
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const trustHostIdentity = useAtomCommand(environmentCatalog.trustHostIdentity);
+  const offeredHostKey = environment.connection.offeredHostKey;
   const {
     diagnosis: currentDiagnosis,
     state: connectionState,
@@ -383,6 +385,26 @@ export function SavedBackendListRow({
       }
       detail={
         <>
+          {offeredHostKey ? (
+            <div className="flex items-center justify-between gap-3 px-4 py-2 text-muted-foreground text-xs">
+              <span>
+                <T>
+                  Trust it only if <Var>{environment.label}</Var> shows{" "}
+                  <Var>
+                    <span className="font-mono text-foreground">{offeredHostKey.fingerprint}</span>
+                  </Var>{" "}
+                  under Sharing & access.
+                </T>
+              </span>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void trustHostIdentity({ environmentId, pin: offeredHostKey.pin })}
+              >
+                <T>Trust new identity</T>
+              </Button>
+            </div>
+          ) : null}
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
               hostLabel={environment.label}

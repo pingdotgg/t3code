@@ -158,6 +158,8 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly dpopProof: string;
   readonly timeoutMs?: number;
+  /** T3 Connect approval: the commitment to this device's nonce, then the nonce itself. */
+  readonly approval?: { readonly commit: string; readonly reveal?: string };
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const response = yield* executeEnvironmentHttpRequest(
@@ -174,6 +176,12 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
         ...(input.accountToken === undefined ? {} : { account_token: input.accountToken }),
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),
+        ...(input.approval
+          ? {
+              approval_commit: input.approval.commit,
+              ...(input.approval.reveal ? { approval_reveal: input.approval.reveal } : {}),
+            }
+          : {}),
       },
     }),
   );

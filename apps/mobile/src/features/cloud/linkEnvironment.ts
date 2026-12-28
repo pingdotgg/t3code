@@ -16,7 +16,7 @@ import {
   type RelayEnvironmentLinkResponse as RelayEnvironmentLinkResponseType,
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
-import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { EnvironmentSupervisor, hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 
@@ -230,7 +230,9 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
       message: m(msg("The environment is not connected.")),
     });
   }
-  const { environmentId, httpBaseUrl, target } = prepared.value;
+  const { environmentId, target } = prepared.value;
+  // The relay records where the host is, not this phone's end of the encrypted tunnel.
+  const httpBaseUrl = hostHttpBaseUrl(prepared.value);
   const wsBaseUrl =
     target._tag === "PrimaryConnectionTarget"
       ? target.wsBaseUrl

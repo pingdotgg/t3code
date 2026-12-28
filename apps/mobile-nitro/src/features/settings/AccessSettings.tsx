@@ -7,6 +7,7 @@ import {
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
+  encryptionNeedsGuestLinksChoice,
   isAccessSettingSaving,
   tunnelOffQuestion,
   tunnelProblems,
@@ -18,6 +19,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect } from "react";
@@ -39,6 +41,7 @@ import { useIsFocused } from "../../lib/screenState.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { chooseGuestLinksEncryption, showEncryptionKeys } from "./hostKey.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
@@ -74,6 +77,7 @@ const {
 
 const ICONS: Record<AccessSettingId, string> = {
   approval: "checkmark.shield",
+  encryption: "lock",
   tunnel: "globe",
   preview: "desktopcomputer",
   activity: "bell.badge",
@@ -154,8 +158,32 @@ export function AccessSettingsSection(props: {
           />
         ),
       )}
+      <EncryptionKeys settings={settings} />
       {props.children}
     </GroupedSection>
+  );
+}
+
+/** The fingerprints to compare when a device says a host's key changed. */
+function EncryptionKeys(props: { readonly settings: ReadonlyArray<AccessSettingsEnvironment> }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const keys = props.settings.flatMap(({ environment, config }) => {
+    const pin = config?.environment.e2eeTunnelPin;
+    return pin === undefined
+      ? []
+      : [{ label: environment.label, fingerprint: e2eeKeyFingerprint(pin) }];
+  });
+  if (keys.length === 0) return null;
+  return (
+    <MatrixListRow
+      leading={<Icon name="key" size={22} color={theme.icon} />}
+      oneLine
+      title={m(msg("Encryption keys"))}
+      note={{ tone: "muted", text: msg("Compare when a key changes") }}
+      chevron
+      onPress={() => void showEncryptionKeys(keys)}
+    />
   );
 }
 
@@ -193,8 +221,12 @@ function AccessSwitch(props: {
   );
   const saving = isAccessSettingSaving(id, settings);
 
-  const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    const outcome = await saveSwitch(id, environments, on, mNow);
+  const save = async (
+    environments: ReadonlyArray<AccessEnvironment>,
+    on: boolean,
+    turnOffGuestLinks = false,
+  ) => {
+    const outcome = await saveSwitch(id, environments, on, mNow, { turnOffGuestLinks });
     const failure = environmentWriteFailure(outcome, mNow);
     if (failure === null) return;
     const pressed = await showAlert(failure.title, failure.message, [
@@ -205,11 +237,17 @@ function AccessSwitch(props: {
       await save(
         outcome.failed.map(({ environment }) => environment),
         on,
+        turnOffGuestLinks,
       );
     }
   };
   const change = async (on: boolean) => {
     const environments = state.writes(on);
+    if (id === "encryption" && on && encryptionNeedsGuestLinksChoice(settings, environments)) {
+      const choice = await chooseGuestLinksEncryption("require-encryption");
+      if (choice !== null) await save(environments, on, choice === "turn-off-other");
+      return;
+    }
     const question =
       id === "tunnel" && !on
         ? tunnelOffQuestion(

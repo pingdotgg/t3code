@@ -80,9 +80,17 @@ export class DpopConnectionCredential extends Schema.TaggedClass<DpopConnectionC
   },
 ) {}
 
+/** The host key this device trusts for an environment's encrypted tunnel; see `e2eeHostPinKey`. */
+export class E2eeHostPin extends Schema.TaggedClass<E2eeHostPin>()("E2eeHostPin", {
+  pin: Schema.String,
+}) {}
+
+export const e2eeHostPinKey = (environmentId: string) => `e2ee-pin:${environmentId}`;
+
 export const ConnectionCredential = Schema.Union([
   BearerConnectionCredential,
   DpopConnectionCredential,
+  E2eeHostPin,
 ]);
 export type ConnectionCredential = typeof ConnectionCredential.Type;
 

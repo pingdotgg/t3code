@@ -226,6 +226,7 @@ function PendingHandoffRequest(props: {
           access,
           expectedEnvironmentId: machine.environmentId,
           expectedLabel: machine.label,
+          ...(machine.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: machine.e2eeTunnelPin }),
         },
       },
       { reportFailure: false, reportDefect: false },

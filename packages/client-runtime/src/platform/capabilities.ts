@@ -6,7 +6,8 @@ import type {
 } from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 
@@ -77,6 +78,44 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   "@t3tools/client-runtime/platform/capabilities/TimelineHistoryGaps",
   { defaultValue: () => false },
 ) {}
+
+/**
+ * Why a tunnel did not open: the host answered with a key other than the pin, or it could not
+ * be reached through the tunnel at all.
+ */
+export class E2eeTunnelForwardError extends Schema.TaggedError<E2eeTunnelForwardError>()(
+  "E2eeTunnelForwardError",
+  { reason: Schema.Literals(["key-mismatch", "unreachable"]), detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/**
+ * Carries a host's traffic through an end-to-end encrypted tunnel that trusts only `pin`, and
+ * returns the local base URL that replaces `httpBaseUrl`. Each call proves the pin with one
+ * handshake first. Platforms that can't run one, such as a browser tab, connect directly.
+ */
+export class E2eeTunnel extends Context.Reference<{
+  readonly forward: Option.Option<
+    (input: {
+      readonly httpBaseUrl: string;
+      readonly pin: string;
+    }) => Effect.Effect<string, E2eeTunnelForwardError>
+  >;
+  /**
+   * Whether `localHttpBaseUrl`, from an earlier `forward`, still reaches this host's forwarder,
+   * without a round trip. Platforms whose forwarders never move ports leave it out.
+   */
+  readonly isForwarding?: (input: {
+    readonly httpBaseUrl: string;
+    readonly pin: string;
+    readonly localHttpBaseUrl: string;
+  }) => Effect.Effect<boolean>;
+}>("@t3tools/client-runtime/platform/capabilities/E2eeTunnel", {
+  defaultValue: () => ({ forward: Option.none() }),
+}) {}
 
 export class ClientPresentation extends Context.Service<
   ClientPresentation,

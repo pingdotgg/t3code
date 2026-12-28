@@ -10,4 +10,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
   s.source_files = '*.swift'
+  # The E2EE forwarder runs TLS over the tunnel's WebSocket bytes, which Apple's TLS can't do.
+  # CocoaPods has no release past 3.6.2, so app.config.ts names this one's podspec.
+  s.dependency 'OpenSSL-Universal', '3.6.5000'
 end

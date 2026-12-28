@@ -1,15 +1,23 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  connectApprovalCode,
+  connectApprovalCommitment,
+  connectApprovalNonce,
+} from "@t3tools/shared/e2eeTunnel";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
+import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import { createAuthEnvironmentAtoms } from "../src/state/auth.ts";
 import {
   makeAtomRuntime,
@@ -1264,4 +1272,178 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       ...expectLists(4, 0),
     );
   });
+});
+
+describe("Spec: Encrypted tunnel", () => {
+  const relayUrl = "https://tunnel-relay.example.test";
+  const movedRelayUrl = "https://tunnel-relay-v2.example.test";
+  const lan = { httpBaseUrl: "http://192.168.1.88:3773", wsBaseUrl: "ws://192.168.1.88:3773" };
+  const forwarders = new Map([
+    [relayUrl, "http://127.0.0.1:4101"],
+    [movedRelayUrl, "http://127.0.0.1:4102"],
+    [lan.httpBaseUrl, "http://127.0.0.1:4103"],
+  ]);
+  const pin = "sfI3kJ2bwgTPp6UjG-Xoi3VtefjekcQjN--ehAp8hGM";
+  const box = Story.Host.define("env-tunnel", {
+    label: "Tunnel Box",
+    httpBaseUrl: relayUrl,
+    aliasOrigins: [movedRelayUrl, lan.httpBaseUrl, ...forwarders.values()],
+    dpopEnabled: true,
+  });
+  /** `answersAnotherKey` are addresses whose tunnel no longer reaches this host. */
+  const tunnelled = (name: string, answersAnotherKey: ReadonlySet<string> = new Set()) => {
+    const story = Story.make({
+      name,
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+      extraLayer: Layer.succeed(ClientCapabilities.E2eeTunnel, {
+        forward: Option.some(({ httpBaseUrl }: { readonly httpBaseUrl: string }) => {
+          const { origin } = new URL(httpBaseUrl);
+          const local = forwarders.get(origin);
+          return local === undefined || answersAnotherKey.has(origin)
+            ? Effect.fail(
+                new ClientCapabilities.E2eeTunnelForwardError({
+                  reason: "key-mismatch",
+                  detail: "another key",
+                }),
+              )
+            : Effect.succeed(local);
+        }),
+      }),
+    });
+    return (...steps: ReadonlyArray<StoryStep>) =>
+      story(
+        Story.do("the host has a tunnel key", (state) => {
+          const host = state.host(box);
+          host.descriptor = { ...host.descriptor, e2eeTunnelPin: pin };
+        }),
+        Story.Relay.linkHost(box),
+        ...steps,
+      );
+  };
+  const connect = [
+    Story.Client.registerRelay(box),
+    Story.Client.awaitConnected(box, { minGeneration: 1 }),
+  ];
+
+  it.effect("sends no credential outside the tunnel over T3 Connect or a learned LAN address", () =>
+    tunnelled("tunnel-all-routes")(
+      ...connect,
+      Auth.setRelayDpop(box, { expiresInMs: 120_000 }),
+      Story.Connection.pushDiscovery(box, {
+        directEndpoints: [{ httpBaseUrl: lan.httpBaseUrl, kind: "lan" }],
+      }),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Story.HttpAuth.respond(box, "session", { kind: "unauthenticated-once-then-ok" }),
+      Story.HttpAuth.fetch(box, "session", { auth: "current-prepared" }),
+      Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
+      Auth.setRelayDpop(box, { expiresInMs: -1_000 }),
+      Story.advance("3600 seconds"),
+      Story.do("only descriptor reads left the tunnel", (state) =>
+        Effect.gen(function* () {
+          const prepared = yield* state.currentPrepared(box.environmentId);
+          expect(prepared).toMatchObject({
+            httpBaseUrl: expect.stringContaining("127.0.0.1:4103"),
+            addressHttpBaseUrl: expect.stringContaining("192.168.1.88"),
+            e2eeTunnelPin: pin,
+          });
+          const host = state.host(box);
+          const outside = host.httpRequests.filter(
+            ({ url }) => new URL(url).hostname !== "127.0.0.1",
+          );
+          expect(new Set(outside.map(({ pathname }) => pathname))).toEqual(
+            new Set(["/.well-known/t3/environment"]),
+          );
+          expect(host.sockets.map(({ url }) => new URL(url).hostname)).not.toContain(
+            "192.168.1.88",
+          );
+          expect(host.sockets.every(({ url }) => new URL(url).hostname === "127.0.0.1")).toBe(true);
+          expect(
+            host.httpRequests.filter(({ pathname }) => pathname === "/oauth/token").length,
+          ).toBeGreaterThan(1);
+        }),
+      ),
+    ),
+  );
+
+  it.effect("mints again when a cached T3 Connect address now answers with another key", () => {
+    const answersAnotherKey = new Set<string>();
+    return tunnelled("tunnel-moved-relay-address", answersAnotherKey)(
+      ...connect,
+      Auth.setRelay(box, {
+        endpoint: { httpBaseUrl: movedRelayUrl, wsBaseUrl: movedRelayUrl.replace("https", "wss") },
+      }),
+      Story.do("the old address reaches another machine", () => {
+        answersAnotherKey.add(relayUrl);
+      }),
+      Auth.authorize(box, { mode: "dpop", expectHttpBaseUrl: forwarders.get(movedRelayUrl)! }),
+      Story.do("the new address answers with another key too", () => {
+        answersAnotherKey.add(movedRelayUrl);
+      }),
+      Auth.authorize(box, {
+        mode: "dpop",
+        expectFailure: { tag: "ConnectionBlockedError", reason: "host-key-unverified" },
+      }),
+    );
+  });
+
+  it.effect("commits before it learns the host nonce and keeps the first one it got", () =>
+    tunnelled("tunnel-approval-commit-reveal")(
+      Story.do("walk one approval through the token exchange", (state) =>
+        Effect.gen(function* () {
+          const [firstNonce, secondNonce] = [connectApprovalNonce(), connectApprovalNonce()];
+          const answers = [firstNonce, firstNonce, secondNonce];
+          const exchanges: Array<URLSearchParams> = [];
+          state.relay.environments.get(box.environmentId)!.bootstrapCredential = "waiting";
+          state.host(box).setHttpHandler("/oauth/token", ({ body }) => {
+            exchanges.push(new URLSearchParams(body ?? ""));
+            const hostNonce = answers.shift();
+            return Effect.succeed(
+              hostNonce === undefined
+                ? Response.json({
+                    access_token: "approved",
+                    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                    token_type: "DPoP",
+                    expires_in: 3_600,
+                    scope: "orchestration:read",
+                  })
+                : Response.json(
+                    {
+                      _tag: "EnvironmentConnectApprovalPendingError",
+                      code: "connect_approval_pending",
+                      traceId: "trace-pending",
+                      hostNonce,
+                    },
+                    { status: 403 },
+                  ),
+            );
+          });
+          const authorize = state
+            .auth()
+            .authorizeDpopHttp({ expectedEnvironmentId: box.environmentId });
+
+          const waiting = yield* authorize.pipe(Effect.flip);
+          const commitment = exchanges[0]!.get("approval_commit");
+          const deviceNonce = exchanges[1]!.get("approval_reveal")!;
+          expect(exchanges[0]!.get("approval_reveal")).toBeNull();
+          expect(exchanges[1]!.get("approval_commit")).toBe(commitment);
+          expect(connectApprovalCommitment(deviceNonce)).toBe(commitment);
+          expect(waiting).toMatchObject({
+            reason: "approval-pending",
+            verificationCode: connectApprovalCode("thumbprint-1", pin, deviceNonce, firstNonce),
+          });
+
+          // Another nonce for the same commitment gets no code to compare, and the next try
+          // starts over.
+          const changed = yield* authorize.pipe(Effect.flip);
+          expect(changed).toMatchObject({ reason: "approval-pending" });
+          expect(changed).not.toHaveProperty("verificationCode");
+          yield* authorize;
+          expect(exchanges).toHaveLength(4);
+          expect(exchanges[3]!.get("approval_commit")).not.toBe(commitment);
+          expect(exchanges[3]!.get("approval_reveal")).toBeNull();
+        }),
+      ),
+    ),
+  );
 });

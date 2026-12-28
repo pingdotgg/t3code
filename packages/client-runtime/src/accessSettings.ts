@@ -34,6 +34,7 @@ import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { connectionRouteId, connectionRoutes, signsInThroughConnect } from "./connection/routes.ts";
+import { guestLinksEncryptionConflict, guestLinksEncryptionPatch } from "./guestLinksEncryption.ts";
 import {
   type EnvironmentWriteOutcome,
   type RefusedWrite,
@@ -45,7 +46,13 @@ import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./stat
 import { REPORT_WAIT } from "./state/scopedSettingsWriter.ts";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
 
-export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
+export type AccessSettingId =
+  | "approval"
+  | "encryption"
+  | "tunnel"
+  | "preview"
+  | "activity"
+  | "webhooks";
 
 /** The switches of Sharing & access in their order, with one line that says what each is for. */
 export const ACCESS_SETTINGS: ReadonlyArray<{
@@ -57,6 +64,11 @@ export const ACCESS_SETTINGS: ReadonlyArray<{
     id: "approval",
     label: msg("Require approval"),
     description: msg("New T3 Connect devices wait"),
+  },
+  {
+    id: "encryption",
+    label: msg("Require encryption"),
+    description: msg("Only encrypted connections"),
   },
   {
     id: "tunnel",
@@ -115,9 +127,49 @@ const pendingAccessChangesAtom = Atom.make<ReadonlyArray<PendingAccessChange>>([
   Atom.withLabel("access-settings:pending"),
 );
 
+type ServerSettingId = "approval" | "encryption" | "preview";
+
+/** Switches saved as server settings; the others change the T3 Connect link. */
+const isServerSetting = (id: AccessSettingId): id is ServerSettingId =>
+  id === "approval" || id === "encryption" || id === "preview";
+
+export interface AccessSettingSaveOptions {
+  /** With `encryption` turned on: turns guest links off, which can't be encrypted. */
+  readonly turnOffGuestLinks?: boolean;
+}
+
+function serverSettingPatch(
+  id: ServerSettingId,
+  on: boolean,
+  options: AccessSettingSaveOptions | undefined,
+): ServerSettingsPatch {
+  switch (id) {
+    case "approval":
+      return { requireConnectDeviceApproval: on };
+    case "encryption":
+      return on && options?.turnOffGuestLinks === true
+        ? guestLinksEncryptionPatch("require-encryption", "turn-off-other")
+        : { requireEncryptedConnections: on };
+    case "preview":
+      return { enablePreviewTunnel: on };
+  }
+}
+
+/** Whether turning on Require encryption for `environments` must ask about guest links first. */
+export const encryptionNeedsGuestLinksChoice = (
+  settings: ReadonlyArray<AccessSettingsEnvironment>,
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+): boolean =>
+  settings.some(
+    ({ environment, config }) =>
+      config != null &&
+      environments.some(({ environmentId }) => environmentId === environment.environmentId) &&
+      guestLinksEncryptionConflict("require-encryption", config.settings),
+  );
+
 /** What a switch is read from, by identity: it is replaced when the environment reports again. */
 const settingSource = (id: AccessSettingId, { config, link }: AccessSettingsEnvironment): unknown =>
-  id === "approval" || id === "preview" ? (config?.settings ?? null) : link;
+  isServerSetting(id) ? (config?.settings ?? null) : link;
 
 function withPendingChanges(
   entry: AccessSettingsEnvironment,
@@ -229,6 +281,14 @@ const policyLock = (
     ? msg`Managed by ${{ organization: policy.organization }}.`
     : null;
 
+const settingLock = (
+  policy: ManagedPolicySummary | undefined,
+  setting: keyof ServerSettingsPatch,
+): string | Msg | null =>
+  policy !== undefined && isManagedSettingPath(policy, setting)
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
+
 const NOT_YOURS = msg("You don't have permission");
 const HOST_ONLY = msg("Turn it on at the computer");
 
@@ -269,6 +329,16 @@ function reportedTarget(
             (environment.canWrite ? null : NOT_YOURS),
         )
       : null;
+  }
+  if (id === "encryption") {
+    // Older servers have no tunnel to require.
+    return config?.environment.e2eeTunnelPin === undefined
+      ? null
+      : both(
+          config.settings.requireEncryptedConnections,
+          settingLock(config.managedPolicy, "requireEncryptedConnections") ??
+            (environment.canWrite ? null : NOT_YOURS),
+        );
   }
   if (link === null) return null;
   const denied = policyLock(config?.managedPolicy, "connect");
@@ -467,25 +537,27 @@ export function createAccessSettingWriter(app: {
     environment: Pick<AccessEnvironment, "environmentId" | "label">,
     on: boolean,
     resolve: M,
+    options?: AccessSettingSaveOptions,
   ) =>
-    id === "approval" || id === "preview"
-      ? writeNow(id, environment, on, resolve)
+    isServerSetting(id)
+      ? writeNow(id, environment, on, resolve, options)
       : withFreshLink(environment.environmentId, () => writeNow(id, environment, on, resolve));
   const writeNow = async (
     id: AccessSettingId,
     { environmentId, label }: Pick<AccessEnvironment, "environmentId" | "label">,
     on: boolean,
     resolve: M,
+    options?: AccessSettingSaveOptions,
   ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> => {
     const current = read(environmentId);
     if (current === undefined) return { refused: msg`${{ environment: label }} isn't connected.` };
     const target = accessSettingTarget(id, current);
     const blocked = on ? target?.blocked.on : target?.blocked.off;
     if (blocked != null) return { refused: blocked };
-    if (id === "approval" || id === "preview") {
+    if (isServerSetting(id)) {
       return app.saveSettings(
         environmentId,
-        id === "approval" ? { requireConnectDeviceApproval: on } : { enablePreviewTunnel: on },
+        serverSettingPatch(id, on, options),
       );
     }
     const { link, relayProviderKind } = current;
@@ -534,6 +606,7 @@ export function createAccessSettingWriter(app: {
     environments: ReadonlyArray<AccessEnvironment>,
     on: boolean,
     resolve: M,
+    options?: AccessSettingSaveOptions,
   ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> => {
     const key = {};
     const ids = new Set(environments.map(({ environmentId }) => environmentId));
@@ -551,7 +624,7 @@ export function createAccessSettingWriter(app: {
     let saved: ReadonlyArray<AccessEnvironment> = [];
     try {
       const outcome = await writeToEnvironments(environments, (environment) =>
-        write(id, environment, on, resolve),
+        write(id, environment, on, resolve, options),
       );
       ({ saved } = outcome);
       return outcome;

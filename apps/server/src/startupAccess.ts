@@ -12,7 +12,7 @@ import {
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildPairingAppLink, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -21,6 +21,8 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as TlsIdentity from "./e2ee/TlsIdentity.ts";
+import { tunnelOrigin } from "./e2ee/tunnelConnections.ts";
 import { hostShellWord } from "./cli/invocation.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import { resolveBaseDir } from "./os-jank.ts";
@@ -106,7 +108,8 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   let nextLogAt: bigint | undefined;
   let closedSinceLastLog = 0;
   server.on("connection", (socket) => {
-    if (acceptsPrivateNetworkConnection(socket)) return;
+    // A tunnel connection has no addresses; its WebSocket already passed this check.
+    if (tunnelOrigin(socket) !== undefined || acceptsPrivateNetworkConnection(socket)) return;
     // Read before destroy: Node forgets localAddress once the handle closes.
     const addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
     socket.destroy();
@@ -243,12 +246,14 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
   return fallbackPort;
 };
 
-export const buildPairingUrl = (connectionString: string, token: string): string => {
+export const buildPairingUrl = (
+  connectionString: string,
+  token: string,
+  e2eeTunnelPin?: string,
+): string => {
   const url = new URL(connectionString);
   url.pathname = "/pair";
-  url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
-  return url.toString();
+  return setPairingTokenOnUrl(url, token, e2eeTunnelPin).toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {
@@ -342,11 +347,12 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
     (yield* resolveTailscaleServeConnectionString(awaitTailscaleServePublished)) ??
     (yield* resolveServeConnectionString);
   const issued = yield* serverAuth.issueStartupPairingCredential();
+  const tlsIdentity = yield* TlsIdentity.TlsIdentity;
 
   return {
     connectionString,
     token: issued.credential,
-    pairingUrl: buildPairingUrl(connectionString, issued.credential),
+    pairingUrl: buildPairingUrl(connectionString, issued.credential, tlsIdentity.pin),
   } satisfies HeadlessServeAccessInfo;
 });
 

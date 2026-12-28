@@ -485,6 +485,12 @@ export const layer = HttpApiBuilder.group(
                             signInId: args.payload.account_session,
                           },
                         }),
+                    ...(args.payload.approval_commit
+                      ? { approvalCommit: args.payload.approval_commit }
+                      : {}),
+                    ...(args.payload.approval_reveal
+                      ? { approvalReveal: args.payload.approval_reveal }
+                      : {}),
                   }
                 : undefined,
             );
@@ -498,13 +504,14 @@ export const layer = HttpApiBuilder.group(
             ),
           ),
           Effect.catchTags({
-            ServerAuthConnectApprovalPendingError: () =>
+            ServerAuthConnectApprovalPendingError: (pending) =>
               currentEnvironmentTraceId.pipe(
                 Effect.flatMap((traceId) =>
                   Effect.fail(
                     new EnvironmentConnectApprovalPendingError({
                       code: "connect_approval_pending",
                       traceId,
+                      ...(pending.hostNonce ? { hostNonce: pending.hostNonce } : {}),
                     }),
                   ),
                 ),

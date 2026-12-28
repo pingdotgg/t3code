@@ -1,4 +1,4 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { hostHttpBaseUrl, type PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
@@ -14,7 +14,7 @@ import { readPreparedConnection } from "../../state/session";
 export const isLocalConnection = (connection: PreparedConnection | null) =>
   connection !== null &&
   connection.target._tag !== "SshConnectionTarget" &&
-  isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
+  isLoopbackHost(new URL(hostHttpBaseUrl(connection)).hostname);
 
 const isLocalEnvironment = (environmentId: EnvironmentId) =>
   isLocalConnection(readPreparedConnection(environmentId));

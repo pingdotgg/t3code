@@ -4,6 +4,7 @@ import {
   hasRelayRoute,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
+import { hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -181,6 +182,12 @@ export function usePrimaryEnvironment(): EnvironmentPresentation | null {
 export function useEnvironmentHttpBaseUrl(environmentId: EnvironmentId | null): string | null {
   const prepared = usePreparedConnection(environmentId);
   return Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+}
+
+/** The host's own address, for telling where it is; requests go to `useEnvironmentHttpBaseUrl`. */
+export function useEnvironmentHostHttpBaseUrl(environmentId: EnvironmentId | null): string | null {
+  const prepared = usePreparedConnection(environmentId);
+  return Option.isSome(prepared) ? hostHttpBaseUrl(prepared.value) : null;
 }
 
 export function useRelayEnvironmentDiscovery(): Discovery.RelayEnvironmentDiscoveryState {

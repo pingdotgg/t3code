@@ -7,8 +7,10 @@ import {
 import { linkFormTarget, peerLinkStatusText } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
+  type LinkableMachine,
   type LinkPairingInput,
   linkPairing,
+  readLinkPairingUrl,
   staleLinkChoices,
   linkRequestFailureMessage,
 } from "@t3tools/client-runtime/link-request";
@@ -346,7 +348,7 @@ export function LinkEnvironmentDialog({
     ...saved,
     ...[...routes.values()]
       .filter((route) => saved.every((machine) => machine.environmentId !== route.environmentId))
-      .map((route) => ({
+      .map((route): LinkableMachine => ({
         environmentId: route.environmentId,
         label: route.label,
         machine: "server" as const,
@@ -362,6 +364,8 @@ export function LinkEnvironmentDialog({
   const [address, setAddress] = useState(prefill?.address ?? "");
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
+  // The host key a pasted pairing link named, trusted only while its address stays as pasted.
+  const [pastedPin, setPastedPin] = useState<{ address: string; pin: string } | null>(null);
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(prefill?.access ?? "approval-required");
@@ -460,6 +464,7 @@ export function LinkEnvironmentDialog({
       setChoice(prefill?.choice ?? null);
       setAddress(prefill?.address ?? "");
       setPasted({ key: "", code: "" });
+      setPastedPin(null);
       setManualFor(null);
       setAccess(prefill?.access ?? "approval-required");
       setMintFailed(new Set());
@@ -513,6 +518,12 @@ export function LinkEnvironmentDialog({
         : prefilledAddress
           ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
           : [address.trim()];
+    const pin =
+      machine !== null && !needsAddress
+        ? machine.e2eeTunnelPin
+        : pastedPin?.address === address.trim()
+          ? pastedPin.pin
+          : undefined;
     if (inFlight.current || !ready || url === undefined) return;
     inFlight.current = true;
     setBusy(true);
@@ -546,6 +557,7 @@ export function LinkEnvironmentDialog({
                         expectedLabel: prefilledExpected.label,
                       }
                     : {}),
+                ...(pin === undefined ? {} : { e2eeTunnelPin: pin }),
                 pairingCode: code,
                 access,
               },
@@ -668,7 +680,17 @@ export function LinkEnvironmentDialog({
                 <Input
                   value={address}
                   onChange={(event) => {
-                    setAddress(event.target.value);
+                    const link = readLinkPairingUrl(event.target.value);
+                    setAddress(link?.address ?? event.target.value);
+                    if (link !== null) {
+                      setPasted({
+                        key: `${selected ?? ANOTHER_ADDRESS}\n${link.address}`,
+                        code: link.pairingCode,
+                      });
+                      setPastedPin(
+                        link.pin === undefined ? null : { address: link.address, pin: link.pin },
+                      );
+                    }
                     // Machines found after typing began must not hide the address being typed.
                     if (choice === null) setChoice(ANOTHER_ADDRESS);
                   }}

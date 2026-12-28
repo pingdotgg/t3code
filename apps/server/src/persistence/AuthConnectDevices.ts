@@ -94,6 +94,11 @@ export const make = Effect.gen(function* () {
           AND revoked_at IS NULL
           AND consumed_at IS NULL
           AND expires_at > ${approvedAt}
+          AND requested_client_json IS NOT NULL
+          AND (
+            connect_approval_commitment IS NULL
+            OR connect_approval_device_nonce IS NOT NULL
+          )
         ON CONFLICT (proof_key_thumbprint) DO UPDATE
           SET client_json = COALESCE(excluded.client_json, auth_connect_devices.client_json)
         RETURNING proof_key_thumbprint AS "proofKeyThumbprint"

@@ -1,4 +1,4 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { hostHttpBaseUrl, type PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -14,7 +14,7 @@ export function folderDropTarget(input: {
   environmentId: EnvironmentId;
   primaryEnvironmentId: EnvironmentId | null;
   hostEnvironmentId?: string | null;
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "addressHttpBaseUrl"> | null;
   isDesktopRenderer: boolean;
   primaryRunsInWsl: boolean;
   /**
@@ -45,15 +45,15 @@ export function folderDropTarget(input: {
 }
 
 // A direct saved connection to loopback shares the desktop's filesystem; SSH forwards do not.
-function isSavedLoopbackConnection({
-  target,
-  httpBaseUrl,
-}: Pick<PreparedConnection, "target" | "httpBaseUrl">): boolean {
+function isSavedLoopbackConnection(
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "addressHttpBaseUrl">,
+): boolean {
+  const { target } = connection;
   if (target._tag !== "BearerConnectionTarget" || isDesktopLocalConnectionTarget(target)) {
     return false;
   }
   try {
-    return isLoopbackHostname(new URL(httpBaseUrl).hostname);
+    return isLoopbackHostname(new URL(hostHttpBaseUrl(connection)).hostname);
   } catch {
     return false;
   }

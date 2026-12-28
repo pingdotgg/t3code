@@ -1,4 +1,4 @@
-import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { EnvironmentSupervisor, hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
@@ -181,7 +181,9 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
       message: m(msg("The environment is not connected.")),
     });
   }
-  const { environmentId, httpBaseUrl, target } = prepared.value;
+  const { environmentId, target } = prepared.value;
+  // Kept by the relay, so it names the host, not this phone's forwarder.
+  const httpBaseUrl = hostHttpBaseUrl(prepared.value);
   const wsBaseUrl =
     target._tag === "PrimaryConnectionTarget"
       ? target.wsBaseUrl

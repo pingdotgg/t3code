@@ -56,3 +56,14 @@ describe("parsePairingUrl", () => {
     });
   });
 });
+
+describe("a pinned pairing link", () => {
+  // Submit rebuilds the URL from the parsed fields; dropping the pin let a relay be trusted.
+  it("keeps the host key pin from a scanned link through the rebuilt URL", () => {
+    const { host, code, pin } = parsePairingUrl(
+      "https://box.example.ts.net/#token=ABCD2345&kp=pin123",
+    );
+    expect(pin).toBe("pin123");
+    expect(new URL(buildPairingUrl(host, code, pin)).hash).toBe("#token=ABCD2345&kp=pin123");
+  });
+});

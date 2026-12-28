@@ -210,7 +210,7 @@ export const linkFailure = (failure: unknown): LinkAttemptOutcome & { readonly k
   return { kind: "failed", failure: "other", detail: null };
 };
 
-type BatchMachine = Pick<LinkableMachine, "environmentId" | "label" | "urls">;
+type BatchMachine = Pick<LinkableMachine, "environmentId" | "label" | "urls" | "e2eeTunnelPin">;
 
 type MintPairingCode = (
   environmentId: EnvironmentId,
@@ -240,6 +240,7 @@ export async function linkWithMintedCode(input: {
       expectedLabel: machine.label,
       pairingCode: minted.success,
       access: input.access,
+      ...(machine.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: machine.e2eeTunnelPin }),
     });
     return Result.isSuccess(linked) ? { kind: "linked" } : linkFailure(linked.failure);
   } catch {

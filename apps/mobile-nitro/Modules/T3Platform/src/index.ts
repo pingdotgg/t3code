@@ -2,6 +2,7 @@ export {
   T3Platform,
   type AppBuild,
   type AppShortcutItem,
+  type E2eeForwarderOpened,
   type IncomingSharePayload,
   type NetworkPath,
   type PrefetchedHttpResponse,

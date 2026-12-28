@@ -8,6 +8,8 @@ On the host, [install and sign in to an agent](./install.md#providers) and keep 
 2. Sign in to the same account on the other device. Check **Settings → Environments** for the host. If it fails, open [Details](./t3-connect-troubleshooting.md).
 3. Keep the desktop app open or install the [background service](./background-service.md) for unattended use. On Windows and Linux with a system tray, **Settings → Labs → Keep running in tray** lets you close the last window.
 
+The desktop and mobile apps encrypt everything end to end, so T3 Connect relays your traffic without being able to read it. See [End-to-end encryption](./end-to-end-encryption.md) for what that covers and what a browser can't.
+
 ### Add a machine without signing in on it
 
 Run `t3 connect --for you@example.com` on the new host. **Verify the address first. Its owner can take control of this machine.** In your signed-in account menu → **T3 Connect**, compare the code with the terminal before choosing **Add machine**. Use `t3 connect request status` or `t3 connect request cancel`. Repeat if expired.

@@ -114,6 +114,8 @@ export function AddEnvironmentDialog({
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
+  // From a pasted pairing link; editing the host drops it, since it pins that host's key.
+  const [savedBackendPin, setSavedBackendPin] = useState<string | undefined>(undefined);
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
@@ -219,6 +221,7 @@ export function AddEnvironmentDialog({
         {
           host: savedBackendHost,
           pairingCode: savedBackendPairingCode,
+          ...(savedBackendPin === undefined ? {} : { e2eeTunnelPin: savedBackendPin }),
         },
         m,
       );
@@ -366,10 +369,13 @@ export function AddEnvironmentDialog({
     if (!parsedPairingUrl) return false;
     setSavedBackendHost(parsedPairingUrl.host);
     setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
+    setSavedBackendPin(parsedPairingUrl.e2eeTunnelPin);
     return true;
   };
   const handleSavedBackendHostChange = (value: string) => {
-    if (!fillFromPairingUrl(value)) setSavedBackendHost(value);
+    if (fillFromPairingUrl(value)) return;
+    setSavedBackendHost(value);
+    setSavedBackendPin(undefined);
   };
   const handleSavedBackendPairingCodeChange = (value: string) => {
     if (!fillFromPairingUrl(value)) setSavedBackendPairingCode(value);

@@ -181,7 +181,7 @@ const make = Effect.gen(function* () {
     const query = new URLSearchParams({ thread: input.threadId, ...params });
     const response = yield* HttpClient.withScope(httpClient)
       .execute(
-        HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
+        HttpClientRequest.get(`${resolved.dialUrl}${route}?${query}`).pipe(
           HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
         ),
       )

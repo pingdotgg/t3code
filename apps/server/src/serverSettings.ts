@@ -867,6 +867,7 @@ const unreadableSettings = (
   },
   requireConnectDeviceApproval: true,
   enablePreviewTunnel: false,
+  requireEncryptedConnections: true,
   enableAgentBrowserAccess: false,
   defaultRuntimeMode: "approval-required",
   sidebarAutoSettleAfterDays: null,

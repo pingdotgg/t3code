@@ -13,6 +13,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { normalizeHostname } from "~/browser/browserTargetResolver";
 import { readThreadShell, useThreadWorkspace } from "~/state/entities";
 import { readPreparedConnection, usePreparedConnection } from "~/state/session";
+import { hostHttpBaseUrl } from "@t3tools/client-runtime/connection";
 
 import {
   BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY,
@@ -234,7 +235,9 @@ export function recordFaviconForThread(
     return false;
   const projectRef = readThreadProjectRef(threadRef);
   const connection = readPreparedConnection(threadRef.environmentId);
-  const environmentHostname = connection ? new URL(connection.httpBaseUrl).hostname : undefined;
+  const environmentHostname = connection
+    ? new URL(hostHttpBaseUrl(connection)).hostname
+    : undefined;
   if (projectRef) flushPendingFaviconsForThread(threadRef, projectRef, environmentHostname);
   const hostname =
     environmentHostname !== undefined
@@ -290,7 +293,7 @@ export function useFaviconForThreadUrl(threadRef: ScopedThreadRef, url: string):
   const projectRef = useFaviconProjectRefForThread(threadRef);
   const preparedConnection = usePreparedConnection(threadRef.environmentId);
   const environmentHostname = Option.isSome(preparedConnection)
-    ? new URL(preparedConnection.value.httpBaseUrl).hostname
+    ? new URL(hostHttpBaseUrl(preparedConnection.value)).hostname
     : null;
   const threadKey = scopedThreadKey(threadRef);
   return useBrowserFaviconStore((state) =>

@@ -17,6 +17,7 @@ import {
 import {
   BearerConnectionTarget,
   type ConnectionTarget,
+  hostHttpBaseUrl,
   type PreparedConnection,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
@@ -172,13 +173,13 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
  * The server can confirm a Tailscale peer even when the client dials a custom domain.
  */
 export function isDirectUploadConnection(
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "addressHttpBaseUrl"> | null,
   tailscalePeer = false,
 ): boolean {
   const tag = connection?.target._tag;
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
   try {
-    const kind = directAddressKind(hostnameOf(connection!.httpBaseUrl), tailscalePeer);
+    const kind = directAddressKind(hostnameOf(hostHttpBaseUrl(connection!)), tailscalePeer);
     return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
@@ -189,7 +190,7 @@ export function isDirectUploadConnection(
 export type IndirectUploadRoute = "t3-connect" | "other";
 
 export function indirectUploadRoute(
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "addressHttpBaseUrl"> | null,
   tailscalePeer = false,
 ): IndirectUploadRoute | null {
   if (connection === null || isDirectUploadConnection(connection, tailscalePeer)) return null;
@@ -199,6 +200,29 @@ export function indirectUploadRoute(
 export function isLanAddress(httpBaseUrl: string): boolean {
   try {
     return directAddressKind(hostnameOf(httpBaseUrl)) === "lan";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An address whose traffic is already private without the tunnel: this device, or the tailnet,
+ * which WireGuard encrypts end to end.
+ */
+export function isPrivateTransportAddress(httpBaseUrl: string): boolean {
+  try {
+    const kind = directAddressKind(new URL(httpBaseUrl).hostname);
+    // A bare 100.64.0.0/10 address reads as "vpn"; Tailscale hands out that range.
+    return kind === "loopback" || kind === "tailnet" || kind === "vpn";
+  } catch {
+    return false;
+  }
+}
+
+/** An address on this device, which no relay or network sits in front of. */
+export function isLoopbackAddress(httpBaseUrl: string): boolean {
+  try {
+    return directAddressKind(new URL(httpBaseUrl).hostname) === "loopback";
   } catch {
     return false;
   }

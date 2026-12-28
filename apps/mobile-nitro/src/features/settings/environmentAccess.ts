@@ -77,6 +77,7 @@ export function usePairingShareOptions(
   const connectHttpBaseUrl = useAtomValue(
     relayEnvironmentDiscovery.stateValueAtom,
   ).environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
+  const e2eeTunnelPin = presentation?.serverConfig?.environment.e2eeTunnelPin;
   if (entry === undefined || credential === null) return [];
   return pairingShareOptions(
     {
@@ -90,6 +91,7 @@ export function usePairingShareOptions(
         m,
       ),
       credential,
+      ...(e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin }),
       hostedAppUrl: DEFAULT_HOSTED_APP_URL,
     },
     m,

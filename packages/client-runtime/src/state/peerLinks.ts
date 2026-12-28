@@ -11,11 +11,13 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { PreparedConnection } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   lazyScopedThreadKeySet,
@@ -47,6 +49,29 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
     environmentId,
     input: { environmentId: input.environmentId, threadId: input.threadId },
   });
+
+/**
+ * The host key each environment's connection from this client trusts, by environment, for the
+ * environments in `key` (ids joined by newlines). Linking one of them hands its key along.
+ */
+export const createTrustedHostPinsAtom = (
+  preparedConnection: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Option.Option<PreparedConnection>>,
+) =>
+  Atom.family((key: string) =>
+    Atom.make(
+      (get) =>
+        new Map(
+          (key === "" ? [] : (key.split("\n") as EnvironmentId[])).flatMap((environmentId) => {
+            const pin = Option.getOrUndefined(
+              get(preparedConnection(environmentId)),
+            )?.e2eeTunnelPin;
+            return pin === undefined ? [] : [[environmentId, pin] as const];
+          }),
+        ),
+    ).pipe(Atom.withLabel(`peer-links:trusted-pins:${key}`)),
+  );
 
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,

@@ -3,12 +3,10 @@ package expo.modules.t3previewtunnel
 import java.io.DataInputStream
 import java.io.OutputStream
 import java.net.InetAddress
-import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -16,11 +14,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
-private const val SEND_HIGH_WATER_BYTES = 1024L * 1024
 private const val HANDSHAKE_TIMEOUT_MS = 10_000
-
-// Browsers open about six connections per host; this leaves room for several hosts and sockets.
-private const val MAX_CONNECTIONS = 64
 private const val MAX_SOCKS4_STRING = 255
 
 internal enum class TunnelFailure(val cause: String) {
@@ -41,8 +35,6 @@ internal enum class TunnelFailure(val cause: String) {
   }
 }
 
-private val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
-
 // The webview names the host as typed, so IP literals can also arrive as domain names.
 private fun isLoopbackName(name: String): Boolean {
   val host = name.lowercase().removeSuffix(".")
@@ -60,41 +52,14 @@ private fun isLoopbackName(name: String): Boolean {
  * because WebView's `socks://` proxy scheme speaks it.
  */
 internal class SocksListener(private val requestAccess: () -> String?) {
-  private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
-  private val sockets = java.util.Collections.newSetFromMap(
-    java.util.concurrent.ConcurrentHashMap<Socket, Boolean>()
-  )
-  val port: Int = server.localPort
-
   /** Why the latest tunnel failed, or null once one opened. The page's error alone can't tell. */
   @Volatile var lastFailure: TunnelFailure? = null
     private set
 
-  init {
-    Thread({
-      while (!server.isClosed) {
-        val socket = runCatching { server.accept() }.getOrNull() ?: break
-        // Registration and close() take the same lock, so a socket accepted while the listener
-        // closes is dropped instead of starting a worker; a page opens a handful at a time.
-        val admitted = synchronized(sockets) {
-          !server.isClosed && sockets.size < MAX_CONNECTIONS && sockets.add(socket)
-        }
-        if (admitted) {
-          Thread({ serve(socket) }, "t3-preview-tunnel").apply { isDaemon = true }.start()
-        } else {
-          runCatching { socket.close() }
-        }
-      }
-    }, "t3-preview-tunnel-accept").apply { isDaemon = true }.start()
-  }
+  private val server = LoopbackServer(0, "t3-preview-tunnel", ::serve)
+  val port: Int = server.port
 
-  fun close() {
-    val open = synchronized(sockets) {
-      runCatching { server.close() }
-      sockets.toList().also { sockets.clear() }
-    }
-    for (socket in open) runCatching { socket.close() }
-  }
+  fun close() = server.close()
 
   private sealed interface Handshake {
     data class Connect(val port: Int, val reply: (Boolean) -> ByteArray) : Handshake
@@ -103,25 +68,19 @@ internal class SocksListener(private val requestAccess: () -> String?) {
   }
 
   private fun serve(socket: Socket) {
-    try {
-      // A client that stalls mid-handshake is dropped; the tunnel itself has no deadline.
-      socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-      val input = DataInputStream(socket.getInputStream())
-      val output = socket.getOutputStream()
-      val handshake = when (input.readUnsignedByte()) {
-        5 -> readSocks5(input, output)
-        4 -> readSocks4(input)
-        else -> null
-      }
-      when (handshake) {
-        null -> Unit
-        is Handshake.Refuse -> output.write(handshake.reply)
-        is Handshake.Connect -> connect(socket, input, output, handshake)
-      }
-    } catch (_: Exception) {
-    } finally {
-      synchronized(sockets) { sockets.remove(socket) }
-      runCatching { socket.close() }
+    // A client that stalls mid-handshake is dropped; the tunnel itself has no deadline.
+    socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+    val input = DataInputStream(socket.getInputStream())
+    val output = socket.getOutputStream()
+    val handshake = when (input.readUnsignedByte()) {
+      5 -> readSocks5(input, output)
+      4 -> readSocks4(input)
+      else -> null
+    }
+    when (handshake) {
+      null -> Unit
+      is Handshake.Refuse -> output.write(handshake.reply)
+      is Handshake.Connect -> connect(socket, input, output, handshake)
     }
   }
 
@@ -219,7 +178,7 @@ internal class SocksListener(private val requestAccess: () -> String?) {
         output.write(bytes)
       }.onFailure { webSocket.cancel() }
     }
-    val webSocket = client.newWebSocket(
+    val webSocket = tunnelClient.newWebSocket(
       Request.Builder().url(url).build(),
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {

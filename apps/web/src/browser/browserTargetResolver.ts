@@ -10,7 +10,7 @@ import {
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
+import { hostHttpBaseUrl, type ConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
@@ -21,7 +21,7 @@ export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClas
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
   if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
-  return new URL(connection.httpBaseUrl);
+  return new URL(hostHttpBaseUrl(connection));
 };
 
 const resolveEnvironmentPortTarget = (

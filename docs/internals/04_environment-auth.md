@@ -26,6 +26,56 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - Saving project scripts requires both `settings:write` and
   `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
 
+## The encrypted tunnel and host keys
+
+A relay or tunnel that terminates TLS (T3 Connect's tunnel, Cloudflare, a reverse proxy) would
+otherwise read every token, prompt and file. Desktop and mobile clients, and environments calling
+a [linked environment](./05_remote.md#peer-links), therefore reach a remote environment through [`/api/e2e/tunnel`](../../apps/server/src/e2ee/E2eeTunnel.ts): each WebSocket
+carries one TLS connection that the environment terminates itself, then hands to its own HTTP
+listener as an accepted connection.
+
+- **Connections, not requests.** Encrypting each request would mean wrapping every way a client
+  makes one: fetch, sockets, images, players, WebViews, uploads. Each one missed would leak.
+  Instead the client runs a loopback forwarder ([desktop main process](../../apps/desktop/src/e2ee/DesktopE2eeTunnel.ts),
+  native module on mobile), and its base URL points at `127.0.0.1`. Everything above it runs
+  unchanged, so new features are covered without thinking about it.
+- **A pinned key, not a certificate authority.** The environment keeps a P-256 key in its secret
+  store and signs a throwaway certificate with it at startup. Clients pin the hash of its public
+  key and ignore chain, name and expiry, so nothing needs renewing. The forwarder reads nothing
+  from the device until the handshake proves that key, so a wrong key never sees a byte.
+- **The request is still `http://127.0.0.1:<port>`.** The environment treats tunnel connections as
+  unencrypted HTTP, because that is the URL the client addressed and signed its DPoP proofs for.
+  A decrypted connection has no addresses, and a relay's headers stay on the outer upgrade, so code
+  asking where a request came from must read
+  [`tunnelOrigin`](../../apps/server/src/e2ee/tunnelConnections.ts), or a relayed client looks local.
+- **How a device learns the pin.** A pairing link carries it (`#token=…&kp=…`), and that wins: it
+  came from the environment itself. It is kept only once that pairing succeeds. Without one, the device trusts the pin the descriptor
+  advertises on first contact and keeps it per environment. For T3 Connect, the approval code also
+  covers the pin (see [T3 Connect](./06_t3-connect.md)). The pin is cleared when the environment is
+  removed, so adding it back starts over.
+- **No pin means no connection, except over Tailscale.** A descriptor without a pin looks the same
+  whether the environment predates tunnels or a relay stripped it, so a native client refuses it
+  on any route but loopback and the tailnet instead of falling back to plaintext. Environments
+  update more often than clients, so the cost lands where updating is easiest.
+- **A changed key blocks the connection.** A device whose stored pin differs from the one
+  advertised stops with `host-identity-changed`. A reinstalled environment and a hop in the middle
+  look identical from the device, so it never decides alone: it shows the offered key's
+  fingerprint, the environment shows its own under Sharing & access, and "Trust new identity"
+  stores the new pin only when the user chooses. A new pairing link replaces it too.
+- **Each connect proves the key first.** Opening the forwarder runs one handshake with nothing sent
+  over it. A host that passes on the real descriptor but answers the tunnel with another key then
+  blocks the connection as `host-key-unverified`, with no trust action: there is no new key to
+  trust, only something in the middle.
+- **Browsers are out of scope.** A page cannot run a forwarder, and whoever serves its JavaScript
+  could read its keys. Browser traffic stays as safe as the hops it crosses; see
+  [SECURITY.md](../../SECURITY.md).
+- **"Require encryption" turns browsers away.** With `requireEncryptedConnections`, a
+  [router middleware](../../apps/server/src/e2ee/E2eeTunnel.ts) refuses requests that arrived
+  any other way than the tunnel, this machine or the tailnet, except the tunnel, the descriptor
+  and the relay's own routes. cloudflared connects from loopback, so relayed requests are told
+  apart by Cloudflare's headers. The descriptor advertises the switch, so a client that cannot
+  tunnel stops before it sends a code or a token. Unreadable settings count as on.
+
 ## Non-standard principals
 
 - [Guest shares](../../apps/server/src/guest/GuestShareService.ts) never authorize sessions, RPC,

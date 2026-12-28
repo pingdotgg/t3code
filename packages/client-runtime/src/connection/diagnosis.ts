@@ -106,6 +106,15 @@ function headline(
   failure: ConnectionAttemptError | null,
   resolve: M,
 ): string {
+  // These are about the host's encryption key; by hop alone they would read as a tunnel outage.
+  if (failure?.reason === "host-key-unverified") {
+    return resolve(
+      msg`Something between this device and ${{ host }} answered with another encryption key`,
+    );
+  }
+  if (failure?.reason === "host-identity-changed") {
+    return resolve(msg`${{ host }}'s encryption key changed`);
+  }
   switch (located.cause) {
     case "offline":
       return resolve(msg("This device is offline"));
@@ -195,6 +204,21 @@ function steps(
   const checkHost = resolve(
     msg`On ${{ host }}, check Settings > Sharing & access or run \`t3 connect status\`.`,
   );
+  if (failure?.reason === "host-key-unverified") {
+    return [
+      resolve(msg("Try again from another network. T3 Code does not connect while this lasts.")),
+      resolve(
+        msg`If ${{ host }} was reset, pair this device again with a link from ${{ host }} itself.`,
+      ),
+    ];
+  }
+  if (failure?.reason === "host-identity-changed") {
+    return [
+      resolve(
+        msg`Compare the fingerprint shown here with ${{ host }}'s, under Settings > Sharing & access, before you trust the new key.`,
+      ),
+    ];
+  }
   switch (located.cause) {
     case "offline":
       return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];

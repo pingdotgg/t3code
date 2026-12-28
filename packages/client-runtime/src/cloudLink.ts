@@ -24,6 +24,7 @@ import type * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg } from "gt-i18n";
 
+import { hostHttpBaseUrl } from "./connection/model.ts";
 import * as EnvironmentRegistry from "./connection/registry.ts";
 import * as EnvironmentSupervisor from "./connection/supervisor.ts";
 import { MarkedText, thrownErrorMessage, translatableMessage } from "./errors/index.ts";
@@ -212,14 +213,16 @@ const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
           Effect.fail(
             new CloudEnvironmentLinkError({ message: m(msg("The environment is not connected.")) }),
           ),
-        onSome: ({ httpBaseUrl, target }) =>
-          Effect.succeed({
+        onSome: (prepared) => {
+          const httpBaseUrl = hostHttpBaseUrl(prepared);
+          return Effect.succeed({
             httpBaseUrl,
             wsBaseUrl:
-              target._tag === "PrimaryConnectionTarget"
-                ? target.wsBaseUrl
+              prepared.target._tag === "PrimaryConnectionTarget"
+                ? prepared.target.wsBaseUrl
                 : httpBaseUrl.replace(/^http/, "ws"),
-          }),
+          });
+        },
       }),
     ),
   );

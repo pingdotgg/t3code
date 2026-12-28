@@ -352,6 +352,7 @@ const make = Effect.gen(function* () {
               ? {}
               : { expectedEnvironmentId: answer.environmentId }),
             ...(answer.label === undefined ? {} : { expectedLabel: answer.label }),
+            ...(answer.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: answer.e2eeTunnelPin }),
           })
           .pipe(
             Effect.map(linkedOutcome),

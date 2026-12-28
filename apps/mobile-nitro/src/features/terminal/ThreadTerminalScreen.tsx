@@ -648,6 +648,7 @@ function ThreadTerminal(props: {
         <TerminalSpinner />
       ) : (
         <EnvironmentConnectionNotice
+          environmentId={environmentId}
           environmentLabel={environmentLabel}
           connection={presentation.connection}
           resource="terminal"

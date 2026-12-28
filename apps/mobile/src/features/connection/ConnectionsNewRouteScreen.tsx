@@ -50,6 +50,10 @@ type ConnectionsNewRouteParams = {
   readonly linked?: string;
 };
 
+/** The host key a link named, bound to the address it came with. */
+const linkPinOf = (pairing: { readonly host: string; readonly pin?: string }) =>
+  pairing.pin ? { host: pairing.host, pin: pairing.pin } : null;
+
 export function ConnectionsNewRouteScreen({
   route,
 }: StaticScreenProps<ConnectionsNewRouteParams | undefined>) {
@@ -101,6 +105,8 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  // The host key a scanned or pasted link named, valid only while its address is unchanged.
+  const [linkPin, setLinkPin] = useState(() => linkPinOf(initialPairing));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -145,6 +151,7 @@ function PairingForm({
     if (!pairing.code) return false;
     setHostInput(pairing.host);
     setCodeInput(pairing.code);
+    setLinkPin(linkPinOf(pairing));
     return true;
   };
 
@@ -184,9 +191,10 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
+      const pairing = parsePairingUrl(pairingUrl);
+      setHostInput(pairing.host);
+      setCodeInput(pairing.code);
+      setLinkPin(linkPinOf(pairing));
       onChangeConnectionPairingUrl(pairingUrl);
       setScannerPaused(true);
       setScannerLocked(false);
@@ -205,7 +213,11 @@ function PairingForm({
   };
 
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    const pairingUrl = buildPairingUrl(
+      hostInput,
+      codeInput,
+      linkPin?.host === hostInput ? linkPin.pin : undefined,
+    );
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);

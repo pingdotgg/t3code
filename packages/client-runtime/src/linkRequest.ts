@@ -10,6 +10,11 @@ import type {
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import {
+  getPairingPinFromUrl,
+  getPairingTokenFromUrl,
+  readHostedPairingRequest,
+} from "@t3tools/shared/remote";
 import * as Option from "effect/Option";
 
 import {
@@ -108,6 +113,23 @@ const originOf = (url: string) => {
 /** Where a link to `address` sends its pairing code, which a username or path in it can hide. */
 export const linkDestination = (address: string): string => originOf(address) ?? address.trim();
 
+/**
+ * A pairing link pasted where an address goes: the address it pairs with, its code, and the host
+ * key it names. Null for anything without a code, which stays a typed address.
+ */
+export const readLinkPairingUrl = (
+  text: string,
+): { readonly address: string; readonly pairingCode: string; readonly pin?: string } | null => {
+  const parsed = parsedUrl(text.trim());
+  if (parsed === undefined) return null;
+  const hosted = readHostedPairingRequest(parsed);
+  const address = hosted === null ? originOf(parsed.href) : hosted.host.replace(/\/$/, "");
+  const pairingCode = hosted?.token ?? getPairingTokenFromUrl(parsed);
+  if (address === undefined || pairingCode === null) return null;
+  const pin = hosted === null ? getPairingPinFromUrl(parsed) : hosted.e2eeTunnelPin;
+  return { address, pairingCode, ...(pin === undefined ? {} : { pin }) };
+};
+
 /** What the card calls the other environment: where the address asked for leads, never a name it answers with. */
 export const linkRequestTargetName = (
   item: Pick<LinkRequestItem, "url">,
@@ -136,6 +158,12 @@ export interface LinkableMachine {
    * only over SSH or loopback, which name this client's device.
    */
   readonly urls: ReadonlyArray<string>;
+  /**
+   * Its host key as this client trusts it, from this client's encrypted connection to it.
+   * Linking hands it along, so the linking server trusts the same key rather than whatever the
+   * machine's descriptor says at the time.
+   */
+  readonly e2eeTunnelPin?: string;
 }
 
 /** A loopback address names whichever machine opens it: the linking server, not this one. */
@@ -158,6 +186,8 @@ export function linkableMachines(input: {
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
+  /** The host key each machine's connection from this client trusts, where it has one. */
+  readonly trustedPins?: ReadonlyMap<EnvironmentId, string>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -173,6 +203,7 @@ export function linkableMachines(input: {
         return url === null ? [] : [url];
       });
       const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+      const pin = input.trustedPins?.get(environment.environmentId);
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -188,6 +219,7 @@ export function linkableMachines(input: {
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
         ].filter((url) => !isLoopbackUrl(url)),
+        ...(pin === undefined ? {} : { e2eeTunnelPin: pin }),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -282,6 +314,7 @@ export type LinkRequestTarget =
       readonly label: string;
       readonly urls: ReadonlyArray<string>;
       readonly linked: boolean;
+      readonly e2eeTunnelPin?: string;
     }
   | { readonly kind: "address" };
 
@@ -319,6 +352,7 @@ export function linkRequestTarget(
     // A card naming a machine exists because its link is gone or allows less than the agent
     // asks, so it links again (which replaces the link) even if this app still lists the old one.
     linked: item.environmentId === undefined && (machine?.linked ?? false),
+    ...(machine?.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: machine.e2eeTunnelPin }),
   };
 }
 
@@ -528,7 +562,7 @@ export function linkRequestAnswerInput(
         readonly type: "link";
         /** The machine picked, or an address typed in its place. */
         readonly target:
-          | Pick<LinkableMachine, "environmentId" | "label" | "urls">
+          | Pick<LinkableMachine, "environmentId" | "label" | "urls" | "e2eeTunnelPin">
           | { readonly url: string };
         readonly access: AuthMcpClientAccess;
         readonly pairingCode: string;
@@ -557,6 +591,7 @@ export function linkRequestAnswerInput(
       urls: [first, ...rest],
       access: answer.access,
       pairingCode,
+      ...(target.e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin: target.e2eeTunnelPin }),
     },
   };
 }

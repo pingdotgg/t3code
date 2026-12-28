@@ -490,7 +490,7 @@ export const serverAuthInvalidRequestReason = (
 /** The credential is fine, but the host has not approved this T3 Connect device yet. */
 export class ServerAuthConnectApprovalPendingError extends Schema.TaggedError<ServerAuthConnectApprovalPendingError>()(
   "ServerAuthConnectApprovalPendingError",
-  {},
+  { hostNonce: Schema.optionalKey(Schema.String) },
 ) {
   override get message(): string {
     return "This T3 Connect device is waiting for approval.";
@@ -551,6 +551,9 @@ export class EnvironmentAuth extends Context.Service<
         >;
         /** Kept in a T3 Connect session, so it can renew during an outage. Others ignore it. */
         readonly connectApproval?: SessionStore.ConnectApproval;
+        /** The device's T3 Connect approval commitment and, once it holds the host nonce, reveal. */
+        readonly approvalCommit?: string;
+        readonly approvalReveal?: string;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -1125,6 +1128,8 @@ export const make = Effect.gen(function* () {
       readonly allowedSubject?: string;
       /** Shown to approvers when the credential waits on T3 Connect device approval. */
       readonly requestMetadata?: AuthClientMetadata;
+      readonly approvalCommit?: string;
+      readonly approvalReveal?: string;
     },
   ): Effect.Effect<
     ResolvedBootstrapGrant,
@@ -1137,15 +1142,37 @@ export const make = Effect.gen(function* () {
       return bootstrapCredentials.consume(credential, input).pipe(
         Effect.catchTags({
           BootstrapCredentialConnectApprovalPendingError: (pending) =>
-            recordConnectRequest(pending.pairingLinkId, input?.requestMetadata).pipe(
-              Effect.andThen(Effect.fail(new ServerAuthConnectApprovalPendingError({}))),
-            ),
+            bootstrapCredentials
+              .recordConnectRequest(pending.pairingLinkId, {
+                ...(input?.requestMetadata ? { client: input.requestMetadata } : {}),
+                ...(input?.approvalCommit ? { approvalCommit: input.approvalCommit } : {}),
+                ...(input?.approvalReveal ? { approvalReveal: input.approvalReveal } : {}),
+              })
+              .pipe(
+                Effect.catchTags({
+                  BootstrapCredentialConnectApprovalRefusedError: (cause) =>
+                    Effect.fail(
+                      new ServerAuthInvalidCredentialError({ diagnostic: cause.message, cause }),
+                    ),
+                }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ServerAuthInvalidCredentialError"
+                    ? cause
+                    : new ServerAuthConnectDevicesError({ cause }),
+                ),
+                Effect.flatMap(({ hostNonce }) =>
+                  Effect.fail(
+                    new ServerAuthConnectApprovalPendingError(hostNonce ? { hostNonce } : {}),
+                  ),
+                ),
+              ),
         }),
         Effect.mapError((cause) =>
           cause._tag === "BootstrapCredentialScopeNotGrantedError"
             ? new ServerAuthScopeNotGrantedError({})
             : cause._tag === "ServerAuthConnectApprovalPendingError" ||
-                cause._tag === "ServerAuthConnectDevicesError"
+                cause._tag === "ServerAuthConnectDevicesError" ||
+                cause._tag === "ServerAuthInvalidCredentialError"
               ? cause
               : toBootstrapExchangeError(cause),
         ),
@@ -1375,13 +1402,6 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokePairingLink"),
     );
-
-  const recordConnectRequest = (pairingLinkId: string, client: AuthClientMetadata | undefined) =>
-    client === undefined
-      ? Effect.void
-      : bootstrapCredentials
-          .recordConnectRequestClient(pairingLinkId, client)
-          .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
 
   const issueConnectCredential: EnvironmentAuth["Service"]["issueConnectCredential"] = Effect.fn(
     "EnvironmentAuth.issueConnectCredential",

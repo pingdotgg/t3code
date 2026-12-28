@@ -1,3 +1,5 @@
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as TlsIdentity from "../e2ee/TlsIdentity.ts";
 import {
   AuthAccessWriteScope,
   AuthRevokePairingLinkInput,
@@ -123,9 +125,13 @@ const pairingCreateCommand = Command.make("create", {
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
             ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
           });
+          const e2eeTunnelPin = TlsIdentity.pinForKey(
+            yield* TlsIdentity.loadPrivateKey(yield* ServerSecretStore.ServerSecretStore),
+          );
           const output = formatIssuedPairingCredential(issued, {
             json: flags.json,
             ...(Option.isSome(flags.baseUrl) ? { baseUrl: flags.baseUrl.value.href } : {}),
+            e2eeTunnelPin,
           });
           yield* Console.log(output);
         }),

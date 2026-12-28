@@ -25,6 +25,8 @@ import {
   type PlatformConnectionRegistration,
   SshConnectionProfile,
   connectionRegistrationCatalogEntry,
+  E2eeHostPin,
+  e2eeHostPinKey,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
@@ -196,6 +198,11 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /** Trusts the host key `pin` for an environment whose key changed, then reconnects it. */
+    readonly trustHostIdentity: (
+      environmentId: EnvironmentId,
+      pin: string,
+    ) => Effect.Effect<void, ConnectionAttemptError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
@@ -1401,6 +1408,13 @@ export const make = Effect.gen(function* () {
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
     );
+  const trustHostIdentity = Effect.fn("EnvironmentRegistry.trustHostIdentity")(function* (
+    environmentId: EnvironmentId,
+    pin: string,
+  ) {
+    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin }));
+    yield* retryNow(environmentId);
+  });
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (
     environmentId: EnvironmentId,
     enabled: boolean,
@@ -1590,6 +1604,7 @@ export const make = Effect.gen(function* () {
     unlisted,
     removeRelayEnvironments,
     retryNow,
+    trustHostIdentity,
     setEnabled,
     setPinned,
     setCompatibility,

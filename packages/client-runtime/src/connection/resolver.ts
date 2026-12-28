@@ -149,6 +149,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       return authorized;
     }
     const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
+      Effect.map(Option.filter((stored) => stored._tag !== "E2eeHostPin")),
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.fail(credentialMissingError(target.connectionId)),

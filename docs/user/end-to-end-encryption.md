@@ -1,0 +1,64 @@
+# End-to-end encryption
+
+When the desktop or mobile app connects to one of your machines from another network, it encrypts
+everything end to end: only that machine can read it. This covers your threads, files, terminals,
+images, sign-in codes, and access tokens. Anything in between, such as T3 Connect, your router,
+Tailscale, or your own proxy, passes the data along but cannot read or change it.
+
+It works without any setup, on every connection the desktop and mobile apps make to another machine.
+[Linked environments](./remote-access.md#link-another-environment) use it too when one machine works on another.
+Connections to the same machine, such as the desktop app's own environment, don't need it.
+
+![The desktop and mobile apps encrypt end to end, so T3 Connect, routers and proxies pass the data along without reading it. A browser's connection is encrypted on each leg, and T3 Connect relays it as regular web traffic.](./images/end-to-end-encryption.svg)
+
+## The machine's encryption key
+
+Each machine has its own encryption key. Your devices remember the key the first time they connect.
+A pairing link or QR code carries it, so a device you pair that way knows the right key from the
+start. With T3 Connect device approval on, the code you compare when approving a device also checks
+the key.
+
+To see a machine's key in the desktop or web app, open **Settings → Sharing & access** and pick the
+machine at the top. **Encryption key** shows a fingerprint such as `C5WZ 4HF8 DE7R 9TF6 6V68`. In
+the mobile app, open **Settings → Environments** and choose the machine.
+
+### "Encryption key changed"
+
+A device stops connecting and shows this when a machine it knows offers a different key. That
+happens after you reinstall T3 Code or move it to a new machine, and it would also happen if
+something between your device and the machine tried to read your traffic. T3 Code can't tell those
+apart, so it waits for you.
+
+Compare the fingerprint the device shows with the one in **Settings → Sharing & access** on the
+machine itself. If they match, choose **Trust new identity**. If they don't, don't trust it, and check
+where the device is connecting.
+
+### "Could not verify the encryption key"
+
+The machine advertised the key your device knows, but the encrypted connection answered with a
+different one. Nothing was sent. Something between your device and the machine is interfering, so
+there is no option to trust it. Try another network, or check the proxy or relay in between.
+
+## What isn't end-to-end encrypted
+
+- **The web app in a browser**, including app.t3.codes and the page a machine serves itself. A
+  browser can't hold the machine's key the way the apps do. Its connection is still encrypted on the
+  way, like any website over HTTPS, but a relay in between, such as T3 Connect, handles it as
+  regular web traffic. Use the desktop or mobile app when that matters to you.
+- **[Guest links](./guest-links.md)**, for the same reason: a guest opens them in a browser.
+- **What a machine says about itself before you connect**: its name, ID, version, and whether it
+  requires encryption. The time and size of your traffic are visible too, as with any connection.
+- **Machines running an older T3 Code, over Tailscale.** The apps refuse to reach an older
+  machine any other way, because they can't tell it apart from a relay hiding the machine's key.
+  Update T3 Code on the machine.
+
+## Require encryption
+
+To keep browsers from reaching your machines over another network at all, turn on **Require
+encryption** in **Settings → Sharing & access**. It applies to every connected machine you can
+change; pick one at the top to set only that one. The desktop and mobile apps keep working anywhere. Browsers then work only on the same machine or over Tailscale, which encrypts the
+connection itself.
+
+[Guest links](./guest-links.md) can stay on with it. Turning on one while the other is on asks
+whether to keep both. If you do, guest links are the only connections from other networks that
+aren't end-to-end encrypted.

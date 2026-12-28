@@ -1,0 +1,433 @@
+package expo.modules.t3previewtunnel
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLEngineResult
+import javax.net.ssl.SSLEngineResult.HandshakeStatus
+import javax.net.ssl.SSLException
+import javax.net.ssl.X509ExtendedTrustManager
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+
+private const val TLS_HANDSHAKE_TIMEOUT_SECONDS = 15L
+private const val KEY_CHECK_TIMEOUT_SECONDS = 10L
+
+/** base64url, unpadded, of SHA-256 over the certificate's SubjectPublicKeyInfo DER. */
+internal fun spkiPin(certificate: X509Certificate): String =
+  certificate.publicKey.encoded.toByteString().sha256().base64Url().trimEnd('=')
+
+/** Trusts exactly the server key named by [pin]; chain, hostname and expiry are ignored. */
+internal class PinnedTrustManager(private val pin: String) : X509ExtendedTrustManager() {
+  /** Set when a server presented a key other than [pin]; the TLS stack may not keep our exception. */
+  @Volatile var rejectedKey = false
+    private set
+
+  override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+    val leaf = chain?.firstOrNull() ?: throw CertificateException("No server certificate")
+    if (spkiPin(leaf) != pin) {
+      rejectedKey = true
+      throw CertificateException("Server key does not match the pin")
+    }
+  }
+
+  override fun checkServerTrusted(
+    chain: Array<out X509Certificate>?,
+    authType: String?,
+    socket: Socket?
+  ) = checkServerTrusted(chain, authType)
+
+  override fun checkServerTrusted(
+    chain: Array<out X509Certificate>?,
+    authType: String?,
+    engine: SSLEngine?
+  ) = checkServerTrusted(chain, authType)
+
+  override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =
+    throw CertificateException("Client certificates are not accepted")
+
+  override fun checkClientTrusted(
+    chain: Array<out X509Certificate>?,
+    authType: String?,
+    socket: Socket?
+  ) = checkClientTrusted(chain, authType)
+
+  override fun checkClientTrusted(
+    chain: Array<out X509Certificate>?,
+    authType: String?,
+    engine: SSLEngine?
+  ) = checkClientTrusted(chain, authType)
+
+  override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}
+
+internal fun pinnedClientEngine(pin: String): SSLEngine = pinnedClientEngine(PinnedTrustManager(pin))
+
+internal fun pinnedClientEngine(trust: PinnedTrustManager): SSLEngine =
+  SSLContext.getInstance("TLS")
+    .apply { init(null, arrayOf(trust), null) }
+    .createSSLEngine()
+    .apply { useClientMode = true }
+
+internal class E2eeCheckFailed(val code: String, message: String, cause: Throwable?) :
+  IOException(message, cause)
+
+/** Waits for [pump]'s handshake, telling a key [trust] rejected apart from every other failure. */
+internal fun awaitKeyCheck(pump: TlsPump, trust: PinnedTrustManager) {
+  try {
+    pump.handshake.get(KEY_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+  } catch (e: Exception) {
+    val cause = (e as? ExecutionException)?.cause ?: e
+    if (trust.rejectedKey) {
+      throw E2eeCheckFailed("ERR_E2EE_KEY_MISMATCH", "The host's key does not match the pin", cause)
+    }
+    throw E2eeCheckFailed("ERR_E2EE_UNREACHABLE", "Could not reach the host: ${cause.message}", cause)
+  }
+}
+
+/**
+ * Proves the host behind [tunnelUrl] holds the key named by [pin]: one WebSocket, one TLS
+ * handshake, then close_notify without any application data.
+ */
+internal fun checkE2eeKey(tunnelUrl: String, pin: String) {
+  val url = tunnelUrl.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull()
+    ?: throw IllegalArgumentException("Invalid tunnel URL")
+  val trust = PinnedTrustManager(pin)
+  val opened = AtomicReference<WebSocket>()
+  val pump = TlsPump(pinnedClientEngine(trust)) { opened.get().send(it.toByteString()) }
+  val webSocket = tunnelClient.newWebSocket(
+    Request.Builder().url(url).build(),
+    object : WebSocketListener() {
+      override fun onOpen(webSocket: WebSocket, response: Response) {
+        opened.set(webSocket)
+        runCatching { pump.start() }
+      }
+
+      override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        runCatching { pump.receive(bytes.toByteArray()) }
+      }
+
+      override fun onMessage(webSocket: WebSocket, text: String) {
+        pump.fail(IOException("Unexpected text frame on the tunnel"))
+      }
+
+      override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        pump.fail(IOException("Tunnel closed during the TLS handshake"))
+      }
+
+      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        pump.fail(t)
+      }
+    }
+  )
+  try {
+    awaitKeyCheck(pump, trust)
+  } catch (e: Exception) {
+    webSocket.cancel()
+    throw e
+  }
+  runCatching { pump.closeOutbound() }
+  webSocket.close(1000, null)
+}
+
+/**
+ * Drives a client [SSLEngine] over a message transport. Ciphertext goes out through
+ * [sendCiphertext]; ciphertext that arrives is passed to [receive] in whatever pieces the transport
+ * delivers. [handshake] completes only after the server passed the trust manager, and [send]
+ * refuses plaintext until then.
+ */
+internal class TlsPump(
+  private val engine: SSLEngine,
+  private val sendCiphertext: (ByteArray) -> Unit
+) {
+  val handshake = CompletableFuture<Unit>()
+  val isInboundDone: Boolean get() = engine.isInboundDone
+
+  private var netIn = ByteBuffer.allocate(engine.session.packetBufferSize)
+  private var appIn = ByteBuffer.allocate(engine.session.applicationBufferSize)
+  private var netOut = ByteBuffer.allocate(engine.session.packetBufferSize)
+
+  fun start() {
+    guarded {
+      engine.beginHandshake()
+      drive()
+    }
+  }
+
+  /** Feeds ciphertext and returns the plaintext it completed, possibly empty. */
+  fun receive(ciphertext: ByteArray): ByteArray = guarded {
+    if (netIn.remaining() < ciphertext.size) netIn = grow(netIn, ciphertext.size)
+    netIn.put(ciphertext)
+    drive()
+  }
+
+  fun send(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size) {
+    guarded {
+      if (!handshake.isDone || handshake.isCompletedExceptionally) {
+        throw SSLException("TLS handshake has not completed")
+      }
+      val source = ByteBuffer.wrap(bytes, offset, length)
+      while (source.hasRemaining()) {
+        if (!wrap(source)) throw SSLException("TLS session closed")
+      }
+    }
+  }
+
+  /** Sends close_notify. */
+  fun closeOutbound() {
+    guarded {
+      engine.closeOutbound()
+      while (!engine.isOutboundDone && wrap(EMPTY)) Unit
+    }
+  }
+
+  fun fail(cause: Throwable) {
+    handshake.completeExceptionally(cause)
+  }
+
+  private fun <T> guarded(block: () -> T): T = synchronized(this) {
+    try {
+      block()
+    } catch (e: Exception) {
+      fail(e)
+      throw e
+    }
+  }
+
+  private fun drive(): ByteArray {
+    val plain = ByteArrayOutputStream()
+    while (true) {
+      val progressed = when (engine.handshakeStatus) {
+        HandshakeStatus.NEED_TASK -> {
+          generateSequence { engine.delegatedTask }.forEach { it.run() }
+          true
+        }
+        HandshakeStatus.NEED_WRAP -> wrap(EMPTY)
+        else -> unwrap(plain)
+      }
+      if (!progressed) break
+    }
+    val established = engine.handshakeStatus == HandshakeStatus.NOT_HANDSHAKING &&
+      !engine.isInboundDone && !engine.isOutboundDone
+    if (established) handshake.complete(Unit)
+    return plain.toByteArray()
+  }
+
+  private fun unwrap(plain: ByteArrayOutputStream): Boolean {
+    netIn.flip()
+    val result = try {
+      engine.unwrap(netIn, appIn)
+    } finally {
+      netIn.compact()
+    }
+    appIn.flip()
+    plain.write(appIn.array(), appIn.arrayOffset() + appIn.position(), appIn.remaining())
+    appIn.clear()
+    return when (result.status) {
+      SSLEngineResult.Status.BUFFER_OVERFLOW -> {
+        appIn = grow(appIn, engine.session.applicationBufferSize)
+        true
+      }
+      SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
+        if (netIn.capacity() < engine.session.packetBufferSize) {
+          netIn = grow(netIn, engine.session.packetBufferSize)
+        }
+        false
+      }
+      SSLEngineResult.Status.CLOSED -> false
+      else -> result.bytesConsumed() > 0 || result.bytesProduced() > 0 ||
+        engine.handshakeStatus == HandshakeStatus.NEED_WRAP ||
+        engine.handshakeStatus == HandshakeStatus.NEED_TASK
+    }
+  }
+
+  private fun wrap(source: ByteBuffer): Boolean {
+    netOut.clear()
+    val result = engine.wrap(source, netOut)
+    if (result.status == SSLEngineResult.Status.BUFFER_OVERFLOW) {
+      netOut = ByteBuffer.allocate(netOut.capacity() + engine.session.packetBufferSize)
+      return true
+    }
+    netOut.flip()
+    if (netOut.hasRemaining()) sendCiphertext(ByteArray(netOut.remaining()).also { netOut.get(it) })
+    return result.bytesProduced() > 0 ||
+      (result.status == SSLEngineResult.Status.OK && result.bytesConsumed() > 0)
+  }
+
+  private companion object {
+    val EMPTY: ByteBuffer = ByteBuffer.allocate(0)
+
+    /** Copies a buffer in write mode into a larger one, also in write mode. */
+    fun grow(buffer: ByteBuffer, extra: Int): ByteBuffer {
+      buffer.flip()
+      return ByteBuffer.allocate(buffer.remaining() + extra).put(buffer)
+    }
+  }
+}
+
+/**
+ * A plain listener on 127.0.0.1 whose connections each become one WebSocket to [tunnelUrl],
+ * carrying TLS that only the server holding the key named by [pin] can terminate. The relay in
+ * between sees ciphertext only, and the bytes inside pass through unchanged.
+ */
+internal class E2eeForwarder(
+  private val tunnelUrl: String,
+  private val pin: String,
+  port: Int = 0
+) {
+  private val server = LoopbackServer(port, "t3-e2ee-forwarder", ::serve)
+  val port: Int = server.port
+  val isClosed: Boolean get() = server.isClosed
+
+  fun close() = server.close()
+
+  private fun serve(socket: Socket) {
+    val url = tunnelUrl.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull() ?: return
+    val input = socket.getInputStream()
+    val output = socket.getOutputStream()
+    val opened = AtomicReference<WebSocket>()
+    val pump = TlsPump(pinnedClientEngine(pin)) { opened.get().send(it.toByteString()) }
+    val closed = CompletableFuture<Unit>()
+
+    fun end(webSocket: WebSocket, cause: Throwable?) {
+      if (cause != null) webSocket.cancel()
+      pump.fail(cause ?: IOException("Tunnel closed"))
+      closed.complete(Unit)
+    }
+    val webSocket = tunnelClient.newWebSocket(
+      Request.Builder().url(url).build(),
+      object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+          opened.set(webSocket)
+          runCatching { pump.start() }.onFailure { end(webSocket, it) }
+        }
+
+        // Writing here blocks OkHttp's reader thread, so a client that stops reading stops the
+        // tunnel from reading too instead of buffering the response in memory.
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+          runCatching {
+            val plain = pump.receive(bytes.toByteArray())
+            if (plain.isNotEmpty()) output.write(plain)
+            if (pump.isInboundDone) {
+              webSocket.close(1000, null)
+              end(webSocket, null)
+            }
+          }.onFailure { end(webSocket, it) }
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+          end(webSocket, IOException("Unexpected text frame on the tunnel"))
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+          webSocket.close(1000, null)
+          end(webSocket, null)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+          end(webSocket, t)
+        }
+      }
+    )
+    // A pin mismatch fails here, before a byte of the client's is read or sent.
+    val established = runCatching {
+      pump.handshake.get(TLS_HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }.isSuccess
+    if (!established) {
+      webSocket.cancel()
+      return
+    }
+    val reader = Thread({ sendClientBytes(input, pump, webSocket, closed) }, "t3-e2ee-forwarder-up")
+      .apply { isDaemon = true }
+    reader.start()
+    closed.get()
+    // Let the client read what has already arrived before the connection ends.
+    runCatching {
+      output.flush()
+      socket.shutdownOutput()
+    }
+    reader.join(1000)
+  }
+
+  private fun sendClientBytes(
+    input: java.io.InputStream,
+    pump: TlsPump,
+    webSocket: WebSocket,
+    closed: CompletableFuture<Unit>
+  ) {
+    val buffer = ByteArray(16 * 1024)
+    try {
+      var count = input.read(buffer)
+      while (count >= 0) {
+        pump.send(buffer, 0, count)
+        // OkHttp queues sends without limit and fails the socket past 16 MiB.
+        while (webSocket.queueSize() > SEND_HIGH_WATER_BYTES && !closed.isDone) Thread.sleep(5)
+        count = input.read(buffer)
+      }
+      pump.closeOutbound()
+      webSocket.close(1000, null)
+    } catch (_: Exception) {
+      webSocket.cancel()
+    }
+  }
+}
+
+/** Running forwarders, one per (tunnel URL, pin). */
+internal object E2eeForwarders {
+  private val running = HashMap<Pair<String, String>, E2eeForwarder>()
+
+  /**
+   * Checks the host key, then reports the listener's port to [done]. The check runs on its own
+   * thread so the caller's queue is not held for its timeout.
+   */
+  fun open(tunnelUrl: String, pin: String, done: (Result<Int>) -> Unit) {
+    require(tunnelUrl.replaceFirst(Regex("^ws"), "http").toHttpUrlOrNull() != null) {
+      "Invalid tunnel URL"
+    }
+    require(pin.isNotBlank()) { "Missing certificate pin" }
+    val check = Thread({
+      done(runCatching {
+        checkE2eeKey(tunnelUrl, pin)
+        listen(tunnelUrl, pin)
+      })
+    }, "t3-e2ee-key-check")
+    check.isDaemon = true
+    check.start()
+  }
+
+  @Synchronized
+  private fun listen(tunnelUrl: String, pin: String): Int {
+    val key = tunnelUrl to pin
+    val previous = running[key]
+    if (previous != null && !previous.isClosed) return previous.port
+    val forwarder = previous?.let { runCatching { E2eeForwarder(tunnelUrl, pin, it.port) }.getOrNull() }
+      ?: E2eeForwarder(tunnelUrl, pin)
+    running[key] = forwarder
+    return forwarder.port
+  }
+
+  /** The port the pair's forwarder is listening on, or null. */
+  @Synchronized
+  fun port(tunnelUrl: String, pin: String): Int? =
+    running[tunnelUrl to pin]?.takeIf { !it.isClosed }?.port
+
+  @Synchronized
+  fun close(port: Int) {
+    running.values.filter { it.port == port }.forEach { it.close() }
+    running.values.removeAll { it.port == port }
+  }
+}

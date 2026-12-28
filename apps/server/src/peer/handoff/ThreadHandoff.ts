@@ -811,7 +811,7 @@ const make = Effect.gen(function* () {
     if (beforeSend) yield* beforeSend(prepared.attachmentId);
     const response = yield* httpClient
       .execute(
-        HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
+        HttpClientRequest.post(`${resolved.dialUrl}${prepared.relativeUrl}`).pipe(
           HttpClientRequest.setBody(HttpBody.uint8Array(bytes, mimeType)),
         ),
       )

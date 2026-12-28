@@ -76,6 +76,9 @@ export const ConnectionBlockedReason = Schema.Literals([
   "configuration",
   "permission",
   "unsupported",
+  "unencrypted",
+  "host-identity-changed",
+  "host-key-unverified",
 ]);
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
@@ -141,6 +144,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** With `host-identity-changed`: the key pin the host offers now, for the user to trust. */
+    offeredHostKeyPin: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
@@ -175,6 +180,13 @@ export interface PreparedConnection {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
+  /** The host's own address, when `httpBaseUrl` is this device's end of an encrypted tunnel. */
+  readonly addressHttpBaseUrl?: string;
+  /**
+   * The host key pin this connection's tunnel trusts, when it is tunnelled: what a link from
+   * another environment to this host should trust too.
+   */
+  readonly e2eeTunnelPin?: string;
   readonly socketUrl: string;
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
@@ -182,6 +194,11 @@ export interface PreparedConnection {
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }
+
+/** Where the host is. Use it, not `httpBaseUrl`, to tell whether a host is this machine. */
+export const hostHttpBaseUrl = (
+  prepared: Pick<PreparedConnection, "httpBaseUrl" | "addressHttpBaseUrl">,
+): string => prepared.addressHttpBaseUrl ?? prepared.httpBaseUrl;
 
 export type SupervisorConnectionPhase =
   | "available"

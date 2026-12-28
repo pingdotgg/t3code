@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">How T3 Code encrypts connections to your machine</title>
+  <desc id="desc">The desktop and mobile apps encrypt everything end to end, so T3 Connect, routers and proxies pass it along without being able to read it. A browser's connection is encrypted on the way like any website, and T3 Connect relays it as regular web traffic.</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .box { fill: #f6f7f9; stroke: #d6d9df; stroke-width: 1.5; }
+    .mid { fill: #ffffff; stroke: #c3c8d0; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .title { font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .text { font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }
+    .heading { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; letter-spacing: 0.06em; }
+    .e2e { stroke: #1a7f37; }
+    .e2e-fill { fill: #1a7f37; }
+    .e2e-text { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1a7f37; }
+    .web { stroke: #9a6700; }
+    .web-text { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #9a6700; }
+    .line { stroke-width: 3; fill: none; stroke-linecap: round; }
+    .thin { stroke-width: 2; fill: none; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .box { fill: #161b22; stroke: #30363d; }
+      .mid { fill: #0d1117; stroke: #3d444d; }
+      .title { fill: #e6edf3; }
+      .text, .heading { fill: #9198a1; }
+      .e2e { stroke: #3fb950; }
+      .e2e-fill { fill: #3fb950; }
+      .e2e-text { fill: #3fb950; }
+      .web { stroke: #d29922; }
+      .web-text { fill: #d29922; }
+    }
+  </style>
+
+  <rect class="bg" width="760" height="400" rx="12"/>
+
+  <!-- Lane 1: desktop and mobile apps. The end-to-end bracket spans the middle box. -->
+  <text class="heading" x="24" y="30">DESKTOP AND MOBILE APPS</text>
+  <path class="thin e2e" d="M114 88 V62 H646 V88"/>
+  <rect class="bg" x="274" y="50" width="212" height="24"/>
+  <path class="thin e2e" d="M291 60 v-4 a5 5 0 0 1 10 0 v4"/>
+  <rect class="e2e-fill" x="288.5" y="60" width="15" height="11" rx="2.5"/>
+  <text class="e2e-text" x="311" y="70">Encrypted end to end</text>
+
+  <rect class="box" x="24" y="88" width="180" height="84" rx="10"/>
+  <text class="title" x="114" y="124" text-anchor="middle">Your phone or laptop</text>
+  <text class="text" x="114" y="146" text-anchor="middle">T3 Code app</text>
+
+  <rect class="mid" x="290" y="88" width="180" height="84" rx="10"/>
+  <text class="title" x="380" y="116" text-anchor="middle">T3 Connect, router</text>
+  <text class="title" x="380" y="136" text-anchor="middle">or proxy</text>
+  <text class="text" x="380" y="158" text-anchor="middle">Passes it along, can't read it</text>
+
+  <rect class="box" x="556" y="88" width="180" height="84" rx="10"/>
+  <text class="title" x="646" y="124" text-anchor="middle">Your machine</text>
+  <text class="text" x="646" y="146" text-anchor="middle">Only it can read the data</text>
+
+  <line class="line e2e" x1="204" y1="130" x2="290" y2="130"/>
+  <line class="line e2e" x1="470" y1="130" x2="556" y2="130"/>
+
+  <!-- Lane 2: browsers and guest links -->
+  <text class="heading" x="24" y="228">WEB APP IN A BROWSER AND GUEST LINKS</text>
+
+  <rect class="box" x="24" y="248" width="180" height="84" rx="10"/>
+  <text class="title" x="114" y="284" text-anchor="middle">A browser</text>
+  <text class="text" x="114" y="306" text-anchor="middle">app.t3.codes, guest link</text>
+
+  <rect class="mid" x="290" y="248" width="180" height="84" rx="10"/>
+  <text class="title" x="380" y="284" text-anchor="middle">T3 Connect</text>
+  <text class="text" x="380" y="306" text-anchor="middle">Relays regular web traffic</text>
+
+  <rect class="box" x="556" y="248" width="180" height="84" rx="10"/>
+  <text class="title" x="646" y="284" text-anchor="middle">Your machine</text>
+  <text class="text" x="646" y="306" text-anchor="middle">T3 Code</text>
+
+  <line class="line web" x1="204" y1="290" x2="290" y2="290"/>
+  <line class="line web" x1="470" y1="290" x2="556" y2="290"/>
+  <text class="web-text" x="247" y="278" text-anchor="middle">Encrypted</text>
+  <text class="web-text" x="513" y="278" text-anchor="middle">Encrypted</text>
+
+  <text class="text" x="24" y="366">Each leg of a browser's connection is encrypted, like any website, but not end to end.</text>
+  <text class="text" x="24" y="386">Use the desktop or mobile app when that matters, or turn on Require encryption.</text>
+</svg>

@@ -1,5 +1,6 @@
 import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { e2eeKeyFingerprint } from "@t3tools/shared/e2eeTunnel";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
@@ -31,6 +32,13 @@ export interface EnvironmentConnectionPresentation {
    */
   readonly awaitingApproval?: true;
   readonly signInMissing?: true;
+  /**
+   * Set while blocked because the host's encryption key differs from the one this device trusts.
+   * `error` names the new key's fingerprint; trusting `pin` is the user's call.
+   */
+  readonly offeredHostKey?: { readonly pin: string; readonly fingerprint: string };
+  /** Set while blocked because the host's tunnel answered with a key other than the pinned one. */
+  readonly hostKeyUnverified?: true;
 }
 
 /**
@@ -89,11 +97,22 @@ export function presentConnectionState(
         phase: "reconnecting",
         ...failureError(state.lastFailure),
       };
-    case "blocked":
+    case "blocked": {
+      const failure = state.lastFailure;
+      const offeredPin =
+        failure?._tag === "ConnectionBlockedError" ? failure.offeredHostKeyPin : undefined;
       return {
-        phase: state.lastFailure?.reason === "unsupported" ? "unsupported" : "error",
-        ...failureError(state.lastFailure),
+        phase:
+          failure?.reason === "unsupported" || failure?.reason === "unencrypted"
+            ? "unsupported"
+            : "error",
+        ...failureError(failure),
+        ...(offeredPin === undefined
+          ? {}
+          : { offeredHostKey: { pin: offeredPin, fingerprint: e2eeKeyFingerprint(offeredPin) } }),
+        ...(failure?.reason === "host-key-unverified" ? { hostKeyUnverified: true as const } : {}),
       };
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 import { connectionUnavailableLabel } from "@t3tools/client-runtime/thread-connection-status";
-import { mSource } from "gt-react-native";
+import { msg, mSource } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -41,9 +41,26 @@ export type FloatingWorkingStatus =
     };
 
 export function connectionFloatingStatus(
-  input: Parameters<typeof connectionUnavailableLabel>[0] & { readonly onReconnect: () => void },
+  input: Parameters<typeof connectionUnavailableLabel>[0] & {
+    readonly onReconnect: () => void;
+    /** Why the host's encryption key blocked the connection, if it did. */
+    readonly hostKeyProblem?: "changed" | "unverified" | undefined;
+    /** Opens the environment's settings, where a changed key can be trusted. */
+    readonly onOpenEnvironment?: () => void;
+  },
   resolve: MessageResolver = mSource,
 ): FloatingWorkingStatus | null {
-  const label = connectionUnavailableLabel(input, resolve);
+  const environment = input.environmentLabel ?? resolve(msg("Environment"));
+  if (input.hostKeyProblem === "changed") {
+    return {
+      kind: "connection",
+      label: resolve(msg`${{ environment }}'s encryption key changed`),
+      onPress: input.onOpenEnvironment ?? input.onReconnect,
+    };
+  }
+  const label =
+    input.hostKeyProblem === "unverified"
+      ? resolve(msg`Could not verify ${{ environment }}'s encryption key`)
+      : connectionUnavailableLabel(input, resolve);
   return label === null ? null : { kind: "connection", label, onPress: input.onReconnect };
 }

@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import type * as Electron from "electron";
 import { assert, it } from "@effect/vitest";
+import * as DesktopE2eeTunnel from "../e2ee/DesktopE2eeTunnel.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
@@ -277,6 +278,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           }),
           stub.fileSystem,
           Layer.mock(NetService.NetService, {}),
+          Layer.mock(DesktopE2eeTunnel.DesktopE2eeTunnel, {}),
           Path.layer,
           Layer.succeed(
             HttpClient.HttpClient,

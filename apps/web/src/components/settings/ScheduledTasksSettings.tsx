@@ -113,7 +113,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
-  useEnvironmentHttpBaseUrl,
+  useEnvironmentHostHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
 import {
@@ -1384,7 +1384,7 @@ function WebhookEndpointField({
   const canRotate = useAtomValue(
     serverEnvironment.rotateScheduledTaskWebhookToken.permissionAtom(environmentId),
   );
-  const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
+  const httpBaseUrl = useEnvironmentHostHttpBaseUrl(environmentId);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "webhook URL",

@@ -21,6 +21,7 @@ import { authenticateMediaRequest } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { tunnelOrigin } from "../e2ee/tunnelConnections.ts";
 
 const PREVIEW_TUNNEL_ROUTE = "/api/preview/tunnel";
 /**
@@ -173,7 +174,7 @@ const handler = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const tunnel = yield* PreviewTunnel;
   const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
-  const servedPort = connection.localPort;
+  const servedPort = tunnelOrigin(connection)?.localPort ?? connection.localPort;
   return yield* Effect.gen(function* () {
     const turnedOff = yield* tunnel.watchTurnedOff;
     // Dialled before the upgrade so a dead port fails the handshake instead of an open socket.

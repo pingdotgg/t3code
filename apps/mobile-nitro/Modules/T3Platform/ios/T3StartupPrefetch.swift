@@ -136,6 +136,8 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     let descriptorUrl: URL
     let wsBaseUrl: URL?
     let bearerToken: String?
+    /// This device already trusts a host key for it, so its token only goes through the tunnel.
+    let hasHostKey: Bool
   }
 
   private final class Entry {
@@ -311,7 +313,9 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       let reportedId = json["environmentId"] as? String,
       reportedId == target.environmentId,
       let protocolVersion = json["orchestrationProtocolVersion"] as? Int,
-      protocolVersion == 2
+      protocolVersion == 2,
+      Self.mayConnectInPlain(
+        host: wsBaseUrl.host, hasHostKey: target.hasHostKey || json["e2eeTunnelPin"] != nil)
     else { return }
 
     guard let wsUrl = Self.directWebSocketUrl(wsBaseUrl: wsBaseUrl),
@@ -329,6 +333,20 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     lock.withLock {
       preconnectedSockets[matchKey] = PreconnectedEntry(startedAt: Date(), socket: preconnected)
     }
+  }
+
+  /// client-runtime's `secureEndpoint` rule: a host with a key is reached through its encrypted
+  /// tunnel, and one without only on this device or over Tailscale. The token must not go out here
+  /// where JavaScript would have refused to send it.
+  static func mayConnectInPlain(host: String?, hasHostKey: Bool) -> Bool {
+    guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    else { return false }
+    let ipv4 = host.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+    let octets = ipv4.count == 4 ? ipv4.compactMap { $0 } : []
+    if host == "localhost" || host == "::1" || (octets.count == 4 && octets[0] == 127) { return true }
+    guard !hasHostKey else { return false }
+    return host.hasSuffix(".ts.net")
+      || (octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1]))
   }
 
   private static func directWebSocketUrl(wsBaseUrl: URL) -> URL? {
@@ -396,10 +414,17 @@ public final class T3StartupPrefetch: @unchecked Sendable {
 
     let credentials = (json["credentials"] as? [[String: Any]]) ?? []
     var tokenByConnectionId: [String: String] = [:]
+    // Keyed by client-runtime's `e2eeHostPinKey`.
+    var hostKeyIds = Set<String>()
     for item in credentials {
       guard let connectionId = item["connectionId"] as? String,
-        let credential = item["credential"] as? [String: Any],
-        credential["_tag"] as? String == "BearerConnectionCredential",
+        let credential = item["credential"] as? [String: Any]
+      else { continue }
+      if credential["_tag"] as? String == "E2eeHostPin" {
+        hostKeyIds.insert(connectionId)
+        continue
+      }
+      guard credential["_tag"] as? String == "BearerConnectionCredential",
         let token = credential["token"] as? String
       else { continue }
       tokenByConnectionId[connectionId] = token
@@ -425,7 +450,8 @@ public final class T3StartupPrefetch: @unchecked Sendable {
             environmentId: environmentId,
             descriptorUrl: descriptorUrl,
             wsBaseUrl: wsBaseUrl,
-            bearerToken: tokenByConnectionId[connectionId]
+            bearerToken: tokenByConnectionId[connectionId],
+            hasHostKey: hostKeyIds.contains("e2ee-pin:\(environmentId)")
           )
         )
       }

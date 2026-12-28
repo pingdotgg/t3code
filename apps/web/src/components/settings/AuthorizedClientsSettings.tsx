@@ -147,6 +147,8 @@ type PairingLinkListRowProps = {
   revokingPairingLinkId: string | null;
   onRevoke: (id: string) => void;
   canRevoke: boolean;
+  /** The environment's tunnel key pin, so a device trusts the key from the link itself. */
+  e2eeTunnelPin: string | undefined;
 };
 
 export const PairingLinkListRow = memo(function PairingLinkListRow({
@@ -163,6 +165,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
   revokingPairingLinkId,
   onRevoke,
   canRevoke,
+  e2eeTunnelPin,
 }: PairingLinkListRowProps) {
   const gt = useGT();
   const m = useMessages();
@@ -182,25 +185,25 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
 
   const hostedAppUrl = configuredHostedAppUrl();
   const currentOriginPairingUrl = credential
-    ? resolveCurrentOriginPairingUrl(credential, window.location.href)
+    ? resolveCurrentOriginPairingUrl(credential, window.location.href, e2eeTunnelPin)
     : null;
   const hostedPairingUrl =
     credential && endpointUrl != null && endpointUrl !== ""
-      ? resolveHostedPairingUrl(endpointUrl, credential, hostedAppUrl)
+      ? resolveHostedPairingUrl(endpointUrl, credential, hostedAppUrl, e2eeTunnelPin)
       : null;
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
-      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, hostedAppUrl)
+      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, hostedAppUrl, e2eeTunnelPin)
       : null;
   })();
   const endpointCopyOptions = credential
-    ? pairingShareOptions({ endpoints, credential, hostedAppUrl }, m)
+    ? pairingShareOptions({ endpoints, credential, hostedAppUrl, e2eeTunnelPin }, m)
     : [];
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
-      ? (hostedPairingUrl ?? resolveDirectPairingUrl(endpointUrl, credential))
+      ? (hostedPairingUrl ?? resolveDirectPairingUrl(endpointUrl, credential, e2eeTunnelPin))
       : servedByEnvironment
         ? currentOriginPairingUrl
         : null);

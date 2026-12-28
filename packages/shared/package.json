@@ -80,6 +80,8 @@
     "./listedModels": "./src/listedModels.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./orchestrationTiming": "./src/orchestrationTiming.ts",
+    "./e2eeTunnel": "./src/e2eeTunnel.ts",
+    "./e2eeTunnelNode": "./src/e2eeTunnelNode.ts",
     "./remote": "./src/remote.ts",
     "./relaySigning": "./src/relaySigning.ts",
     "./dpop": "./src/dpop.ts",
@@ -256,6 +258,7 @@
     "remark-rehype": "catalog:",
     "unicode-segmenter": "0.17.3",
     "unified": "catalog:",
+    "ws": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
@@ -265,6 +268,7 @@
     "@types/hast": "^3.0.5",
     "@types/mdast": "^4.0.4",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "hast-util-to-html": "^9.0.5",
     "koffi": "3.3.6",
     "micromark-util-types": "catalog:",

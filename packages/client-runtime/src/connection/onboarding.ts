@@ -59,11 +59,13 @@ import {
   sshTargetKey,
   typedAddressRoute,
 } from "./routes.ts";
+import { makeSecureEndpoint, rememberLinkPin } from "./e2eeTunnel.ts";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
+  readonly e2eeTunnelPin?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
@@ -186,6 +188,12 @@ const preparePairingRegistration = Effect.fn(
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }
+  // The one-time code and the token it buys go through the encrypted tunnel, if there is one.
+  const secureEndpoint = yield* makeSecureEndpoint;
+  const endpoint = yield* secureEndpoint(target, descriptor.environmentId, {
+    descriptor,
+    linkPin: target.e2eeTunnelPin,
+  });
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
@@ -194,13 +202,13 @@ const preparePairingRegistration = Effect.fn(
       ? yield* signer.value
           .createProof({
             method: "POST",
-            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
+            url: environmentEndpointUrl(endpoint.httpBaseUrl, "/oauth/token"),
           })
           .pipe(Effect.option)
       : Option.none<string>();
   if (Option.isSome(dpopProof)) {
     const access = yield* exchangeRemoteDpopAccessToken({
-      httpBaseUrl: target.httpBaseUrl,
+      httpBaseUrl: endpoint.httpBaseUrl,
       credential: target.credential,
       clientMetadata: presentation.metadata,
       dpopProof: dpopProof.value,
@@ -212,6 +220,9 @@ const preparePairingRegistration = Effect.fn(
           : mapRemoteEnvironmentError(error),
       ),
     );
+    if (target.e2eeTunnelPin !== undefined) {
+      yield* rememberLinkPin(descriptor.environmentId, target.e2eeTunnelPin);
+    }
     return new BearerConnectionRegistration({
       ...route,
       credential: new DpopConnectionCredential({
@@ -221,10 +232,13 @@ const preparePairingRegistration = Effect.fn(
     });
   }
   const access = yield* bootstrapRemoteBearerSession({
-    httpBaseUrl: target.httpBaseUrl,
+    httpBaseUrl: endpoint.httpBaseUrl,
     credential: target.credential,
     clientMetadata: presentation.metadata,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  if (target.e2eeTunnelPin !== undefined) {
+    yield* rememberLinkPin(descriptor.environmentId, target.e2eeTunnelPin);
+  }
 
   return new BearerConnectionRegistration({
     ...route,
@@ -558,6 +572,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
     ),
     pairDirectly: Effect.fnUntraced(
       function* (input) {
@@ -566,6 +581,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
     ),
     registerSsh: Effect.fnUntraced(
       function* (input) {

@@ -44,6 +44,7 @@ import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassifi
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as E2eeTunnelDialer from "../e2ee/E2eeTunnelDialer.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
@@ -89,8 +90,13 @@ const certificateErrorCode = (error: unknown) => {
 /** A usable link: where to reach the peer and the token to send there. */
 export interface ResolvedPeerLink {
   readonly link: PeerLink;
-  /** The first address that answered as this peer. */
+  /** The first address that answered as this peer, for display and timeouts. */
   readonly url: string;
+  /**
+   * Where to send requests for `url`: through the peer's encrypted tunnel when it has one,
+   * else `url` itself.
+   */
+  readonly dialUrl: string;
   readonly token: string;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
@@ -161,6 +167,7 @@ interface PeerLinkRow {
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
   readonly fenced: number;
+  readonly e2ee_pin: string | null;
 }
 
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -312,6 +319,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const tunnels = yield* E2eeTunnelDialer.E2eeTunnelDialer;
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -379,6 +387,68 @@ const make = Effect.gen(function* () {
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
+  /**
+   * Where to send requests for `origin`. Tailnet addresses are tunnelled too: the pin still
+   * proves the machine when a tailnet address changes hands. Loopback is this machine.
+   */
+  const dialFor = (origin: string, pin: string | null) => {
+    const hostname = new URL(origin).hostname;
+    if (isOwnLoopback(hostname)) return Effect.succeed(origin);
+    if (pin === null) {
+      // A missing key may be one a relay stripped from the descriptor, so a code or token goes
+      // without one only where no relay sits: loopback (an SSH forward, say), the tailnet, and
+      // the plain-http LAN address `peerOrigin` lets a user choose.
+      return isLocalLoopbackHost(hostname) || isTailnetHost(hostname) || sendsInClear(origin)
+        ? Effect.succeed(origin)
+        : Effect.fail(
+            new PeerLinkError({
+              reason: "incompatible",
+              message: `${origin} runs a version of T3 Code without end-to-end encryption. Update T3 Code there, or link it over Tailscale or its LAN address.`,
+            }),
+          );
+    }
+    return tunnels.dial({ httpBaseUrl: origin, pin }).pipe(
+      Effect.mapError((cause) =>
+        cause._tag === "E2eeTunnelError" && cause.reason === "pin-mismatch"
+          ? new PeerLinkError({
+              reason: "incompatible",
+              message: `${origin} answered the encrypted tunnel with a key that is not the one pinned for this link. Nothing was sent.`,
+              cause,
+            })
+          : new PeerLinkError({
+              reason: "unreachable",
+              message: `${origin} did not open its encrypted tunnel.`,
+              cause,
+            }),
+      ),
+    );
+  };
+
+  /**
+   * The pin to dial with: the stored one, which must still be the one expected, or on first use
+   * the expected one. That is the key the user's client trusts when linking passes one, else the
+   * one the peer advertises. See `dialFor` for a peer with neither.
+   */
+  const pinFor = (
+    stored: string | null,
+    peer: { readonly label: string; readonly e2eeTunnelPin?: string },
+    provided?: string,
+  ) => {
+    const expected = provided ?? peer.e2eeTunnelPin;
+    return stored === null || stored === expected
+      ? Effect.succeed(expected ?? null)
+      : Effect.fail(
+          new PeerLinkError({
+            // Lasts until the user links again, so it is stored as the link's error.
+            reason: "incompatible",
+            message:
+              provided === undefined
+                ? `${peer.label} now offers a different encryption key than the one pinned when it was linked. If it was reinstalled, forget the link and link it again.`
+                : `The encryption key your device trusts for ${peer.label} is not the one pinned when it was linked. If it was reinstalled, forget the link and link it again.`,
+          }),
+        );
+  };
+
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
@@ -409,8 +479,8 @@ const make = Effect.gen(function* () {
 
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
-    function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const client = yield* clientFor(origin);
+    function* (origin: string, dialOrigin: string, input: PeerLinkCreateInput, clientName: string) {
+      const client = yield* clientFor(dialOrigin);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
       const registered = yield* client.mcpOAuth
@@ -437,7 +507,8 @@ const make = Effect.gen(function* () {
         yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)).pipe(Effect.orDie),
       );
       const state = Base64Url.encode(yield* random.randomBytes(16));
-      const resource = `${origin}/mcp`;
+      // The peer checks the resource against the origin it was addressed at.
+      const resource = `${dialOrigin}/mcp`;
       const decided = yield* client.mcpOAuth
         .decision({
           headers: {},
@@ -678,7 +749,17 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
-    const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
+    const pin = yield* pinFor(
+      Option.isSome(row) ? row.value.e2ee_pin : null,
+      peer,
+      input.e2eeTunnelPin,
+    );
+    const issued = yield* signIn(
+      primary,
+      yield* dialFor(primary, pin),
+      input,
+      `${LINK_CLIENT_NAME_PREFIX}${self.label}`,
+    );
     const now = yield* DateTime.now;
     const linked: PeerLink = {
       environmentId: peer.environmentId,
@@ -714,11 +795,11 @@ const make = Effect.gen(function* () {
               yield* sql`
                 INSERT INTO peer_environment_links (
                   environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-                  last_reached_at, last_error, fenced
+                  last_reached_at, last_error, fenced, e2ee_pin
                 ) VALUES (
                   ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
                   ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-                  ${DateTime.formatIso(now)}, NULL, 1
+                  ${DateTime.formatIso(now)}, NULL, 1, ${pin}
                 )
                 ON CONFLICT (environment_id) DO UPDATE SET
                   secret_name = excluded.secret_name,
@@ -729,7 +810,8 @@ const make = Effect.gen(function* () {
                   linked_at = excluded.linked_at,
                   expires_at = excluded.expires_at,
                   last_reached_at = excluded.last_reached_at,
-                  last_error = NULL
+                  last_error = NULL,
+                  e2ee_pin = excluded.e2ee_pin
               `;
             }
             return { previous, landed };
@@ -738,7 +820,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchTags({ SqlError: failStorage }));
       if (Option.isSome(landed)) {
         // It may be encrypted, and this link's other addresses never saw the token.
-        yield* revokeAtPeer(peer.environmentId, landed.value.urls_json, issued.access_token);
+        yield* revokeAtPeer(peer.environmentId, landed.value.urls_json, pin, issued.access_token);
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
           message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
@@ -758,6 +840,7 @@ const make = Effect.gen(function* () {
         yield* revokeAtPeer(
           peer.environmentId,
           yield* encodeUrls([primary]).pipe(Effect.catch(failStorage)),
+          pin,
           new TextDecoder().decode(token.value),
         );
       }
@@ -839,7 +922,12 @@ const make = Effect.gen(function* () {
 
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
-    function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
+    function* (
+      environmentId: EnvironmentId,
+      urlsJson: string,
+      storedPin: string | null,
+      token: string,
+    ) {
       const urls = yield* decodeUrls(urlsJson);
       // A race over no addresses never settles.
       if (urls.length === 0) return false;
@@ -848,7 +936,9 @@ const make = Effect.gen(function* () {
           // An address can change hands after linking; only the linked peer may see the token.
           answersAs(url, environmentId).pipe(
             Effect.flatMap(Effect.fromOption),
-            Effect.andThen(clientFor(url)),
+            Effect.flatMap((peer) => pinFor(storedPin, peer)),
+            Effect.flatMap((pin) => dialFor(url, pin)),
+            Effect.flatMap(clientFor),
             Effect.flatMap((client) =>
               client.mcpOAuth
                 .revoke({ payload: { token: Redacted.make(token) } })
@@ -868,9 +958,13 @@ const make = Effect.gen(function* () {
 
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
-      const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
+      const deleted = yield* sql<{
+        secret_name: string;
+        urls_json: string;
+        e2ee_pin: string | null;
+      }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
-        RETURNING secret_name, urls_json
+        RETURNING secret_name, urls_json, e2ee_pin
       `.pipe(Effect.catch(failStorage));
       let endedThere = false;
       for (const row of deleted) {
@@ -889,6 +983,7 @@ const make = Effect.gen(function* () {
           endedThere = yield* revokeAtPeer(
             environmentId,
             row.urls_json,
+            row.e2ee_pin,
             new TextDecoder().decode(token.value),
           );
         }
@@ -965,9 +1060,27 @@ const make = Effect.gen(function* () {
           message: `${link.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
         });
       }
+      const pin = yield* pinFor(row.value.e2ee_pin, peer);
+      const dialUrl = yield* dialFor(url, pin);
+      // A link made before tunnels pins the first key that proves itself. Two first uses can
+      // race with different keys; only the one that was pinned may carry the token.
+      if (row.value.e2ee_pin === null && pin !== null) {
+        const [pinned] = yield* sql<{ readonly e2ee_pin: string | null }>`
+          UPDATE peer_environment_links SET e2ee_pin = COALESCE(e2ee_pin, ${pin})
+          WHERE environment_id = ${environmentId}
+          RETURNING e2ee_pin
+        `.pipe(Effect.catch(failStorage));
+        if (pinned?.e2ee_pin !== pin) {
+          return yield* new PeerLinkError({
+            reason: "unreachable",
+            message: `${peer.label} answered with a different encryption key than the one just pinned for this link. Nothing was sent.`,
+          });
+        }
+      }
       return {
         link: yield* withLabel(link, peer.label),
         url,
+        dialUrl,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,
       };
@@ -1013,4 +1126,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(PeerLinks, make);
+export const layer = Layer.effect(PeerLinks, make).pipe(Layer.provide(E2eeTunnelDialer.layer));
