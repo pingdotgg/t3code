@@ -18,7 +18,8 @@ function renderedFile(topLineNumber: number) {
     id: "notes.txt",
     element: {
       getBoundingClientRect: () => rect(-500, 2000),
-      shadowRoot: { elementFromPoint: () => ({ closest: () => row }) },
+      // The menu that switches the diff still covers it when the viewer detaches.
+      shadowRoot: { elementsFromPoint: () => [{ closest: () => null }, { closest: () => row }] },
     } as unknown as HTMLElement,
   };
 }
@@ -47,10 +48,7 @@ function splitViewer(hits: Partial<Record<number, ReturnType<typeof splitRow>>>)
         element: {
           getBoundingClientRect: () => rect(-500, 2000),
           shadowRoot: {
-            elementFromPoint: (x: number) => {
-              const row = hits[x];
-              return row ? { closest: () => row } : { closest: () => null };
-            },
+            elementsFromPoint: (x: number) => [{ closest: () => hits[x] ?? null }],
           },
         } as unknown as HTMLElement,
       },
