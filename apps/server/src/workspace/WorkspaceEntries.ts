@@ -200,8 +200,10 @@ export const make = Effect.gen(function* () {
     hostPlatform === "darwin" ? filePath.normalize("NFD") : filePath;
   const normalizeComparablePath = (filePath: string) =>
     hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
-  const normalizeSearchQuery = (query: string) =>
-    hostPlatform === "darwin" ? query.normalize("NFD") : query;
+  const searchQueryVariants = (query: string) =>
+    hostPlatform === "darwin"
+      ? [...new Set([query, query.normalize("NFC"), query.normalize("NFD")])]
+      : [query];
   const normalizeProjectEntriesResult = <
     T extends { readonly entries: ReadonlyArray<ProjectEntry> },
   >(
@@ -410,12 +412,26 @@ export const make = Effect.gen(function* () {
       markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.search(
-          normalizeSearchQuery(normalizedQuery),
-          input.limit,
-          input.kind,
-          input.imageOnly,
+        const results = yield* Effect.forEach(
+          searchQueryVariants(normalizedQuery),
+          (query) => searchIndex.search(query, input.limit, input.kind, input.imageOnly),
+          { concurrency: 1 },
         );
+        const entries: Array<ProjectEntry> = [];
+        const seen = new Set<string>();
+        for (const searchResult of results) {
+          for (const entry of searchResult.entries) {
+            const key = `${entry.kind}:${entry.path}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            entries.push(entry);
+          }
+        }
+        return {
+          entries: entries.slice(0, input.limit),
+          truncated:
+            results.some((searchResult) => searchResult.truncated) || entries.length > input.limit,
+        };
       }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
       const normalizedResult = normalizeProjectEntriesResult(result);
       if (input.kind === "directory" || input.imageOnly) return normalizedResult;

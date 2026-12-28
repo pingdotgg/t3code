@@ -322,6 +322,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("matches both NFC and NFD filenames on macOS", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-normalization-" });
+        yield* writeTextFile(cwd, "nfc/보고서.md", "nfc");
+        yield* writeTextFile(cwd, "nfd/보고서.md".normalize("NFD"), "nfd");
+        const darwinLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(WorkspacePaths.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        );
+
+        for (const query of ["보고서", "보고서".normalize("NFD")]) {
+          const result = yield* searchWorkspaceEntries({
+            cwd,
+            query,
+            limit: 10,
+            kind: "file",
+          }).pipe(Effect.provide(darwinLayer));
+
+          expect(
+            result.entries.toSorted((left, right) => left.path.localeCompare(right.path)),
+          ).toEqual([
+            { path: "nfc/보고서.md", kind: "file" },
+            { path: "nfd/보고서.md", kind: "file" },
+          ]);
+        }
+      }),
+    );
+
     it.effect("applies the file filter before limiting search results", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-file-limit-" });
