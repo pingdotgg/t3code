@@ -872,3 +872,130 @@ it.live("a renamed project's cut-off name shows its new name on hover, as apps/w
     );
   }).pipe(Effect.scoped),
 );
+
+const SENT = "Can you also check the mobile build";
+const findingsTail = Array.from({ length: 12 }, (_, index) =>
+  Turns.item(index + 1, {
+    id: `finding-${index}`,
+    type: "assistant_message",
+    messageId: `msg-finding-${index}`,
+    text: `Finding ${index}\n\n${"detail line\n\n".repeat(4)}`,
+    streaming: false,
+  }),
+);
+
+/**
+ * A thread opened at its tail of findings, which the earlier page's first message started when
+ * `withHistory`; without it, no user message comes before the one the reader sends.
+ */
+const sendBelowFindings = (withHistory: boolean) =>
+  Effect.gen(function* () {
+    const layer = makeBrowserApp({
+      url: "/local/thread-1",
+      primary: {
+        shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Findings" })] },
+        threads: {
+          timelines: {
+            "thread-1": {
+              projection: {
+                ...clampTurn,
+                runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                messages: [Turns.message("msg-user", "run-1", "Audit the app")],
+                visibleTurnItems: findingsTail,
+                turnItems: findingsTail.map((row) => row.item),
+              },
+              ...(withHistory
+                ? {
+                    earlier: [
+                      {
+                        items: [
+                          Turns.item(0, {
+                            id: "user-1",
+                            type: "user_message",
+                            messageId: "msg-user",
+                            inputIntent: "turn_start",
+                            text: "Audit the app",
+                            attachments: [],
+                            createdBy: "user",
+                            creationSource: "web",
+                          }),
+                        ],
+                      },
+                    ],
+                  }
+                : {}),
+            },
+          },
+        },
+      },
+    }).pipe(Layer.merge(appHostLayer));
+    return yield* Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const element = document.body.appendChild(document.createElement("div"));
+          element.style.height = "600px";
+          return element;
+        }),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+      const scroller = () => container.querySelector<HTMLElement>("[data-thread-timeline]");
+      const distanceFromEnd = () => {
+        const viewport = scroller()!;
+        return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      };
+      yield* Effect.promise(async () => {
+        await expectBrowser.poll(scroller, { timeout: 20_000 }).not.toBe(null);
+        await expectBrowser
+          .poll(() => scroller()!.scrollTop > 200 && distanceFromEnd() < 2, { timeout: 20_000 })
+          .toBe(true);
+      });
+      const editor = container.querySelector<HTMLElement>("[contenteditable]")!;
+      yield* Effect.promise(async () => {
+        await userEvent.click(editor);
+        await userEvent.keyboard(SENT);
+        // Enter sends only once every keystroke reached the editor, so the sent text is whole.
+        await expectBrowser.poll(() => editor.textContent).toBe(SENT);
+        await userEvent.keyboard("{Enter}");
+      });
+      const sentRow = () =>
+        [...container.querySelectorAll<HTMLElement>("[data-key]")].find(
+          (row) => row.textContent?.includes(SENT) && row.querySelector("[data-key]") === null,
+        ) ?? null;
+      yield* Effect.promise(() => expectBrowser.poll(sentRow, { timeout: 20_000 }).not.toBe(null));
+      // The anchored end space and its scroll land a frame or two after the row.
+      for (let frame = 0; frame < 4; frame++) yield* nextFrame;
+      return { scroller: scroller()!, sentRow: sentRow()!, distanceFromEnd };
+    }).pipe(Effect.provide(layer));
+  });
+
+it.live(
+  "a message sent in a thread opened at its tail stays at the end, as apps/web (#67245)",
+  () =>
+    Effect.gen(function* () {
+      const { scroller, sentRow, distanceFromEnd } = yield* sendBelowFindings(true);
+      yield* Effect.promise(() =>
+        expectBrowser
+          .poll(() => {
+            const spaceUnderSent =
+              scroller.getBoundingClientRect().bottom - sentRow.getBoundingClientRect().bottom;
+            return spaceUnderSent + distanceFromEnd() < scroller.clientHeight / 2;
+          })
+          .toBe(true),
+      );
+      expect(distanceFromEnd()).toBeLessThan(2);
+    }),
+);
+
+it.live("a thread's first user message is held near the top, as apps/web", () =>
+  Effect.gen(function* () {
+    const { scroller, sentRow } = yield* sendBelowFindings(false);
+    yield* Effect.promise(() =>
+      expectBrowser
+        .poll(
+          () => sentRow.getBoundingClientRect().top - scroller.getBoundingClientRect().top < 100,
+        )
+        .toBe(true),
+    );
+  }),
+);

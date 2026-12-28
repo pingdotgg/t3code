@@ -970,7 +970,7 @@ const turn = (status: string, ids: ReadonlyArray<string>) => {
   return { ...built, detail: { ...built.detail, status } };
 };
 
-// apps/web's scrolling: a turn's message is held near the top while its reply comes in, and
+// apps/web's scrolling: a thread's first message is held near the top while its reply comes in, and
 // "Scroll to end" shows only once the reader moved away, not whenever content runs past the view.
 describe("ThreadView floating browser", () => {
   const floating = (panelOpen: boolean) =>
@@ -1091,7 +1091,7 @@ describe("ThreadView timeline follow", () => {
     }),
   );
 
-  it.effect("holds a new turn's message near the top until the turn ends", () =>
+  it.effect("holds a thread's first message near the top until its turn ends", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
@@ -1099,10 +1099,10 @@ describe("ThreadView timeline follow", () => {
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
-        .loaded("thread", turn("idle", ["m-1"]));
+        .loaded("thread", turn("idle", []));
       assert.isNull(s.model.anchor);
 
-      const started = turn("running", ["m-1", "m-2"]);
+      const started = turn("running", ["m-1"]);
       s.loaded("thread", started);
       const sent = started.rows.findLast((row) => row._tag === "UserMessage")!.id;
       assert.deepStrictEqual(s.model.anchor, { rowId: sent, sawRunning: true });
@@ -1113,10 +1113,53 @@ describe("ThreadView timeline follow", () => {
 
       // Ended, it lets go where the reader is: no scroll to the end.
       const nonce = s.model.scrollRequest.nonce;
-      s.loaded("thread", turn("idle", ["m-1", "m-2"]));
+      s.loaded("thread", turn("idle", ["m-1"]));
       assert.isNull(s.model.anchor);
       assert.strictEqual(s.model.scrollRequest.nonce, nonce);
     }),
+  );
+
+  // apps/web gives the end space only to the first user message among the loaded rows.
+  it.effect("keeps a follow-up message at the end, as apps/web (#67245)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("serverOrigin")
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .loaded("thread", turn("idle", ["m-1"]));
+      s.send(ThreadViewMessage.SentComposerPrompt());
+      s.loaded("thread", turn("running", ["m-1", "m-2"]));
+      assert.isNull(s.model.anchor);
+      assert.notStrictEqual(s.model.scrollRequest.align, "start");
+    }),
+  );
+
+  it.effect(
+    "keeps a sent message at the end while earlier history is not loaded, even once it loads, as apps/web (#67245)",
+    () =>
+      Effect.gen(function* () {
+        const withEarlier = (ids: ReadonlyArray<string>, hasEarlier: boolean) => {
+          const built = turn("running", ids);
+          return { ...built, meta: { ...built.meta, hasEarlier } };
+        };
+        const s = yield* Story.make(ThreadView, props);
+        s.keepPending("config")
+          .keepPending("serverOrigin")
+          .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+          .keepPending("worktreeSetup")
+          .keepPending("childInputs")
+          .loaded("thread", withEarlier([], true));
+        s.send(ThreadViewMessage.SentComposerPrompt());
+        // The loaded rows hold no other user message, but the rows not loaded may.
+        s.loaded("thread", withEarlier(["m-1"], true));
+        assert.isNull(s.model.anchor);
+        // Remembered per message: the history loading later does not pin it after all.
+        s.loaded("thread", withEarlier(["m-1"], false));
+        assert.isNull(s.model.anchor);
+        assert.notStrictEqual(s.model.scrollRequest.align, "start");
+      }),
   );
 
   it.effect("leaves a reader who moved away where they are when a turn starts", () =>
@@ -1127,9 +1170,9 @@ describe("ThreadView timeline follow", () => {
         .keepPending("settings")
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
-        .loaded("thread", turn("idle", ["m-1"]));
+        .loaded("thread", turn("idle", []));
       s.send(ThreadViewMessage.NavigatedTimelineAway());
-      s.loaded("thread", turn("running", ["m-1", "m-2"]));
+      s.loaded("thread", turn("running", ["m-1"]));
       assert.isNull(s.model.anchor);
     }),
   );
@@ -1142,11 +1185,11 @@ describe("ThreadView timeline follow", () => {
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .keepPending("worktreeSetup")
         .keepPending("childInputs")
-        .loaded("thread", turn("idle", ["m-1"]));
+        .loaded("thread", turn("idle", []));
       s.send(ThreadViewMessage.NavigatedTimelineAway());
       // The composer sent it itself, as apps/web's anchorNewTurn follows a send.
       s.send(ThreadViewMessage.SentComposerPrompt());
-      const started = turn("running", ["m-1", "m-2"]);
+      const started = turn("running", ["m-1"]);
       s.loaded("thread", started);
       assert.strictEqual(
         s.model.anchor?.rowId,

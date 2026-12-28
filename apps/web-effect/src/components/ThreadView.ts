@@ -2095,9 +2095,10 @@ const lastUserRowId = (rows: ReadonlyArray<ThreadRow>) =>
   rows.findLast((row) => row._tag === "UserMessage")?.id ?? null;
 
 /**
- * apps/web's anchored turn: a turn that starts with a new user message while the reader follows
- * the end scrolls that message near the top, whoever sent it. The turn doing tool work lets go to
- * follow the end, unless the reader moved away; the turn ending lets go where the reader is.
+ * apps/web's anchored turn: a turn that starts with the thread's first user message while the
+ * reader follows the end scrolls that message near the top, whoever sent it. The turn doing tool
+ * work lets go to follow the end, unless the reader moved away; the turn ending lets go where the
+ * reader is.
  */
 function anchorStep<R, L>(
   step: ThreadViewStep<R, L>,
@@ -2128,6 +2129,12 @@ function anchorStep<R, L>(
     }
     // The first snapshot only says what was there; a message that lands later starts a turn.
     if (seen === null || newest === null || step.model.followRelease !== "following") {
+      return observed;
+    }
+    // apps/web gives the end space only to the first user message among the loaded rows, and rows
+    // not loaded may hold an earlier one: a follow-up stays at the end. Decided once, as it lands,
+    // so loading that history later never pins it after all.
+    if (snapshot.meta.hasEarlier || rows.find((row) => row._tag === "UserMessage")?.id !== newest) {
       return observed;
     }
     return observed.evolve({
