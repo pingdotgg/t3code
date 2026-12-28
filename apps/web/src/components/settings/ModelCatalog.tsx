@@ -2,6 +2,7 @@ import { CheckIcon, DownloadIcon, StarIcon, Trash2Icon, UnplugIcon, XIcon } from
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
 import { UsageMeter } from "../chat/UsageMeter";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -12,7 +13,13 @@ export interface ModelDownload {
   readonly verifying: boolean;
 }
 
-export function ModelProgress(props: ModelDownload & { name: string }) {
+export function ModelProgress(
+  props: ModelDownload & {
+    name: string;
+    /** Beside a name in a table, where only the number fits. */
+    compact?: boolean;
+  },
+) {
   const gt = useGT();
   const { name, percent } = props;
   return (
@@ -23,12 +30,19 @@ export function ModelProgress(props: ModelDownload & { name: string }) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        className="relative h-1 w-40 rounded-full text-foreground forced-colors:border"
+        className={cn(
+          "relative h-1 rounded-full text-foreground forced-colors:border",
+          props.compact ? "w-16" : "w-40",
+        )}
       >
         <UsageMeter track fill={percent} />
       </span>
       <span className="tabular-nums">
-        {props.verifying ? gt`Verifying download…` : gt`${{ percent }}% downloaded`}
+        {props.compact
+          ? gt`${{ percent }}%`
+          : props.verifying
+            ? gt`Verifying download…`
+            : gt`${{ percent }}% downloaded`}
       </span>
     </span>
   );
@@ -78,7 +92,7 @@ export function ModelRow(props: {
             ) : null}
             {props.role ? (
               <span className="flex items-center gap-1">
-                <StarIcon aria-hidden className="size-3.5" />
+                <StarIcon aria-hidden strokeWidth={1.75} className="size-3.5" />
                 {props.role}
               </span>
             ) : null}

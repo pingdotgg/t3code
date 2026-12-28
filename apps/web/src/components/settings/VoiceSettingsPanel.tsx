@@ -52,7 +52,7 @@ import {
   MicIcon,
   RefreshCwIcon,
   StarIcon,
-  TargetIcon,
+  CrosshairIcon,
   XIcon,
   ZapIcon,
 } from "lucide-react";
@@ -130,13 +130,13 @@ import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceC
 import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, speechModelFigures, type SpeechModelSort } from "./speechModelBrowser";
-import { ModelCancelButton, ModelProgress, ModelRemoveButton } from "./ModelCatalog";
+import { ModelCancelButton, ModelRemoveButton } from "./ModelCatalog";
 import {
   ModelFromDisk,
-  ModelRowDetails,
   ModelSearch,
   ModelTable,
-  type ModelTableRow,
+  type ModelTableEntry,
+  ModelTableRow,
 } from "./TranscriptionModelTable";
 import { ModelLanguageFilter } from "./ModelLanguageFilter";
 import {
@@ -194,7 +194,8 @@ const spellingsOf = (words: SpeechCustomWords) =>
   );
 
 type ModelCardProps = {
-  readonly model: EnvironmentSpeechModel;
+  readonly row: ModelTableEntry;
+  readonly sort: SpeechModelSort;
   readonly busy: boolean;
   readonly canCancel: boolean;
   readonly onDownload: () => void;
@@ -236,49 +237,56 @@ function ModelDownloadProgress(props: {
 
 function ModelCard(props: ModelCardProps) {
   const gt = useGT();
-  const { model } = props;
+  const { model } = props.row;
   return (
-    <ModelRowDetails
-      model={model}
+    <ModelTableRow
+      row={props.row}
+      sort={props.sort}
       actions={
         model.state === "downloading" || model.state === "verifying" ? (
-          <>
-            <ModelProgress
-              name={model.name}
-              percent={speechModelDownloadPercent(model.downloaded ?? 0, model.size)}
-              verifying={model.state === "verifying"}
-            />
-            <ModelCancelButton
-              size="icon-xs"
-              name={model.name}
-              disabled={!props.canCancel}
-              onClick={props.onCancel}
-            />
-          </>
+          <ModelCancelButton
+            name={model.name}
+            size="icon-xs"
+            disabled={!props.canCancel}
+            onClick={props.onCancel}
+          />
         ) : model.state === "downloadable" ? (
-          <Button
-            size="xs"
-            disabled={props.busy}
-            aria-label={gt`Download ${{ label: model.name }}`}
-            onClick={props.onDownload}
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                disabled={props.busy}
+                aria-label={gt`Download ${{ label: model.name }}`}
+                onClick={props.onDownload}
+              />
+            }
+            label={<T>Download</T>}
           >
             <DownloadIcon />
-            <T>Download</T>
-          </Button>
+          </SharedTooltipTrigger>
         ) : (
           <>
-            <ModelRemoveButton
-              size="icon-xs"
-              name={model.name}
-              linked={model.linkedFrom !== undefined}
-              disabled={props.busy}
-              onClick={props.onDelete}
-            />
+            <span className="flex opacity-0 transition-opacity group-focus-within/model:opacity-100 group-hover/model:opacity-100 pointer-coarse:opacity-100">
+              <ModelRemoveButton
+                name={model.name}
+                size="icon-xs"
+                linked={model.linkedFrom !== undefined}
+                disabled={props.busy}
+                onClick={props.onDelete}
+              />
+            </span>
             {model.active ? (
               props.testControls
             ) : (
-              <Button size="xs" disabled={props.busy} onClick={props.onSelect}>
-                <T>Use model</T>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={props.busy}
+                aria-label={gt`Use ${{ name: model.name }}`}
+                onClick={props.onSelect}
+              >
+                {gt({ context: "button: start using this speech model" })`Use`}
               </Button>
             )}
           </>
@@ -286,7 +294,7 @@ function ModelCard(props: ModelCardProps) {
       }
     >
       {props.children}
-    </ModelRowDetails>
+    </ModelTableRow>
   );
 }
 
@@ -1071,7 +1079,7 @@ function SpeechModelSummaryRow({
   );
 }
 
-/** What is here, what is worth getting, then the rest. Any model opens in place. */
+/** What is here, what is worth getting, then the rest. */
 function SpeechModelsSection(props: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
@@ -1088,19 +1096,11 @@ function SpeechModelsSection(props: {
   } = props;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SpeechModelSort>("accuracy");
-  // Until a row is touched, the model in use is the open one.
-  const [openRow, setOpenRow] = useState<string | null | undefined>(undefined);
   const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [preferred] = useState(preferredSpeechLanguages);
   // Searching settings for the test needs the row that holds it.
-  if (
-    useSettingsSearchTargetId() === setting("transcription-test").id &&
-    (openRow !== undefined || search)
-  ) {
-    setOpenRow(undefined);
-    setSearch("");
-  }
+  if (useSettingsSearchTargetId() === setting("transcription-test").id && search) setSearch("");
   const supportedLanguages = [...new Set(models.flatMap((model) => model.languages))];
   const defaultLanguage = preferred.find((code) => supportedLanguages.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
@@ -1114,14 +1114,14 @@ function SpeechModelsSection(props: {
       icon: ZapIcon,
       label: gt({ context: "speech model badge, quicker than Recommended" })`Faster`,
     },
-    accurate: { icon: TargetIcon, label: gt`More accurate` },
+    accurate: { icon: CrosshairIcon, label: gt`More accurate` },
   };
   const inUse = {
     icon: CheckIcon,
     label: gt({ context: "the speech model dictation uses now" })`In use`,
   };
   const listing = { locale, sort, benchmarkTier };
-  const rowFor = (model: EnvironmentSpeechModel): ModelTableRow => {
+  const rowFor = (model: EnvironmentSpeechModel): ModelTableEntry => {
     const role = recommendations.get(model.id);
     return {
       model:
@@ -1143,9 +1143,11 @@ function SpeechModelsSection(props: {
   ).map((model) => ({ ...rowFor(model), hidden: !found.has(model.id) }));
   const others = matching.filter((model) => model.state !== "installed").map(rowFor);
   const searching = search.trim() !== "";
-  const cardFor = (model: EnvironmentSpeechModel): ModelCardProps => {
+  const cardFor = (row: ModelTableEntry): ModelCardProps => {
+    const { model } = row;
     return {
-      model,
+      row,
+      sort,
       busy: controlsDisabled,
       canCancel,
       onDownload: () =>
@@ -1228,22 +1230,16 @@ function SpeechModelsSection(props: {
             sort={sort}
             onSort={setSort}
             hardware={benchmarkTier === "cpu" ? "CPU" : "GPU"}
-            openId={
-              openRow === undefined ? (models.find((model) => model.active)?.id ?? null) : openRow
-            }
-            onOpen={setOpenRow}
-            renderDetails={(model) =>
-              model.active ? (
-                <SettingsSearchTarget {...setting("transcription-test")}>
-                  <TranscriptionTest
-                    card={cardFor(model)}
-                    environmentId={props.testEnvironmentId}
-                    projectId={props.projectId}
-                    projectName={props.projectName}
-                  />
-                </SettingsSearchTarget>
+            renderRow={(row) =>
+              row.model.active ? (
+                <TranscriptionTest
+                  card={cardFor(row)}
+                  environmentId={props.testEnvironmentId}
+                  projectId={props.projectId}
+                  projectName={props.projectName}
+                />
               ) : (
-                <ModelCard {...cardFor(model)} />
+                <ModelCard {...cardFor(row)} />
               )
             }
           />
@@ -1260,6 +1256,7 @@ function TranscriptionTest(props: {
   readonly projectName: string | null;
 }) {
   const gt = useGT();
+  const setting = useSearchableSetting();
   const [transcript, setTranscript] = useState<string | null>(null);
   const draft = transcript ?? "";
   const [showTranscript, setShowTranscript] = useState(false);
@@ -1286,32 +1283,37 @@ function TranscriptionTest(props: {
       <ModelCard
         {...props.card}
         testControls={
-          speech.available ? (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!idle}
-              onPointerEnter={speech.prewarm}
-              onFocus={speech.prewarm}
-              onClick={() => {
-                setShowTranscript(true);
-                void speech.start();
-              }}
+          <SettingsSearchTarget {...setting("transcription-test")} className="flex rounded-md">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Test model`}
+                  disabled={!speech.available || !idle}
+                  onPointerEnter={speech.prewarm}
+                  onFocus={speech.prewarm}
+                  onClick={() => {
+                    setShowTranscript(true);
+                    void speech.start();
+                  }}
+                />
+              }
+              label={
+                speech.available
+                  ? gt`Test model`
+                  : speech.status?.supported === false
+                    ? speech.status.reason
+                    : gt`Waiting for the environment to connect`
+              }
             >
               <MicIcon />
-              <T>Test model</T>
-            </Button>
-          ) : (
-            <span className="text-xs">
-              {speech.status?.supported === false
-                ? speech.status.reason
-                : gt`Waiting for the environment to connect`}
-            </span>
-          )
+            </SharedTooltipTrigger>
+          </SettingsSearchTarget>
         }
       >
         {showTranscript || !idle ? (
-          <div className="mt-3 flex min-h-11 flex-wrap items-center justify-end gap-x-3 gap-y-1 rounded-lg border border-border/60 bg-muted/30 py-1 ps-3 pe-1">
+          <div className="flex min-h-11 flex-wrap items-center justify-end gap-x-3 gap-y-1 border-t border-border/60 py-1">
             <div className="min-w-48 flex-1 py-1.5">
               {speech.preview || transcript !== null ? (
                 <p

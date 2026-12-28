@@ -172,9 +172,9 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         await using screen = await render(panel());
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
         // Only the GPU was measured, so only a GPU environment can recommend the model.
-        const recommended = screen.getByRole("button", { name: /^Bilingual\s*Recommended$/ });
+        const recommended = screen.getByRole("rowheader", { name: /^Bilingual\s*Recommended$/ });
         await expect
-          .element(screen.getByRole("button", { name: "Bilingual", exact: true }))
+          .element(screen.getByRole("rowheader", { name: "Bilingual", exact: true }))
           .toBeVisible();
         await expect.element(recommended).not.toBeInTheDocument();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
@@ -377,9 +377,9 @@ it("tests the selected model after download and preserves its transcript across 
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
           await expect
-            .element(screen.getByRole("button", { name: /^Bilingual/ }))
-            .toHaveAttribute("aria-expanded", "false");
-          // The model in use stays open though it does not speak French.
+            .element(screen.getByRole("rowheader", { name: "Other", exact: true }))
+            .not.toBeInTheDocument();
+          // The model in use stays listed though it does not speak French.
           await expect.element(result).toBeVisible();
           languages.element().focus();
           await userEvent.keyboard("{Enter}");
