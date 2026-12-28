@@ -7619,6 +7619,28 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             diffStr:
               "diff --git a//workspace/notes.md b//workspace/notes.md\nnew file mode 100644\n--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
           },
+          {
+            toolName: "NotebookEdit",
+            operation: "edit" as const,
+            toolInput: {
+              notebook_path: "/workspace/plot.ipynb",
+              cell_id: "c1",
+              new_source: "x = 2\ny = 3",
+            },
+            toolUseResult: {
+              new_source: "x = 2\ny = 3",
+              old_source: "x = 1\ny = 3",
+              cell_id: "c1",
+              cell_type: "code",
+              language: "python",
+              edit_mode: "replace",
+              notebook_path: "/workspace/plot.ipynb",
+              original_file: '{"cells":[{"id":"c1","source":"x = 1\\ny = 3"}]}',
+              updated_file: '{"cells":[{"id":"c1","source":"x = 2\\ny = 3"}]}',
+            },
+            diffStr:
+              "--- /workspace/plot.ipynb\n+++ /workspace/plot.ipynb\n@@ -1,2 +1,2 @@\n-x = 1\n+x = 2\n y = 3\n\\ No newline at end of file\n",
+          },
         ]) {
           yield* Effect.scoped(
             Effect.gen(function* () {

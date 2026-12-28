@@ -5251,7 +5251,26 @@ function claudeFileOperation(tool: string, output: ClaudeNativeToolOutput) {
   return type === "create" ? "create" : type === "update" ? "edit" : undefined;
 }
 
-function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
+function claudeFileChangeText(tool: string, output: ClaudeNativeToolOutput): string {
+  if (tool === "notebookedit" && output.type === "structured_tool_use_result") {
+    const value = output.value;
+    const path = field(value, "notebook_path");
+    const mode = field(value, "edit_mode");
+    const before = mode === "insert" ? "" : field(value, "old_source");
+    const after = mode === "delete" ? "" : field(value, "new_source");
+    if (
+      typeof path === "string" &&
+      typeof before === "string" &&
+      typeof after === "string" &&
+      !field(value, "error")
+    ) {
+      const name = quoteGitPatchPath(path);
+      const patch = structuredPatch(name, name, before, after, undefined, undefined, {
+        maxEditLength: 1_000,
+      });
+      return patch?.hunks.length ? formatPatch(patch, FILE_HEADERS_ONLY) : "";
+    }
+  }
   const result =
     output.type === "structured_tool_use_result"
       ? Option.getOrUndefined(decodeClaudeFileEditResult(output.value))
@@ -9789,7 +9808,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             itemType === "command_execution"
               ? claudeCommandOutputText(input.output)
               : itemType === "file_change"
-                ? claudeFileChangeText(input.output)
+                ? claudeFileChangeText(input.classification.normalizedName, input.output)
                 : input.classification.normalizedName === "webfetch"
                   ? claudeWebFetchOutputText(input.output)
                   : claudeNativeToolOutputText(input.output);
