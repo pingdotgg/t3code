@@ -96,7 +96,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "authenticates a paired DPoP socket on the upgrade, and uses tickets once a header upgrade is refused",
+    "opens a paired DPoP socket without waiting for its ticket, and uses tickets once a header upgrade is refused",
     () => {
       const paired = Story.Host.define("env-dpop-headers", {
         label: "Paired Box",
@@ -125,7 +125,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
 
         Story.Client.pair(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 1 }),
-        Connection.expectTransport(paired, { socketCount: 1, ...tickets(0) }),
+        // The ticket is requested beside the socket with headers, which does not wait for it.
+        Connection.expectTransport(paired, { socketCount: 1, ...tickets(1) }),
 
         Connection.setEndpoint(paired, { headerSockets: "refused" }),
         Auth.setHostFault(paired, { wsTicket: { status: 503, once: true } }),
@@ -134,13 +135,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.retryNow(paired),
         Story.settle(),
         Story.Client.awaitPhase(paired, "backoff"),
-        Connection.expectTransport(paired, { socketCount: 2, ...tickets(1) }),
+        Connection.expectTransport(paired, { socketCount: 2, ...tickets(2) }),
 
         // The address is remembered even though the ticket failed too, so the next connects do
         // not repeat the refused upgrade.
         Story.Client.retryNow(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 2 }),
-        Connection.expectTransport(paired, { socketCount: 3, ...tickets(2) }),
+        Connection.expectTransport(paired, { socketCount: 3, ...tickets(3) }),
 
         // An hour later the reason may have passed, so headers are tried again.
         Connection.setEndpoint(paired, { headerSockets: "ok" }),
@@ -149,12 +150,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitPhase(paired, "backoff"),
         Story.Client.retryNow(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 3 }),
-        Connection.expectTransport(paired, { socketCount: 4, ...tickets(2) }),
+        Connection.expectTransport(paired, { socketCount: 4, ...tickets(4) }),
       );
     },
   );
 
-  // Whatever a host does with header sockets, they may only cost a connect a few seconds.
+  // Whatever a host does with header sockets, they may only cost a connect two seconds. The token
+  // for the ticket goes out at once, while the address has just shown that it is the host's.
   for (const headerSockets of ["ignored", "closed", "silent"] as const) {
     it.effect(
       `a host with ${headerSockets} header sockets connects with a ticket soon after`,
@@ -174,6 +176,10 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           Connection.setEndpoint(box, { headerSockets }),
           Story.Host.dropSockets(box, { code: 1012 }),
           Story.Client.awaitPhase(box, "backoff"),
+          Story.advance("400 millis"),
+          Connection.expectTransport(box, {
+            httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+          }),
           Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
           Connection.expectState(box, { phase: "connected" }),
         );
