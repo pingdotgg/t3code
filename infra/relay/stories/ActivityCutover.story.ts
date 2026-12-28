@@ -523,6 +523,20 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
       Story.advance("1 minute"),
       ...deliver(),
       expectAlerts("both ring once Apple answers", ["la-card: Two", "push-plain: Two"]),
+
+      // After a long outage, an alert that never had its turn isn't too old to try.
+      refusing,
+      ...["Three", "Four", "Five"].flatMap((title) => [
+        waits(title, title),
+        Story.advance("1 second"),
+      ]),
+      ...Array.from({ length: 5 }, () => [Story.advance("40 seconds"), ...deliver()]).flat(),
+      working,
+      forgetPushes,
+      ...Array.from({ length: 2 }, () => [Story.advance("1 minute"), ...deliver()]).flat(),
+      Story.expect("the phone rings for the ones that waited behind it", (state) => {
+        expect(pushesTo(state, ["push-plain"])).toEqual(["push-plain: Four", "push-plain: Five"]);
+      }),
     ),
   );
 

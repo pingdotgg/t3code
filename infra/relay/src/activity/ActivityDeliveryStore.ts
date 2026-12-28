@@ -34,6 +34,8 @@ import * as ActivityAccountStore from "./ActivityAccountStore.ts";
 const SEND_LEASE_MS = 60_000;
 const ALERT_KEPT_MS = 60 * 60_000;
 // About as long as the relay's queue retried: past this, a phone has more recent things to show.
+// By an alert's own age, because the attempts are the device's and count every alert's.
+const ALERT_RETRIED_MS = 3 * 60_000;
 const RETRY_DELAYS_MS = [1_000, 5_000, 15_000, 30_000, 60_000, 60_000] as const;
 
 const decodeState = Schema.decodeUnknownOption(Schema.fromJsonString(RelayAgentActivityState));
@@ -400,15 +402,21 @@ export const finishSend = Effect.fn("ActivityDeliveryStore.finishSend")(function
   const deviceId = device.device_id;
   const alerts = sent.kind === "card" ? sent.alerts : [sent.alert];
   const row = yield* readDelivery(deviceId);
-  const retryDelay = RETRY_DELAYS_MS[row.attempts];
-  const givesUp = outcome !== "sent" && retryDelay === undefined;
-  // An alert that may have rung is never sent again. Its card is, without a sound.
-  if (outcome !== "refused" || givesUp) {
-    yield* settleAlerts(
-      deviceId,
-      alerts.map((alert) => alert.id),
-    );
+  // An alert that may have rung is never sent again. Its card is, without a sound. One that was
+  // refused is, unless it got too old. Others that wait behind it get their own try first.
+  const alertIds = alerts.map((alert) => alert.id);
+  if (outcome !== "refused") {
+    yield* settleAlerts(deviceId, alertIds);
+  } else if (alertIds.length > 0) {
+    yield* sql`
+      UPDATE alerts SET owed = 0
+      WHERE device_id = ${deviceId} AND ${sql.in("alert_id", alertIds)}
+        AND decided_at < ${now - ALERT_RETRIED_MS}
+    `;
   }
+  const owed = yield* sql`SELECT 1 FROM alerts WHERE device_id = ${deviceId} AND owed = 1 LIMIT 1`;
+  const isRetried =
+    outcome !== "sent" && (owed.length > 0 || row.attempts < RETRY_DELAYS_MS.length);
   const next = { ...row, claimed: null };
   if (outcome === "sent" && sent.kind === "card") {
     next.card = encodeCard(sent.aggregate);
@@ -416,9 +424,8 @@ export const finishSend = Effect.fn("ActivityDeliveryStore.finishSend")(function
     next.resend = 0;
   }
   if (outcome === "unknown" && sent.kind === "card") next.resend = 1;
-  next.attempts = outcome === "sent" || givesUp ? 0 : row.attempts + 1;
+  next.attempts = isRetried ? row.attempts + 1 : 0;
 
-  const owed = yield* sql`SELECT 1 FROM alerts WHERE device_id = ${deviceId} AND owed = 1 LIMIT 1`;
   // After a notification, a card with nothing left to show still has to end.
   const cardChangesAt =
     sent.kind === "notification"
@@ -430,7 +437,8 @@ export const finishSend = Effect.fn("ActivityDeliveryStore.finishSend")(function
         : aggregateExpiresAt(sent.aggregate) + 1;
   const wanted = owed.length > 0 ? now : cardChangesAt;
   const changedMeanwhile = row.due_at !== null && row.due_at < input.leaseUntil;
-  next.retry_at = outcome !== "sent" && !givesUp ? now + retryDelay! : null;
+  const delay = RETRY_DELAYS_MS[Math.min(row.attempts, RETRY_DELAYS_MS.length - 1)]!;
+  next.retry_at = isRetried ? now + delay : null;
   next.due_at =
     next.retry_at ?? (changedMeanwhile ? Math.min(row.due_at, wanted ?? row.due_at) : wanted);
   yield* writeDelivery(next);
