@@ -192,10 +192,25 @@ export function buildNotchIslandSnapshot(
   };
 }
 
+const toolSymbols = new Map<string, string>([
+  ["repository", "books.vertical"],
+  ["file-text", "doc.text"],
+  ["search", "magnifyingglass"],
+  ["code-search", "chevron.left.forwardslash.chevron.right"],
+  ["issue", "exclamationmark.circle"],
+  ["comments", "bubble.left.and.bubble.right"],
+  ["pull-request", "arrow.triangle.branch"],
+  ["globe", "globe"],
+  ["browser", "safari"],
+  ["device", "iphone"],
+  ["t3-code", "terminal"],
+]);
+
 export function islandItems(
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   open: ReadonlySet<string>,
   m: M,
+  working: boolean,
 ): DesktopNotchIslandChat["items"] {
   const result: Array<DesktopNotchIslandChat["items"][number]> = [];
   for (const { item, position } of visible.slice(-40)) {
@@ -218,17 +233,22 @@ export function islandItems(
       case "command_execution":
       case "file_change": {
         let text: string;
+        let icon: string;
         switch (item.type) {
           case "command_execution":
+            icon = "terminal";
             text = item.input;
             break;
           case "file_change":
+            icon = "doc.text";
             text = item.fileName;
             break;
           case "web_search":
+            icon = "globe";
             text = item.patterns?.join(", ") || item.title || m(msg("Searched the web"));
             break;
           case "file_search":
+            icon = "magnifyingglass";
             text = item.pattern || item.title || m(msg("Searched files"));
             break;
           case "dynamic_tool": {
@@ -245,6 +265,7 @@ export function islandItems(
               item.completedAt ? "completed" : "inProgress",
               m,
             );
+            icon = toolSymbols.get(presentation?.icon ?? "") ?? "wrench.and.screwdriver";
             text = presentation?.displayName ?? label;
             break;
           }
@@ -253,6 +274,8 @@ export function islandItems(
         result.push({
           id,
           kind: "tool",
+          icon,
+          ...(working && item.status === "running" ? { shimmer: true } : {}),
           text: text.slice(0, 240),
           ...(detail ? { open: open.has(id) } : {}),
         });

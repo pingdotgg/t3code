@@ -212,7 +212,7 @@ function OpenChat({
       working,
       steerRunId: steerRunId === shell.runtime?.activeRunId ? steerRunId : null,
       sendResult,
-      items: islandItems(items, expanded, m),
+      items: islandItems(items, expanded, m, working),
       approval,
       canOperate,
     });

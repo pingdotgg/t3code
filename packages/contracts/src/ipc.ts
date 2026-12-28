@@ -1217,6 +1217,8 @@ export const DesktopNotchIslandChat = Schema.Struct({
       id: Schema.String,
       kind: Schema.Literals(["user", "assistant", "note", "tool", "detail"]),
       text: Schema.String,
+      icon: Schema.optionalKey(Schema.String),
+      shimmer: Schema.optionalKey(Schema.Boolean),
       open: Schema.optionalKey(Schema.Boolean),
     }),
   ).check(Schema.isMaxLength(40)),

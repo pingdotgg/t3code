@@ -146,10 +146,19 @@ it("shows a tool target and reveals readable output without the transport payloa
       output: { content: [{ type: "text", text: "Found two repositories" }], requestId: "private" },
     },
   };
-  expect(islandItems([row], new Set(), mSource)).toEqual([
-    { id: "3", kind: "tool", text: "Search repositories · audio client", open: false },
+  expect(islandItems([row], new Set(), mSource, false)).toEqual([
+    {
+      id: "3",
+      kind: "tool",
+      icon: "books.vertical",
+      text: "Search repositories · audio client",
+      open: false,
+    },
   ]);
-  expect(islandItems([row], new Set(["3"]), mSource).at(-1)).toEqual({
+  const running = { ...row, item: { ...row.item, status: "running" as const, completedAt: null } };
+  expect(islandItems([running], new Set(), mSource, true)[0]?.shimmer).toBe(true);
+  expect(islandItems([running], new Set(), mSource, false)[0]?.shimmer).toBeUndefined();
+  expect(islandItems([row], new Set(["3"]), mSource, false).at(-1)).toEqual({
     id: "3-detail",
     kind: "detail",
     text: "Found two repositories",
