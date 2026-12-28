@@ -422,6 +422,15 @@ function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext)
 
 const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
+const READ_ONLY_ACTION_IDS = new Set([
+  "select",
+  "arrange",
+  "new-thread-on-branch",
+  "share-guest",
+  "copy-thread",
+  "copy-thread-id",
+]);
+
 const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
 const snoozePresetsBySettings = new WeakMap<
   ReadonlyArray<SnoozePresetSetting>,
@@ -710,6 +719,15 @@ function toMenuEntry(action: ThreadListMenuGroup<RowMenuAction>): MenuEntry {
 
 function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boolean) {
   return entries.filter((entry) => keep(entry.id));
+}
+
+/** Unlike `filterMenu`, looks inside submenus and drops the ones left empty. */
+function readOnlyMenu(entries: ReadonlyArray<MenuEntry>): MenuEntry[] {
+  return entries.flatMap((entry) => {
+    if (entry.children === undefined) return READ_ONLY_ACTION_IDS.has(entry.id) ? [entry] : [];
+    const children = readOnlyMenu(entry.children);
+    return children.length === 0 ? [] : [{ ...entry, children }];
+  });
 }
 
 type CardContext = Pick<
@@ -1469,7 +1487,6 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const menuItems = () => {
-    if (denied) return [];
     const swipeActions = resolveSwipeActions();
     const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
     const sharePermitted = appAtomRegistry.get(
@@ -1518,6 +1535,7 @@ function ThreadListRowView(props: ThreadRowData) {
       threadGroups,
       resolve: m,
     });
+    if (denied) return readOnlyMenu(menu);
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
   };
 
