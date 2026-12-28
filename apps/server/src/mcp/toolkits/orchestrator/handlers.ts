@@ -41,15 +41,18 @@ const notifySender = Effect.fn("mcp.notifySender")(
     if (caller === undefined) return;
     const { threadId } = sent;
     if (environmentId === null && threadId === caller.id) return;
-    // A task's own completion already wakes the thread that delegated it.
+    // A task's own completion already wakes the thread that delegated it. An open one here also
+    // waits for this send; one in a linked environment follows only its own run.
     const { subagents } = yield* threads.getThreadRecords(caller.id, ["subagents"]);
     const wakesAsTask = subagents.some(
       (task) =>
-        (environmentId === null
-          ? task.childThreadId === threadId
-          : task.remoteChild?.environmentId === environmentId &&
-            task.remoteChild.threadId === threadId) &&
-        (task.id === sent.taskId || task.result === null),
+        task.id === sent.taskId ||
+        (task.result === null &&
+          (environmentId === null
+            ? task.childThreadId === threadId
+            : task.remoteChild?.environmentId === environmentId &&
+              task.remoteChild.threadId === threadId &&
+              task.remoteChild.runId === sent.runId)),
     );
     if (wakesAsTask) return;
     const target = environmentId === null ? yield* threads.getThreadShell(threadId) : null;

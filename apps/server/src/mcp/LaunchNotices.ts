@@ -238,7 +238,7 @@ const make = Effect.gen(function* () {
   yield* forkParked(
     sql<StoredNotice>`
       SELECT caller_thread_id AS "callerId", environment_id AS "environmentId",
-        thread_id AS "threadId", project_id AS "projectId", run_id AS "runId",
+        thread_id AS "threadId", NULLIF(project_id, '') AS "projectId", run_id AS "runId",
         message_id AS "messageId", link, expires_at AS "expiresAt"
       FROM launch_notices
     `.pipe(
