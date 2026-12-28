@@ -2820,29 +2820,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitSubagent(call);
     });
 
-    // A subagent stopped by the agent's `cancel` call sends no report, and neither does its own work.
-    const settleCancelledSubagents = Effect.fnUntraced(function* (
-      state: ThreadState,
-      name: string | undefined,
-      output: string,
-    ) {
-      if (name !== "cancel") return;
-      for (const call of state.calls.values()) {
-        const child = call.child;
-        if (child === undefined || !output.includes(`Cancelled ${child.sessionId}.`)) continue;
-        // An earlier run of this session finished, so its report still follows.
-        if (call.run !== undefined && call.run !== child.subagent?.turns) continue;
-        const sessions = sessionsOf(child).toReversed();
-        for (const session of sessions) {
-          session.scriptJobs.clear();
-          for (const nested of session.calls.values()) yield* settleCall(nested, "interrupted");
-        }
-        yield* settleCall(call, "interrupted");
-        for (const session of sessions) yield* syncRoster(session);
-      }
-      yield* syncRosterAncestors(state);
-    });
-
     const startChildTurn = Effect.fnUntraced(function* (child: ThreadState) {
       const subagent = child.subagent;
       if (subagent === undefined || child.active !== undefined) return;
@@ -4097,6 +4074,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         ),
       );
+    });
+
+    // OpenCode drops every report still owed by a subagent its agent cancelled, so this result settles them.
+    const settleCancelledSubagents = Effect.fnUntraced(function* (
+      state: ThreadState,
+      name: string | undefined,
+      output: string,
+    ) {
+      if (name !== "cancel") return;
+      const cancelled = new Set(
+        [...state.calls.values()].flatMap(({ child }) =>
+          child !== undefined && output.includes(`Cancelled ${child.sessionId}.`) ? [child] : [],
+        ),
+      );
+      for (const child of cancelled) {
+        const sessions = sessionsOf(child).toReversed();
+        const calls = [
+          ...sessions.flatMap((session) => [...session.calls.values()]),
+          ...callsAttachedTo(child),
+        ];
+        for (const session of sessions) {
+          session.scriptJobs.clear();
+          for (const [jobID, job] of session.imageJobs) {
+            if (job.status !== "running") continue;
+            yield* imageReport(session, { text: output, metadata: { jobID, state: "cancelled" } });
+          }
+        }
+        for (const call of calls) {
+          // An open call from before the session's latest run had finished and only awaited its report.
+          if (call.run === call.child?.subagent?.call.run) yield* settleCall(call, "interrupted");
+          else yield* settleCall(call, "completed", call.answer);
+        }
+        for (const session of sessions) yield* syncRoster(session);
+      }
+      if (cancelled.size > 0) yield* syncRosterAncestors(state);
     });
 
     const onReport = Effect.fnUntraced(function* (

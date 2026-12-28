@@ -1745,7 +1745,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("settles only the cancelled run of a background subagent and that run's own work", () =>
+  it.effect("settles every run and all work of a background subagent the agent cancelled", () =>
     Effect.gen(function* () {
       const { harness, thread, session } = yield* openResumed([
         ...launchedAndRunning,
@@ -1762,21 +1762,29 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           false,
           CHILD,
         ),
+        ...toolOk(
+          "call-image",
+          "experimental_image_generate",
+          { prompt: "A tree" },
+          [{ type: "text", text: "Job launched" }],
+          { jobID: "image_child", path: "/work/opencode2/image", model: "test/image" },
+          false,
+          CHILD,
+        ),
         execInt(CHILD),
         ...toolOk("call-cancel", "cancel", { ids: [CHILD] }, [
           { type: "text", text: `Cancelled ${CHILD}.` },
         ]),
-        subagentReport("msg_first_report", "First answer"),
-        delivered("msg_first_report"),
         execOk(),
       ]);
       yield* thread.turn("hi");
-      const status = (title: string) =>
+      const last = (title: string) =>
         harness.eventsOf("subagent.updated").findLast((event) => event.subagent.title === title)
-          ?.subagent.status;
-      assert.equal(status("Again"), "interrupted");
-      // The earlier run finished, so its own report settles it.
-      assert.equal(status("Sleep"), "completed");
+          ?.subagent;
+      assert.equal(last("Again")?.status, "interrupted");
+      // The earlier run finished, but the cancel also drops its unsent report.
+      assert.equal(last("Sleep")?.status, "completed");
+      assert.equal(last("Sleep")?.result, "First answer");
       const rosters = new Map(
         harness
           .eventsOf("provider_thread.updated")
