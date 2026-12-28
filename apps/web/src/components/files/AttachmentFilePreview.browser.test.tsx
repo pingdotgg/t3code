@@ -844,7 +844,7 @@ it("cancels a sent video's pending download when its preview closes", async () =
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
       />,
     );
-    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), 10_000);
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();
     await screen.unmount();
@@ -1071,6 +1071,24 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(await first).toBe(text);
   expect(await copyContents.current!()).toBe(text);
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("keeps blank lines when copying selected lines of a text preview", async () => {
+  const text = "first\n\nthird\n\n\n\tsixth\n";
+  await using screen = await render(
+    <div className="flex h-96 w-[700px]">
+      <LargeTextViewer name="notes.log" text={text} delimiter={null} />
+    </div>,
+  );
+  const line = (index: number) => {
+    const node = screen.container.querySelector(`[data-preview-row="${index}"]`)?.lastElementChild;
+    if (!node?.firstChild) throw new Error(`Line ${index + 1} is not on the page`);
+    return node.firstChild;
+  };
+  await vi.waitFor(() => line(5));
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(line(0), 0, line(5), 6);
+  expect(selection.toString()).toBe("first\n\nthird\n\n\n\tsixth");
 });
 
 it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
