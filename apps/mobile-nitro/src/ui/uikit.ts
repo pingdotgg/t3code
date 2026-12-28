@@ -38,6 +38,17 @@ export function chooseOption(
   return native.chooseOption(title, [...options]);
 }
 
+/** See T3UIKit.pickColor (iOS only). */
+export function pickSystemColor(
+  title: string,
+  color: string | undefined,
+  onChange: (color: string) => void,
+  onClose: () => void,
+): void {
+  native ??= new T3UIKit();
+  native.pickColor(title, color ?? "", onChange, onClose);
+}
+
 /** See T3UIKit.setAlertButtonTitles. */
 export function setAlertButtonTitles(cancel: string, ok: string): void {
   native ??= new T3UIKit();
