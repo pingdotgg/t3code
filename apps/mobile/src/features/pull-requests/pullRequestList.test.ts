@@ -109,6 +109,16 @@ describe("mobile PR list pagination", () => {
     expect(updated.nextCursors).toEqual({ repo: "second" });
     expect(pullRequestListHead(updated, updated.head)).toBe(updated);
   });
+  it("drops a row that left the refreshed head while older pages are loaded", () => {
+    const first = pullRequestListHead(null, page([entry(4), entry(3)], { repo: "first" }));
+    const continued = appendPullRequestListPage(first, page([entry(2), entry(1)]), {
+      state: "open",
+      cursors: first.nextCursors,
+    });
+    // #3 merged on the host, so the open list's head now reaches down to #2.
+    const refreshed = pullRequestListHead(continued, page([entry(4), entry(2)], { repo: "next" }));
+    expect(refreshed.entries.map((row) => row.number)).toEqual([4, 2, 1]);
+  });
 });
 
 describe("all-environment PR list", () => {
