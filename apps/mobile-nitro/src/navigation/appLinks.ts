@@ -15,6 +15,11 @@ export type AppLink =
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
   | { readonly kind: "new-chat"; readonly promptSearch?: string }
   | {
+      readonly kind: "project-new-chat";
+      readonly environmentId: string;
+      readonly projectId: string;
+    }
+  | {
       readonly kind: "thread";
       readonly environmentId: string;
       readonly threadId: string;
@@ -254,6 +259,12 @@ export function parseAppLink(href: string): AppLink | null {
       }
       const promptSearch = promptLinkSearchFromQuery(query);
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
+    }
+    case "projects": {
+      const environmentId = decode(segments[1]);
+      const projectId = decode(segments[2]);
+      if (!environmentId || !projectId || segments.length !== 3) return null;
+      return { kind: "project-new-chat", environmentId, projectId };
     }
     case "wrapped":
       return segments.length === 1 ? { kind: "wrapped" } : null;

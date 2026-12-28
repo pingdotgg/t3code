@@ -2,6 +2,9 @@
 public import ActivityKit
 #endif
 internal import Foundation
+#if canImport(Intents)
+internal import Intents
+#endif
 internal import NitroModules
 internal import UIKit
 #if canImport(WidgetKit)
@@ -34,6 +37,7 @@ public struct LiveActivityAttributes: ActivityAttributes {
 enum T3AppGroupStore {
   static let suiteName = "group.com.t3tools.nitrotrial"
   static let incomingShareKey = "t3.incomingShare.payloads"
+  static let incomingShareTargetKey = "t3.incomingShare.targetId"
 
   private static let widgetQueue = DispatchQueue(
     label: "com.t3tools.nitrotrial.widget-snapshots",
@@ -148,8 +152,16 @@ enum T3AppGroupStore {
     }
   }
 
+  static func getIncomingShareTargetId() -> String? {
+    guard let raw = defaults()?.string(forKey: incomingShareTargetKey) else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
   static func clearIncomingSharePayloads() {
-    defaults()?.removeObject(forKey: incomingShareKey)
+    guard let defaults = defaults() else { return }
+    defaults.removeObject(forKey: incomingShareKey)
+    defaults.removeObject(forKey: incomingShareTargetKey)
   }
 
   static func removeFileAtUri(_ uri: String) async {
@@ -337,5 +349,136 @@ enum T3AppShortcutsManager {
         )
       }
     }
+  }
+}
+
+/// Donates and prunes iOS Share Sheet conversation suggestions via `INSendMessageIntent`.
+enum T3ShareSuggestionsManager {
+  private static let queue = DispatchQueue(
+    label: "com.t3tools.nitrotrial.share-suggestions",
+    qos: .utility
+  )
+
+  private static let palette: [UIColor] = [
+    UIColor(red: 0.20, green: 0.44, blue: 0.88, alpha: 1.0),
+    UIColor(red: 0.48, green: 0.31, blue: 0.84, alpha: 1.0),
+    UIColor(red: 0.12, green: 0.57, blue: 0.49, alpha: 1.0),
+    UIColor(red: 0.82, green: 0.42, blue: 0.16, alpha: 1.0),
+    UIColor(red: 0.76, green: 0.25, blue: 0.44, alpha: 1.0),
+    UIColor(red: 0.19, green: 0.52, blue: 0.68, alpha: 1.0),
+  ]
+
+  static func donate(_ target: ShareTargetItem) {
+    #if canImport(Intents)
+    let id = target.id.trimmingCharacters(in: .whitespacesAndNewlines)
+    let title = target.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !id.isEmpty, !title.isEmpty else { return }
+    let kind = target.kind
+    let monogram = target.monogram.isEmpty ? "T3" : target.monogram
+    let seed = target.avatarSeed.isEmpty ? id : target.avatarSeed
+
+    queue.async {
+      guard let imageData = renderAvatarPNG(monogram: monogram, seed: seed, isProject: kind == "project") else {
+        return
+      }
+      let avatar = INImage(imageData: imageData)
+      let handle = INPersonHandle(value: id, type: .unknown)
+      let recipient = INPerson(
+        personHandle: handle,
+        nameComponents: nil,
+        displayName: title,
+        image: avatar,
+        contactIdentifier: nil,
+        customIdentifier: id
+      )
+      let intent = INSendMessageIntent(
+        recipients: [recipient],
+        outgoingMessageType: .outgoingMessageText,
+        content: nil,
+        speakableGroupName: INSpeakableString(spokenPhrase: title),
+        conversationIdentifier: id,
+        serviceName: "T3 Code",
+        sender: nil,
+        attachments: nil
+      )
+      intent.setImage(avatar, forParameterNamed: \.speakableGroupName)
+
+      let interaction = INInteraction(intent: intent, response: nil)
+      interaction.groupIdentifier = id
+      interaction.direction = .outgoing
+      interaction.donate(completion: nil)
+    }
+    #endif
+  }
+
+  static func remove(ids: [String]) {
+    #if canImport(Intents)
+    let cleanIds = ids
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard !cleanIds.isEmpty else { return }
+    queue.async {
+      for groupId in cleanIds {
+        INInteraction.delete(with: groupId, completion: nil)
+      }
+      INInteraction.delete(with: cleanIds, completion: nil)
+    }
+    #endif
+  }
+
+  private static func colorIndex(for seed: String) -> Int {
+    var hash: UInt32 = 2_166_136_261
+    for byte in seed.utf8 {
+      hash ^= UInt32(byte)
+      hash &*= 16_777_619
+    }
+    return Int(hash % UInt32(palette.count))
+  }
+
+  /// Renders a crisp 120×120 avatar PNG in memory so SpringBoard always gets non-nil `INImage` data.
+  private static func renderAvatarPNG(monogram: String, seed: String, isProject: Bool) -> Data? {
+    let size = CGSize(width: 120, height: 120)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let image = renderer.image { context in
+      let rect = CGRect(origin: .zero, size: size)
+      let color = palette[colorIndex(for: seed)]
+      let path = isProject
+        ? UIBezierPath(roundedRect: rect, cornerRadius: 28)
+        : UIBezierPath(ovalIn: rect)
+      color.setFill()
+      path.fill()
+
+      if isProject,
+        let symbol = UIImage(
+          systemName: "folder.fill",
+          withConfiguration: UIImage.SymbolConfiguration(pointSize: 50, weight: .semibold)
+        )?.withTintColor(.white, renderingMode: .alwaysOriginal)
+      {
+        let symbolSize = symbol.size
+        let origin = CGPoint(
+          x: (size.width - symbolSize.width) / 2,
+          y: (size.height - symbolSize.height) / 2
+        )
+        symbol.draw(at: origin)
+        return
+      }
+
+      let label = String(monogram.prefix(2))
+      let fontSize: CGFloat = label.count <= 1 ? 56 : 46
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
+        .foregroundColor: UIColor.white,
+      ]
+      let textSize = (label as NSString).size(withAttributes: attributes)
+      let origin = CGPoint(
+        x: (size.width - textSize.width) / 2,
+        y: (size.height - textSize.height) / 2
+      )
+      (label as NSString).draw(at: origin, withAttributes: attributes)
+    }
+    return image.pngData()
   }
 }

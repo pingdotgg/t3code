@@ -17,10 +17,12 @@ function thread(env: string, id: string, title: string): RecentThreadShortcut {
 }
 
 describe("appShortcuts", () => {
-  it("allowlists only /new and /threads/:env/:id destinations", () => {
+  it("allowlists only /new, /threads/:env/:id, and /projects/:env/:id destinations", () => {
     expect(shortcutHref("/new")).toBe("/new");
     expect(shortcutHref("/threads/env-1/thread-1")).toBe("/threads/env-1/thread-1");
+    expect(shortcutHref("/projects/env-1/proj-1")).toBe("/projects/env-1/proj-1");
     expect(shortcutHref("/threads/env-1/thread-1?prompt=bad")).toBeNull();
+    expect(shortcutHref("/projects/env-1/proj-1?prompt=bad")).toBeNull();
     expect(shortcutHref("/settings/labs")).toBeNull();
     expect(shortcutHref("https://evil.example")).toBeNull();
     expect(shortcutHref(null)).toBeNull();

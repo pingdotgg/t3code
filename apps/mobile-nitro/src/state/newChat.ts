@@ -31,6 +31,10 @@ import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import {
+  donateProjectShareTarget,
+  donateThreadShareTarget,
+} from "../features/sharing/shareTargetsRuntime.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
@@ -538,6 +542,8 @@ export async function startNewChat(input: {
     threadTitle: title,
     projectTitle: project.title,
   });
+  donateProjectShareTarget({ environmentId, projectId: project.id }, project.title);
+  donateThreadShareTarget({ environmentId, threadId: draft.threadId }, title);
   // The last pick can belong to another draft than the one sent.
   const picked = settings.modelSelection;
   if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {

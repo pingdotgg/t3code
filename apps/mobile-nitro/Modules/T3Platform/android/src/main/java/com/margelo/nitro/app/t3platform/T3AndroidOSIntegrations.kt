@@ -6,10 +6,16 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.core.app.Person
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -125,6 +131,7 @@ internal object T3AndroidWidgetStore {
 internal object T3AndroidIncomingShareStore {
   private const val PREFS_NAME = "t3-incoming-share"
   private const val KEY_PAYLOADS = "payloads"
+  private const val KEY_TARGET_ID = "targetId"
   private const val SHARE_REL_DIR = "incoming-share"
   // Keep in sync with PROVIDER_SEND_TURN_MAX_FILE_BYTES in packages/contracts/src/chatAttachment.ts.
   private const val MAX_FILE_BYTES = 50L * 1024 * 1024
@@ -186,6 +193,10 @@ internal object T3AndroidIncomingShareStore {
 
     if (payloads.isEmpty()) return false
 
+    val targetId = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+
     val array = JSONArray()
     for (item in payloads) {
       array.put(
@@ -201,6 +212,10 @@ internal object T3AndroidIncomingShareStore {
     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .edit()
       .putString(KEY_PAYLOADS, array.toString())
+      .apply {
+        if (targetId != null) putString(KEY_TARGET_ID, targetId)
+        else remove(KEY_TARGET_ID)
+      }
       .apply()
 
     val target = synchronized(lock) {
@@ -235,11 +250,19 @@ internal object T3AndroidIncomingShareStore {
     }.getOrDefault(emptyArray())
   }
 
+  fun getTargetId(context: Context): String? =
+    context.applicationContext
+      .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .getString(KEY_TARGET_ID, null)
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+
   fun clearPayloads(context: Context) {
     context.applicationContext
       .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .edit()
       .remove(KEY_PAYLOADS)
+      .remove(KEY_TARGET_ID)
       .apply()
   }
 
@@ -355,6 +378,18 @@ internal object T3AndroidIncomingShareStore {
 
 internal object T3AndroidAppShortcutsStore {
   const val EXTRA_SHORTCUT_HREF = "com.t3tools.nitrotrial.SHORTCUT_HREF"
+  const val SHARE_TARGET_CATEGORY = "com.t3tools.nitrotrial.category.SHARE_TARGET"
+  private const val SHORTCUT_PREFS = "t3-shortcuts"
+  private const val KEY_LONG_LIVED_IDS = "longLivedIds"
+
+  private val avatarPalette = intArrayOf(
+    Color.rgb(51, 112, 224),
+    Color.rgb(122, 79, 214),
+    Color.rgb(31, 145, 125),
+    Color.rgb(209, 107, 41),
+    Color.rgb(194, 64, 112),
+    Color.rgb(48, 133, 173),
+  )
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t3-shortcuts").apply { isDaemon = true }
@@ -362,6 +397,9 @@ internal object T3AndroidAppShortcutsStore {
   private val lock = Any()
   private var listener: Callback<(href: String) -> Unit>? = null
   private val pendingHrefs = mutableListOf<String>()
+  private var lastLauncherItems: List<AppShortcutItem> = emptyList()
+  private var lastDirectShareTargets: List<ShareTargetItem> = emptyList()
+  private var lastPublishFingerprint: String? = null
 
   fun emitShortcut(href: String) {
     if (href.isBlank()) return
@@ -392,36 +430,267 @@ internal object T3AndroidAppShortcutsStore {
     val appContext = context.applicationContext
     val snapshot = items.toList()
     ioExecutor.execute {
-      val maxCount = ShortcutManagerCompat.getMaxShortcutCountPerActivity(appContext)
-        .coerceAtLeast(1)
-        .coerceAtMost(4)
-      val shortcuts = snapshot.take(maxCount).mapNotNull { item ->
-        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
-          ?: return@mapNotNull null
-        launchIntent.action = Intent.ACTION_VIEW
-        val cleanHref = if (item.href.startsWith("/")) item.href else "/${item.href}"
-        launchIntent.data = Uri.parse("t3nitro:/$cleanHref")
-        launchIntent.putExtra(EXTRA_SHORTCUT_HREF, cleanHref)
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      lastLauncherItems = snapshot
+      publishOnExecutor(appContext)
+    }
+  }
 
-        val iconResName = when {
-          item.icon == "square.and.pencil" || item.id == "new-task" -> "ic_t3_compose"
-          else -> "agent_activity_mark"
-        }
-        val iconResId = appContext.resources.getIdentifier(iconResName, "drawable", appContext.packageName)
-        val builder = ShortcutInfoCompat.Builder(appContext, item.id)
-          .setShortLabel(item.title.take(25).ifBlank { "T3 Code" })
-          .setLongLabel(item.title.take(60).ifBlank { "T3 Code" })
-          .setIntent(launchIntent)
-        if (iconResId != 0) {
-          builder.setIcon(IconCompat.createWithResource(appContext, iconResId))
-        }
-        builder.build()
-      }
+  fun setDirectShareTargets(context: Context, targets: Array<ShareTargetItem>) {
+    val appContext = context.applicationContext
+    val snapshot = targets.toList()
+    ioExecutor.execute {
+      lastDirectShareTargets = snapshot
+      publishOnExecutor(appContext)
+    }
+  }
+
+  fun removeShareTargets(context: Context, ids: Array<String>) {
+    val appContext = context.applicationContext
+    val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }
+    if (cleanIds.isEmpty()) return
+    ioExecutor.execute {
       runCatching {
-        ShortcutManagerCompat.setDynamicShortcuts(appContext, shortcuts)
+        ShortcutManagerCompat.removeDynamicShortcuts(appContext, cleanIds)
+        ShortcutManagerCompat.removeLongLivedShortcuts(appContext, cleanIds)
+      }
+      val prefs = appContext.getSharedPreferences(SHORTCUT_PREFS, Context.MODE_PRIVATE)
+      val existing = prefs.getStringSet(KEY_LONG_LIVED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      if (existing.removeAll(cleanIds.toSet())) {
+        prefs.edit().putStringSet(KEY_LONG_LIVED_IDS, existing).apply()
+      }
+      lastPublishFingerprint = null
+    }
+  }
+
+  private fun publishOnExecutor(appContext: Context) {
+    val maxDynamic = ShortcutManagerCompat.getMaxShortcutCountPerActivity(appContext)
+      .coerceAtLeast(1)
+    val maxLauncher = maxDynamic.coerceAtMost(4)
+    val directById = lastDirectShareTargets.associateBy { it.id }
+
+    // Canonical target IDs already covered by launcher thread shortcuts so we never duplicate a bubble.
+    val coveredCanonicalIds = HashSet<String>()
+    val launcherShortcuts = ArrayList<ShortcutInfoCompat>()
+    val longLivedIds = LinkedHashSet<String>()
+
+    lastLauncherItems.take(maxLauncher).forEachIndexed { index, item ->
+      val canonicalThreadId = canonicalThreadIdFromHref(item.href)
+      val isShareTarget = item.id != "new-task" && canonicalThreadId != null
+      if (canonicalThreadId != null) {
+        coveredCanonicalIds.add(canonicalThreadId)
+      }
+      val matchingTarget = canonicalThreadId?.let { directById[it] }
+      val shortcut = buildLauncherShortcut(
+        appContext = appContext,
+        item = item,
+        rank = index,
+        isShareTarget = isShareTarget,
+        matchingTarget = matchingTarget,
+      ) ?: return@forEachIndexed
+      launcherShortcuts.add(shortcut)
+      if (isShareTarget) {
+        longLivedIds.add(item.id)
       }
     }
+
+    val extraShareShortcuts = ArrayList<ShortcutInfoCompat>()
+    lastDirectShareTargets
+      .filter { it.id.isNotBlank() && it.id !in coveredCanonicalIds }
+      .take(6)
+      .forEachIndexed { index, target ->
+        val shortcut = buildDirectShareShortcut(
+          appContext = appContext,
+          target = target,
+          rank = 10 + index,
+        ) ?: return@forEachIndexed
+        extraShareShortcuts.add(shortcut)
+        longLivedIds.add(target.id)
+      }
+
+    val fingerprint = buildString {
+      launcherShortcuts.forEach { s ->
+        append("L:").append(s.id).append('|').append(s.shortLabel).append('|').append(s.rank).append(';')
+      }
+      extraShareShortcuts.forEach { s ->
+        append("S:").append(s.id).append('|').append(s.shortLabel).append('|').append(s.rank).append(';')
+      }
+    }
+    if (fingerprint == lastPublishFingerprint) return
+    lastPublishFingerprint = fingerprint
+
+    val prefs = appContext.getSharedPreferences(SHORTCUT_PREFS, Context.MODE_PRIVATE)
+    val previousIds = prefs.getStringSet(KEY_LONG_LIVED_IDS, emptySet()).orEmpty()
+    val staleIds = (previousIds - longLivedIds).toList()
+
+    runCatching {
+      if (staleIds.isNotEmpty()) {
+        ShortcutManagerCompat.removeDynamicShortcuts(appContext, staleIds)
+        ShortcutManagerCompat.removeLongLivedShortcuts(appContext, staleIds)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // Push extra long-lived Direct Share targets first (higher rank numbers), then launcher
+        // shortcuts in reverse rank order so launcher long-press keeps [New task, recent threads]
+        // while Android 11+ retains the overflow targets in cached Sharing Shortcuts.
+        for (shortcut in extraShareShortcuts.asReversed()) {
+          ShortcutManagerCompat.pushDynamicShortcut(appContext, shortcut)
+        }
+        for (shortcut in launcherShortcuts.asReversed()) {
+          ShortcutManagerCompat.pushDynamicShortcut(appContext, shortcut)
+        }
+      } else {
+        ShortcutManagerCompat.setDynamicShortcuts(
+          appContext,
+          (launcherShortcuts + extraShareShortcuts).take(maxDynamic),
+        )
+      }
+    }
+
+    prefs.edit().putStringSet(KEY_LONG_LIVED_IDS, longLivedIds).apply()
+  }
+
+  private fun buildLauncherShortcut(
+    appContext: Context,
+    item: AppShortcutItem,
+    rank: Int,
+    isShareTarget: Boolean,
+    matchingTarget: ShareTargetItem?,
+  ): ShortcutInfoCompat? {
+    val launchIntent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
+      ?: return null
+    launchIntent.action = Intent.ACTION_VIEW
+    val cleanHref = if (item.href.startsWith("/")) item.href else "/${item.href}"
+    launchIntent.data = Uri.parse("t3nitro:/$cleanHref")
+    launchIntent.putExtra(EXTRA_SHORTCUT_HREF, cleanHref)
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    val label = item.title.trim().ifBlank { "T3 Code" }
+    val builder = ShortcutInfoCompat.Builder(appContext, item.id)
+      .setShortLabel(label.take(25))
+      .setLongLabel(label.take(60))
+      .setRank(rank)
+      .setIntent(launchIntent)
+
+    if (isShareTarget) {
+      val monogram = matchingTarget?.monogram?.takeIf { it.isNotBlank() } ?: deriveMonogram(label)
+      val seed = matchingTarget?.avatarSeed?.takeIf { it.isNotBlank() } ?: item.id
+      val avatarIcon = createAvatarIcon(monogram = monogram, seed = seed, isProject = false)
+      builder
+        .setCategories(setOf(SHARE_TARGET_CATEGORY))
+        .setLongLived(true)
+        .setIcon(avatarIcon)
+        .setPerson(
+          Person.Builder()
+            .setName(label.take(60))
+            .setKey(item.id)
+            .setIcon(avatarIcon)
+            .build(),
+        )
+    } else {
+      val iconResName = when {
+        item.icon == "square.and.pencil" || item.id == "new-task" -> "ic_t3_compose"
+        else -> "agent_activity_mark"
+      }
+      val iconResId = appContext.resources.getIdentifier(iconResName, "drawable", appContext.packageName)
+      if (iconResId != 0) {
+        builder.setIcon(IconCompat.createWithResource(appContext, iconResId))
+      }
+    }
+    return builder.build()
+  }
+
+  private fun buildDirectShareShortcut(
+    appContext: Context,
+    target: ShareTargetItem,
+    rank: Int,
+  ): ShortcutInfoCompat? {
+    val launchIntent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
+      ?: return null
+    val href = hrefFromCanonicalTargetId(target.id) ?: "/new"
+    launchIntent.action = Intent.ACTION_VIEW
+    launchIntent.data = Uri.parse("t3nitro:/$href")
+    launchIntent.putExtra(EXTRA_SHORTCUT_HREF, href)
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    val label = target.title.trim().ifBlank { "T3 Code" }
+    val monogram = target.monogram.trim().ifBlank { deriveMonogram(label) }
+    val seed = target.avatarSeed.trim().ifBlank { target.id }
+    val avatarIcon = createAvatarIcon(
+      monogram = monogram,
+      seed = seed,
+      isProject = target.kind == "project",
+    )
+    return ShortcutInfoCompat.Builder(appContext, target.id)
+      .setShortLabel(label.take(25))
+      .setLongLabel(label.take(60))
+      .setRank(rank)
+      .setCategories(setOf(SHARE_TARGET_CATEGORY))
+      .setLongLived(true)
+      .setIntent(launchIntent)
+      .setIcon(avatarIcon)
+      .setPerson(
+        Person.Builder()
+          .setName(label.take(60))
+          .setKey(target.id)
+          .setIcon(avatarIcon)
+          .build(),
+      )
+      .build()
+  }
+
+  private fun canonicalThreadIdFromHref(href: String): String? {
+    val clean = href.trim()
+    if (!clean.startsWith("/threads/")) return null
+    val parts = clean.removePrefix("/threads/").split("/")
+    if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return null
+    return "t3:thread:${parts[0]}:${parts[1]}"
+  }
+
+  private fun hrefFromCanonicalTargetId(targetId: String): String? {
+    if (!targetId.startsWith("t3:")) return null
+    val parts = targetId.removePrefix("t3:").split(":")
+    if (parts.size != 3 || parts[1].isEmpty() || parts[2].isEmpty()) return null
+    return when (parts[0]) {
+      "thread" -> "/threads/${parts[1]}/${parts[2]}"
+      "project" -> "/projects/${parts[1]}/${parts[2]}"
+      else -> null
+    }
+  }
+
+  private fun deriveMonogram(label: String): String {
+    val words = label.trim().split(Regex("[\\s\\-_/.:]+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return "T3"
+    if (words.size >= 2) {
+      return "${words[0].first()}${words[1].first()}".uppercase(Locale.ROOT)
+    }
+    return words[0].take(2).uppercase(Locale.ROOT)
+  }
+
+  private fun createAvatarIcon(monogram: String, seed: String, isProject: Boolean): IconCompat {
+    val size = 108
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    var hash = 0x811c9dc5.toInt()
+    for (byte in seed.toByteArray(Charsets.UTF_8)) {
+      hash = (hash xor (byte.toInt() and 0xff)) * 0x01000193
+    }
+    val color = avatarPalette[Math.floorMod(hash, avatarPalette.size)]
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      this.color = color
+      style = Paint.Style.FILL
+    }
+    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+    val badge = monogram.take(2).ifBlank { if (isProject) "P" else "T3" }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      this.color = Color.WHITE
+      textAlign = Paint.Align.CENTER
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      textSize = if (badge.length <= 1) 44f else 36f
+    }
+    val metrics = textPaint.fontMetrics
+    val baseline = size / 2f - (metrics.ascent + metrics.descent) / 2f
+    canvas.drawText(badge, size / 2f, baseline, textPaint)
+    return IconCompat.createWithAdaptiveBitmap(bitmap)
   }
 }
 

@@ -1,8 +1,14 @@
+import {
+  parseIncomingShareTargetId,
+  type IncomingShareTarget,
+} from "@t3tools/client-runtime/incoming-share-target";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { IncomingSharePayload } from "app-t3platform";
 
 export interface ParsedIncomingShare {
   readonly fingerprint: string;
+  readonly targetId: string | null;
+  readonly target: IncomingShareTarget | null;
   readonly text: string;
   readonly fileURLs: ReadonlyArray<string>;
   /** Files over the attachment limit, which native code did not keep. */
@@ -25,8 +31,11 @@ export function sharedTextFromPayloads(payloads: ReadonlyArray<IncomingSharePayl
 }
 
 /** Stable fingerprint across retries so an interrupted ingest never duplicates a share. */
-export function incomingShareFingerprint(payloads: ReadonlyArray<IncomingSharePayload>): string {
-  return JSON.stringify(
+export function incomingShareFingerprint(
+  payloads: ReadonlyArray<IncomingSharePayload>,
+  targetId?: string | null,
+): string {
+  const base = JSON.stringify(
     payloads.map((payload) => ({
       shareType: payload.shareType,
       mimeType: payload.mimeType,
@@ -34,10 +43,13 @@ export function incomingShareFingerprint(payloads: ReadonlyArray<IncomingSharePa
       originalName: payload.originalName,
     })),
   );
+  const cleanTargetId = targetId?.trim() ?? "";
+  return cleanTargetId ? `${cleanTargetId}\u001F${base}` : base;
 }
 
 export function parseIncomingSharePayloads(
   payloads: ReadonlyArray<IncomingSharePayload>,
+  targetId?: string | null,
 ): ParsedIncomingShare | null {
   if (payloads.length === 0) return null;
   const text = sharedTextFromPayloads(payloads);
@@ -57,8 +69,11 @@ export function parseIncomingSharePayloads(
     }
   }
   if (!text && allFileURIs.length === 0 && oversizedNames.length === 0) return null;
+  const cleanTargetId = targetId?.trim() || null;
   return {
-    fingerprint: incomingShareFingerprint(payloads),
+    fingerprint: incomingShareFingerprint(payloads, cleanTargetId),
+    targetId: cleanTargetId,
+    target: parseIncomingShareTargetId(cleanTargetId),
     text,
     fileURLs: allFileURIs.slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 1),
     oversizedNames,

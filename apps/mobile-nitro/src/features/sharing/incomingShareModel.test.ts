@@ -1,5 +1,7 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  incomingShareFingerprint,
   mergeSharedText,
   parseIncomingSharePayloads,
   sharedTextFromPayloads,
@@ -105,5 +107,42 @@ describe("incomingShareModel", () => {
       "Fix this bug:\n\nhttps://t3.codes",
     );
     expect(mergeSharedText("Existing", "   ")).toBe("Existing");
+  });
+
+  it("parses targeted share IDs and distinguishes fingerprints for identical payloads sent to different targets", () => {
+    const payloads = [
+      {
+        shareType: "url",
+        value: "https://t3.codes",
+        mimeType: "text/uri-list",
+        originalName: "",
+        sizeBytes: -1,
+      },
+    ];
+    const untargeted = parseIncomingSharePayloads(payloads);
+    const toThread = parseIncomingSharePayloads(payloads, "t3:thread:env-1:thread-1");
+    const toProject = parseIncomingSharePayloads(payloads, "t3:project:env-1:proj-1");
+    const fromAndroidShortcut = parseIncomingSharePayloads(
+      payloads,
+      "thread:/threads/env-1/thread-1",
+    );
+
+    expect(untargeted?.target).toBeNull();
+    expect(toThread?.target).toEqual({
+      kind: "thread",
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+    });
+    expect(toProject?.target).toEqual({
+      kind: "project",
+      environmentId: EnvironmentId.make("env-1"),
+      projectId: ProjectId.make("proj-1"),
+    });
+    expect(fromAndroidShortcut?.target).toEqual(toThread?.target);
+    expect(toThread?.fingerprint).not.toBe(untargeted?.fingerprint);
+    expect(toThread?.fingerprint).not.toBe(toProject?.fingerprint);
+    expect(incomingShareFingerprint(payloads, "t3:thread:env-1:thread-1")).toBe(
+      toThread?.fingerprint,
+    );
   });
 });

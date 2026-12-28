@@ -604,12 +604,26 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun getIncomingSharePayloads(): Array<IncomingSharePayload> =
     T3AndroidIncomingShareStore.getPayloads(AndroidHost.context)
 
+  override fun getIncomingShareTargetId(): String? =
+    T3AndroidIncomingShareStore.getTargetId(AndroidHost.context)
+
   override fun clearIncomingSharePayloads() {
     T3AndroidIncomingShareStore.clearPayloads(AndroidHost.context)
   }
 
   override fun setIncomingShareListener(listener: Callback<() -> Unit>?) {
     T3AndroidIncomingShareStore.setListener(listener)
+  }
+
+  // Android Direct Share targets are managed as a budgeted set via `setDirectShareTargets`.
+  override fun donateShareTarget(target: ShareTargetItem) {}
+
+  override fun removeShareTargets(ids: Array<String>) {
+    T3AndroidAppShortcutsStore.removeShareTargets(AndroidHost.context, ids)
+  }
+
+  override fun setDirectShareTargets(targets: Array<ShareTargetItem>) {
+    T3AndroidAppShortcutsStore.setDirectShareTargets(AndroidHost.context, targets)
   }
 
   override fun removeFileAtUri(uri: String): Promise<Unit> =

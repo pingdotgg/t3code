@@ -388,6 +388,16 @@ export const threadSendsInFlightAtom = Atom.family((_key: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
 );
 
+const messageSentListeners = new Set<(ref: ThreadRef) => void>();
+
+/** Subscribes to successful user sends into existing threads (e.g. for OS share suggestions). */
+export function onThreadMessageSent(listener: (ref: ThreadRef) => void): () => void {
+  messageSentListeners.add(listener);
+  return () => {
+    messageSentListeners.delete(listener);
+  };
+}
+
 /**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
@@ -483,10 +493,14 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   )
     .then((result) => {
-      if (result._tag === "Success" && pick !== undefined) {
-        updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-          current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-        );
+      if (result._tag === "Success") {
+        if (pick !== undefined) {
+          updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
+            current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+          );
+        }
+        const ref: ThreadRef = { environmentId: input.environmentId, threadId: input.threadId };
+        for (const listener of messageSentListeners) listener(ref);
       }
       return result;
     })

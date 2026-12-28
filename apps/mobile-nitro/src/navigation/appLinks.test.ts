@@ -10,6 +10,11 @@ describe("parseAppLink", () => {
       environmentId: "env 1",
       threadId: "thread-1",
     });
+    expect(parseAppLink("t3nitro://projects/env%201/proj-1")).toEqual({
+      kind: "project-new-chat",
+      environmentId: "env 1",
+      projectId: "proj-1",
+    });
     expect(parseAppLink("t3code://threads/env-1/thread-2")).toEqual({
       kind: "thread",
       environmentId: "env-1",

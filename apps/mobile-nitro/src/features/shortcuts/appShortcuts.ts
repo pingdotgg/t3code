@@ -14,6 +14,7 @@ const MAX_RECENT_THREAD_SHORTCUTS = 3;
 const NEW_TASK_SHORTCUT_ID = "new-task";
 const NEW_TASK_SHORTCUT_HREF = "/new";
 const THREAD_SHORTCUT_HREF_PATTERN = /^\/threads\/[^/?#]+\/[^/?#]+$/;
+const PROJECT_SHORTCUT_HREF_PATTERN = /^\/projects\/[^/?#]+\/[^/?#]+$/;
 
 function threadShortcutHref(thread: RecentThreadShortcut): string {
   return `/threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
@@ -30,7 +31,9 @@ function threadShortcutLabel(thread: RecentThreadShortcut, resolve: MessageResol
 export function shortcutHref(href: string | null | undefined): string | null {
   if (typeof href !== "string") return null;
   const trimmed = href.trim();
-  return trimmed === NEW_TASK_SHORTCUT_HREF || THREAD_SHORTCUT_HREF_PATTERN.test(trimmed)
+  return trimmed === NEW_TASK_SHORTCUT_HREF ||
+    THREAD_SHORTCUT_HREF_PATTERN.test(trimmed) ||
+    PROJECT_SHORTCUT_HREF_PATTERN.test(trimmed)
     ? trimmed
     : null;
 }

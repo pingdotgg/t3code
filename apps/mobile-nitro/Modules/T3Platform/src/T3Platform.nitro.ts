@@ -35,6 +35,22 @@ export interface AppShortcutItem {
   readonly icon: string;
 }
 
+/** A conversation or project target advertised to the OS share sheet (iOS Siri Suggestions, Android Direct Share). */
+export interface ShareTargetItem {
+  /** Stable target identifier, e.g. `t3:thread:<env>:<thread>` or `t3:project:<env>:<project>`. */
+  readonly id: string;
+  /** Display title shown on the share-sheet bubble. */
+  readonly title: string;
+  /** Secondary label (e.g. project or environment name), or empty string. */
+  readonly subtitle: string;
+  /** Target kind (`thread` or `project`). */
+  readonly kind: string;
+  /** 1–2 character uppercase monogram rendered into the native avatar icon. */
+  readonly monogram: string;
+  /** Deterministic seed for avatar tint color. */
+  readonly avatarSeed: string;
+}
+
 /** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
   /**
@@ -299,11 +315,29 @@ export declare class T3Platform extends HybridObject {
   /** Returns pending payloads handed off by the iOS Share Extension or Android Share Intent. */
   getIncomingSharePayloads(): IncomingSharePayload[];
 
-  /** Clears acknowledged native incoming-share payloads. */
+  /** Returns the target id chosen in the OS share sheet for the pending share batch, if any. */
+  getIncomingShareTargetId(): string | undefined;
+
+  /** Clears acknowledged native incoming-share payloads and any associated target id. */
   clearIncomingSharePayloads(): void;
 
   /** Calls `listener` whenever a new incoming share arrives while the app is running. */
   setIncomingShareListener(listener: (() => void) | undefined): void;
+
+  /**
+   * Donates a real user interaction with a conversation/project target to the OS share sheet
+   * (iOS `INSendMessageIntent` via `INInteraction`). No-op on Android, which uses `setDirectShareTargets`.
+   */
+  donateShareTarget(target: ShareTargetItem): void;
+
+  /** Removes deleted or renamed share targets from OS share-sheet suggestions. */
+  removeShareTargets(ids: string[]): void;
+
+  /**
+   * Publishes long-lived Direct Share targets on Android alongside launcher shortcuts without
+   * displacing launcher quick actions. No-op on iOS (which uses interaction donations).
+   */
+  setDirectShareTargets(targets: ShareTargetItem[]): void;
 
   /** Removes a temporary file at `uri` if it resides in an app-owned cache or App Group directory. */
   removeFileAtUri(uri: string): Promise<void>;

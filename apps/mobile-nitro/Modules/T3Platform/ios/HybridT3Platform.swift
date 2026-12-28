@@ -460,6 +460,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppGroupStore.getIncomingSharePayloads()
   }
 
+  func getIncomingShareTargetId() throws -> String? {
+    T3AppGroupStore.getIncomingShareTargetId()
+  }
+
   func clearIncomingSharePayloads() throws {
     T3AppGroupStore.clearIncomingSharePayloads()
   }
@@ -467,6 +471,17 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func setIncomingShareListener(listener: (any Callback<(), Void>)?) throws {
     T3AppEvents.shared.setIncomingShareListener(listener)
   }
+
+  func donateShareTarget(target: ShareTargetItem) throws {
+    T3ShareSuggestionsManager.donate(target)
+  }
+
+  func removeShareTargets(ids: [String]) throws {
+    T3ShareSuggestionsManager.remove(ids: ids)
+  }
+
+  // iOS Share Sheet suggestions are driven by real interaction donations (`donateShareTarget`).
+  func setDirectShareTargets(targets: [ShareTargetItem]) throws {}
 
   func removeFileAtUri(uri: String) throws -> any Promise<Void> {
     return .async {
