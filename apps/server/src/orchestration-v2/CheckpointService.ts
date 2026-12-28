@@ -1554,8 +1554,26 @@ export const layer: Layer.Layer<
           let baselineRef = moved
             ? startRef
             : yield* checkpointRefFor({ scopeId: id, ordinalWithinScope: baselineOrdinal });
+          const originOf = (checkpointRef: CheckpointRef) =>
+            checkpointStore
+              .checkpointOrigin({ cwd, checkpointRef })
+              .pipe(Effect.orElseSucceed(() => "none" as const));
+          let origin = yield* originOf(baselineRef);
+          // A clean start is its commit wherever the older ref is from, so nothing has to place that.
+          const startsApart =
+            origin === "elsewhere" ||
+            (origin === "unrecorded" &&
+              (cleanAtStart !== null ||
+                (known === undefined &&
+                  (yield* startedApart(input.scope, input.ordinalWithinScope, startRef)))));
+          if (!moved && startsApart) {
+            moved = true;
+            baselineRef = startRef;
+            origin = yield* originOf(startRef);
+          }
           // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
-          // copied instead of every file being staged: most repositories of a turn are untouched.
+          // copied instead of every file being staged, but only after moved-folder detection has
+          // established that no start reference needs to be persisted.
           if (
             cleanHead === null &&
             cleanAtStart === null &&
@@ -1573,23 +1591,6 @@ export const layer: Layer.Layer<
               .pipe(Effect.orElseSucceed(() => false)))
           ) {
             return unchanged;
-          }
-          const originOf = (checkpointRef: CheckpointRef) =>
-            checkpointStore
-              .checkpointOrigin({ cwd, checkpointRef })
-              .pipe(Effect.orElseSucceed(() => "none" as const));
-          let origin = yield* originOf(baselineRef);
-          // A clean start is its commit wherever the older ref is from, so nothing has to place that.
-          const startsApart =
-            origin === "elsewhere" ||
-            (origin === "unrecorded" &&
-              (cleanAtStart !== null ||
-                (known === undefined &&
-                  (yield* startedApart(input.scope, input.ordinalWithinScope, startRef)))));
-          if (!moved && startsApart) {
-            moved = true;
-            baselineRef = startRef;
-            origin = yield* originOf(startRef);
           }
           const startSaved = origin !== "none" && origin !== "elsewhere";
           // The turn before this one was recorded without its snapshot, or this one started without
