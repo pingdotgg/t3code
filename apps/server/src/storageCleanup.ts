@@ -82,6 +82,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import { detachedWorktreeRef } from "./workspace/restoreMissingWorktree.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -2857,6 +2858,20 @@ const make = Effect.gen(function* () {
             }
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
+            // The thread's branch cannot bring a detached checkout back, so keep its commit.
+            const attached = yield* git.execute({
+              operation: "StorageCleanup.detachedHead",
+              cwd: worktreePath,
+              args: ["symbolic-ref", "--quiet", "HEAD"],
+              allowNonZeroExit: true,
+            });
+            const detachedRef = yield* detachedWorktreeRef(worktreePath);
+            yield* cleanupGit(
+              attached.exitCode === 0 || deleted
+                ? ["update-ref", "-d", detachedRef]
+                : ["update-ref", detachedRef, head.commitSha],
+              repository,
+            );
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,

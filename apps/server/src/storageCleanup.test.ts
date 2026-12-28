@@ -61,6 +61,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { ServerActivation } from "./serverActivation.ts";
+import { detachedWorktreeRef } from "./workspace/restoreMissingWorktree.ts";
 import { withTurnStartLease } from "./workspace/workspaceLease.ts";
 import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -3622,7 +3623,7 @@ describe("storage cleanup reports and local file policies", () => {
   it.live("removes a clean detached worktree only when every commit is on a branch", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, worktree, command } = yield* cleanupFixture();
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
         yield* command(worktree, ["checkout", "--detach"]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "unpushed\n");
         yield* command(worktree, ["commit", "-am", "unpushed"]);
@@ -3648,6 +3649,8 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["cherry-pick", "--abort"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        const kept = yield* command(repo, ["rev-parse", yield* detachedWorktreeRef(worktree)]);
+        expect(kept.stdout).toBe((yield* command(repo, ["rev-parse", "main"])).stdout);
       }),
     ),
   );

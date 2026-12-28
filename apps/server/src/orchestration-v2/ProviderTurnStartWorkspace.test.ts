@@ -167,6 +167,8 @@ it.effect(
       yield* git(workspaceRoot, ["tag", "origin/feature/restore", threadTip]);
 
       const expectedTips = {
+        // Storage cleanup removed the checkout while it was detached from the thread branch.
+        "cleaned-detached": { tip: baseTip, file: null, upstream: null, base: "" },
         retained: { tip: threadTip, file: "thread.txt", upstream: null, base: "" },
         // A failed removal can leave the folder behind with only dependencies inside.
         leftover: { tip: threadTip, file: "thread.txt", upstream: null, base: "" },
@@ -256,20 +258,27 @@ it.effect(
           yield* git(workspaceRoot, ["switch", "--detach", "project-current"]);
           yield* git(workspaceRoot, ["remote", "remove", "origin"]);
         }
+        if (scenario === "cleaned-detached") {
+          yield* git(workspaceRoot, [
+            "update-ref",
+            yield* WorktreeRestore.detachedWorktreeRef(worktreePath),
+            baseTip,
+          ]);
+        }
         yield* fileSystem.remove(worktreePath, { recursive: true });
         if (scenario === "leftover") {
           yield* fileSystem.makeDirectory(path.join(worktreePath, "node_modules"), {
             recursive: true,
           });
         }
-        if (scenario !== "retained" && scenario !== "leftover") {
+        if (!["cleaned-detached", "retained", "leftover"].includes(scenario)) {
           yield* git(workspaceRoot, ["worktree", "prune"]);
           yield* git(workspaceRoot, ["branch", "-D", "feature/restore"]);
         }
         yield* restore.restore(thread);
         assert.equal(
           yield* git(worktreePath, ["branch", "--show-current"]),
-          "feature/restore",
+          scenario === "cleaned-detached" ? "" : "feature/restore",
           scenario,
         );
         assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), expected.tip, scenario);

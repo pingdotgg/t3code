@@ -54,6 +54,16 @@ const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
 // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
 const PENDING_SUBMODULES_MARK = "t3-submodules-pending";
 
+/** Holds the commit of a detached checkout that storage cleanup removed, until it is restored. */
+export const detachedWorktreeRef = Effect.fn("detachedWorktreeRef")(function* (
+  worktreePath: string,
+) {
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const encoded = new TextEncoder().encode(path.resolve(worktreePath));
+  return `refs/t3/detached-worktrees/${yield* digest.digestHex(Digest.sha256, encoded)}`;
+});
+
 export interface RecreatedWorktree {
   readonly project: Project;
   readonly worktreePath: string;
@@ -149,6 +159,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   const projects = yield* ProjectService.ProjectService;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const serverConfig = yield* ServerConfig.ServerConfig;
+  const digest = yield* Digest.Digest;
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
   // An empty folder, only directly inside the No project's own root, lets the thread run again.
@@ -273,6 +284,21 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   ) {
     const { cwd, worktreePath, branch } = input;
     yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
+    const detachedRef = yield* detachedWorktreeRef(worktreePath).pipe(
+      Effect.provideService(Digest.Digest, digest),
+      Effect.provideService(Path.Path, path),
+    );
+    if (yield* gitWorkflow.hasCommit({ cwd, refName: detachedRef })) {
+      // Git detaches HEAD for a ref outside refs/heads.
+      yield* gitWorkflow.createWorktree(
+        { cwd, refName: detachedRef, path: worktreePath },
+        createWorktreeOptions,
+      );
+      yield* gitWorkflow
+        .deleteRef({ cwd, refName: detachedRef })
+        .pipe(Effect.ignore({ log: true }));
+      return;
+    }
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(
