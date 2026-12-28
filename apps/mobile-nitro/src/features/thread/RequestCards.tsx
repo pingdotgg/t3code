@@ -429,6 +429,14 @@ function CustomAnswerField(props: {
       setUserInputCustomAnswer(threadRef, request, question, text);
     },
   });
+  const startDictation = () => {
+    // The input cannot refuse a word the keyboard is composing. Closing the keyboard ends that word
+    // while edits are still accepted. Android also drops a selected range, which the transcript replaces.
+    const selected = selection.current;
+    input.current?.blur();
+    if (selected !== null && selected.start !== selected.end) selection.current = selected;
+    dictation.start();
+  };
   const voiceAvailable = useGlobalVoiceInput().isAvailable;
   const { phase } = dictation.state;
   const dictating = phase !== "idle" && phase !== "error";
@@ -438,6 +446,7 @@ function CustomAnswerField(props: {
         <TextInput
           ref={input}
           multiline
+          isUserInteractionEnabled={!dictating}
           defaultValue={props.value}
           placeholder={
             question.options.length === 0
@@ -479,7 +488,7 @@ function CustomAnswerField(props: {
         <View layout={voiceAvailable ? { minWidth: 44, marginLeft: 4 } : {}}>
           <DictationButton
             dictation={dictation}
-            onStart={dictation.start}
+            onStart={startDictation}
             enabled={!props.disabled}
             large
           />
