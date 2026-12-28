@@ -463,11 +463,16 @@ export function resolveSnoozedGroupDrop(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  stacking = false,
 ): { readonly section: "snoozed"; readonly group: string } | null {
   const over = items.find((item) => item.kind === "group" && item.key === overId);
   if (over?.kind !== "group" || over.section !== "snoozed" || overId === activeKey) return null;
-  const active = items.find((item) => item.kind === "thread" && item.key === activeKey);
-  return active?.kind === "thread" && active.section === "snoozed" && active.group === over.group
+  const active = items.find((item) => item.kind !== "marker" && item.key === activeKey);
+  if (!active || active.kind === "marker") return null;
+  if (active.kind === "group") {
+    return active.group === over.group ? { section: "snoozed", group: over.group } : null;
+  }
+  return !stacking && active.section === "snoozed" && active.group === over.group
     ? null
     : { section: "snoozed", group: over.group };
 }

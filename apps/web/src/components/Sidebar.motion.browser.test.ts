@@ -62,4 +62,35 @@ describe("sidebar list motion", () => {
     expect(list.getAnimations({ subtree: true }).length).toBeLessThan(20);
     motion.dispose();
   });
+
+  it("folds a closing bottom shelf without extending the viewport scrollHeight", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "display: flex; flex-direction: column; height: 300px; overflow: auto";
+    const list = document.createElement("ul");
+    list.style.cssText =
+      "position: relative; display: flex; flex-direction: column; flex: 1; margin: 0; padding: 0";
+    const heading = document.createElement("li");
+    heading.dataset.shelfHeading = "settled";
+    heading.style.cssText = "height: 40px; margin-top: auto; list-style: none";
+    const rows = Array.from({ length: 4 }, () => {
+      const row = document.createElement("li");
+      row.dataset.threadItem = "t";
+      row.style.cssText = "height: 36px; list-style: none";
+      return row;
+    });
+    list.append(heading, ...rows);
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+
+    for (const row of rows) row.remove();
+    motion.update(true, { groups: false, shelves: true });
+
+    expect(list.querySelector("[data-fold-layer]")).not.toBeNull();
+    expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+    motion.dispose();
+  });
 });

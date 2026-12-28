@@ -227,8 +227,13 @@ export function useSidebarOutlines(input: {
   /** Keeps a group open or closed as it was when it moves to another section. */
   const setGroupCollapsed = (section: SidebarSection, groupId: string, collapsed: boolean) => {
     const key = collapseKey(section, groupId);
-    if ((stored.includes(key) !== startsCollapsed(section)) !== collapsed)
-      toggleGroup(section, groupId);
+    const shouldStore = collapsed !== startsCollapsed(section);
+    setStored((ids) => {
+      if (ids.includes(key) === shouldStore) return ids;
+      return shouldStore
+        ? [...ids, key].slice(-MAX_COLLAPSED_GROUPS)
+        : ids.filter((id) => id !== key);
+    });
   };
   const outlines = sidebarOutlines(
     input.sections,

@@ -234,6 +234,7 @@ export function SnoozeWake(props: { snoozedUntil: string; className?: string }) 
         <InfinityIcon
           role="img"
           aria-label={gt({ context: "snooze until woken by hand" })`Indefinitely`}
+          strokeWidth={1.6}
           className="size-4"
         />
       ) : (

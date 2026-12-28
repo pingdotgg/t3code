@@ -10,6 +10,7 @@ import {
 } from "./Sidebar.drag";
 import {
   resolveSidebarDropTarget,
+  resolveSnoozedGroupDrop,
   sidebarListItemId,
   sidebarMarkerId,
   type SidebarListItem,
@@ -199,6 +200,57 @@ describe("sidebar collision detection", () => {
     expect(over(home.top + 20)).toBe("heading");
     expect(over(rects[1]!.bottom + 4)).toBe(sidebarMarkerId("idle-header"));
     expect(over(rects[1]!.top)).toBe(sidebarMarkerId("pinned-divider"));
+  });
+
+  it("keeps a snoozed group in place when its awake half cannot take the drop", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      { kind: "group", key: "awake-heading", section: "active", group: "G" },
+      { kind: "thread", key: "a1", section: "active", group: "G" },
+      marker("idle-header"),
+      marker("snoozed-header"),
+      { kind: "group", key: "snoozed-heading", section: "snoozed", group: "G" },
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, "snoozed-heading", "snoozed-heading");
+    const home = rects[activeIndex]!;
+    const droppableRects = new Map(items.map((item, i) => [sidebarListItemId(item), rects[i]!]));
+    const detect = createSidebarCollisionDetection(() => false, { items });
+    const collisionRect = { ...home, top: rects[2]!.top, bottom: rects[2]!.bottom };
+    expect(
+      detect({
+        active: {
+          id: "snoozed-heading",
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects,
+        droppableContainers: [],
+        pointerCoordinates: null,
+      })[0]?.id,
+    ).toBe("snoozed-heading");
+  });
+
+  it("restricts snoozed group drops to threads and the group's own awake half", () => {
+    const items: SidebarListItem[] = [
+      { kind: "group", key: "group:active:G", section: "active", group: "G" },
+      { kind: "group", key: "group:active:H", section: "active", group: "H" },
+      thread("a1", "active"),
+      { kind: "group", key: "group:snoozed:G", section: "snoozed", group: "G" },
+      { kind: "thread", key: "s1", section: "snoozed", group: "G" },
+    ];
+    expect(resolveSnoozedGroupDrop(items, "group:active:H", "group:snoozed:G")).toBeNull();
+    expect(resolveSnoozedGroupDrop(items, "group:active:G", "group:snoozed:G")).toEqual({
+      section: "snoozed",
+      group: "G",
+    });
+    expect(resolveSnoozedGroupDrop(items, "s1", "group:snoozed:G")).toBeNull();
+    expect(resolveSnoozedGroupDrop(items, "s1", "group:snoozed:G", true)).toEqual({
+      section: "snoozed",
+      group: "G",
+    });
   });
 
   // The shelves sit at the end of the list, where the lifted card stops with its middle nearer to
@@ -593,6 +645,31 @@ describe("sidebar drag projection", () => {
       index < 5 ? rect : { ...rect, top: rect.top + 300, bottom: rect.bottom + 300 },
     );
     expect(strategy({ ...args, rects, index: 5 })?.y).toBe(0);
+  });
+
+  it("hides the Snoozed heading when a multi-select stack drains every snoozed thread", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      thread("a1", "active"),
+      marker("snoozed-header"),
+      thread("s1", "snoozed"),
+      thread("s2", "snoozed"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      {
+        items,
+        stacked: new Set(["s1", "s2"]),
+        settledOrder: [],
+        settledExpanded: false,
+        snoozedThreadCount: 2,
+      },
+      "s1",
+      "a1",
+    );
+    expect(result.get(sidebarMarkerId("snoozed-header"))?.scaleY).toBe(0);
   });
 });
 
