@@ -60,194 +60,39 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   );
 }
 
-const FENCE_OPENING_META_REGEX = /^[ \t]*(?:`{3,}|~{3,})[ \t]*\S+[ \t]+(.+)$/;
-const FENCE_UNQUOTED_ATTR_VALUE_REGEX = /^[^\s="']+=(.*)$/;
-const FENCE_INFO_ESCAPE_OR_ENTITY_REGEX =
-  /\\([!-/:-@[-`{-~])|(&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});)/g;
-const QUOTE_ENTITY_REGEX = /^&(?:quot|apos|#0{0,5}(?:34|39)|#[xX]0{0,4}(?:22|27));/i;
-const WINDOWS_PATH_PREFIX_REGEX = /^(?:[A-Za-z]:|\.{1,2})\\/;
-const SURVIVING_BACKSLASH_REGEX = /\\(?![!-/:-@[-`{-~]|$)/;
+const FENCE_OPENING_META_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S+[ \t]+(.+)$/;
+const FENCE_ESCAPE_REGEX = /\\([!-/:-@[-`{-~])|&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]*);/g;
+const FENCE_WORD_PREFIX_REGEX = /^(?:[^\s="'\\]+=)?["']?/;
+const WINDOWS_ROOT_REGEX = /^(?:[A-Za-z]:|\.{1,2})\\/;
+const SURVIVING_BACKSLASH_REGEX = /\\(?![!-/:-@[-`{-~])/;
+const FILE_EXTENSION_END_REGEX = /\.[A-Za-z0-9]+["']?$/;
 
-function decodeFenceEntity(entity: string): string {
-  if (!entity.startsWith("&#")) return decodeHTMLStrict(entity);
-  const isHex = entity[2] === "x" || entity[2] === "X";
-  const codePoint = Number.parseInt(entity.slice(isHex ? 3 : 2, -1), isHex ? 16 : 10);
-  if (
-    !Number.isFinite(codePoint) ||
-    codePoint <= 0 ||
-    codePoint > 0x10ffff ||
-    (codePoint >= 0xd800 && codePoint <= 0xdfff)
-  ) {
-    return "\uFFFD";
-  }
-  return String.fromCodePoint(codePoint);
-}
-
-function decodeFenceInfo(raw: string, keepBackslashEscapes = false): string {
-  return raw.replace(
-    FENCE_INFO_ESCAPE_OR_ENTITY_REGEX,
-    (match, escaped: string | undefined, entity: string | undefined) => {
-      if (escaped !== undefined) return keepBackslashEscapes ? match : escaped;
-      if (entity !== undefined) return decodeFenceEntity(entity);
-      return match;
-    },
+function decodeFenceText(raw: string, keepBackslashes: boolean): string {
+  return raw.replace(FENCE_ESCAPE_REGEX, (match, escaped: string | undefined) =>
+    escaped === undefined ? decodeHTMLStrict(match) : keepBackslashes ? match : escaped,
   );
 }
 
-function matchQuoteDelimiter(
-  raw: string,
-  index: number,
-): { quote: '"' | "'"; length: number } | null {
-  const ch = raw[index];
-  if (ch === '"' || ch === "'") return { quote: ch, length: 1 };
-  if (ch !== "&") return null;
-  const match = QUOTE_ENTITY_REGEX.exec(raw.slice(index, index + 10));
-  if (!match) return null;
-  const decoded = decodeFenceEntity(match[0]);
-  return decoded === '"' || decoded === "'" ? { quote: decoded, length: match[0].length } : null;
-}
-
-function isWindowsPathValue(value: string): boolean {
-  if (!value.includes("\\") || value.includes("\\\\")) return false;
-  return (
-    WINDOWS_PATH_PREFIX_REGEX.test(value) ||
-    (WINDOWS_PATH_START_REGEX.test(value) && SURVIVING_BACKSLASH_REGEX.test(value))
-  );
-}
-
-function findQuotedAttrUnit(
-  raw: string,
-  start: number,
-): { valStart: number; closeStart: number; end: number } | null {
-  let eq = start;
-  while (eq < raw.length) {
-    const ch = raw[eq];
-    if (ch === "=") break;
-    if (ch === " " || ch === "\t" || ch === '"' || ch === "'") return null;
-    eq++;
-  }
-  if (eq === start || eq >= raw.length) return null;
-  const open = matchQuoteDelimiter(raw, eq + 1);
-  if (!open) return null;
-  const valStart = eq + 1 + open.length;
-  for (let j = valStart; j < raw.length; j++) {
-    if (raw[j] === "\\" && (raw[j + 1] === "\\" || raw[j + 1] === "&")) {
-      j++;
-      continue;
-    }
-    const close = matchQuoteDelimiter(raw, j);
-    if (close && close.quote === open.quote) {
-      return { valStart, closeStart: j, end: j + close.length };
-    }
-  }
-  return null;
-}
-
-function isCompleteWindowsPathToken(token: string): boolean {
-  const normalized = fencePathToken(token);
-  return FENCE_FILENAME_TOKEN_REGEX.test(normalized) || FENCE_DOTFILE_TOKEN_REGEX.test(normalized);
-}
-
-function restoreQuotedLabel(value: string, suffix: string): string {
-  let trailingBackslashes = 0;
-  while (
-    suffix.length === 1 &&
-    trailingBackslashes < value.length &&
-    value[value.length - 1 - trailingBackslashes] === "\\"
-  ) {
-    trailingBackslashes++;
-  }
-  const hasTrailingEscape = trailingBackslashes % 2 === 1;
-  let inWindowsPath = false;
-  let prevWasWindowsPath = false;
-  let keepTrailingBackslash = false;
-  let out = "";
-  let cursor = 0;
-  for (const match of value.matchAll(/\S+/g)) {
-    const start = match.index;
-    const word = match[0];
-    const isLastAtEnd = start + word.length === value.length;
-    out += value.slice(cursor, start);
-    const keepBackslashes =
-      isWindowsPathValue(word) ||
-      (inWindowsPath && word.includes("\\") && !word.includes("\\\\")) ||
-      (prevWasWindowsPath &&
-        word.includes("\\.") &&
-        !word.includes("\\\\") &&
-        isCompleteWindowsPathToken(word));
-    if (keepBackslashes) {
-      inWindowsPath = !isCompleteWindowsPathToken(word);
-      prevWasWindowsPath = true;
-      if (isLastAtEnd && hasTrailingEscape) keepTrailingBackslash = true;
-    } else {
-      prevWasWindowsPath = false;
-    }
-    const wordToDecode =
-      isLastAtEnd && hasTrailingEscape && !keepTrailingBackslash ? word.slice(0, -1) : word;
-    out += decodeFenceInfo(wordToDecode, keepBackslashes);
-    cursor = start + word.length;
-  }
-  out += value.slice(cursor);
-  const tail = hasTrailingEscape && !keepTrailingBackslash ? `\\${suffix}` : suffix;
-  return out + decodeFenceInfo(tail);
-}
-
-// Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` and `title="C:\Program Files\.env"`
-// arrive without those backslashes. Restore single backslashes in Windows path units while
-// leaving lone escapes such as `a\_b.ts` and doubled `C:\\a` decoded.
+// Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A drive or dot
+// root, or a backslash Markdown leaves alone, marks a Windows path, which runs on over spaces until a
+// file extension or the next attribute; a lone escape such as `a\_b.ts` and a doubled `C:\\a` stay decoded.
 function restoreWindowsPaths(meta: string, info: string): string {
-  const rawMeta = FENCE_OPENING_META_REGEX.exec(info)?.[1]?.trim();
-  if (!rawMeta || !rawMeta.includes("\\")) return meta;
-  if (decodeFenceInfo(rawMeta).trim() !== meta) return meta;
-  let afterUnquotedWindowsPath = false;
-  let out = "";
-  let i = 0;
-  while (i < rawMeta.length) {
-    const ch = rawMeta[i];
-    if (ch === " " || ch === "\t") {
-      out += ch;
-      i++;
-      continue;
-    }
-    const quoted = findQuotedAttrUnit(rawMeta, i);
-    if (quoted) {
-      afterUnquotedWindowsPath = false;
-      const prefix = rawMeta.slice(i, quoted.valStart);
-      const value = rawMeta.slice(quoted.valStart, quoted.closeStart);
-      const suffix = rawMeta.slice(quoted.closeStart, quoted.end);
-      out += decodeFenceInfo(prefix) + restoreQuotedLabel(value, suffix);
-      i = quoted.end;
-      continue;
-    }
-    let end = i;
-    while (end < rawMeta.length && rawMeta[end] !== " " && rawMeta[end] !== "\t") end++;
-    const unit = rawMeta.slice(i, end);
-    const unquotedAttr = FENCE_UNQUOTED_ATTR_VALUE_REGEX.exec(unit);
-    const isAttr = unquotedAttr !== null;
-    const value = unquotedAttr?.[1] ?? unit;
-    const keepBackslashes =
-      isWindowsPathValue(value) ||
-      (afterUnquotedWindowsPath && !isAttr && value.includes("\\") && !value.includes("\\\\"));
-    if (isAttr) {
-      afterUnquotedWindowsPath = false;
-    } else if (
-      keepBackslashes &&
-      (afterUnquotedWindowsPath || WINDOWS_PATH_START_REGEX.test(value))
-    ) {
-      afterUnquotedWindowsPath = !isCompleteWindowsPathToken(value);
-    }
-    out += decodeFenceInfo(unit, keepBackslashes);
-    i = end;
-  }
-  return out.trim();
-}
-
-function lineEndOffset(text: string, start: number): number {
-  for (let i = start; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code === 10 || code === 13) return i;
-  }
-  return text.length;
+  const raw = FENCE_OPENING_META_REGEX.exec(info)?.[1]?.trim();
+  if (!raw || decodeFenceText(raw, false) !== meta) return meta;
+  let inPath = false;
+  return raw.replace(/\S+/g, (word) => {
+    const text = decodeHTMLStrict(word);
+    const prefix = FENCE_WORD_PREFIX_REGEX.exec(text)?.[0] ?? "";
+    if (prefix.includes("=")) inPath = false;
+    const value = text.slice(prefix.length);
+    const single = value.includes("\\") && !value.includes("\\\\");
+    const rooted = single && WINDOWS_ROOT_REGEX.test(value);
+    const survives = single && SURVIVING_BACKSLASH_REGEX.test(value);
+    const keep = single && (inPath || rooted || survives);
+    inPath ||= rooted || (survives && WINDOWS_PATH_START_REGEX.test(value));
+    if (FILE_EXTENSION_END_REGEX.test(value)) inPath = false;
+    return decodeFenceText(word, keep);
+  });
 }
 
 export function extractPreCodeMeta(node: unknown, text: string): string | undefined {
@@ -267,12 +112,12 @@ export function extractPreCodeMeta(node: unknown, text: string): string | undefi
   );
   const meta = codeNode?.properties?.dataCodeMeta ?? codeNode?.data?.meta;
   if (typeof meta !== "string" || meta.trim().length === 0) return undefined;
-  const trimmedMeta = meta.trim();
   const start = pre?.position?.start.offset;
-  if (start === undefined) return trimmedMeta;
-  const info = text.slice(start, lineEndOffset(text, start));
-  if (!info.includes("\\")) return trimmedMeta;
-  return restoreWindowsPaths(trimmedMeta, info);
+  if (start === undefined) return meta.trim();
+  const lineEnd = /[\r\n]|$/g;
+  lineEnd.lastIndex = start;
+  const info = text.slice(start, lineEnd.exec(text)?.index);
+  return info.includes("\\") ? restoreWindowsPaths(meta.trim(), info) : meta.trim();
 }
 
 function lineBreakCount(text: string) {
