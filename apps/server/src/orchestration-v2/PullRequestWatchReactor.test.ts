@@ -1471,6 +1471,129 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  it.effect("batches approvals and failures separately per watched head", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("approval-batches");
+      let headSha = "aaaaaaaaaa";
+      let checks: PullRequestDetail["checks"] = [];
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.succeed({ status: JSON.stringify([headSha, checks]), remarks: "" }),
+              detail: () =>
+                Effect.sync(() => ({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`${threadId}-project`),
+                    number: key.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  headSha,
+                  checks,
+                })),
+            }),
+          ),
+        ),
+      );
+      const approval = (name: string) => ({
+        name,
+        status: "action-required" as const,
+        description: null,
+        url: null,
+      });
+      // Keep the first notification active while the next two arrive in separate sweeps.
+      checks = [approval("Build")];
+      yield* reactor.sweep;
+      checks = [approval("Test")];
+      yield* reactor.sweep;
+      checks = [approval("Test"), approval("Preview")];
+      yield* reactor.sweep;
+      const notices = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
+        ({ runs, messages }) =>
+          runs.map((run) => ({
+            status: run.status,
+            text: messages.find((message) => message.id === run.userMessageId)?.text ?? "",
+          })),
+      );
+      const pending = yield* notices;
+      assert.deepEqual(
+        pending.map((notice) => notice.status),
+        ["starting", "queued"],
+      );
+      assert.include(pending[0]!.text, "Build");
+      assert.notInclude(pending[0]!.text, "Preview");
+      assert.include(pending[1]!.text, "Test");
+      assert.include(pending[1]!.text, "Preview");
+      assert.notInclude(pending[1]!.text, "Build");
+
+      checks = Array.from({ length: 28 }, (_, index) => approval(`Job ${index}`));
+      yield* reactor.sweep;
+      const batched = yield* notices;
+      assert.lengthOf(batched, 2);
+      assert.include(batched[1]!.text, "and 20 more");
+
+      headSha = "bbbbbbbbbb";
+      checks = [approval("Deploy")];
+      yield* reactor.sweep;
+      const pushed = yield* notices;
+      assert.lengthOf(pushed, 3);
+      assert.include(pushed[2]!.text, "Deploy");
+      assert.notInclude(pushed[2]!.text, "Preview");
+
+      const failure = (name: string, attemptId: string) => ({
+        name,
+        status: "failure" as const,
+        description: null,
+        attemptId,
+        url: `https://github.com/o/r/actions/runs/1/job/${attemptId}`,
+      });
+      const pendingJob = { ...approval("Deploy"), status: "pending" as const };
+      checks = [failure("Lint", "1"), pendingJob];
+      yield* reactor.sweep;
+      checks = [failure("Lint", "1"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      const red = yield* notices;
+      assert.lengthOf(red, 4);
+      assert.deepEqual(red.slice(0, 3), pushed);
+      assert.include(red[3]!.text, "/job/1");
+      assert.include(red[3]!.text, "/job/2");
+
+      const others = [
+        { ...approval("Lint"), status: "failure" as const, url: "https://ci.example/lint" },
+        ...Array.from({ length: 9 }, (_, i) => failure(`Job ${i}`, String(60 + i))),
+      ];
+      checks = [...others, failure("Lint", "3"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      checks = [...others, failure("Lint", "4"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      // The final read must keep the recent retry above the cutoff even in host order.
+      checks = [...others, failure("Lint", "4"), { ...pendingJob, status: "success" }];
+      yield* reactor.sweep;
+      const retried = yield* notices;
+      assert.lengthOf(retried, 4);
+      assert.include(retried[3]!.text, "1 passed, 11 still failing");
+      assert.include(retried[3]!.text, "/job/4");
+      assert.include(retried[3]!.text, "/job/68");
+      assert.notInclude(retried[3]!.text, "https://ci.example/lint");
+      assert.include(retried[3]!.text, "and 1 more");
+      assert.notInclude(retried[3]!.text, "/job/3");
+      assert.notInclude(retried[3]!.text, "/job/2");
+
+      headSha = "cccccccccc";
+      checks = [failure("Deploy", "5")];
+      yield* reactor.sweep;
+      const next = yield* notices;
+      assert.lengthOf(next, 5);
+      assert.include(next[4]!.text, "/job/5");
+      assert.notInclude(next[4]!.text, "/job/4");
+    }),
+  );
+
   it.effect("a narrowed watch starts no turn for other news and none after it is stopped", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1716,129 +1839,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         });
         assert.deepEqual(yield* orchestrator.getThreadShell(threadId), saved);
       }),
-  );
-
-  it.effect("batches approvals and failures separately per watched head", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const { threadId, key } = yield* createWatchedThread("approval-batches");
-      let headSha = "aaaaaaaaaa";
-      let checks: PullRequestDetail["checks"] = [];
-      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerWatchSource({
-              watchFingerprint: () =>
-                Effect.succeed({ status: JSON.stringify([headSha, checks]), remarks: "" }),
-              detail: () =>
-                Effect.sync(() => ({
-                  ...watchedPullRequestDetail({
-                    projectId: ProjectId.make(`${threadId}-project`),
-                    number: key.number,
-                    at: "2026-10-02T12:00:00.000Z",
-                  }),
-                  headSha,
-                  checks,
-                })),
-            }),
-          ),
-        ),
-      );
-      const approval = (name: string) => ({
-        name,
-        status: "action-required" as const,
-        description: null,
-        url: null,
-      });
-      // Keep the first notification active while the next two arrive in separate sweeps.
-      checks = [approval("Build")];
-      yield* reactor.sweep;
-      checks = [approval("Test")];
-      yield* reactor.sweep;
-      checks = [approval("Test"), approval("Preview")];
-      yield* reactor.sweep;
-      const notices = Effect.map(
-        orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
-        ({ runs, messages }) =>
-          runs.map((run) => ({
-            status: run.status,
-            text: messages.find((message) => message.id === run.userMessageId)?.text ?? "",
-          })),
-      );
-      const pending = yield* notices;
-      assert.deepEqual(
-        pending.map((notice) => notice.status),
-        ["starting", "queued"],
-      );
-      assert.include(pending[0]!.text, "Build");
-      assert.notInclude(pending[0]!.text, "Preview");
-      assert.include(pending[1]!.text, "Test");
-      assert.include(pending[1]!.text, "Preview");
-      assert.notInclude(pending[1]!.text, "Build");
-
-      checks = Array.from({ length: 28 }, (_, index) => approval(`Job ${index}`));
-      yield* reactor.sweep;
-      const batched = yield* notices;
-      assert.lengthOf(batched, 2);
-      assert.include(batched[1]!.text, "and 20 more");
-
-      headSha = "bbbbbbbbbb";
-      checks = [approval("Deploy")];
-      yield* reactor.sweep;
-      const pushed = yield* notices;
-      assert.lengthOf(pushed, 3);
-      assert.include(pushed[2]!.text, "Deploy");
-      assert.notInclude(pushed[2]!.text, "Preview");
-
-      const failure = (name: string, attemptId: string) => ({
-        name,
-        status: "failure" as const,
-        description: null,
-        attemptId,
-        url: `https://github.com/o/r/actions/runs/1/job/${attemptId}`,
-      });
-      const pendingJob = { ...approval("Deploy"), status: "pending" as const };
-      checks = [failure("Lint", "1"), pendingJob];
-      yield* reactor.sweep;
-      checks = [failure("Lint", "1"), failure("Test", "2"), pendingJob];
-      yield* reactor.sweep;
-      const red = yield* notices;
-      assert.lengthOf(red, 4);
-      assert.deepEqual(red.slice(0, 3), pushed);
-      assert.include(red[3]!.text, "/job/1");
-      assert.include(red[3]!.text, "/job/2");
-
-      const others = [
-        { ...approval("Lint"), status: "failure" as const, url: "https://ci.example/lint" },
-        ...Array.from({ length: 9 }, (_, i) => failure(`Job ${i}`, String(60 + i))),
-      ];
-      checks = [...others, failure("Lint", "3"), failure("Test", "2"), pendingJob];
-      yield* reactor.sweep;
-      checks = [...others, failure("Lint", "4"), failure("Test", "2"), pendingJob];
-      yield* reactor.sweep;
-      // The final read must keep the recent retry above the cutoff even in host order.
-      checks = [...others, failure("Lint", "4"), { ...pendingJob, status: "success" }];
-      yield* reactor.sweep;
-      const retried = yield* notices;
-      assert.lengthOf(retried, 4);
-      assert.include(retried[3]!.text, "1 passed, 11 still failing");
-      assert.include(retried[3]!.text, "/job/4");
-      assert.include(retried[3]!.text, "/job/68");
-      assert.notInclude(retried[3]!.text, "https://ci.example/lint");
-      assert.include(retried[3]!.text, "and 1 more");
-      assert.notInclude(retried[3]!.text, "/job/3");
-      assert.notInclude(retried[3]!.text, "/job/2");
-
-      headSha = "cccccccccc";
-      checks = [failure("Deploy", "5")];
-      yield* reactor.sweep;
-      const next = yield* notices;
-      assert.lengthOf(next, 5);
-      assert.include(next[4]!.text, "/job/5");
-      assert.notInclude(next[4]!.text, "/job/4");
-    }),
   );
 
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
