@@ -1739,16 +1739,19 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
           ),
         );
+      if (input.afterSequence > highWater) {
+        return yield* snapshotThenLive();
+      }
+      // An idle thread's cursor sits at its own high-water: nothing was missed, so skip replay queries.
+      if (input.afterSequence === highWater) {
+        return initialThenLive([], highWater);
+      }
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
         ),
       );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
-      if (
-        input.afterSequence > highWater ||
-        (input.afterSequence < highWater && input.afterSequence < prunedThrough)
-      ) {
+      if (input.afterSequence < prunedThrough) {
         return yield* snapshotThenLive();
       }
       const stats = yield* applicationEvents
@@ -2103,11 +2106,14 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 enrichment: enrichmentRefreshes,
               });
             });
+      const activeSubagentThreadIds = yield* Effect.cached(
+        threadManagement.listActiveSubagentThreadIds(),
+      );
       const resume = yield* planShellResume(
         applicationEvents,
         input.afterSequence,
         yield* applicationEvents.latestApplicationSequence,
-        threadManagement.listActiveSubagentThreadIds(),
+        activeSubagentThreadIds,
         input.eventLogId,
       );
       yield* Effect.annotateCurrentSpan({
@@ -2124,7 +2130,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const projectMetadata = yield* Effect.forkChild(loadProjectMetadataSnapshot(highWater), {
         startImmediately: true,
       });
-      subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
+      subagentThreadIds = new Set(yield* activeSubagentThreadIds);
       let replayed: ReadonlyArray<ShellApplicationEvent> | undefined;
       if (input.afterSequence < highWater) {
         if (resume.kind === "changes") {
@@ -5316,21 +5322,29 @@ export const makeWsRoute = <E, R>(
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
-    const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
-    const refusedUpdates = yield* ServerSelfUpdate.RefusedUpdates;
-    const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
-    const npmRelease = yield* NpmRelease.NpmRelease;
-    const pullRequests = yield* PullRequestService.PullRequestService;
-    const issues = yield* IssueService.IssueService;
-    const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-    const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
-    const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
-    const peerLinks = yield* PeerLinks.PeerLinks;
-    const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
-    const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
-    const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
-    const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
-    const sql = yield* SqlClient.SqlClient;
+    // Share server-lifetime services across connections: installs outlive the connection that
+    // started them and lock across clients, and PR caches invalidate every client's HTTP diffs.
+    const sharedServices = yield* Effect.context<
+      | SqlClient.SqlClient
+      | AcpRegistrySessions.AcpRegistrySessions
+      | ProviderMaintenanceRunner.ProviderMaintenanceRunner
+      | NpmRelease.NpmRelease
+      | ServerSelfUpdate.ServerSelfUpdate
+      | ServerSelfUpdate.RefusedUpdates
+      | PullRequestService.PullRequestService
+      | IssueService.IssueService
+      | ThreadIssueService.ThreadIssueService
+      | IssueTrackerConnections.IssueTrackerConnections
+      | OtlpEndpointCheck.OtlpEndpointCheck
+      | PullRequestReviewGuideService.PullRequestReviewGuideService
+      | PeerLinks.PeerLinks
+      | PeerLinkRequests.PeerLinkRequests
+      | PeerThreadRelay.PeerThreadRelay
+      | PeerClientPairing.PeerClientPairing
+      | ThreadHandoff.ThreadHandoff
+      | SourceControlDiscovery.SourceControlDiscovery
+    >();
+    const layerSharedServices = Layer.succeedContext(sharedServices);
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
         Effect.provide(
@@ -5350,54 +5364,26 @@ export const layer = Layer.unwrap(
             ).pipe(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
-              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              // Installs outlive the connection that started them and lock across clients.
-              Layer.provide(
-                Layer.succeed(
-                  ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-                  providerMaintenanceRunner,
-                ),
-              ),
-              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.RefusedUpdates, refusedUpdates)),
-              // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
-              Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-              Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-              Layer.provide(
-                Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
-              ),
-              Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(
-                Layer.succeed(
-                  PullRequestReviewGuideService.PullRequestReviewGuideService,
-                  reviewGuides,
-                ),
-              ),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-              Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-              Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
-              Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(
-                SourceControlDiscovery.layer.pipe(
-                  Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
-                      Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              Layer.provide(layerSharedServices),
             ),
           ),
         ),
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(
+  Layer.provide(NpmRelease.layer),
+  Layer.provide(AcpRegistrySessions.layer),
+  Layer.provide(OtlpEndpointCheck.layer),
+  Layer.provide(
+    SourceControlDiscovery.layer.pipe(
+      Layer.provide(
+        SourceControlProviderRegistry.layer.pipe(
+          Layer.provide(SourceControlBuiltInDrivers.layer),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+        ),
+      ),
+    ),
+  ),
+);

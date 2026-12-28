@@ -3741,14 +3741,24 @@ it.effect.each([
         createdAt: now,
         updatedAt: now,
       });
+      let listActiveSubagentThreadIdsCalls = 0;
       const subscription = Effect.gen(function* () {
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         if (scope === "thread") {
           return yield* subscribeOrchestrationV2Thread({
             threadId,
             afterSequence: last!.sequence,
-          }).pipe(Effect.as([]));
+          }).pipe(
+            Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+              ...events,
+              prunedThroughSequence: Effect.die("idle thread resume must not query prunedThrough"),
+              getAgentReplayStats: () =>
+                Effect.die("idle thread resume must not query replay stats"),
+              readAgentEvents: () => Stream.die("idle thread resume must not read replay events"),
+            }),
+            Effect.as([]),
+          );
         }
-        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,
           requestCompletionMarker: true,
@@ -3777,7 +3787,11 @@ it.effect.each([
           getThreadSnapshot: () => Effect.die("snapshot"),
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
-          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () =>
+            Effect.sync(() => {
+              listActiveSubagentThreadIdsCalls += 1;
+              return [];
+            }),
           streamStoredEventsFrom: () => Stream.empty,
         }),
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
@@ -3806,6 +3820,9 @@ it.effect.each([
         Exit.isFailure(exit) ? Cause.squash(exit.cause) : Array.from(exit.value),
         kinds,
       );
+      if (scope === "shell") {
+        assert.equal(listActiveSubagentThreadIdsCalls, 1);
+      }
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

@@ -111,7 +111,9 @@ function testSession(
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    currentInitialConfig: Effect.succeedNone,
     inboundFrames: Effect.succeed(0),
+    awaitInboundFrameAfter: () => Effect.never,
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
@@ -2722,7 +2724,7 @@ describe("EnvironmentThreads", () => {
               : undefined,
         });
         yield* Deferred.await(sent);
-        yield* Queue.offer(harness.wakeups, "application-active");
+        yield* harness.replaceSession;
         yield* awaitSubscriptionCount(harness, 2);
         yield* Queue.offer(harness.inputs, titleUpdated("Live", LONG_BATCH + 9));
         const titles: Array<string | undefined> = [];
@@ -2802,5 +2804,231 @@ describe("EnvironmentThreads", () => {
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
+  );
+
+  it.effect(
+    "discards buffered opening-session items when initialConfig reports an incompatible protocol version",
+    () =>
+      Effect.gen(function* () {
+        const inputs = yield* Queue.unbounded<TestThreadInput>();
+        const configDeferred = yield* Deferred.make<object>();
+        const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>(
+          [],
+        );
+        const subscribed = yield* Deferred.make<void>();
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+            Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+              Stream.drain,
+              Stream.concat(
+                Stream.fromQueue(inputs).pipe(
+                  Stream.mapEffect((item) =>
+                    item === TEST_DEFECT
+                      ? Effect.die(item)
+                      : item instanceof Error
+                        ? Effect.fail(item)
+                        : Effect.succeed(item),
+                  ),
+                ),
+              ),
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: () => Effect.die("Unexpected getTurnItem"),
+        } as unknown as WsRpcProtocolClient;
+        const openingRpc = testSession(client, Deferred.await(configDeferred));
+        const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          phase: "connecting",
+          stage: "synchronizing",
+          attempt: 1,
+        });
+        const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.none(),
+        );
+        const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.some(openingRpc),
+        );
+        const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+          Option.some(PREPARED),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: supervisorState,
+          session: supervisorSession,
+          openingSession,
+          prepared,
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () =>
+            Effect.succeedSome({
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: BASE_PROJECTION,
+            }),
+          saveThread: (_envId, thread) =>
+            Ref.update(savedThreads, (current) => [...current, thread]),
+          saveThreadIfNewer: () => Effect.succeed(false),
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+          load: () => Effect.succeed({ _tag: "unavailable" } satisfies ThreadSnapshotLoadResult),
+        });
+
+        const state = yield* makeEnvironmentThreadState(THREAD_ID).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+        );
+
+        yield* Deferred.await(subscribed);
+        yield* Queue.offerAll(inputs, [
+          titleUpdated("Incompatible server title", CACHED_SNAPSHOT_SEQUENCE + 1),
+          synchronized(),
+        ]);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        // Resolve initialConfig with an incompatible orchestrationProtocolVersion (v1).
+        yield* Deferred.succeed(configDeferred, {
+          environment: {
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.1",
+            orchestrationProtocolVersion: 1,
+            capabilities: {},
+          },
+          threadSnapshotPagination: true,
+        });
+        yield* TestClock.adjust("50 millis");
+
+        const current = yield* SubscriptionRef.get(state);
+        expect(Option.getOrThrow(current.data).thread.title).toBe("Cached thread");
+        expect(current.status).not.toBe("live");
+        expect(yield* Ref.get(savedThreads)).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "ignores late onDefect/onExpectedFailure from a dying unverified openingSession even after setDisconnected runs",
+    () =>
+      Effect.gen(function* () {
+        const inputs = yield* Queue.unbounded<TestThreadInput>();
+        const configDeferred = yield* Deferred.make<object>();
+        const subscribed = yield* Deferred.make<void>();
+        const subCount = yield* Ref.make(0);
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+            Stream.fromEffect(
+              Ref.update(subCount, (n) => n + 1).pipe(
+                Effect.andThen(Deferred.succeed(subscribed, undefined)),
+              ),
+            ).pipe(
+              Stream.drain,
+              Stream.concat(
+                Stream.fromQueue(inputs).pipe(
+                  Stream.mapEffect((item) =>
+                    item === TEST_DEFECT
+                      ? Effect.die(item)
+                      : item instanceof Error
+                        ? Effect.fail(item)
+                        : Effect.succeed(item),
+                  ),
+                ),
+              ),
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: () => Effect.die("Unexpected getTurnItem"),
+        } as unknown as WsRpcProtocolClient;
+        const openingRpc = testSession(client, Deferred.await(configDeferred));
+        const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          phase: "connecting",
+          stage: "synchronizing",
+          attempt: 1,
+        });
+        const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.none(),
+        );
+        const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.some(openingRpc),
+        );
+        const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+          Option.some(PREPARED),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: supervisorState,
+          session: supervisorSession,
+          openingSession,
+          prepared,
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () =>
+            Effect.succeedSome({
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: BASE_PROJECTION,
+            }),
+          saveThread: () => Effect.void,
+          saveThreadIfNewer: () => Effect.succeed(false),
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+          load: () => Effect.succeed({ _tag: "unavailable" } satisfies ThreadSnapshotLoadResult),
+        });
+
+        const state = yield* makeEnvironmentThreadState(THREAD_ID).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+        );
+
+        yield* Deferred.await(subscribed);
+
+        // Simulate supervisor clearing openingSession and transitioning state -> setDisconnected
+        // runs BEFORE the dying stream's error/defect is processed.
+        yield* SubscriptionRef.set(openingSession, Option.none());
+        yield* SubscriptionRef.set(supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          phase: "backoff" as const,
+          attempt: 1,
+        });
+        yield* Queue.offer(
+          inputs,
+          new OrchestrationV2GetThreadProjectionError({
+            threadId: THREAD_ID,
+            message: "late error from dying unverified socket",
+          }),
+        );
+        yield* TestClock.adjust("50 millis");
+
+        const current = yield* SubscriptionRef.get(state);
+        expect(Option.isNone(current.error)).toBe(true);
+        expect(yield* Ref.get(subCount)).toBe(1);
+      }),
   );
 });

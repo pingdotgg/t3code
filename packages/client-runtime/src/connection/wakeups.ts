@@ -12,6 +12,22 @@ export type ConnectionWakeup =
   | "credentials-changed"
   | "network-changed";
 
+/** An app away at least this long was likely suspended, which can kill its socket silently. */
+export const LONG_BACKGROUND_AFTER_MS = 10_000;
+
+export type MeasuredApplicationActiveWakeup = Extract<
+  ConnectionWakeup,
+  "application-active-probe" | "application-active-long"
+>;
+
+export function classifyApplicationActiveWakeup(
+  backgroundMs: number,
+): MeasuredApplicationActiveWakeup {
+  return backgroundMs >= LONG_BACKGROUND_AFTER_MS
+    ? "application-active-long"
+    : "application-active-probe";
+}
+
 function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
   return (
     reason === "application-active" ||
@@ -22,12 +38,6 @@ function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
 
 export function resetsRetryBackoff(reason: ConnectionWakeup): boolean {
   return isApplicationActiveWakeup(reason) || reason === "network-changed";
-}
-
-// A resume from suspension leaves freshness to the supervisor's probe: a socket that answers it has
-// delivered every earlier update, and a socket that fails it is replaced, which resubscribes.
-export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {
-  return reason === "application-active";
 }
 
 // A brief app switch (the mobile probe) does not justify listing the whole account again.

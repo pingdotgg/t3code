@@ -42,9 +42,7 @@ type RuntimeLayerSource =
   | typeof ClientTracer.layer
   | ReturnType<typeof ManagedRelayLayer.layer>;
 
-// A ManagedRuntime keeps a failed build forever. Provide this layer directly where a later attempt
-// must recover, such as after the desktop app had no address for its server yet.
-export const primaryHttpLayer = PrimaryEnvironmentHttpClient.layer.pipe(
+const primaryHttpLayer = PrimaryEnvironmentHttpClient.layer.pipe(
   Layer.provide(PrimaryEnvironmentHttpLayer.layer),
 );
 

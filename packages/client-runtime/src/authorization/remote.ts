@@ -324,6 +324,74 @@ export const resolveDirectBearerWebSocketConnection = Effect.fn(
   };
 });
 
+export const resolveDirectDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly accessToken: string;
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
+    accessToken: input.accessToken,
+  });
+  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
+  return {
+    socketUrl: url.toString(),
+    socketHeaders: {
+      authorization: `DPoP ${input.accessToken}`,
+      dpop: upgradeProof,
+    },
+  };
+});
+
+export const buildBearerWebSocketConnectionUrl = Effect.fn(
+  "clientRuntime.authorization.buildBearerWebSocketConnectionUrl",
+)(function* (input: {
+  readonly wsBaseUrl: string;
+  readonly ticket: string;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  url.searchParams.set("wsTicket", input.ticket);
+  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
+  return url.toString();
+});
+
+export const buildDpopWebSocketConnectionUrl = Effect.fn(
+  "clientRuntime.authorization.buildDpopWebSocketConnectionUrl",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly ticket: string;
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
+    accessToken: input.ticket,
+  });
+  url.searchParams.set("wsTicket", input.ticket);
+  url.searchParams.set("dpop", upgradeProof);
+  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
+  return url.toString();
+});
+
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {
@@ -341,10 +409,12 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
 
-  const url = rpcSocketUrl(input.wsBaseUrl);
-  url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
-  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
-  return url.toString();
+  return yield* buildBearerWebSocketConnectionUrl({
+    wsBaseUrl: input.wsBaseUrl,
+    ticket: Redacted.value(issued.ticket),
+    ...(input.clientMetadata ? { clientMetadata: input.clientMetadata } : {}),
+    ...(input.connectionMethod ? { connectionMethod: input.connectionMethod } : {}),
+  });
 });
 
 /**
@@ -386,14 +456,11 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     ),
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
-  const url = rpcSocketUrl(input.wsBaseUrl);
-  const upgradeProof = yield* input.createProof({
-    method: "GET",
-    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
-    accessToken: Redacted.value(issued.ticket),
+  return yield* buildDpopWebSocketConnectionUrl({
+    wsBaseUrl: input.wsBaseUrl,
+    ticket: Redacted.value(issued.ticket),
+    createProof: input.createProof,
+    ...(input.clientMetadata ? { clientMetadata: input.clientMetadata } : {}),
+    ...(input.connectionMethod ? { connectionMethod: input.connectionMethod } : {}),
   });
-  url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
-  url.searchParams.set("dpop", upgradeProof);
-  yield* appendClientAnalyticsParams(url, input.clientMetadata, input.connectionMethod);
-  return url.toString();
 });

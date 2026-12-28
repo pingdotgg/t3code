@@ -695,13 +695,19 @@ export const reconnectHost = Effect.fn("ClientStory.reconnectHost")(function* (
   const current = yield* state.currentState(ref.environmentId);
   const targetGen = options?.minGeneration ?? (current?.generation ?? 0) + 1;
   yield* dropSocketsSafe(host, { code: options?.code ?? 1012 });
-  yield* state.awaitState(ref.environmentId, (s) => s.phase === "backoff", "backoff");
-  yield* state.registry().retryNow(ref.environmentId);
-  yield* state.awaitState(
+  const settled = yield* state.awaitState(
     ref.environmentId,
-    (s) => s.phase === "connected" && s.generation >= targetGen,
-    `connected gen >= ${targetGen}`,
+    (s) => s.phase === "backoff" || (s.phase === "connected" && s.generation >= targetGen),
+    `backoff or connected gen >= ${targetGen}`,
   );
+  if (settled.phase === "backoff") {
+    yield* state.registry().retryNow(ref.environmentId);
+    yield* state.awaitState(
+      ref.environmentId,
+      (s) => s.phase === "connected" && s.generation >= targetGen,
+      `connected gen >= ${targetGen}`,
+    );
+  }
 });
 
 export interface RecordedRpcSubscription<Item = unknown> {

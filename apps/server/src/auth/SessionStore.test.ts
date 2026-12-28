@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,9 @@ import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -588,5 +591,118 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         expect(revokedClientWebSocket.revokedAt.epochMilliseconds).toBeGreaterThanOrEqual(0);
       }
     }).pipe(Effect.provide(layerSessionStore())),
+  );
+
+  it.effect.each(["markDisconnected", "revoke"] as const)(
+    "does not resurrect a session when a delayed markConnected update finishes after %s",
+    (operation) =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let remainingSkips = -1;
+        let pausedDeferred: Deferred.Deferred<void> | undefined;
+        let releaseDeferred: Deferred.Deferred<void> | undefined;
+        const gatedClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillis: Effect.suspend(() => {
+            if (remainingSkips > 0) {
+              remainingSkips -= 1;
+              return baseClock.currentTimeMillis;
+            }
+            if (
+              remainingSkips === 0 &&
+              pausedDeferred !== undefined &&
+              releaseDeferred !== undefined
+            ) {
+              remainingSkips = -1;
+              const paused = pausedDeferred;
+              const release = releaseDeferred;
+              return Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(baseClock.currentTimeMillis),
+              );
+            }
+            return baseClock.currentTimeMillis;
+          }),
+        };
+
+        yield* Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          const other = yield* sessions.issue({ subject: "other" });
+          const client = yield* sessions.issue(relaySessionInput);
+          const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+          yield* sessions.streamChanges.pipe(
+            Stream.runForEach((change) => Queue.offer(changes, change)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+
+          const paused = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          pausedDeferred = paused;
+          releaseDeferred = release;
+          // Skip markConnected's own DateTime.now so the pause lands inside the forked fiber's
+          // loadActiveSession right after getById + connected=true are read, before emit.
+          remainingSkips = 1;
+
+          yield* sessions.markConnected(client.sessionId);
+          yield* Deferred.await(paused);
+
+          if (operation === "markDisconnected") {
+            yield* sessions.markDisconnected(client.sessionId);
+          } else {
+            yield* sessions.revoke(client.sessionId);
+          }
+
+          let observed: SessionStore.SessionCredentialChange;
+          while (true) {
+            const change = yield* Queue.take(changes);
+            if (
+              (change.type === "clientRemoved" && change.sessionId === client.sessionId) ||
+              (change.type === "clientUpserted" &&
+                change.clientSession.sessionId === client.sessionId)
+            ) {
+              observed = change;
+              break;
+            }
+          }
+          if (operation === "markDisconnected") {
+            expect(observed).toMatchObject({
+              type: "clientUpserted",
+              clientSession: { sessionId: client.sessionId, connected: false },
+            });
+          } else {
+            expect(observed).toEqual({
+              type: "clientRemoved",
+              sessionId: client.sessionId,
+            });
+          }
+
+          // Let the delayed markConnected fiber finish and verify it publishes no stale upsert.
+          yield* Deferred.succeed(release, undefined);
+          // A subsequent event for another session runs through the same store/PubSub pipeline.
+          yield* sessions.markConnected(other.sessionId);
+          while (true) {
+            const change = yield* Queue.take(changes);
+            if (
+              change.type === "clientUpserted" &&
+              change.clientSession.sessionId === other.sessionId
+            ) {
+              break;
+            }
+            if (
+              (change.type === "clientRemoved" && change.sessionId === client.sessionId) ||
+              (change.type === "clientUpserted" &&
+                change.clientSession.sessionId === client.sessionId)
+            ) {
+              throw new Error(`Unexpected stale session event: ${JSON.stringify(change)}`);
+            }
+          }
+          const trailing = (yield* Queue.clear(changes)).filter((change) =>
+            change.type === "clientRemoved"
+              ? change.sessionId === client.sessionId
+              : change.clientSession.sessionId === client.sessionId,
+          );
+          expect(trailing).toEqual([]);
+        }).pipe(Effect.provideService(Clock.Clock, gatedClock));
+      }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
   );
 });

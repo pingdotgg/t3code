@@ -57,6 +57,11 @@ export interface SteadyShellInput {
    * tells.
    */
   readonly session: number | null;
+  /**
+   * The session whose shell synchronization last completed. When provided, seamless transport
+   * replacement does not clear `unconfirmed` until the replacement session finishes syncing.
+   */
+  readonly shellSession?: unknown;
   /** How many times the user moved or removed a row of this environment. */
   readonly rowActions: number;
   /** The supervisor's `confirmedResumes`: it grows when the socket answers a resume probe. */
@@ -154,6 +159,8 @@ interface SteadyShell {
   readonly confirmedResumes: number;
   /** The input's `session` at the last step. */
   readonly session: number | null;
+  /** The shell's synchronized session identity at the last step. */
+  readonly shellSession: unknown;
   /** That session answered since the app came back: it opened, or its probe did. */
   readonly answered: boolean;
 }
@@ -196,6 +203,7 @@ function sameShell(a: SteadyShell, b: SteadyShell): boolean {
     a.rowActions === b.rowActions &&
     a.confirmedResumes === b.confirmedResumes &&
     a.session === b.session &&
+    Object.is(a.shellSession, b.shellSession) &&
     a.answered === b.answered
   );
 }
@@ -303,6 +311,7 @@ export function stepSteadyShells(
     shownGeneration: input.generation,
     confirmedResumes: input.confirmedResumes,
     session: input.session,
+    shellSession: input.shellSession !== undefined ? input.shellSession : input.session,
     ...rest,
   });
   // Environments with current rows, and those with rows the list does not show yet.
@@ -318,11 +327,13 @@ export function stepSteadyShells(
 
   for (const input of inputs) {
     const current = previous.shells.get(input.environmentId);
-    // Only the probe's answer confirms a socket. Server data does not: a socket the supervisor
-    // gave up on can still deliver some while it closes. A replacement's shell synchronizes.
+    const shellSession = input.shellSession !== undefined ? input.shellSession : input.session;
+    // Only the probe's answer or shell sync from a new session confirms a socket. Transport
+    // promotion alone cannot confirm the previous session's live shell before its stream syncs.
     const unconfirmed =
       current !== undefined &&
       input.status === "live" &&
+      (shellSession === null || Object.is(shellSession, current.shellSession)) &&
       input.confirmedResumes === current.confirmedResumes &&
       (resumed ? input.active : current.unconfirmed);
     const live = input.status === "live" && !unconfirmed;
@@ -377,6 +388,7 @@ export function stepSteadyShells(
           caughtUp,
           unconfirmed,
           session: input.session,
+          shellSession,
           answered,
           confirmedResumes: input.confirmedResumes,
         });
@@ -553,6 +565,7 @@ export function createSteadyShellAtoms<E>(input: {
         active: activeConnection(connection, alwaysOn),
         retryAt: alwaysOn ? retryingAt(connection) : null,
         session: connection.phase === "connected" ? connection.generation : null,
+        shellSession: shell.commandHistory?.synchronizedSession ?? null,
         rowActions: get(input.rowActionsAtom(environmentId)),
         confirmedResumes: connection.confirmedResumes ?? 0,
       });

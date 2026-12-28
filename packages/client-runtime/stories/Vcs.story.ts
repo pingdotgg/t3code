@@ -288,8 +288,6 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
         Vcs.awaitRestartFetch(box, "started"),
         Host.dropSockets(box, { code: 1012 }),
         Vcs.awaitRestartFetch(box, "interrupted", { expectedInterruptions: 1 }),
-        Client.awaitPhase(box, "backoff"),
-        Client.retryNow(box),
         Client.awaitConnected(box, { minGeneration: 2 }),
         Vcs.expectCachedRefsHead(box, "restart-head", Vcs.LIVE_REFS, { expectedCalls: 2 }),
       );

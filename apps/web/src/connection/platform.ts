@@ -11,21 +11,27 @@ import {
   BearerConnectionTarget,
   ConnectionBlockedError,
   type ConnectionAttemptError,
+  type ConnectionRoute,
   ConnectionTransientError,
   Connectivity,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
+  routeKeepsItsHost,
   sshTargetKey,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
-import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
+import {
+  bootstrapRemoteBearerSession,
+  RemoteEnvironmentAuthorization,
+} from "@t3tools/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
@@ -35,7 +41,6 @@ import {
 } from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -48,11 +53,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { APP_VERSION } from "../branding";
 import { readRunningAppVersion } from "../state/desktopUpdate";
 import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
-import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
-import { subscribePageReturn } from "../lib/documentActivity";
-import { primaryHttpLayer } from "../lib/runtime";
+import { isPageInView, subscribePageInView } from "../lib/documentActivity";
 import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
@@ -103,7 +106,93 @@ interface NetworkInformationLike extends EventTarget {
   readonly type?: string;
 }
 
+export interface WebWakeupTrackerClock {
+  readonly wallNowMs: () => number;
+  readonly monotonicNowMs: () => number | null;
+}
+
+export function createWebVisibilityWakeupTracker(input: {
+  readonly isInView: () => boolean;
+  readonly clock?: WebWakeupTrackerClock;
+}) {
+  const clock: WebWakeupTrackerClock = input.clock ?? {
+    wallNowMs: () => Date.now(),
+    monotonicNowMs: () => (typeof performance === "undefined" ? null : performance.now()),
+  };
+  const readClockOffset = () => {
+    const monotonic = clock.monotonicNowMs();
+    return monotonic === null ? null : clock.wallNowMs() - monotonic;
+  };
+  let inView = input.isInView();
+  let clockOffsetMs = readClockOffset();
+  const syncClockOffset = () => {
+    clockOffsetMs = readClockOffset();
+  };
+  const consumeSleepDriftMs = () => {
+    const nextOffset = readClockOffset();
+    const sleepDriftMs =
+      nextOffset !== null && clockOffsetMs !== null ? nextOffset - clockOffsetMs : 0;
+    if (nextOffset !== null) clockOffsetMs = nextOffset;
+    return sleepDriftMs;
+  };
+
+  return {
+    onSystemResume(): "application-active-long" {
+      inView = input.isInView();
+      syncClockOffset();
+      return "application-active-long";
+    },
+    onVisibilityChange(): "application-active" | "application-active-long" | null {
+      const nextInView = input.isInView();
+      if (nextInView === inView) return null;
+      inView = nextInView;
+      if (!nextInView) {
+        syncClockOffset();
+        return null;
+      }
+      // Hidden tabs are not suspended; promote to a long-resume replacement only when the wall
+      // clock jumped ahead of the monotonic clock (actual OS sleep while hidden).
+      return consumeSleepDriftMs() >= Wakeups.LONG_BACKGROUND_AFTER_MS
+        ? "application-active-long"
+        : "application-active";
+    },
+    onPageShow(persisted: boolean): "application-active-long" | null {
+      if (!persisted) return null;
+      inView = input.isInView();
+      syncClockOffset();
+      return "application-active-long";
+    },
+    onDocumentResume(): "application-active-long" {
+      inView = input.isInView();
+      syncClockOffset();
+      return "application-active-long";
+    },
+    onFocus(): "application-active-long" | "application-focused" | null {
+      if (!input.isInView()) return null;
+      return consumeSleepDriftMs() >= Wakeups.LONG_BACKGROUND_AFTER_MS
+        ? "application-active-long"
+        : "application-focused";
+    },
+  };
+}
+
+function createOnlinePathChangeTracker(initiallyOnline: boolean) {
+  let wasOnline = initiallyOnline;
+  return {
+    onOffline(): void {
+      wasOnline = false;
+    },
+    onOnline(): "network-changed" | null {
+      const alreadyOnline = wasOnline;
+      wasOnline = true;
+      return alreadyOnline ? "network-changed" : null;
+    },
+  };
+}
+
 // change also fires for same-network bandwidth and latency estimates; count only type changes.
+// online while already online signals an interface switch without duplicating layerConnectivity's
+// offline -> online transition.
 const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -111,21 +200,37 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
         typeof navigator === "undefined"
           ? undefined
           : (navigator as Navigator & { readonly connection?: NetworkInformationLike }).connection;
-      if (connection?.type === undefined) return undefined;
-      let previous = connection.type;
-      const listener = () => {
-        const type = connection.type;
-        if (type === undefined || type === previous) return;
-        previous = type;
-        Queue.offerUnsafe(queue, "network-changed");
+      let connectionListener: (() => void) | undefined;
+      if (connection?.type !== undefined) {
+        let previous = connection.type;
+        connectionListener = () => {
+          const type = connection.type;
+          if (type === undefined || type === previous) return;
+          previous = type;
+          Queue.offerUnsafe(queue, "network-changed");
+        };
+        connection.addEventListener("change", connectionListener);
+      }
+      const onlineTracker = createOnlinePathChangeTracker(currentNetworkStatus() === "online");
+      const onOnline = () => {
+        const wakeup = onlineTracker.onOnline();
+        if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
       };
-      connection.addEventListener("change", listener);
-      return { connection, listener };
+      const onOffline = () => {
+        onlineTracker.onOffline();
+      };
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      return { connection, connectionListener, onOnline, onOffline };
     }),
-    (subscription) =>
-      Effect.sync(() =>
-        subscription?.connection.removeEventListener("change", subscription.listener),
-      ),
+    ({ connection, connectionListener, onOnline, onOffline }) =>
+      Effect.sync(() => {
+        if (connection !== undefined && connectionListener !== undefined) {
+          connection.removeEventListener("change", connectionListener);
+        }
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+      }),
   ).pipe(Effect.asVoid),
 );
 
@@ -133,44 +238,48 @@ const layerWakeups = Layer.effect(
   Wakeups.ConnectionWakeups,
   Stream.mergeAll(
     [
-      // A lid wake can leave the window visible and the old socket open but silent.
-      Stream.callback<"application-active-long">((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() =>
-            window.desktopBridge?.onSystemResume?.(() => {
-              Queue.offerUnsafe(queue, "application-active-long");
-            }),
-          ),
-          (unsubscribe) => Effect.sync(() => unsubscribe?.()),
-        ).pipe(Effect.asVoid),
-      ),
-      Stream.callback<"application-active">((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() =>
-            subscribePageReturn(() => {
-              Queue.offerUnsafe(queue, "application-active");
-            }),
-          ),
-          (unsubscribe) => Effect.sync(() => unsubscribe()),
-        ).pipe(Effect.asVoid),
-      ),
-      // A window left visible beside another app never fires visibilitychange when refocused.
-      Stream.callback<"application-focused">((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const listener = () => {
-              if (document.visibilityState === "visible") {
-                Queue.offerUnsafe(queue, "application-focused");
-              }
-            };
-            window.addEventListener("focus", listener);
-            return listener;
-          }),
-          (listener) =>
+      Stream.callback<"application-active" | "application-active-long" | "application-focused">(
+        (queue) =>
+          Effect.acquireRelease(
             Effect.sync(() => {
-              window.removeEventListener("focus", listener);
+              const tracker = createWebVisibilityWakeupTracker({
+                isInView: () => isPageInView(window),
+              });
+              // A lid wake can leave the window visible and the old socket open but silent.
+              const unsubscribeResume = window.desktopBridge?.onSystemResume?.(() => {
+                Queue.offerUnsafe(queue, tracker.onSystemResume());
+              });
+              // Use page visibility (same as subscribePageReturn) so hiding the main desktop window
+              // while a popped-out thread window stays active does not trigger application-active-long.
+              const unsubscribeVisibility = subscribePageInView(() => {
+                const wakeup = tracker.onVisibilityChange();
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+              }, window);
+              const onPageShow = (event: PageTransitionEvent) => {
+                const wakeup = tracker.onPageShow(event.persisted);
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+              };
+              const onDocumentResume = () => {
+                Queue.offerUnsafe(queue, tracker.onDocumentResume());
+              };
+              // A window left visible beside another app never fires visibilitychange when refocused.
+              const onFocus = () => {
+                const wakeup = tracker.onFocus();
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+              };
+              window.addEventListener("pageshow", onPageShow);
+              document.addEventListener("resume", onDocumentResume);
+              window.addEventListener("focus", onFocus);
+              return () => {
+                unsubscribeResume?.();
+                unsubscribeVisibility();
+                window.removeEventListener("pageshow", onPageShow);
+                document.removeEventListener("resume", onDocumentResume);
+                window.removeEventListener("focus", onFocus);
+              };
             }),
-        ).pipe(Effect.asVoid),
+            (unsubscribe) => Effect.sync(() => unsubscribe()),
+          ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(
         Stream.map(() => "credentials-changed" as const),
@@ -423,22 +532,31 @@ const analyticsDevice = {
   ),
 };
 
-const PRIMARY_SESSION_CHECK_TIMEOUT = Duration.seconds(3);
-
 export const resolveDesktopPrimaryBearerToken = Effect.fn(
   "web.connectionPlatform.primaryAuth.bearerToken",
 )(function* () {
-  // Replaces a token the server no longer accepts. The attempt itself reports a server that is down,
-  // and building the client dies when the desktop app has no address for its server yet.
-  if (typeof window !== "undefined" && window.desktopBridge !== undefined) {
-    yield* requestSessionStateEffect.pipe(
-      Effect.provide(primaryHttpLayer),
-      Effect.timeoutOption(PRIMARY_SESSION_CHECK_TIMEOUT),
-      Effect.catchCause(() => Effect.void),
-    );
-  }
   const token = yield* Effect.tryPromise({
     try: () => readDesktopPrimaryBearerToken(),
+    catch: (cause) =>
+      new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(
+          msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
+        ),
+      }),
+  });
+  return Option.fromNullishOr(token);
+});
+
+export const refreshDesktopPrimaryBearerToken = Effect.fn(
+  "web.connectionPlatform.primaryAuth.refreshBearerToken",
+)(function* (rejectedToken: string) {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  if (bridge === undefined) {
+    return Option.none<string>();
+  }
+  const token = yield* Effect.tryPromise({
+    try: () => bridge.getLocalEnvironmentBearerToken(rejectedToken),
     catch: (cause) =>
       new ConnectionTransientError({
         reason: "remote-unavailable",
@@ -491,6 +609,7 @@ const layerCapabilities = Layer.effectContext(
     });
     const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
       bearerToken: resolveDesktopPrimaryBearerToken(),
+      refreshBearerToken: refreshDesktopPrimaryBearerToken,
     });
     const ssh = ClientCapabilities.SshEnvironmentGateway.of({
       provision: Effect.fn("web.connectionPlatform.ssh.provision")(
@@ -546,7 +665,33 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
-const loadPrimaryConnectionRegistration = Effect.fn(
+const seedCheckedDescriptor = Effect.fnUntraced(function* (
+  httpBaseUrl: string,
+  descriptor: ExecutionEnvironmentDescriptor,
+  route: ConnectionRoute,
+) {
+  const remote = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
+  if (Option.isNone(remote)) return;
+  yield* remote.value.rememberCheckedDescriptor(
+    httpBaseUrl,
+    Option.some(descriptor),
+    routeKeepsItsHost(route),
+  );
+  const isSameOriginCookiePrimary =
+    route.target._tag === "PrimaryConnectionTarget" && window.desktopBridge === undefined;
+  if (httpBaseUrl.startsWith("https:") || isSameOriginCookiePrimary) {
+    yield* remote.value.rememberVerifiedHttpsDescriptor({
+      expectedEnvironmentId: descriptor.environmentId,
+      httpBaseUrl,
+      descriptor,
+      ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+    });
+  }
+});
+
+export const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
 )(function* (resolved: PrimaryEnvironmentTarget) {
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
@@ -555,17 +700,20 @@ const loadPrimaryConnectionRegistration = Effect.fn(
     Effect.provide(PrimaryEnvironmentHttpLayer.layer),
     Effect.mapError(mapRemoteEnvironmentError),
   );
-  return new PrimaryConnectionRegistration({
-    target: new PrimaryConnectionTarget({
-      environmentId: descriptor.environmentId,
-      label: descriptor.label,
-      httpBaseUrl: resolved.target.httpBaseUrl,
-      wsBaseUrl: resolved.target.wsBaseUrl,
-    }),
+  const target = new PrimaryConnectionTarget({
+    environmentId: descriptor.environmentId,
+    label: descriptor.label,
+    httpBaseUrl: resolved.target.httpBaseUrl,
+    wsBaseUrl: resolved.target.wsBaseUrl,
   });
+  yield* seedCheckedDescriptor(resolved.target.httpBaseUrl, descriptor, {
+    target,
+    profile: Option.none(),
+  });
+  return new PrimaryConnectionRegistration({ target });
 });
 
-const loadSecondaryConnectionRegistration = Effect.fn(
+export const loadSecondaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadSecondaryConnectionRegistration",
 )(function* (entry: DesktopEnvironmentBootstrap) {
   const m = yield* Effect.promise(() => getMessages());
@@ -594,20 +742,26 @@ const loadSecondaryConnectionRegistration = Effect.fn(
   // Desktop operations need the pool backend id to reach the owning instance; RPC uses the environment id.
   const connectionId = desktopLocalConnectionId(entry.id);
   const label = entry.label || descriptor.label;
+  const target = new BearerConnectionTarget({
+    environmentId: descriptor.environmentId,
+    label,
+    connectionId,
+  });
+  const profile = new BearerConnectionProfile({
+    connectionId,
+    environmentId: descriptor.environmentId,
+    label,
+    httpBaseUrl,
+    wsBaseUrl,
+  });
+  yield* seedCheckedDescriptor(httpBaseUrl, descriptor, {
+    target,
+    profile: Option.some(profile),
+  });
   return {
     registration: new BearerConnectionRegistration({
-      target: new BearerConnectionTarget({
-        environmentId: descriptor.environmentId,
-        label,
-        connectionId,
-      }),
-      profile: new BearerConnectionProfile({
-        connectionId,
-        environmentId: descriptor.environmentId,
-        label,
-        httpBaseUrl,
-        wsBaseUrl,
-      }),
+      target,
+      profile,
       credential: new BearerConnectionCredential({ token: access.access_token }),
     }),
     expiresAtEpochMs: secondaryBearerExpiresAtEpochMs(issuedAtEpochMs, access.expires_in),

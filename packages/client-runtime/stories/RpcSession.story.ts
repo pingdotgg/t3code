@@ -377,9 +377,9 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
         }),
         Story.advance("19999 millis"),
-        Story.Client.awaitPhase(hostB, "connected"),
+        Story.Client.awaitPhase(hostB, "connected", (s) => s.generation === 1),
         Story.advance("1 millis"),
-        Story.Client.awaitPhase(hostB, "backoff"),
+        Story.Client.awaitConnected(hostB, { minGeneration: 2 }),
       );
     },
   );
@@ -866,8 +866,6 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           };
         }),
         Rpc.sendConfig(durableHost, { defect: "config stream died" }),
-        Story.Client.awaitPhase(durableHost, "backoff"),
-        Story.advance("5 seconds"),
         Story.Client.awaitConnected(durableHost, { minGeneration: 2 }),
         Rpc.expectDurableConfig(
           durableHost,
@@ -962,10 +960,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           nextServerTime = T1;
           currentProviders = [{ ...TEST_PROVIDER, checkedAt: T1 }];
         }),
-        Story.Host.dropSockets(host, { code: 1006 }),
-        Story.Client.awaitPhase(host, "backoff"),
-        Story.advance("5 seconds"),
-        Story.Client.awaitConnected(host, { minGeneration: 2 }),
+        Story.Client.reconnect(host, { minGeneration: 2, code: 1006 }),
         Rpc.expectRequests(
           host,
           WS_METHODS.subscribeServerConfig,
@@ -1008,14 +1003,27 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.Host.configure(host, "emulate older server ignoring knownConfigDigest", () => {
           emulateOldServer = true;
         }),
-        Story.Host.dropSockets(host, { code: 1006 }),
-        Story.Client.awaitPhase(host, "backoff"),
-        Story.advance("5 seconds"),
-        Story.Client.awaitConnected(host, { minGeneration: 3 }),
+        Story.Client.reconnect(host, { minGeneration: 3, code: 1006 }),
         Rpc.expectSession(host, "accepts full snapshot from older server", ({ initialConfig }) => {
           expect(answers).toEqual(["snapshot", "snapshotUnchanged", "snapshot"]);
           expect(initialConfig.settings.defaultAutoPull).toBe(true);
         }),
+
+        // Removing the environment clears memoryConfigCache so re-registering sends no stale digest.
+        Story.Host.configure(host, "re-enable knownConfigDigest handling", () => {
+          emulateOldServer = false;
+        }),
+        Story.Client.remove(host),
+        Story.Client.registerBearer(host, { bearerToken: "digest-token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "re-registered environment omits cleared knownConfigDigest",
+          (reqs) => {
+            expect(reqs[0]!.payload).not.toHaveProperty("knownConfigDigest");
+          },
+        ),
       );
     },
   );

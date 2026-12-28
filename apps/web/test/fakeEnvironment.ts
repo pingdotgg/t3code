@@ -568,7 +568,9 @@ const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
   subscribeServerConfig: subscribeConfig,
   ready: Effect.void,
   probe: Effect.void,
+  currentInitialConfig: Effect.succeedNone,
   inboundFrames: Effect.succeed(0),
+  awaitInboundFrameAfter: () => Effect.never,
   awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 };

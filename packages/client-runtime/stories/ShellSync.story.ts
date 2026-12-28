@@ -213,11 +213,19 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.watchStatuses(box, { untilCachedCount: 2 }),
 
       Shell.holdConfig(box),
-      Shell.dropSocket(box, { awaitPhase: "backoff" }),
-      Story.advance("500 millis"),
+      Shell.dropSocket(box),
       Story.Client.awaitPhase(box, "connecting", (s) => s.stage === "synchronizing"),
       Shell.dropSocket(box, { awaitPhase: "backoff" }),
-      Shell.expectWatchedStatuses(box, ["live", "cached", "synchronizing", "cached"]),
+      Story.Client.retryNow(box),
+      Story.Client.awaitPhase(box, "connecting", (s) => s.stage === "synchronizing"),
+      Shell.dropSocket(box, { awaitPhase: "backoff" }),
+      Shell.expectWatchedStatuses(box, [
+        "live",
+        "synchronizing",
+        "cached",
+        "synchronizing",
+        "cached",
+      ]),
       Shell.releaseConfig(box),
     );
   });
@@ -696,6 +704,35 @@ describe("Spec: Environment Shell Synchronization", () => {
   );
 
   it.effect(
+    "buffers opening-session items until initialConfig and discards them on incompatible protocol version",
+    () => {
+      const box = Shell.familyBox("env-open-incompat");
+      return Story.make({ name: "shell-opening-incompatible-protocol-discarded", hosts: [box] })(
+        Shell.open(box, { holdConfig: true }),
+        Shell.acceptSub(box, {
+          exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
+        }),
+        Shell.push(box, Shell.snapshot(99), Shell.synced()),
+        Story.advance("1 millis"),
+        Shell.expectNoSnapshot(box),
+        Story.Host.configure(box, "report legacy protocol v1 in live serverConfig", (host) => {
+          host.serverConfig = {
+            ...host.serverConfig,
+            environment: {
+              ...host.descriptor,
+              orchestrationProtocolVersion: 1,
+            },
+          };
+        }),
+        Shell.releaseConfig(box),
+        Story.Client.awaitPhase(box, "available"),
+        Story.advance("500 millis"),
+        Shell.expectNoSnapshot(box, { notCached: true }),
+      );
+    },
+  );
+
+  it.effect(
     "reloads with live flags on pre- and post-registration opening-session omission mismatches",
     () => {
       const preMismatchRelay = Shell.familyBox("env-open-premismatch", {
@@ -904,7 +941,7 @@ describe("Spec: Environment Shell Synchronization", () => {
   });
 
   it.effect(
-    "drops stale buffered throughSequence when application-active wakeup replaces an opening attempt",
+    "drops stale buffered throughSequence when a same-socket retry replaces an opening attempt",
     () => {
       const box = Shell.familyBox("env-through-wakeup");
       return Story.make({
@@ -919,6 +956,10 @@ describe("Spec: Environment Shell Synchronization", () => {
         Story.advance("1 millis"),
         Shell.watchTimeline(box, { untilLiveSequence: 10_200 }),
         Story.Network.wakeup("application-active"),
+        Story.advance("1 millis"),
+        Shell.expectCounts(box, { subs: 1 }),
+        Shell.die(box, "opening attempt replaced"),
+        Story.advance("250 millis"),
         Shell.acceptSub(box, {
           match: { afterSequence: 10_000 },
           sameSocketAs: "old",

@@ -50,11 +50,23 @@ import {
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
+export interface ConnectionPrepareOptions {
+  /** Attempt-scoped descriptor already verified by a route check (never persisted for plain HTTP). */
+  readonly verifiedDescriptor?: ExecutionEnvironmentDescriptor;
+  /** Force fresh descriptor verification and fresh ticket minting (disables direct WS headers and RAM caches). */
+  readonly bypassFastPath?: boolean;
+  /** Primary bearer token rejected by the host, triggering `PrimaryEnvironmentAuth.refreshBearerToken`. */
+  readonly rejectedPrimaryBearerToken?: string;
+  /** Records which pre-WS HTTP shortcuts this preparation took. */
+  readonly onFastPath?: (usage: RemoteEnvironmentAuthorization.AuthorizationFastPathUsage) => void;
+}
+
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
   {
     readonly prepare: (
       entry: ConnectionCatalogEntry,
+      options?: ConnectionPrepareOptions,
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
@@ -74,6 +86,17 @@ const isBearerProfile = Schema.is(BearerConnectionProfile);
 const isSshProfile = Schema.is(SshConnectionProfile);
 const isBearerCredential = Schema.is(BearerConnectionCredential);
 
+const authOptionsFromPrepare = (
+  options?: ConnectionPrepareOptions,
+): RemoteEnvironmentAuthorization.AuthorizationRequestOptions => ({
+  fastPath: options?.bypassFastPath !== true,
+  ...(options?.bypassFastPath === true ? { bypassFastPath: true } : {}),
+  ...(options?.verifiedDescriptor === undefined
+    ? {}
+    : { verifiedDescriptor: options.verifiedDescriptor }),
+  ...(options?.onFastPath === undefined ? {} : { onFastPath: options.onFastPath }),
+});
+
 const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary")(function* () {
   const auth = yield* ClientCapabilities.PrimaryEnvironmentAuth;
   const presentation = yield* ClientCapabilities.ClientPresentation;
@@ -81,8 +104,25 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
+    options?: ConnectionPrepareOptions,
   ) {
-    const bearerToken = yield* auth.bearerToken;
+    const rejectedToken = options?.rejectedPrimaryBearerToken;
+    const bearerToken =
+      rejectedToken !== undefined
+        ? auth.refreshBearerToken === undefined
+          ? Option.none<string>()
+          : yield* auth.refreshBearerToken(rejectedToken)
+        : yield* auth.bearerToken;
+    if (rejectedToken !== undefined) {
+      if (Option.isNone(bearerToken) || bearerToken.value === rejectedToken) {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          ...translatableDetail(msg("The environment credential is invalid.")),
+          hop: "server",
+          via: "direct",
+        });
+      }
+    }
     if (Option.isNone(bearerToken)) {
       const url = rpcSocketUrl(target.wsBaseUrl);
       yield* appendClientAnalyticsParams(url, presentation.metadata, "direct");
@@ -96,13 +136,47 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       } satisfies PreparedConnection;
     }
 
-    const authorized = yield* remote.authorizeBearer({
-      expectedEnvironmentId: target.environmentId,
-      httpBaseUrl: target.httpBaseUrl,
-      wsBaseUrl: target.wsBaseUrl,
-      bearerToken: bearerToken.value,
-      connectionMethod: "direct",
-    });
+    const authorizeWithToken = (
+      token: string,
+      authOptions: RemoteEnvironmentAuthorization.AuthorizationRequestOptions,
+    ) =>
+      remote.authorizeBearer({
+        expectedEnvironmentId: target.environmentId,
+        httpBaseUrl: target.httpBaseUrl,
+        wsBaseUrl: target.wsBaseUrl,
+        bearerToken: token,
+        connectionMethod: "direct",
+        ...authOptions,
+      });
+
+    const authorized = yield* authorizeWithToken(
+      bearerToken.value,
+      authOptionsFromPrepare(options),
+    ).pipe(
+      Effect.catchIf(
+        (error) =>
+          rejectedToken === undefined &&
+          auth.refreshBearerToken !== undefined &&
+          error._tag === "ConnectionBlockedError" &&
+          (error.reason === "authentication" || error.reason === "permission"),
+        (authError) =>
+          Effect.gen(function* () {
+            yield* remote.evictConnectionCaches({
+              environmentId: target.environmentId,
+              httpBaseUrl: target.httpBaseUrl,
+            });
+            const refreshed = yield* auth.refreshBearerToken!(bearerToken.value);
+            if (Option.isNone(refreshed) || refreshed.value === bearerToken.value) {
+              return yield* authError;
+            }
+            return yield* authorizeWithToken(refreshed.value, {
+              fastPath: false,
+              bypassFastPath: true,
+              ...(options?.onFastPath === undefined ? {} : { onFastPath: options.onFastPath }),
+            });
+          }),
+      ),
+    );
     return {
       ...authorized,
       target,
@@ -116,6 +190,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
+    options?: ConnectionPrepareOptions,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -135,10 +210,12 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    const authOptions = authOptionsFromPrepare(options);
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
+        ...authOptions,
       });
       return { ...authorized, target } satisfies PreparedConnection;
     }
@@ -157,6 +234,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             connectionId: credentialConnectionId(target.connectionId),
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
+            ...authOptions,
           })
         : yield* remote.authorizeBearer({
             expectedEnvironmentId: target.environmentId,
@@ -164,6 +242,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             wsBaseUrl: profile.wsBaseUrl,
             bearerToken: credential.token,
             connectionMethod: "direct",
+            ...authOptions,
           });
     return {
       ...authorized,
@@ -176,9 +255,10 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
 
   return Effect.fnUntraced(
-    function* (target: RelayConnectionTarget) {
+    function* (target: RelayConnectionTarget, options?: ConnectionPrepareOptions) {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
+        ...authOptionsFromPrepare(options),
       });
       return {
         ...authorized,
@@ -198,6 +278,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
 
   return Effect.fn("clientRuntime.connection.broker.ssh")(function* (
     entry: ConnectionCatalogEntry & { readonly target: SshConnectionTarget },
+    options?: ConnectionPrepareOptions,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -252,6 +333,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
+      ...authOptionsFromPrepare(options),
     });
     return {
       ...authorized,
@@ -266,10 +348,12 @@ export const make = Effect.gen(function* () {
   const bearer = yield* makeBearerBroker();
   const relay = yield* makeRelayBroker();
   const ssh = yield* makeSshBroker();
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const httpClient = yield* HttpClient.HttpClient;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
+    options?: ConnectionPrepareOptions,
   ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -281,25 +365,68 @@ export const make = Effect.gen(function* () {
     } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
-          return primary(target);
+          return primary(target, options);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
+          return bearer({ ...entry, target }, options);
         case "RelayConnectionTarget":
-          return relay(target);
+          return relay(target, options);
         case "SshConnectionTarget":
-          return ssh({ ...entry, target });
+          return ssh({ ...entry, target }, options);
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
-    const descriptor =
-      authorizedDescriptor ??
-      (yield* fetchRemoteEnvironmentDescriptor({
-        httpBaseUrl: prepared.httpBaseUrl,
-      }).pipe(
-        Effect.mapError(mapRemoteEnvironmentError),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      ));
-    if (descriptor.environmentId !== target.environmentId) {
+    // Same-origin cookie Primary already talks to the origin that served the page (no Bearer/DPoP
+    // credential in headers or URL), so it can safely reuse its verified descriptor across reconnects.
+    const isSameOriginCookiePrimary =
+      target._tag === "PrimaryConnectionTarget" &&
+      (prepared.httpAuthorization === null || prepared.httpAuthorization === undefined);
+    const canReuseVerifiedDescriptor =
+      prepared.httpBaseUrl.startsWith("https:") || isSameOriginCookiePrimary;
+    let descriptor = authorizedDescriptor;
+    if (descriptor === undefined) {
+      if (
+        options?.verifiedDescriptor !== undefined &&
+        options.verifiedDescriptor.environmentId === target.environmentId
+      ) {
+        descriptor = options.verifiedDescriptor;
+      } else if (options?.bypassFastPath !== true && canReuseVerifiedDescriptor) {
+        const cached = yield* remote.lookupVerifiedHttpsDescriptor({
+          expectedEnvironmentId: target.environmentId,
+          httpBaseUrl: prepared.httpBaseUrl,
+          ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+        });
+        if (Option.isSome(cached)) {
+          descriptor = cached.value;
+          options?.onFastPath?.({
+            usedCachedDescriptor: true,
+            usedCachedTicket: false,
+            usedDirectHeaders: false,
+          });
+        }
+      }
+      if (descriptor === undefined) {
+        descriptor = yield* fetchRemoteEnvironmentDescriptor({
+          httpBaseUrl: prepared.httpBaseUrl,
+        }).pipe(
+          Effect.mapError(mapRemoteEnvironmentError),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        );
+      }
+      if (descriptor.environmentId !== target.environmentId) {
+        return yield* environmentMismatchError({
+          expected: target.environmentId,
+          actual: descriptor.environmentId,
+        });
+      }
+      if (canReuseVerifiedDescriptor) {
+        yield* remote.rememberVerifiedHttpsDescriptor({
+          expectedEnvironmentId: target.environmentId,
+          httpBaseUrl: prepared.httpBaseUrl,
+          descriptor,
+          ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+        });
+      }
+    } else if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
         expected: target.environmentId,
         actual: descriptor.environmentId,
@@ -312,8 +439,9 @@ export const make = Effect.gen(function* () {
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
     entry: ConnectionCatalogEntry,
+    options?: ConnectionPrepareOptions,
   ) {
-    const { prepared, descriptor } = yield* authorize(entry);
+    const { prepared, descriptor } = yield* authorize(entry, options);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
       return yield* compatibilityError;
@@ -325,7 +453,10 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
+  const prepareForUpdate = (entry: ConnectionCatalogEntry) =>
+    authorize(entry, { bypassFastPath: true });
+
+  return ConnectionResolver.of({ prepare, prepareForUpdate });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

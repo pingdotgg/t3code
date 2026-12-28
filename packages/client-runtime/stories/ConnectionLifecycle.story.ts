@@ -196,6 +196,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        // Pooled HTTP connections died with the socket: the first two requests stall, and the
+        // third must reach the host long before a stalled request is hedged after 2 seconds.
+        Connection.setEndpoint(box, { httpSilent: true }),
+        Story.Network.wakeup("application-active-probe"),
+        Story.advance("500 millis"),
+        Connection.setEndpoint(box, { httpSilent: false }),
+        Story.advance("450 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
       );
     },
   );

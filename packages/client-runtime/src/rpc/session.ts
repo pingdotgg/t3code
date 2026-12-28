@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import { WsSubscribeServerConfigRpc, WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -299,6 +300,7 @@ function withIdleOnlyClientPings(
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
+  readonly currentInitialConfig: Effect.Effect<Option.Option<ServerConfig>>;
   readonly subscribeServerConfig: (
     input?: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
@@ -306,6 +308,8 @@ export interface RpcSession {
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
+  /** Resolves once `inboundFrames > afterFrame` (immediately if a frame already arrived). */
+  readonly awaitInboundFrameAfter: (afterFrame: number) => Effect.Effect<void>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
@@ -348,6 +352,8 @@ export class RpcSessionFactory extends Context.Service<
     readonly connect: (
       connection: PreparedConnection,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
+    /** Clears cached in-memory config baseline for a removed environment. */
+    readonly forget: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/rpc/session/RpcSessionFactory") {}
 
@@ -506,6 +512,17 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       : Duration.fromInputUnsafe(options.pingInterval);
   const pingTimeout = Duration.fromInputUnsafe(options.pingTimeout ?? PING_TIMEOUT);
   const pingCohort: PingCohort = new Set();
+  const MEMORY_CONFIG_CACHE_MAX_ENTRIES = 64;
+  const memoryConfigCache = new Map<EnvironmentId, ServerConfig>();
+  const rememberConfigInMemory = (environmentId: EnvironmentId, config: ServerConfig) => {
+    memoryConfigCache.delete(environmentId);
+    while (memoryConfigCache.size >= MEMORY_CONFIG_CACHE_MAX_ENTRIES) {
+      const oldestKey = memoryConfigCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      memoryConfigCache.delete(oldestKey);
+    }
+    memoryConfigCache.set(environmentId, config);
+  };
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
   ): ServerConfigSubscriptionInput => {
@@ -521,18 +538,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const serverConfigInput = serverConfigInputFor(connection.target);
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
-    const cachedConfigFiber = Option.isSome(cacheStore)
-      ? yield* cacheStore.value.loadServerConfig(connection.environmentId).pipe(
-          Effect.map((loaded) =>
-            Option.filter(
-              loaded,
-              (config) => config.environment.environmentId === connection.environmentId,
+    const cachedInMemory = memoryConfigCache.get(connection.environmentId);
+    const cachedConfigFiber =
+      cachedInMemory === undefined && Option.isSome(cacheStore)
+        ? yield* cacheStore.value.loadServerConfig(connection.environmentId).pipe(
+            Effect.map((loaded) =>
+              Option.filter(
+                loaded,
+                (config) => config.environment.environmentId === connection.environmentId,
+              ),
             ),
-          ),
-          Effect.catch(() => Effect.succeedNone),
-          Effect.forkScoped({ startImmediately: true }),
-        )
-      : undefined;
+            Effect.catch(() => Effect.succeedNone),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+        : undefined;
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": connection.environmentId,
@@ -576,12 +595,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
+    let nextInboundFrame = Deferred.makeUnsafe<void>();
+    // Set by the LIFO scope finalizer before teardown interrupts streams on a closing/dead socket.
+    let closingSession = false;
     const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+        const waiter = nextInboundFrame;
+        nextInboundFrame = Deferred.makeUnsafe<void>();
+        Deferred.doneUnsafe(waiter, Exit.void);
       });
       return socket;
     };
@@ -666,11 +691,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 const id = String(request.requestId);
                 byteWindowedRequests.delete(id);
                 ackedChunksByRequest.delete(id);
-                if (!Deferred.isDoneUnsafe(connected)) {
+                if (closingSession || !Deferred.isDoneUnsafe(connected)) {
                   return Effect.void;
                 }
               }
-              if (Deferred.isDoneUnsafe(disconnected)) {
+              if (closingSession || Deferred.isDoneUnsafe(disconnected)) {
                 return Effect.void;
               }
               if (request._tag === "Ack") {
@@ -732,8 +757,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       reason: "remote-unavailable",
       detail: `${connection.label} config subscription ended.`,
     });
-    // An interrupt while the session is not closing came from the server; it ends the subscription.
-    let closingSession = false;
     let configRequestedAtMs = yield* Clock.currentTimeMillis;
     const openResolvedServerConfigStream = (
       input: ServerConfigSubscriptionInput,
@@ -876,10 +899,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const serverConfigSource = Stream.unwrap(
       Effect.gen(function* () {
         const cachedConfig =
-          cachedConfigFiber === undefined
-            ? Option.none<ServerConfig>()
-            : yield* Fiber.join(cachedConfigFiber);
-        const baselineConfig = Option.getOrUndefined(cachedConfig);
+          cachedInMemory !== undefined
+            ? Option.some(cachedInMemory)
+            : cachedConfigFiber === undefined
+              ? Option.none<ServerConfig>()
+              : yield* Fiber.join(cachedConfigFiber);
+        const baselineConfig = Option.getOrUndefined(
+          Option.map(cachedConfig, withoutEnvironmentThemes),
+        );
         configRequestedAtMs = yield* Clock.currentTimeMillis;
         const initialInput: ServerConfigSubscriptionInput =
           baselineConfig === undefined
@@ -937,6 +964,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               Option.some(next),
             ] as const;
           });
+          if (Option.isSome(buffered)) {
+            const committedConfig = buffered.value.replay.projection.config;
+            if (
+              committedConfig.environment.environmentId === connection.environmentId &&
+              ((event.type !== "environmentThemesUpdated" &&
+                event.type !== "usageLimitSourcesUpdated" &&
+                event.type !== "hostPressureUpdated" &&
+                event.type !== "checkStampsUpdated") ||
+                !memoryConfigCache.has(connection.environmentId))
+            ) {
+              rememberConfigInMemory(connection.environmentId, committedConfig);
+            }
+          }
           // Config subscribers wait for readiness and replay the first snapshot from the ref.
           if (!isInitialConfig && Option.isSome(buffered)) {
             yield* PubSub.publish(serverConfigUpdates, buffered.value);
@@ -1006,7 +1046,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       }),
     );
     yield* serverConfigSource.pipe(Effect.forkScoped);
-    // Finalizers run in reverse, so this is set before the fork above is interrupted.
+    // Finalizers run in reverse, so this is set before the fork and protocol client tear down.
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closingSession = true;
@@ -1118,10 +1158,17 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     return {
       client: protocolClient,
       initialConfig,
+      currentInitialConfig: Ref.get(serverConfigState).pipe(
+        Effect.map(Option.map((state) => state.projection.config)),
+      ),
       subscribeServerConfig,
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
+      awaitInboundFrameAfter: (afterFrame: number) =>
+        Effect.suspend(() =>
+          inboundFrames > afterFrame ? Effect.void : Deferred.await(nextInboundFrame),
+        ),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.
@@ -1129,7 +1176,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     } satisfies RpcSession;
   });
 
-  return RpcSessionFactory.of({ connect });
+  const forget = (environmentId: EnvironmentId) =>
+    Effect.sync(() => {
+      memoryConfigCache.delete(environmentId);
+    });
+
+  return RpcSessionFactory.of({ connect, forget });
 });
 
 export const layer = (options: RpcSessionOptions) => Layer.effect(RpcSessionFactory, make(options));
