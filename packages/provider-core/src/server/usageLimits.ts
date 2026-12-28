@@ -58,6 +58,8 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// Updates that named a window without changing it. They read it too, but are no new report.
+const confirmedTimes = new WeakMap<ServerProviderUsageWindow, string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -122,6 +124,8 @@ export function applyUsageLimitsUpdate(input: {
       updateTimes.set(next, input.checkedAt);
       merged.set(window.id, next);
       changed = true;
+    } else {
+      confirmedTimes.set(existing, input.checkedAt);
     }
   }
   if (!changed && previous !== undefined) {
@@ -148,11 +152,13 @@ function unreadAfterUpdate(
 ): Pick<ServerProviderUsageLimits, "unreadSince" | "lastRefreshFailedAt"> {
   const named = new Set(update.windows.map((window) => window.id));
   const failedAt = previous.lastRefreshFailedAt;
+  const fullReadAt =
+    probes.get(previous.windows)?.checkedAt ?? previous.unreadSince ?? previous.checkedAt;
   let unreadSince: string | undefined;
   let failed = false;
   for (const window of previous.windows) {
     if (named.has(window.id)) continue;
-    const readAt = updateTimes.get(window) ?? previous.unreadSince ?? previous.checkedAt;
+    const readAt = confirmedTimes.get(window) ?? updateTimes.get(window) ?? fullReadAt;
     const missedRefresh = failedAt !== undefined && readAt < failedAt;
     const resetsAtMs = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
     const expired = resetsAtMs > Date.parse(readAt) && resetsAtMs <= Date.parse(checkedAt);

@@ -158,8 +158,13 @@ it("keeps an unread window's age and failure when a later update only names anot
   const failedAt = "2026-09-03T12:31:00.000Z";
   const updatedAt = "2026-09-03T12:32:00.000Z";
   const published = { checkedAt, windows: [{ ...session, resetsAt }, weekly] };
+  const live = applyUsageLimitsUpdate({
+    previous: published,
+    update: { windows: [{ ...weekly, usedPercent: 76 }] },
+    checkedAt: "2026-09-03T12:29:00.000Z",
+  });
   const failed = resolveUsageLimitsAfterProbe({
-    published,
+    published: live,
     probed: { checkedAt: failedAt, windows: [], unavailable: { reason: "probeFailed" } },
   });
   const updated = applyUsageLimitsUpdate({
@@ -182,4 +187,22 @@ it("keeps an unread window's age and failure when a later update only names anot
   });
   expect(settled).not.toHaveProperty("unreadSince");
   expect(settled).not.toHaveProperty("lastRefreshFailedAt");
+
+  // Naming a window without changing it reads it too.
+  const confirmed = applyUsageLimitsUpdate({
+    previous: updated,
+    update: {
+      windows: [
+        { ...session, resetsAt },
+        { ...weekly, usedPercent: 78 },
+      ],
+    },
+    checkedAt: "2026-09-03T12:33:00.000Z",
+  });
+  const later = applyUsageLimitsUpdate({
+    previous: confirmed,
+    update: { windows: [{ ...weekly, usedPercent: 79 }] },
+    checkedAt: "2026-09-03T12:34:00.000Z",
+  });
+  expect(later).not.toHaveProperty("unreadSince");
 });

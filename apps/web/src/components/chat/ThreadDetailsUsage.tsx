@@ -170,12 +170,14 @@ export function ThreadDetailsUsage({
           driver !== "claudeAgent" ||
           reading.window.id === "seven_day"),
     );
-    const quotaNotice = group[0].limits && formatStaleLimitsNotice(group[0].limits, now, m);
-    const notices = quotaNotice
-      ? [{ key: "quota", text: quotaNotice, failed: false }]
-      : accountLabel === undefined
+    // Two quota accounts can share a label, and so a group.
+    const quotaNotices = new Set(
+      group.flatMap((row) => (row.limits && formatStaleLimitsNotice(row.limits, now, m)) ?? []),
+    );
+    const notices =
+      accountLabel === undefined
         ? staleNotices
-        : [];
+        : [...quotaNotices].map((text) => ({ key: text, text, failed: false }));
     return { key, group, limits, weeklyLimits, notices };
   });
   const [saved, setCollapsed] = useLocalStorage(
