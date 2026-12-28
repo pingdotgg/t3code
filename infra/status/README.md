@@ -34,7 +34,7 @@ download files, which GitHub serves.
 T3 Connect's history from 1 to 27 December 2026 comes from the relay's traces, judged by nearly the
 same limits (`migrations/0003_december_2026.sql`, `0004_early_december_2026.sql`). Axiom keeps those
 traces for about four weeks. 4 October to 30 November 2026 were not measured: those days come from our issues
-and incident notes (`0005_october_november_2026.sql`), and the page says so.
+and incident notes (`0005_october_november_2026.sql`).
 
 ## How it is built
 
