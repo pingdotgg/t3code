@@ -229,7 +229,7 @@ export function useComposerMenuItems({
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
-      const others: ComposerCommandItem[] = [
+      const named: ComposerCommandItem[] = [
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
@@ -256,19 +256,18 @@ export function useComposerMenuItems({
           pathKind: "directory" as const,
           searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
         })),
-        ...workspaceEntries.entries.map((entry) => ({
-          id: `path:${entry.kind}:${entry.path}`,
-          type: "path" as const,
-          path: projectPanelPath(entry.path),
-          pathKind: entry.kind,
-          searchTarget: workspaceEntries.searchedTarget,
-          label: basenameOfPath(entry.path).normalize("NFC"),
-          description: entry.path
-            .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
-            .normalize("NFC"),
-        })),
       ];
-      // A thread guessed from a typo ("astra" for "attract") would sit above an exact model or file.
+      const files: ComposerCommandItem[] = workspaceEntries.entries.map((entry) => ({
+        id: `path:${entry.kind}:${entry.path}`,
+        type: "path" as const,
+        path: projectPanelPath(entry.path),
+        pathKind: entry.kind,
+        searchTarget: workspaceEntries.searchedTarget,
+        label: basenameOfPath(entry.path).normalize("NFC"),
+        description: entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))).normalize("NFC"),
+      }));
+      // A thread guessed from a typo ("astra" for "attract") would sit above the model, machine or
+      // project the query names. File search is fuzzy itself, so a file match keeps the guess.
       return [
         ...matchComposerThreadItems(
           {
@@ -279,11 +278,12 @@ export function useComposerMenuItems({
             query: pathTriggerQuery,
             now,
             threadOpens,
-            typos: others.length === 0,
+            typos: named.length === 0,
           },
           messages,
         ),
-        ...others,
+        ...named,
+        ...files,
       ];
     }
     if (composerTrigger.kind === "slash-command") {

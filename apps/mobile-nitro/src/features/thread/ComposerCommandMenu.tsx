@@ -904,7 +904,7 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
-  const others: CommandItem[] =
+  const named: CommandItem[] =
     trigger.kind === "path"
       ? [
           ...matchComposerEnvironmentItems(
@@ -922,18 +922,21 @@ function MenuPopover(props: {
             environmentId,
             query: pathQuery,
           }).map((item): CommandItem => ({ ...item, kind: "directory" })),
-          ...pathSearch.entries.map((entry): CommandItem => {
-            const parts = entry.path.normalize("NFC").split("/");
-            return {
-              id: `path:${entry.path}`,
-              type: "path",
-              path: projectPanelPath(entry.path),
-              kind: entry.kind,
-              label: parts[parts.length - 1] ?? entry.path,
-              description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-            };
-          }),
         ]
+      : [];
+  const files: CommandItem[] =
+    trigger.kind === "path"
+      ? pathSearch.entries.map((entry): CommandItem => {
+          const parts = entry.path.normalize("NFC").split("/");
+          return {
+            id: `path:${entry.path}`,
+            type: "path",
+            path: projectPanelPath(entry.path),
+            kind: entry.kind,
+            label: parts[parts.length - 1] ?? entry.path,
+            description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+          };
+        })
       : [];
   const results: CommandItem[] =
     trigger.kind === "slash-command"
@@ -970,7 +973,8 @@ function MenuPopover(props: {
               }${entry.title}`,
             }))
           : [
-              // A thread guessed from a typo ("astra" for "attract") would sit above an exact model or file.
+              // A thread guessed from a typo ("astra" for "attract") would sit above the model, machine or
+              // project the query names. File search is fuzzy itself, so a file match keeps the guess.
               ...matchComposerThreadItems(
                 {
                   shells,
@@ -980,11 +984,12 @@ function MenuPopover(props: {
                   threadOpens: appThreadOpens,
                   query: pathQuery,
                   now,
-                  typos: others.length === 0,
+                  typos: named.length === 0,
                 },
                 m,
               ),
-              ...others,
+              ...named,
+              ...files,
             ];
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,

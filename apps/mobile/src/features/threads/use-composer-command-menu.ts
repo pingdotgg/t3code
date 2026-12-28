@@ -658,7 +658,7 @@ export function useComposerCommandMenu({
         modelOptions && modelProviders
           ? buildComposerModelItems(modelOptions, pathQuery, modelProviders)
           : [];
-      const others = [
+      const named = [
         ...environmentItems,
         ...modelItems,
         ...(environmentId
@@ -666,19 +666,20 @@ export function useComposerCommandMenu({
               (item) => ({ ...item, kind: "directory" as const }),
             )
           : []),
-        ...pathSearch.entries.map((entry) => {
-          const parts = entry.path.normalize("NFC").split("/");
-          return {
-            id: `path:${entry.path}`,
-            type: "path" as const,
-            path: projectPanelPath(entry.path),
-            kind: entry.kind,
-            label: parts[parts.length - 1] ?? entry.path,
-            description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-          };
-        }),
       ];
-      // A thread guessed from a typo ("astra" for "attract") would sit above an exact model or file.
+      const files = pathSearch.entries.map((entry) => {
+        const parts = entry.path.normalize("NFC").split("/");
+        return {
+          id: `path:${entry.path}`,
+          type: "path" as const,
+          path: projectPanelPath(entry.path),
+          kind: entry.kind,
+          label: parts[parts.length - 1] ?? entry.path,
+          description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+        };
+      });
+      // A thread guessed from a typo ("astra" for "attract") would sit above the model, machine or
+      // project the query names. File search is fuzzy itself, so a file match keeps the guess.
       const threadItems = environmentId
         ? matchComposerThreadItems(
             {
@@ -689,12 +690,12 @@ export function useComposerCommandMenu({
               query: pathQuery,
               now,
               threadOpens,
-              typos: others.length === 0,
+              typos: named.length === 0,
             },
             messages,
           )
         : [];
-      return [...threadItems, ...others];
+      return [...threadItems, ...named, ...files];
     }
 
     return [];

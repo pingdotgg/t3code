@@ -1988,3 +1988,35 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
+
+it("lists the @ model named by the query, not a thread that only a typo matches", async () => {
+  const thread = threadWithHistory("thread-mention", 1);
+  const typoThread = {
+    ...threadWithHistory("thread-attract", 1),
+    title: "Trial the attract demos",
+  };
+  using _environment = installFakeEnvironment([thread, typoThread], {
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        models: [
+          ...CODEX_PROVIDER.models,
+          { slug: "gpt-6.3-astra", name: "GPT-6.3-Astra", isCustom: false, capabilities: null },
+        ],
+      },
+      CLAUDE_PROVIDER,
+    ],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  // The thread list arrives with the shell snapshot, after the project.
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.type(editor, "@astra");
+  const options = () =>
+    Array.from(document.querySelectorAll('[role="listbox"] [role="option"]'), (o) => o.textContent);
+  // "astra" is one letter from "attract": that typo guess must not sit above the model.
+  await expect.element(page.getByRole("listbox").getByText("GPT-6.3-Astra")).toBeVisible();
+  await vi.waitFor(() => expect(options()[0]).toContain("GPT-6.3-Astra"));
+  expect(options().filter((text) => text?.includes("attract"))).toEqual([]);
+});
