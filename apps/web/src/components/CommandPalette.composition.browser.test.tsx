@@ -28,6 +28,7 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  activeDraftThread: null as { environmentId: string; projectId: string } | null,
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -47,6 +48,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.activeDraftThread = null;
   scopes.projects = [];
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
@@ -89,7 +91,7 @@ vi.mock("../hooks/useScratchProject", () => ({
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
-    activeDraftThread: null,
+    activeDraftThread: scopes.activeDraftThread,
     activeThread: null,
     defaultProjectRef: null,
     handleNewThread: scopes.openDraft,
@@ -369,4 +371,32 @@ it("adds a typed folder on the machine highlighted in Add project", async () => 
     environmentId: "remote",
     input: { workspaceRoot: "/remote/app" },
   });
+});
+
+it("keeps the highlighted machine while a home path is typed key by key", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const remote = page.getByRole("option", { name: /Build machine/ });
+  await expect.element(remote).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(remote).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("~/app{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
+});
+
+it("adds a folder typed in New thread on the active draft's machine", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.activeDraftThread = { environmentId: "remote", projectId: "demo" };
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("/remote/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
 });
