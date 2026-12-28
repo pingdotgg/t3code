@@ -81,6 +81,17 @@ describe("searchSettings", () => {
     }
   });
 
+  it("finds a translated title typed with a straight apostrophe", () => {
+    const translate = (message: string | Msg) =>
+      mSource(message) === "Network access" ? "Accès à l\u2019ordinateur" : mSource(message);
+    for (const query of ["Accès à l'ordinateur", "Accès à l\u2019ordinateur"]) {
+      expect(
+        searchSettings(query, ITEMS, translate).map((item) => item.id),
+        query,
+      ).toEqual(["network-access"]);
+    }
+  });
+
   it("finds settings by the section heading they sit under", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("creation")).toEqual(
