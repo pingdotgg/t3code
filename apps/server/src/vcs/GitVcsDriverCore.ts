@@ -239,6 +239,7 @@ const LIST_REFS_SNAPSHOT_CACHE_CAPACITY = 64;
 const LIST_REFS_SNAPSHOT_CACHE_TTL = Duration.minutes(2);
 const LIST_REFS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const LIST_REFS_REFRESH_FAILURE_COOLDOWN = Duration.seconds(30);
+const SUBMODULE_CLONE_TIMEOUT = Duration.minutes(10);
 const STATUS_DEFAULT_BRANCH_CACHE_TTL = Duration.minutes(5);
 const STATUS_ORIGIN_EXISTS_CACHE_TTL = Duration.minutes(5);
 const BASE_BRANCH_CACHE_TTL = Duration.minutes(5);
@@ -12905,16 +12906,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       );
       if (target.recurseSubmodules) {
-        // Existing submodules are already fetched. Only one this pull adds still needs the remote,
-        // and it cannot be cloned before the merge.
+        // `submodule update` would also clone added submodules, and turns wait on this checkout.
+        // `foreach` visits only the ones already here, parents before their children.
         yield* executeGit(
           "GitVcsDriver.fastForward.submodules",
           cwd,
-          ["submodule", "update", "--recursive", "--checkout", "--no-fetch"],
+          [
+            "submodule",
+            "--quiet",
+            "foreach",
+            "--recursive",
+            'test "$(git rev-parse HEAD)" = "$sha1" || git checkout -q "$sha1"',
+          ],
           {
             timeoutMs: null,
             appendTruncationMarker: true,
-            env: { ...(yield* upstreamRefreshEnvironment), GIT_NO_LAZY_FETCH: "1" },
+            env: { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+          },
+        );
+      }
+    }),
+    cloneMissingSubmodules: Effect.fn("GitVcsDriver.cloneMissingSubmodules")(function* (cwd) {
+      const status = yield* runGitStdout("GitVcsDriver.cloneMissingSubmodules.status", cwd, [
+        "submodule",
+        "status",
+        "--recursive",
+      ]);
+      const missing = status
+        .split("\n")
+        .flatMap((line) => /^-[0-9a-f]+ (.+)$/.exec(line)?.[1] ?? []);
+      for (const submodule of missing) {
+        // The parent folder belongs to the repository that owns the submodule, nested or not.
+        // Git skips submodules the user never activated.
+        yield* executeGit(
+          "GitVcsDriver.cloneMissingSubmodules.update",
+          path.join(cwd, path.dirname(submodule)),
+          [
+            "submodule",
+            "update",
+            "--recursive",
+            "--checkout",
+            "--no-fetch",
+            "--",
+            path.basename(submodule),
+          ],
+          {
+            timeoutMs: Duration.toMillis(SUBMODULE_CLONE_TIMEOUT),
+            appendTruncationMarker: true,
+            env: yield* upstreamRefreshEnvironment,
           },
         );
       }

@@ -569,6 +569,8 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       target: GitFastForwardTarget,
     ) => Effect.Effect<void, GitCommandError>;
+    /** Uses the network, so run it without a checkout lease. */
+    readonly cloneMissingSubmodules: (cwd: string) => Effect.Effect<void, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
