@@ -957,18 +957,19 @@ const make = Effect.gen(function* () {
       nextCursor: diff.nextCursor === null ? null : readCursors.encode({ diff: diff.nextCursor }),
     };
     const inline = { patch: diff.patch, ...page };
-    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
+    const large = diff.patch.length > INLINE_PATCH_MAX_CHARS;
+    if (!large && !diff.omittedFileStats?.length) return inline;
+    const files = patchFiles(diff.patch, diff.omittedFileStats);
+    if (!large) return { ...inline, files };
     const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.map((patchFile) => ({
-        files: patchFiles(diff.patch, diff.omittedFileStats),
-        patchFile,
-        ...page,
-      })),
+      Effect.map((patchFile) => ({ files, patchFile, ...page })),
       Effect.catch((cause) =>
-        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(Effect.as(inline)),
+        Effect.logWarning("failed to save a pull request patch", { cause }).pipe(
+          Effect.as({ ...inline, files }),
+        ),
       ),
     );
   });
