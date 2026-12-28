@@ -9,7 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as Toast from "../../ui/Toast.ts";
-import { readPdfBinaryAsset } from "./pdfDocument.ts";
+import { openPdf, readPdfBinaryAsset } from "./pdfDocument.ts";
 import { PdfPreview } from "./PdfPreview.ts";
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
@@ -154,6 +154,37 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
     );
     expect(document.activeElement).toBe(region);
   }).pipe(Effect.provide(makeBrowserApp())),
+);
+
+it.live(
+  "Find keeps the PDF's text read while its query is cleared and retyped, as apps/web (#66970)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mountPdf(testPdf());
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() => container.textContent ?? "", { timeout: 20_000 })
+          .toContain("1 / 2 pages"),
+      );
+      container.focus();
+      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      const find = () => container.querySelector<HTMLInputElement>('[role="searchbox"]');
+      yield* Effect.promise(() => expectElement.poll(find).not.toBeNull());
+      const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
+      yield* Effect.promise(() => userEvent.type(find()!, "quarterly"));
+      yield* Effect.promise(() => expectElement.poll(status, { timeout: 20_000 }).toBe("1/1"));
+
+      // pdf.js does not export its page class; any page's prototype is the one the viewer reads.
+      const probe = openPdf(yield* Effect.promise(() => testPdf().arrayBuffer()));
+      yield* Effect.addFinalizer(() => Effect.promise(() => probe.destroy()));
+      const page = yield* Effect.promise(async () => (await probe.promise).getPage(1));
+      const reads = vi.spyOn(Object.getPrototypeOf(page), "getTextContent");
+      yield* Effect.addFinalizer(() => Effect.sync(() => reads.mockRestore()));
+      yield* Effect.promise(() => userEvent.clear(find()!));
+      yield* Effect.promise(() => userEvent.type(find()!, "istanbul"));
+      yield* Effect.promise(() => expectElement.poll(status, { timeout: 20_000 }).toBe("1/1"));
+      expect(reads).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(makeBrowserApp())),
 );
 
 it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks for data URLs, as apps/web (#62150)", async () => {
