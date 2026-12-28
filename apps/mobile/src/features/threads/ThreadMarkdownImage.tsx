@@ -92,20 +92,29 @@ const svgDocumentAtom = Atom.family((uri: string) =>
     const cached = get(parsed);
     if (cached !== null) return Effect.succeed(cached);
     return Effect.tryPromise({
-      try: async (signal): Promise<SvgDocument> => {
-        const xml = await readSvgXml(uri, signal);
-        // parse() ignores <style> without this middleware, which is loaded on demand because
-        // its CSS parser is too large to evaluate at launch.
-        const applyStylesheet = xml.includes("<style")
-          ? (await import("react-native-svg/css")).inlineStyles
-          : undefined;
-        signal.throwIfAborted();
-        const ast = parseSvgXml(xml, applyStylesheet);
-        if (!ast) throw new Error("SVG has no root element");
-        return { ast, size: resolveSvgImageSize(ast.props) };
-      },
+      try: (signal) => readSvgXml(uri, signal),
       catch: (cause) => new SvgLoadError({ cause }),
-    }).pipe(Effect.tap((document) => Effect.sync(() => get.set(parsed, document))));
+    }).pipe(
+      // Copies share this load. An expired URL is signed again by its own query, as a new URI.
+      Effect.retry({ times: 1 }),
+      Effect.flatMap((xml) =>
+        Effect.tryPromise({
+          try: async (signal): Promise<SvgDocument> => {
+            // parse() ignores <style> without this middleware, which is loaded on demand because
+            // its CSS parser is too large to evaluate at launch.
+            const applyStylesheet = xml.includes("<style")
+              ? (await import("react-native-svg/css")).inlineStyles
+              : undefined;
+            signal.throwIfAborted();
+            const ast = parseSvgXml(xml, applyStylesheet);
+            if (!ast) throw new Error("SVG has no root element");
+            return { ast, size: resolveSvgImageSize(ast.props) };
+          },
+          catch: (cause) => new SvgLoadError({ cause }),
+        }),
+      ),
+      Effect.tap((document) => Effect.sync(() => get.set(parsed, document))),
+    );
   }).pipe(Atom.withLabel("mobile:thread-markdown-svg")),
 );
 
