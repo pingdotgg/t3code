@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
+import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -36,7 +37,7 @@ const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\
 const WINDOWS_PATH_START_REGEX = /^(?:[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}_@.~+$()[\]/-]+\\)/u;
 
 // The lines a file name points at, as in `app.ts:12`, `app.ts:12-20` or `app.ts#L12-L20`.
-export const FENCE_POSITION_REGEX = /(?<=\.[a-z][\w-]*)(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$/i;
+export const FENCE_POSITION_REGEX = /(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$/i;
 
 function fencePathToken(token: string): string {
   if (token.startsWith("\\")) return token;
@@ -59,10 +60,11 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
-    // Last, so `example.com:8080` cannot hide `app.ts`.
+    // Last, so a plain name wins. The shared check tells `app.ts:12` from `example.com:8080`.
     tokens.find(
       (token) =>
         FENCE_POSITION_REGEX.test(token) &&
+        inlineCodeFilePathCandidate(token) &&
         extractFenceTitle(token.replace(FENCE_POSITION_REGEX, "")),
     ) ??
     null
