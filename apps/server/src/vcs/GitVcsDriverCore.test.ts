@@ -965,6 +965,9 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     });
     yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
     const abandoned = yield* leftover(".early-abandoned", 2);
+    yield* writeTextFile(cwd, "README.md", "saved work\n");
+    yield* git(cwd, ["stash", "push", "-m", "saved work"]);
+    yield* git(cwd, ["config", "status.showStash", "true"]);
     const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
@@ -1004,6 +1007,7 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     );
     yield* Fiber.join(used.fiber);
     assert.isFalse(NodeFS.existsSync(abandoned));
+    assert.equal(yield* git(cwd, ["show", "stash:README.md"]), "saved work");
     assert.deepEqual(
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],

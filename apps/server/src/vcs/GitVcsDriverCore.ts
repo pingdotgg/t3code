@@ -11866,6 +11866,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return;
     const operation = "GitVcsDriver.removeAbandonedEarlyWorktrees";
     const status = [
+      "-c",
+      "status.showStash=false",
       "status",
       "--porcelain=v2",
       "--branch",
