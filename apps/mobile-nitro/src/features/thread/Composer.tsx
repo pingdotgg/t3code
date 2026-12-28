@@ -251,7 +251,7 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
-  readonly tone?: "danger";
+  readonly tone?: "danger" | "secondary";
   /** A native menu over the button, opened by a long press. It takes the taps: give it `onPress`. */
   readonly menu?: React.ReactNode;
 }) {
@@ -259,6 +259,7 @@ function RoundButton(props: {
   const busy = props.busy === true;
   const enabled = (props.enabled ?? true) && !busy;
   const danger = props.tone === "danger";
+  const secondary = props.tone === "secondary";
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
@@ -270,21 +271,25 @@ function RoundButton(props: {
   } as const;
   const content = (
     <>
-      {props.filled ? (
+      {props.filled || (secondary && !busy) ? (
         <View
           layout={{
             width: sendSize,
             height: sendSize,
             justifyContent: "center",
             alignItems: "center",
+            ...(secondary ? { borderWidth: 1 } : {}),
           }}
           style={{
+            ...(secondary ? { borderColor: theme.secondaryFillBorder } : {}),
             background:
               !enabled && !busy
                 ? theme.composerSendDisabled
                 : danger
                   ? theme.dangerBackground
-                  : theme.primary,
+                  : secondary
+                    ? theme.secondaryFill
+                    : theme.primary,
             cornerRadius: sendSize / 2,
           }}
         >
@@ -294,7 +299,15 @@ function RoundButton(props: {
             <Icon
               name={props.icon}
               size={sendIconSize}
-              color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+              color={
+                !enabled
+                  ? theme.tertiary
+                  : danger
+                    ? theme.danger
+                    : secondary
+                      ? theme.secondaryFillForeground
+                      : theme.primaryForeground
+              }
             />
           )}
         </View>
@@ -1854,6 +1867,7 @@ export const Composer = memo(function Composer(props: {
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
+          {...(phase === "recording" ? { tone: "secondary" as const } : {})}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
