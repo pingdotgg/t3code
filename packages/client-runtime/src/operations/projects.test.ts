@@ -50,10 +50,15 @@ describe("add project shared logic", () => {
     }
   });
 
-  it("clones the repository when given a git clone command", () => {
+  it("clones the repository when given a clone command", () => {
     const url = "https://github.com/octocat/Hello-World.git";
     expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
-    for (const unchanged of [`git clone --depth 1 ${url}`, "git clone demo.git"]) {
+    expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
+    for (const unchanged of [
+      `git clone --depth 1 ${url}`,
+      "git clone demo.git",
+      "gh repo clone my_org/repo",
+    ]) {
       expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
     }
   });
@@ -77,6 +82,10 @@ describe("add project shared logic", () => {
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
 
     for (const [pageUrl, repositoryUrl] of [
+      [
+        "https://bitbucket.org/workspace/repo#markdown-header-installation",
+        "https://bitbucket.org/workspace/repo",
+      ],
       [
         "https://bitbucket.org/workspace/repo/pull-requests/5",
         "https://bitbucket.org/workspace/repo",
@@ -211,6 +220,7 @@ describe("add project shared logic", () => {
 
   it("clones the repository from any page of a Bitbucket repository", () => {
     for (const page of [
+      "?at=main#usage",
       "src",
       "branches/",
       "branch/feature/login",

@@ -23,9 +23,11 @@ export function summarizeChangedFiles(
 
 const GENERATED_FILES = new Set([
   ".terraform.lock.hcl",
+  "buf.lock",
   "bun.lock",
   "bun.lockb",
   "cargo.lock",
+  "chart.lock",
   "composer.lock",
   "deno.lock",
   "flake.lock",
@@ -39,6 +41,7 @@ const GENERATED_FILES = new Set([
   "gradlew",
   "gradlew.bat",
   "lint-baseline.xml",
+  "mise.lock",
   "mix.lock",
   "module.bazel.lock",
   "mvnw",
