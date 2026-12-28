@@ -244,7 +244,6 @@ export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
   readonly inSidebar?: boolean;
-  readonly warning?: boolean;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
@@ -254,7 +253,6 @@ export function showToast(input: {
     input.message,
     input.actionTitle,
     input.inSidebar ?? false,
-    input.warning ?? false,
     () => {
       if (toastToken === token) toastToken += 1;
       input.onAction();
