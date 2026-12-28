@@ -342,6 +342,9 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  // Scoped item ids of this turn's tool calls and the parent each nested call captured.
+  readonly toolItemIds: Map<string, string>;
+  readonly toolParentItemIds: Map<string, string>;
   readonly streamedToolCalls: Map<string, string>;
   readonly streamToolBlocks: Map<
     number,
@@ -682,7 +685,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       let lastStartedTool:
         | { readonly toolCallId: string; readonly toolName: string; readonly nested: boolean }
         | undefined;
-      // Item ids of scripts that made nested calls: a backgrounded one makes more after it ended.
+      // Latest scoped item id of each tool call in the session: backgrounded scripts make more
+      // nested calls after their parent ended, possibly in a later turn.
       const scriptItemIds = new Map<string, string>();
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
@@ -1613,12 +1617,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const itemId = toolItemId(turn, toolCallId);
         let parentItemId: string | undefined;
         if (parentToolCallId !== undefined) {
-          const parentTurn = openTools.get(parentToolCallId);
-          parentItemId =
-            (parentTurn === undefined ? scriptItemIds.get(parentToolCallId) : undefined) ??
-            toolItemId(parentTurn ?? turn, parentToolCallId);
-          scriptItemIds.set(parentToolCallId, parentItemId);
+          parentItemId = turn.toolParentItemIds.get(toolCallId);
+          if (parentItemId === undefined) {
+            const parentTurn = openTools.get(parentToolCallId);
+            parentItemId =
+              turn.toolItemIds.get(parentToolCallId) ??
+              parentTurn?.toolItemIds.get(parentToolCallId) ??
+              scriptItemIds.get(parentToolCallId) ??
+              toolItemId(parentTurn ?? turn, parentToolCallId);
+            turn.toolParentItemIds.set(toolCallId, parentItemId);
+          }
         }
+        turn.toolItemIds.set(toolCallId, itemId);
+        scriptItemIds.set(toolCallId, itemId);
         const base = baseItemFields(turn, itemId, startedAt, emittedAt, parentItemId, toolCallId);
         yield* emitItemNode(
           turn,
@@ -4544,6 +4555,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               streamItems: new Map(),
               toolArgs: new Map(),
               toolStartedAt: new Map(),
+              toolItemIds: new Map(),
+              toolParentItemIds: new Map(),
               streamedToolCalls: new Map(),
               streamToolBlocks: new Map(),
               commandOutputBytes: new Map(),

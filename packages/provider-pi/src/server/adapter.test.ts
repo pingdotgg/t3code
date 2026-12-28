@@ -1505,6 +1505,82 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps a nested call's parent when its native parent id is reused by a later turn",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const parent = { parentToolCallId: "call_code" };
+      const turn1 = yield* beginTurn(thread, fake, "first");
+      yield* fake.emitAll(
+        pi.toolStart("call_code", "codemode", { code: "background()" }),
+        pi.toolStart("call_code/1", "subagent", { prompt: "audit" }, parent),
+      );
+      const caller = yield* awaitToolEvents(harness, "call_code");
+      const child = yield* awaitToolEvents(harness, "call_code/1");
+      yield* fake.emitAll(
+        pi.toolEnd("call_code", "codemode", textResult("Script completed")),
+        pi.settled(),
+      );
+      yield* turn1.awaitTerminal();
+
+      const turn2 = yield* beginTurn(thread, fake, "second");
+      const beforeParent2 = afterEvents(harness);
+      yield* fake.emit(pi.toolStart("call_code", "codemode", { code: "second()" }));
+      const caller2 = yield* awaitToolEvents(harness, "call_code", beforeParent2);
+      assert.notEqual(caller2.item.id, caller.item.id);
+
+      const beforeUpdate = afterEvents(harness);
+      yield* fake.emit(pi.toolUpdate("call_code/1", "subagent", textResult("halfway"), parent));
+      const updated = yield* awaitToolEvents(harness, "call_code/1", beforeUpdate);
+      assert.equal(updated.item.parentItemId, caller.item.id);
+      assert.equal(updated.node.parentNodeId, caller.node.id);
+
+      const beforeEnd = afterEvents(harness);
+      yield* fake.emit(pi.toolEnd("call_code/1", "subagent", textResult("done"), parent));
+      const finished = yield* awaitToolEvents(harness, "call_code/1", beforeEnd);
+      assert.equal(finished.item.parentItemId, caller.item.id);
+      assert.equal(finished.node.parentNodeId, caller.node.id);
+      assert.equal(finished.item.id, child.item.id);
+      assert.equal(finished.item.runId, child.item.runId);
+      assert.equal(finished.item.providerTurnId, child.item.providerTurnId);
+
+      yield* fake.emitAll(
+        pi.toolEnd("call_code", "codemode", textResult("Script completed")),
+        pi.settled(),
+      );
+      yield* turn2.awaitTerminal();
+    }),
+  );
+
+  piTest(
+    "anchors a backgrounded script's first late nested call to the ended parent",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const parent = { parentToolCallId: "call_code" };
+      const turn1 = yield* beginTurn(thread, fake, "first");
+      yield* fake.emit(pi.toolStart("call_code", "codemode", { code: "background()" }));
+      const caller = yield* awaitToolEvents(harness, "call_code");
+      yield* fake.emitAll(
+        pi.toolEnd("call_code", "codemode", textResult("Script completed")),
+        pi.settled(),
+      );
+      yield* turn1.awaitTerminal();
+
+      yield* beginTurn(thread, fake, "second");
+      for (const [record, status] of [
+        [pi.toolStart("call_code/1", "read", { path: "a.ts" }, parent), "running"],
+        [pi.toolEnd("call_code/1", "read", textResult("ok"), parent), "completed"],
+      ] as const) {
+        const fresh = afterEvents(harness);
+        yield* fake.emit(record);
+        const nested = yield* awaitToolEvents(harness, "call_code/1", fresh);
+        assert.equal(nested.node.status, status);
+        assert.equal(nested.node.parentNodeId, caller.node.id);
+        assert.equal(nested.item.parentItemId, caller.item.id);
+      }
+    }),
+  );
+
+  piTest(
     "gives a tool call id that repeats in a later turn its own item",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
