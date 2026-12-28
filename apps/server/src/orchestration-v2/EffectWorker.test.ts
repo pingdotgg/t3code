@@ -130,8 +130,20 @@ it.effect(
       const acquire = (id: string) =>
         launches.acquire(instanceId, threadId, RunAttemptId.make(id), slot, model);
       const granted = yield* acquire("granted");
-      const waiting = yield* acquire("queued").pipe(Effect.result, Effect.forkScoped);
-      yield* TestClock.adjust(1);
+      const parked = yield* Deferred.make<void>();
+      const waiting = yield* launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("queued"),
+          {
+            ...slot,
+            release: Deferred.succeed(parked, undefined),
+          },
+          model,
+        )
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(parked);
       assert.isUndefined(waiting.pollUnsafe());
       const updatedAt = yield* DateTime.now;
       const resetAt = DateTime.formatIso(DateTime.add(updatedAt, { days: 7 }));
@@ -151,9 +163,7 @@ it.effect(
       } as const;
       yield* launches.observe(instanceId, failed, { model, timedRetries: new Map() });
       yield* TestClock.adjust(1);
-      assert.isDefined(waiting.pollUnsafe());
-      const queued = yield* Fiber.join(waiting);
-      assert.equal(queued._tag, "Failure");
+      assert.deepInclude(yield* Fiber.join(waiting), { _tag: "DelegateQuotaExceeded", resetAt });
       assert.isFalse(yield* granted.valid);
       assert.deepInclude(yield* Effect.flip(granted.retry), {
         _tag: "DelegateQuotaExceeded",
@@ -172,9 +182,16 @@ it.effect(
       yield* launches.finish(foreground, true, { ...current, isUsageLoginCurrent: () => false });
       assert.deepInclude(yield* Effect.flip(acquire("stale-session")), { resetAt });
       yield* TestClock.adjust(1);
+      // Quota reports can round a weekly reset differently. Even a shorter
+      // reset is evidence that the older foreground request cannot invalidate.
+      const rounded = DateTime.formatIso(DateTime.add(updatedAt, { days: 7, seconds: -2 }));
       yield* launches.observe(
         instanceId,
-        { ...failed, updatedAt: yield* DateTime.now },
+        {
+          ...failed,
+          updatedAt: yield* DateTime.now,
+          failure: { ...failed.failure, resetAt: rounded },
+        },
         { model, timedRetries: new Map() },
       );
       yield* launches.finish(foreground, true, current);

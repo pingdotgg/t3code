@@ -978,13 +978,17 @@ const make = Effect.gen(function* () {
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        if (
-          !previous ||
-          quota.reset > previous.reset ||
-          (quota.reset && quota.reset === previous.reset && quota.at > previous.at)
-        )
-          account.quota = quota;
-        else if (!previous.reset && !quota.reset) {
+        if (!previous || (!previous.reset && quota.reset)) account.quota = quota;
+        else if (previous.reset && quota.reset) {
+          // A later refusal can round the reset down. Keep the longest hold
+          // but require a successful attempt newer than both observations.
+          const longest =
+            quota.reset > previous.reset ||
+            (quota.reset === previous.reset && quota.at > previous.at)
+              ? quota
+              : previous;
+          account.quota = { ...longest, at: Math.max(previous.at, quota.at) };
+        } else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
             ...(restoring &&
