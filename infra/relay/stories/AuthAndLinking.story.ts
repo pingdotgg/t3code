@@ -219,6 +219,47 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     },
   );
 
+  it.effect("accepts a link challenge once, for as long as it could be accepted", () => {
+    const alice = Story.User.ref("user_challenge");
+    const box = Story.Host.ref("env-challenge");
+    /** `unused` was issued with the used challenge, so it shows the relay would still accept it. */
+    const useTwice = (hostClockOffsetSeconds: number) => {
+      let used: string | undefined;
+      let unused: string | undefined;
+      return [
+        Story.User.startLink(alice),
+        Story.ok(),
+        Story.do("keep an unused challenge", (state) =>
+          Effect.sync(() => {
+            unused = state.lastChallenge;
+          }),
+        ),
+        Story.User.startLink(alice),
+        Story.ok(),
+        Story.User.completeLink(alice, box, { hostClockOffsetSeconds }),
+        Story.ok(),
+        Story.advance("355 seconds"),
+        Story.cron(),
+        Story.User.completeLink(alice, box),
+        Story.status(400, { reason: "challenge_invalid" }),
+        Story.do("switch to the unused challenge", (state) =>
+          Effect.sync(() => {
+            used = state.lastChallenge;
+            state.lastChallenge = unused;
+            expect(unused).not.toBe(used);
+          }),
+        ),
+        Story.User.completeLink(alice, box),
+        Story.ok(),
+      ];
+    };
+    return story(
+      ...useTwice(0),
+      // A slow host clock signs a first proof that expires three minutes before the challenge.
+      ...useTwice(-180),
+    );
+  });
+
   it.effect(
     "keeps used proofs through every version's cleanup until no request can reuse them",
     () => {
