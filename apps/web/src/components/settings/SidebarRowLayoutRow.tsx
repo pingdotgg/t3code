@@ -26,6 +26,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -38,13 +39,15 @@ import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
-import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "../threadSidebarWidth";
-import { useEnvironmentMachines, usePrimaryEnvironmentId } from "../../state/environments";
-import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
@@ -808,6 +811,12 @@ function DraggableChip(props: {
   const label = useItemLabel();
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
   const name = label(props.token);
+  const singleEnvironment = useEnvironmentIdentities().length <= 1;
+  const note =
+    props.token.id === "environment" && props.line !== "hidden" && singleEnvironment
+      ? gt`Shown with more than one environment`
+      : null;
+  const noteId = useId();
   return (
     <div className={cn("flex min-h-9 items-center gap-1 px-1", props.dragging && "opacity-40")}>
       <span
@@ -819,10 +828,26 @@ function DraggableChip(props: {
         data-layout-key={props.token.key}
         data-layout-item-line={props.line}
         aria-label={gt`Move ${{ item: name }}`}
+        aria-describedby={
+          note === null
+            ? attributes["aria-describedby"]
+            : `${attributes["aria-describedby"]} ${noteId}`
+        }
         className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-2 rounded-md py-2 text-sm outline-none active:cursor-grabbing"
       >
         <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground/60" />
-        {props.token.id === "spacer" ? gt`Spacer` : <ItemFace token={props.token} />}
+        {props.token.id === "spacer" ? (
+          gt`Spacer`
+        ) : note === null ? (
+          <ItemFace token={props.token} />
+        ) : (
+          <span className="flex min-w-0 flex-col gap-0.5 text-muted-foreground">
+            <ItemFace token={props.token} />
+            <span id={noteId} className="ps-5 text-xs text-pretty">
+              {note}
+            </span>
+          </span>
+        )}
       </span>
       {props.token.form && !(props.line === "hidden" && isJoinedProject(props.token)) ? (
         <ItemFormMenu layout={props.layout} token={props.token} name={name} />
@@ -1043,7 +1068,7 @@ function PreviewSidebar(props: {
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
+  const spansEnvironments = useEnvironmentIdentities().length > 1;
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1164,9 +1189,11 @@ function PreviewSidebar(props: {
                   readOpensPullRequestsInRightPanel={() => false}
                   jumpLabel={null}
                   environmentLabel={
-                    showsEnvironments && sample.remote
-                      ? gt({ context: "sample computer name" })`Studio Mac`
-                      : localLabel
+                    !showsEnvironments
+                      ? null
+                      : sample.remote
+                        ? gt({ context: "sample computer name" })`Studio Mac`
+                        : localLabel
                   }
                   environmentMachine={
                     showsEnvironments && sample.remote

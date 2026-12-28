@@ -58,6 +58,7 @@ import {
 import { CommandFooter, CommandListHeading, CommandOverlayPopup } from "../ui/command";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { rowEnvironmentLabels } from "../sidebar/sidebarRowLayout";
 import {
   openSwitcher,
   switcherKeyEvent,
@@ -317,9 +318,7 @@ function RecentThreadList(props: {
   const projectLookups = useProjectLookups();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const environmentMachineById = useEnvironmentMachines();
-  const environmentLabelById = new Map(
-    useEnvironmentIdentities().map((environment) => [environment.environmentId, environment.label]),
-  );
+  const environmentLabelById = rowEnvironmentLabels(useEnvironmentIdentities());
 
   return (
     <div
