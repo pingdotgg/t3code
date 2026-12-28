@@ -259,6 +259,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     let protocolVersion: string | null = null;
     let sessionGeneration = 0;
     const running = new Set<Fiber.Fiber<void>>();
+    let eventStream: Fiber.Fiber<void> | undefined;
     // 2026-07-28 cancels a request by closing its HTTP stream; the server ignores `notifications/cancelled`.
     const sessionless = new Map<unknown, Fiber.Fiber<void>>();
 
@@ -296,6 +297,10 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       function* (line: string, envelope: JsonRpcEnvelope) {
         // Re-initializing starts a new session; MCP rejects initialize carrying a prior session id.
         if (envelope.method === "initialize") {
+          if (eventStream !== undefined) {
+            yield* Fiber.interrupt(eventStream);
+            eventStream = undefined;
+          }
           sessionGeneration += 1;
           sessionId = null;
           protocolVersion = null;
@@ -339,6 +344,11 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
           handleServerPayload(payload, requestGeneration),
         );
+        if (envelope.method === "initialize" && requestGeneration === sessionGeneration) {
+          const runFork = Effect.runForkWith(yield* Effect.context<never>());
+          eventStream = runFork(openEventStream(requestGeneration));
+          running.add(eventStream);
+        }
       },
       (effect, _line, envelope) =>
         effect.pipe(
@@ -375,6 +385,35 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         ),
       );
     });
+
+    const openEventStream = (requestGeneration: number) =>
+      Effect.tryPromise({
+        try: (signal) => {
+          return fetchImplementation(options.endpoint, {
+            method: "GET",
+            headers: {
+              accept: "text/event-stream",
+              authorization: options.authorization,
+              ...(options.toolExposure === undefined
+                ? {}
+                : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
+              ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
+              ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
+            },
+            signal,
+          });
+        },
+        catch: bridgeError,
+      }).pipe(
+        Effect.flatMap((response) =>
+          response.ok && response.headers.get("content-type")?.includes("text/event-stream")
+            ? Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
+                handleServerPayload(payload, requestGeneration),
+              )
+            : discardResponseBody(response),
+        ),
+        Effect.ignore,
+      );
 
     const dispatch = Effect.fn("AcpMcpStdioBridge.dispatch")(function* (
       line: string,
@@ -437,6 +476,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       Stream.runForEach(dispatch),
       Effect.ignoreCause,
     );
+    if (eventStream !== undefined) yield* Fiber.interrupt(eventStream);
     yield* Fiber.awaitAll(running);
   });
 }

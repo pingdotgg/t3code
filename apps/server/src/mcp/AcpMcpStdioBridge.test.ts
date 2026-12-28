@@ -203,6 +203,73 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
+  it.effect("forwards server requests and notices from the event stream", () =>
+    Effect.gen(function* () {
+      const streamOpened = Promise.withResolvers<void>();
+      const serverRequestWritten = Promise.withResolvers<void>();
+      let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const input = new NodeStream.PassThrough();
+      const written: Array<{ readonly id?: unknown; readonly method?: string }> = [];
+      const bridge = runAcpMcpStdioBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        input,
+        output: {
+          write: (chunk) => {
+            const message = JSON.parse(chunk) as { id?: unknown; method?: string };
+            written.push(message);
+            if (message.method === "roots/list") serverRequestWritten.resolve();
+          },
+        },
+        fetchImplementation: async (_url, init) => {
+          const request = new Request("http://127.0.0.1:1/mcp", init);
+          if (request.method === "GET") {
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start: (controller) => {
+                  streamController = controller;
+                  streamOpened.resolve();
+                  controller.enqueue(
+                    new TextEncoder().encode(
+                      'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n',
+                    ),
+                  );
+                  controller.enqueue(
+                    new TextEncoder().encode(
+                      'data: {"jsonrpc":"2.0","id":"root-1","method":"roots/list"}\n\n',
+                    ),
+                  );
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          }
+          const message = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
+          if (message.method === "initialize") {
+            return Response.json(
+              { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } },
+              { headers: { "mcp-session-id": "session-42" } },
+            );
+          }
+          if (message.id === "root-1") streamController?.close();
+          return new Response(null, { status: 202 });
+        },
+      });
+      const fiber = yield* Effect.forkChild(bridge);
+      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
+      yield* Effect.promise(() => streamOpened.promise);
+      yield* Effect.promise(() => serverRequestWritten.promise);
+      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: "root-1", result: { roots: [] } })}\n`);
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(written.map(({ method }) => method).filter((method) => method !== undefined)).toEqual([
+        "notifications/tools/list_changed",
+        "roots/list",
+      ]);
+    }),
+  );
+
   it.effect("drops the prior session id and protocol version when the client re-initializes", () =>
     Effect.gen(function* () {
       const replies = new Map([1, 2, 3, 4].map((id) => [id, Promise.withResolvers<void>()]));
