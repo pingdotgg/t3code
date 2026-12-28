@@ -667,7 +667,8 @@ function ProjectDetail({
       </SettingsPageContainer>
 
       <ProjectFaviconPickerDialog
-        key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
+        // Not keyed by checkout: a machine that drops or reconnects must not clear the search.
+        key={String(faviconPickerOpen)}
         cwd={filePickerProject.workspaceRoot}
         environmentId={filePickerProject.environmentId}
         onOpenChange={setFaviconPickerOpen}
