@@ -39,8 +39,11 @@ model.
   request. That may fail without a reason, or never be answered, so the ticket path runs beside it
   as it does without headers. Only the socket with the ticket holds back, until the one with headers
   has failed or is slow. Do not start the ticket path later than that: by then the address may be
-  another machine's, and its time limits no longer match. Code that must know before a socket opens
-  (a route check, the updater) asks for a ticket only. A successful handshake grants no extra
+  another machine's, and its time limits no longer match. The socket with
+  headers carries the long-lived token to a new connection, so it is only used where that connection
+  leads to the machine that was checked: over TLS or to an IP address, and not after a network
+  change. Code that must know before a socket opens (a route check, the updater) asks for a ticket
+  only. A successful handshake grants no extra
   authority: every RPC declares and checks its required scope in
   [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
