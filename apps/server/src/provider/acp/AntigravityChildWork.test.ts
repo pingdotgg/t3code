@@ -892,6 +892,25 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
         expect(yield* pending()).toBe(false);
 
+        // Compaction writes a CHECKPOINT over the step the agent is about to answer.
+        const result = { step_index: 4, source: "MODEL", type: "GENERIC", status: "DONE" };
+        const wake = { ...result, source: "SYSTEM", type: "SYSTEM_MESSAGE" };
+        const checkpoint = { step_index: 5, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" };
+        for (const [steps, expected] of [
+          [[{ ...wake, content: "x".repeat(70_000) }, checkpoint], true],
+          [[result, checkpoint], true],
+          [[{ ...result, status: "RUNNING" }, checkpoint], true],
+          [[result], false],
+          [[{ ...result, status: "CANCELED" }, checkpoint], false],
+          [[{ ...result, type: "PLANNER_RESPONSE", content: "Done." }, checkpoint], false],
+        ] as const) {
+          yield* write(
+            ["logs", "transcript.jsonl"],
+            steps.map((step) => JSON.stringify(step)).join("\n"),
+          );
+          expect(yield* pending()).toBe(expected);
+        }
+
         // Corrupt read.json fails closed rather than treating messages as unread.
         yield* write(["messages", "read.json"], "{not json");
         expect(yield* pending()).toBe(false);
