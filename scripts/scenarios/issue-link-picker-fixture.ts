@@ -2,8 +2,8 @@
 import type { Browser } from "@e2e-dev/web";
 import type { IssueDetail, IssueRef } from "@t3tools/contracts/issue";
 
-export async function stubIssueDetail(browser: Browser) {
-  await browser.addInitScript(() => {
+export async function stubIssueDetail(browser: Browser, closedKeys: string[] = []) {
+  await browser.addInitScript((closedKeys: string[]) => {
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {
       const request: { _tag: string; id: string; tag: string; payload: IssueRef } | null =
@@ -23,13 +23,15 @@ export async function stubIssueDetail(browser: Browser) {
         scope,
         key,
         host: "github.com",
-        displayKey: "#42",
+        displayKey: `#${key}`,
         projectTitle: "demo",
         title: "Publish the release notes",
         body: "Check the release notes.",
         url: "https://github.com/example/demo/issues/42",
         author: null,
-        state: { category: "open", name: "Open" },
+        state: closedKeys.includes(key)
+          ? { category: "closed", name: "Closed", closeReason: "completed" }
+          : { category: "open", name: "Open" },
         createdAt: "2026-10-01T00:00:00.000Z",
         updatedAt: "2026-10-01T00:00:00.000Z",
         closedAt: null,
@@ -65,5 +67,5 @@ export async function stubIssueDetail(browser: Browser) {
       };
       queueMicrotask(() => reply({ _tag: "Success", value: detail }));
     };
-  });
+  }, closedKeys);
 }
