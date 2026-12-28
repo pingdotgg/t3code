@@ -31,7 +31,6 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
-import { providerNames } from "@t3tools/client-runtime/provider-sign-in";
 import { expiringResetCredit, resetCreditReminderText } from "@t3tools/client-runtime/state/usage";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -117,11 +116,11 @@ export function ThreadDetailsUsage({
   const reminder = useAtomValue(
     serverEnvironment.settingsValueAtom(environmentId),
   )?.resetCreditReminder;
-  const expiring = reminder
-    ? expiringResetCredit(threadResetCredits(resolved), reminder, now)
-    : null;
-
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const expiring =
+    reminder && provider
+      ? expiringResetCredit(threadResetCredits(resolved, provider), reminder, now)
+      : null;
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =
@@ -167,23 +166,16 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
-  const resetCreditRow =
-    expiring && provider ? (
-      <UsageRow
-        label={gt`Reset credit`}
-        fill={null}
-        tone="warning"
-        value={gt`Expires in ${{ expires: formatDuration(expiring.expiresAt - now, m) }}`}
-        tooltip={
-          resetCreditReminderText(
-            { ...expiring, providerName: providerNames(provider).name },
-            now,
-            m,
-          ).body
-        }
-        opensUsage
-      />
-    ) : null;
+  const resetCreditRow = expiring ? (
+    <UsageRow
+      label={gt`Reset credit`}
+      fill={null}
+      tone="warning"
+      value={gt`Expires in ${{ expires: formatDuration(expiring.expiresAt - now, m) }}`}
+      tooltip={resetCreditReminderText(expiring, now, m).body}
+      opensUsage
+    />
+  ) : null;
   if (resetCreditOnly) {
     return resetCreditRow ? (
       <ThreadDetailsSection

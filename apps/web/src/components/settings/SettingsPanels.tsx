@@ -2158,6 +2158,7 @@ export function ThreadsSettingsPanel() {
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
+  const mixedResetCreditReminder = useScopedSettingsMixed(["resetCreditReminder"]);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
     (environment?.serverConfig
@@ -2319,7 +2320,7 @@ export function ThreadsSettingsPanel() {
           settingKeys={["resetCreditReminder"]}
           control={
             <Select
-              value={settings.resetCreditReminder}
+              value={mixedResetCreditReminder ? null : settings.resetCreditReminder}
               onValueChange={(value) => {
                 if (isResetCreditReminder(value)) updateSettings({ resetCreditReminder: value });
               }}
@@ -2330,7 +2331,9 @@ export function ThreadsSettingsPanel() {
                 aria-label={gt`Reset credit reminders`}
               >
                 <SelectValue>
-                  {(value: ResetCreditReminder) => messages(RESET_CREDIT_REMINDER_LABELS[value])}
+                  {(value: ResetCreditReminder | null) =>
+                    value === null ? gt`Mixed` : messages(RESET_CREDIT_REMINDER_LABELS[value])
+                  }
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>

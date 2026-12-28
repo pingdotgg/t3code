@@ -216,14 +216,21 @@ const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function
 ) {
   if ((yield* HostProcess.Platform) === "darwin") {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const stored = yield* spawner
+    const token = yield* spawner
       .string(
         ChildProcess.make("security", ["find-generic-password", "-w", "-s", login.keychainService]),
       )
-      .pipe(Effect.timeout("5 seconds"));
-    const token = stored.trim()
-      ? (yield* decodeCredentials(stored.trim())).claudeAiOauth?.accessToken?.trim()
-      : undefined;
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.flatMap((stored) =>
+          stored.trim()
+            ? decodeCredentials(stored.trim()).pipe(
+                Effect.map((credentials) => credentials.claudeAiOauth?.accessToken?.trim()),
+              )
+            : Effect.undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
     if (token) return token;
   }
   const path = yield* Path.Path;

@@ -10,40 +10,77 @@ import { useMessages } from "gt-react-native";
 import { useEffect } from "react";
 import { Platform } from "react-native";
 
+import { environmentCatalog } from "../../connection/catalog";
 import type { MessageResolver } from "../../i18n/messages";
+import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { loadResetCreditReminders, saveResetCreditReminders } from "../../persistence/imperative";
 import { environmentPresentations } from "../../state/presentation";
 
 const IDENTIFIER_PREFIX = "reset-credit:";
 const CHANNEL_ID = "agent-alerts";
 
+interface ReminderState {
+  readonly reminders: ReadonlyArray<ResetCreditReminderDue>;
+  /** Null until the catalog loads; else the environments whose credits are not read yet. */
+  readonly loading: ReadonlyArray<string> | null;
+}
+
 // Provider statuses push every few minutes; only a changed reminder list reschedules.
-const remindersAtom = Atom.make((get) =>
-  resetCreditReminders(get(environmentPresentations.presentationsWithProvidersAtom), Date.now()),
-).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
+const reminderStateAtom = Atom.make((get): ReminderState => {
+  const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
+  return {
+    reminders: resetCreditReminders(presentations, Date.now()),
+    loading: get(environmentCatalog.catalogValueAtom).isReady
+      ? [...presentations].flatMap(([id, { serverConfig }]) => (serverConfig ? [] : [id]))
+      : null,
+  };
+}).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
+
+// Re-read on foreground, where the user may have just allowed notifications.
+const notificationsAllowedAtom = makePermissionStatusAtom({
+  label: "mobile:reset-credit-notification-permission",
+  initial: false,
+  read: () =>
+    Platform.OS === "ios" || Platform.OS === "android"
+      ? Notifications.getPermissionsAsync().then(
+          ({ granted }) => granted,
+          () => false,
+        )
+      : Promise.resolve(false),
+});
+
+const environmentIdsOf = (request: Notifications.NotificationRequest): ReadonlyArray<string> => {
+  const ids = request.content.data?.environmentIds;
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+};
 
 let syncing: Promise<void> = Promise.resolve();
 
 /** The OS delivers each reminder at its time, so it arrives while the app is closed. */
-async function syncReminders(
-  reminders: ReadonlyArray<ResetCreditReminderDue>,
-  resolve: MessageResolver,
-) {
-  if (Platform.OS !== "ios" && Platform.OS !== "android") return;
-  if (!(await Notifications.getPermissionsAsync()).granted) return;
+async function syncReminders({ reminders, loading }: ReminderState, resolve: MessageResolver) {
   const now = Date.now();
   const handled = { ...(await loadResetCreditReminders()) };
   const wanted = new Set(reminders.map((reminder) => IDENTIFIER_PREFIX + reminder.key));
+  const pending = new Set<string>();
   for (const request of await Notifications.getAllScheduledNotificationsAsync()) {
-    if (!request.identifier.startsWith(IDENTIFIER_PREFIX) || wanted.has(request.identifier)) {
+    const { identifier } = request;
+    if (!identifier.startsWith(IDENTIFIER_PREFIX)) continue;
+    if (wanted.has(identifier)) {
+      pending.add(identifier);
       continue;
     }
-    await Notifications.cancelScheduledNotificationAsync(request.identifier);
-    delete handled[request.identifier];
+    // A reminder missing while its environment is still loading may come back.
+    if (loading === null || environmentIdsOf(request).some((id) => loading.includes(id))) {
+      continue;
+    }
+    await Notifications.cancelScheduledNotificationAsync(identifier);
+    delete handled[identifier];
   }
   for (const reminder of reminders) {
     const identifier = IDENTIFIER_PREFIX + reminder.key;
-    if (handled[identifier] !== undefined) continue;
+    // A delivered reminder stays handled; a pending one is rebuilt so its copy follows the locale.
+    if (handled[identifier] !== undefined && !pending.has(identifier)) continue;
+    if (pending.has(identifier)) await Notifications.cancelScheduledNotificationAsync(identifier);
     const { title, body } = resetCreditReminderText(
       reminder,
       Math.max(now, reminder.remindAt),
@@ -51,7 +88,7 @@ async function syncReminders(
     );
     await Notifications.scheduleNotificationAsync({
       identifier,
-      content: { title, body },
+      content: { title, body, data: { environmentIds: reminder.environmentIds } },
       trigger:
         reminder.remindAt > now
           ? {
@@ -70,14 +107,16 @@ async function syncReminders(
 
 export function ResetCreditReminderCoordinator() {
   const resolve = useMessages();
-  const reminders = useAtomValue(remindersAtom);
+  const state = useAtomValue(reminderStateAtom);
+  const allowed = useAtomValue(notificationsAllowedAtom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules OS notifications for banked reset credits before they expire
   useEffect(() => {
+    if (!allowed) return;
     syncing = syncing
-      .then(() => syncReminders(reminders, resolve))
+      .then(() => syncReminders(state, resolve))
       .catch((error: unknown) => {
         console.warn("Could not schedule reset credit reminders", error);
       });
-  }, [reminders, resolve]);
+  }, [state, resolve, allowed]);
   return null;
 }
