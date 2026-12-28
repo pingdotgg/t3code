@@ -51,9 +51,12 @@ export function formatFileCommentRange(
 
 type TextChange = Pick<EditorChange, "range" | "text">;
 
+/** Redo maps an entry again; returning the same object keeps it equal to later history. */
+const lastMapped = new WeakMap<FileCommentAnnotationEntry, FileCommentAnnotationEntry>();
+
 /**
- * Moves the `current` comments through an edit of `contentsBefore`. `editorAnnotations` only
- * matter on undo, which hands back the comments as they were saved before the edit.
+ * Moves the `current` comments through an edit of `contentsBefore`. The editor hands back
+ * the current entries, except on undo: then they are the ones it saved before the edit.
  */
 export function remapFileCommentAnnotations(
   editorAnnotations: ReadonlyArray<FileCommentLineAnnotation>,
@@ -68,13 +71,23 @@ export function remapFileCommentAnnotations(
   );
   const entries: FileCommentAnnotationEntry[] = [];
   for (const entry of current.flatMap(({ metadata }) => metadata.entries)) {
-    const { startLine, endLine } = saved.get(entry.id) ?? entry;
+    const savedEntry = saved.get(entry.id) ?? entry;
     saved.delete(entry.id);
-    const range =
-      startLine !== entry.startLine || endLine !== entry.endLine
-        ? { startLine, endLine }
-        : mapRangeThroughChanges(entry, changes, contentsBefore);
-    if (range) entries.push({ ...entry, ...range });
+    if (savedEntry !== entry) {
+      const { startLine, endLine } = savedEntry;
+      const unchanged = savedEntry.kind === entry.kind && savedEntry.text === entry.text;
+      entries.push(unchanged ? savedEntry : { ...entry, startLine, endLine });
+      continue;
+    }
+    const range = mapRangeThroughChanges(entry, changes, contentsBefore);
+    if (!range) continue;
+    const previous = lastMapped.get(entry);
+    const mapped =
+      previous?.startLine === range.startLine && previous.endLine === range.endLine
+        ? previous
+        : { ...entry, ...range };
+    lastMapped.set(entry, mapped);
+    entries.push(mapped);
   }
   return annotateLastLines([...entries, ...saved.values()]);
 }

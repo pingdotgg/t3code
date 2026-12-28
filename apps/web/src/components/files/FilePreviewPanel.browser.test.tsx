@@ -1552,6 +1552,11 @@ describe("source file highlight quoting", () => {
     await expectSaved("L2 to L4", grown);
     await userEvent.keyboard(redo);
     await expectSaved("L2 to L5", split);
+
+    await userEvent.keyboard("{End}{Delete}");
+    await expectSaved("L2 to L5", `${split}const four = 4;`);
+    await userEvent.keyboard(undo);
+    await expectSaved("L2 to L5", split);
   });
 
   it.each([
