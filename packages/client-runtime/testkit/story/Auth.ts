@@ -191,11 +191,13 @@ export const Auth = {
       readonly endpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
       readonly environmentIdOverride?: string | null;
       readonly gate?: "hold" | "release";
+      readonly token?: "expired" | "silent" | null;
     },
   ): StoryStep {
     return doStep(`configure relay state for ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
         const linked = requireKey(state.relay.environments, ref.environmentId, "Relay host");
+        if (patch.token !== undefined) state.relay.setTokenBehavior(patch.token);
         if (patch.connectFault !== undefined) linked.connectFault = patch.connectFault;
         if (patch.endpoint !== undefined)
           linked.endpoint = { ...linked.endpoint, ...patch.endpoint };

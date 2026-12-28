@@ -797,6 +797,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           registerLiveActivity: unexpected,
           getAgentActivitySnapshot,
           resetTokenCache: Effect.void,
+          restartTokenExchange: Effect.void,
         }),
       ).pipe(Layer.merge(layerPersistenceTest));
     }
