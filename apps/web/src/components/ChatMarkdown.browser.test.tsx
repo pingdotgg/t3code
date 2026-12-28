@@ -718,6 +718,38 @@ describe("an image that fails to load", () => {
     await unavailable();
     expect(onRetry).toHaveBeenCalledTimes(3);
   });
+
+  it.each([
+    { change: "changes", leaves: false, revision: "b" },
+    { change: "leaves and returns", leaves: true, revision: "a" },
+  ])("waits for its own retry when its source $change during one", async (row) => {
+    setup();
+    const finishRetry: Array<() => void> = [];
+    const image = (src: string | null, revision: string) => (
+      <ChatMarkdownImage
+        src={src}
+        revision={revision}
+        alt="Shot"
+        copyMarkdown={undefined}
+        standalone
+        actionsSource={{ kind: "image", name: "Shot", src }}
+        onRetry={() => new Promise<void>((resolve) => finishRetry.push(resolve))}
+      />
+    );
+    await using screen = await render(image(unreadable(0), "a"));
+    await vi.waitFor(() => expect(finishRetry).toHaveLength(1));
+    if (row.leaves) await screen.rerender(image(null, "a"));
+    await screen.rerender(image(unreadable(1), row.revision));
+    await vi.waitFor(() => expect(finishRetry).toHaveLength(2));
+
+    await act(() => finishRetry[0]!());
+    expect(screen.container.querySelector("img")).toBeNull();
+    await expect.element(screen.getByRole("status")).toBeVisible();
+
+    await act(() => finishRetry[1]!());
+    await expect.element(screen.getByText("Image unavailable · Shot")).toBeVisible();
+    expect(finishRetry).toHaveLength(2);
+  });
 });
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {

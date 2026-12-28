@@ -111,6 +111,11 @@ const svgDocumentAtom = Atom.family((uri: string) =>
 
 const noSvgDocumentAtom = Atom.make(AsyncResult.initial<SvgDocument, SvgLoadError>());
 
+interface ImageRetry {
+  readonly attempt: number;
+  readonly state: "ready" | "pending" | "spent";
+}
+
 export function ThreadMarkdownImageView(props: {
   readonly uri: string | null;
   readonly sourceKey: string;
@@ -150,20 +155,20 @@ export function ThreadMarkdownImageView(props: {
   if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
   // One retry per source, not per URI: copies of an unreadable image share a URI, so each copy's
   // re-signing would grant the others another retry without end.
-  const [retry, setRetry] = useState<"ready" | "pending" | "spent">("ready");
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [retry, setRetry] = useState<ImageRetry>({ attempt: 0, state: "ready" });
   const source = props.uri === null ? null : props.sourceKey;
   const [retrySource, setRetrySource] = useState(source);
   if (source !== retrySource) {
     setRetrySource(source);
-    setRetry("ready");
+    setRetry({ attempt: retry.attempt, state: "ready" });
   }
   const retryLoad = async () => {
-    setRetry("pending");
-    await props.onRetry?.();
     // The URI can come back unchanged, so only a new element loads it again.
-    setLoadAttempt((current) => current + 1);
-    setRetry("spent");
+    const pending: ImageRetry = { attempt: retry.attempt + 1, state: "pending" };
+    setRetry(pending);
+    await props.onRetry?.();
+    // A source that changed or returned meanwhile has its own retry.
+    setRetry((current) => (current === pending ? { ...pending, state: "spent" } : current));
   };
 
   const sourceSize = decodedSize ?? props.knownSize ?? null;
@@ -237,15 +242,16 @@ export function ThreadMarkdownImageView(props: {
               >
                 {props.format === "svg" ? (
                   <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
-                ) : retry === "pending" ? (
+                ) : retry.state === "pending" ? (
                   <ThreadMarkdownImageLoading />
                 ) : (
                   <ThreadMarkdownImageRequest
-                    key={loadAttempt}
+                    key={retry.attempt}
                     uri={props.uri}
                     cacheKey={props.cacheKey}
                     onLoad={(size) => {
-                      setRetry("ready");
+                      if (retry.state === "spent")
+                        setRetry({ attempt: retry.attempt, state: "ready" });
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -256,7 +262,7 @@ export function ThreadMarkdownImageView(props: {
                       );
                     }}
                     onError={() => {
-                      if (retry === "ready") void retryLoad();
+                      if (retry.state === "ready") void retryLoad();
                       else setFailure({ uri: props.uri, failed: true });
                     }}
                   />
