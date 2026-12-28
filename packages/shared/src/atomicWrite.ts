@@ -34,7 +34,10 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
 export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly filePath: string;
   readonly contents: string | Iterable<string>;
-  /** Runs once the new contents are on disk; callbacks receive the temporary path. */
+  /**
+   * Runs once the new contents are on disk; a failure leaves the target untouched. A function
+   * receives the path of the file about to be renamed.
+   */
   readonly beforeRename?:
     | Effect.Effect<void, E, R>
     | ((temporaryPath: string) => Effect.Effect<void, E, R>);

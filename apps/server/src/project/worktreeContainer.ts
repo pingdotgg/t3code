@@ -4,7 +4,6 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -121,11 +120,7 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
   const realPath = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.map(normalizeProjectPathForComparison));
 
-  const relink = Effect.fnUntraced(function* (
-    worktreesDir: string,
-    worktreePath: string,
-    repositoryIdentityMatch: boolean | undefined,
-  ) {
+  const relink = Effect.fnUntraced(function* (worktreesDir: string, worktreePath: string) {
     const gitFile = path.join(worktreePath, ".git");
     const oldTarget = parseGitfileTarget(yield* fileSystem.readFileString(gitFile)) ?? "";
     const oldTargetPath = path.resolve(worktreePath, oldTarget);
@@ -134,33 +129,19 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     const listedPath = path.resolve(target, listed);
     if (!(yield* isGone(oldTargetPath))) return;
     if ((yield* realPath(path.dirname(listedPath))) !== (yield* realPath(worktreePath))) return;
-    // A stale worktree metadata directory can have the same timestamps as the current `.git`.
-    // Its commondir must be the destination repository, and a known identity match is stronger
-    // evidence than timestamps alone.
-    const expectedCommonDir = yield* realPath(path.dirname(worktreesDir));
-    const targetCommonDir = yield* fileSystem.readFileString(path.join(target, "commondir")).pipe(
-      Effect.map((contents) => path.resolve(target, contents.trim())),
-      Effect.flatMap(realPath),
-      Effect.option,
-    );
-    if (Option.isNone(targetCommonDir) || targetCommonDir.value !== expectedCommonDir) return;
-    if (repositoryIdentityMatch === false) return;
-
     const indexedAt = yield* fileSystem
       .stat(path.join(target, "index"))
       .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
     const linkAt = yield* fileSystem
       .stat(gitFile)
       .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
-    // Equal timestamps are ambiguous. Without identity, only a strictly newer metadata index
-    // provides freshness evidence for the move. A known mismatch still wins, while a matching
-    // identity does not need timestamp evidence.
-    if (repositoryIdentityMatch !== true && indexedAt <= linkAt) return;
+    // Another repository, even another clone of this one, may still list a worktree it once had at
+    // this path. Git writes the index after the link, so only the owner's index is newer.
+    if (indexedAt <= linkAt) return;
     yield* writeFileStringAtomically({
       filePath: gitFile,
       contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
-      // The link and its ownership stamp become visible in the same rename. Keep the stamp before
-      // the index so a later move remains strictly newer on filesystems with millisecond stamps.
+      // Keeps the link older than the index, which the next move checks.
       beforeRename: (temporaryPath) => {
         const stamp = DateTime.toDateUtc(DateTime.makeUnsafe(indexedAt.getTime() - 1_000));
         return fileSystem.utimes(temporaryPath, stamp, stamp);
@@ -172,7 +153,6 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     previousRoot: string,
     workspaceRoot: string,
     threads: ReadonlyArray<{ readonly worktreePath: string | null }>,
-    repositoryIdentityMatch?: boolean,
   ) {
     // While the old folder exists, the new one is a copy or another clone.
     if (!(yield* isGone(previousRoot))) return;
@@ -188,10 +168,9 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     const commonDir = path.resolve(workspaceRoot, result.stdout.replace(/\r?\n$/, ""));
     for (const { worktreePath } of threads)
       if (worktreePath !== null)
-        yield* relink(
-          path.join(commonDir, "worktrees"),
-          worktreePath,
-          repositoryIdentityMatch,
-        ).pipe(Effect.timeout("10 seconds"), Effect.ignoreCause({ log: true }));
+        yield* relink(path.join(commonDir, "worktrees"), worktreePath).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.ignoreCause({ log: true }),
+        );
   });
 });

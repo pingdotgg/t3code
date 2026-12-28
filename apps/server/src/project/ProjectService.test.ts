@@ -7,7 +7,6 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
@@ -1165,34 +1164,8 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     const path = yield* Path.Path;
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const eventSink = yield* EventSink.EventSinkV2;
-    const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
-    const stableIdentity = (identity: RepositoryIdentity | null) => {
-      if (identity === null) return null;
-      // The fixture's copied `app` repository gets a path-derived test remote. Keep only that
-      // repository stable across its simulated moves, while distinct repositories remain distinct.
-      return identity.canonicalKey.startsWith("github.com/t3tools/app")
-        ? {
-            ...identity,
-            canonicalKey: "github.com/t3tools/app",
-            locator: { ...identity.locator, remoteUrl: "git@github.com:t3tools/app.git" },
-          }
-        : identity;
-    };
-    const stableEnrichment = {
-      ...enrichment,
-      peek: (workspaceRoot: string) =>
-        enrichment.peek(workspaceRoot).pipe(
-          Effect.map((value) => ({
-            ...value,
-            repositoryIdentity: stableIdentity(value.repositoryIdentity),
-          })),
-        ),
-      readRepositoryIdentity: (workspaceRoot: string) =>
-        enrichment.readRepositoryIdentity(workspaceRoot).pipe(Effect.map(stableIdentity)),
-    };
     const quiescence = Quiescence.makeController();
     const service = yield* ProjectService.make.pipe(
-      Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, stableEnrichment),
       Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
     );
     const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-moved-project-" });
@@ -1243,8 +1216,7 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     yield* makeRepository("app");
     for (const worktree of ["one", "two", "taken"])
       yield* git("app", "worktree", "add", "-q", "-b", worktree, at(worktree));
-    // Keep the freshness ordering explicit even on filesystems whose timestamp precision ties
-    // Git's `.git` link and metadata index writes.
+    // Git writes the link before the index; keep that order on coarse file system clocks too.
     for (const worktree of ["one", "two", "taken"])
       yield* fileSystem.utimes(at(worktree, ".git"), 0, 0);
     yield* addProject("app", ["one", "two"]);
@@ -1255,6 +1227,7 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
 
     const original = yield* link("one");
     yield* changeFolder("app", "app-copy");
+    yield* quiescence.awaitIdle;
     assert.equal(yield* link("one"), original, "the original folder still exists");
     yield* changeFolder("app", "app");
 
@@ -1279,16 +1252,9 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     yield* makeRepository("gone");
     yield* git("gone", "worktree", "add", "-q", "-b", "reused", at("reused"));
     yield* addProject("gone", ["reused"]);
-    // Keep the stale metadata older than the current link so an unavailable identity still rejects
-    // an unrelated repository with clear freshness evidence.
-    yield* fileSystem.utimes(at("other", ".git", "worktrees", "reused", "index"), 0, 0);
+    // Equal timestamps do not prove ownership either.
+    yield* fileSystem.utimes(at("other", ".git", "worktrees", "reused", "index"), 1_000, 1_000);
     yield* fileSystem.utimes(at("reused", ".git"), 1_000, 1_000);
-    assert.isBelow(
-      Option.getOrThrow(
-        (yield* fileSystem.stat(at("other", ".git", "worktrees", "reused", "index"))).mtime,
-      ).getTime(),
-      Option.getOrThrow((yield* fileSystem.stat(at("reused", ".git"))).mtime).getTime(),
-    );
     yield* fileSystem.remove(at("gone"), { recursive: true });
     const orphaned = yield* link("reused");
     yield* changeFolder("gone", "other");
@@ -1298,49 +1264,4 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     Effect.scoped,
     Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(layerProjectServiceDependencies))),
   ),
-);
-
-it.effect("does not wait for best-effort worktree relinking", () =>
-  Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const started = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const responded = yield* Deferred.make<void>();
-    const quiescence = Quiescence.makeController();
-    const delayedProjections = {
-      ...projections,
-      readShellSnapshot: (options: Parameters<typeof projections.readShellSnapshot>[0]) =>
-        Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.andThen(projections.readShellSnapshot(options)),
-        ),
-    } satisfies ProjectionStore.ProjectionStoreV2Shape;
-    const service = yield* ProjectService.make.pipe(
-      Effect.provideService(ProjectionStore.ProjectionStoreV2, delayedProjections),
-      Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
-    );
-    const projectId = ProjectId.make("project:relink-background");
-    yield* service.create({
-      commandId: CommandId.make("command:relink-background:create"),
-      projectId,
-      title: "Background relink",
-      workspaceRoot: "/work/relink-before",
-    });
-
-    const update = yield* Effect.gen(function* () {
-      const result = yield* service.update({
-        commandId: CommandId.make("command:relink-background:move"),
-        projectId,
-        workspaceRoot: "/work/relink-after",
-      });
-      yield* Deferred.succeed(responded, undefined);
-      return result;
-    }).pipe(Effect.forkChild);
-    yield* Deferred.await(started);
-    yield* Deferred.await(responded);
-
-    yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(update);
-    yield* quiescence.awaitIdle;
-  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );

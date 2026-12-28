@@ -1,5 +1,4 @@
 import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -843,24 +842,10 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot) {
         // The folder change is saved: an unresponsive drive must not hold its answer back. Queue
         // moves per project so an older best-effort relink cannot land after a later move.
-        const sourceIdentity = (yield* projectEnrichment.peek(previousRoot)).repositoryIdentity;
         const relink = threadProjections.readShellSnapshot({ projectId: input.projectId }).pipe(
           Effect.flatten,
           Effect.flatMap(({ threads, archivedThreads }) =>
-            Effect.gen(function* () {
-              const targetIdentity = yield* projectEnrichment.readRepositoryIdentity(workspaceRoot);
-              const identityMatch =
-                sourceIdentity === null || targetIdentity === null
-                  ? undefined
-                  : repositoryGroupingKeyOf(sourceIdentity) ===
-                    repositoryGroupingKeyOf(targetIdentity);
-              return yield* relinkWorktrees(
-                previousRoot,
-                workspaceRoot,
-                [...threads, ...archivedThreads],
-                identityMatch,
-              );
-            }),
+            relinkWorktrees(previousRoot, workspaceRoot, [...threads, ...archivedThreads]),
           ),
           Effect.ignoreCause({ log: true }),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
