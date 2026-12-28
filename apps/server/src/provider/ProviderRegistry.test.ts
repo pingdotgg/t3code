@@ -49,6 +49,7 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
+  shouldRefreshCodexProviderOnInterval,
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
@@ -706,6 +707,23 @@ it.layer(
             input: { hint: "Describe the issue (optional)" },
           },
         ]);
+      }),
+    );
+
+    it.effect("rechecks on the interval when Codex lists no models (#67552)", () =>
+      Effect.gen(function* () {
+        const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          Effect.succeed(makeCodexProbeSnapshot({ models: [] })),
+        );
+
+        assert.deepStrictEqual(status.models, []);
+        assert.isTrue(
+          shouldRefreshCodexProviderOnInterval({
+            ...status,
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: ProviderDriverKind.make("codex"),
+          }),
+        );
       }),
     );
 
