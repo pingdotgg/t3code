@@ -2859,14 +2859,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return last === undefined || now - last >= Duration.toMillis(REMOTE_HEAD_REFRESH_INTERVAL);
   });
 
+  // Only `git config` honors `GIT_CONFIG`; fetch reads the full config stack.
+  const readRemoteConfig = (operation: string, cwd: string, args: readonly string[]) =>
+    executeGit(operation, cwd, args, {
+      allowNonZeroExit: true,
+      env: { GIT_CONFIG: undefined },
+    }).pipe(Effect.map(({ stdout }) => stdout));
+
   // Git's own opt-outs from moving `<remote>/HEAD` on fetch; "create" and "always" still follow.
   const followsRemoteHead = (cwd: string, gitDirArgs: readonly string[], remoteName: string) =>
-    runGitStdout(
-      "GitVcsDriver.refreshRemoteHead",
-      cwd,
-      [...gitDirArgs, "config", "--get", `remote.${remoteName}.followRemoteHEAD`],
-      true,
-    ).pipe(
+    readRemoteConfig("GitVcsDriver.refreshRemoteHead", cwd, [
+      ...gitDirArgs,
+      "config",
+      "--get",
+      `remote.${remoteName}.followRemoteHEAD`,
+    ]).pipe(
       Effect.map(trimAsciiWhitespace),
       Effect.map(
         (follow) => follow !== "never" && follow !== "warn" && !follow.startsWith("warn-if-not-"),
@@ -2875,12 +2882,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // A fetch says nothing of a default branch it was not told to fetch, as in a single-branch clone.
   const fetchesEveryBranch = (cwd: string, gitDirArgs: readonly string[], remoteName: string) =>
-    runGitStdout(
-      "GitVcsDriver.fetchRemoteForStatus",
-      cwd,
-      [...gitDirArgs, "config", "--get-all", `remote.${remoteName}.fetch`],
-      true,
-    ).pipe(
+    readRemoteConfig("GitVcsDriver.fetchRemoteForStatus", cwd, [
+      ...gitDirArgs,
+      "config",
+      "--get-all",
+      `remote.${remoteName}.fetch`,
+    ]).pipe(
       Effect.map((refspecs) =>
         refspecs
           .split("\n")
