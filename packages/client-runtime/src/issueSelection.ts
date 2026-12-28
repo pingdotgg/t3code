@@ -1,4 +1,5 @@
 import type {
+  IssueActor,
   IssueAssigneeCandidate,
   IssueDetail,
   IssueLabelCandidate,
@@ -6,16 +7,30 @@ import type {
 import { foldSearchText } from "@t3tools/shared/path";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
-import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
+import {
+  isSelected,
+  selectionChanges,
+  toggleSelection,
+  type SelectionDraft,
+} from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
-type Assigned = Pick<IssueDetail, "assignees">;
+type Assigned = Pick<IssueDetail, "tracker" | "assignees">;
+
+function singleAssignee({ tracker }: Assigned) {
+  return tracker === "linear" || tracker === "jira" || tracker === "azure-devops";
+}
+
+const sameLogin = (a: IssueActor, b: IssueActor) => a.login.toLowerCase() === b.login.toLowerCase();
+
+const asCandidate = (actor: IssueActor): IssueAssigneeCandidate => ({ ...actor, id: actor.login });
 
 /**
  * The loaded people a query matches by name or by the tracker's own search, which also reads
  * emails, then the people only that search found.
  */
-function mergeIssueAssigneeCandidates(
+export function matchingIssueAssignees(
+  detail: Assigned | null,
   loaded: ReadonlyArray<IssueAssigneeCandidate>,
   searched: ReadonlyArray<IssueAssigneeCandidate>,
   query: string,
@@ -23,7 +38,7 @@ function mergeIssueAssigneeCandidates(
   const needle = foldSearchText(query.trim());
   const known = new Set(loaded.map((candidate) => candidate.id));
   const matched = new Set(searched.map((candidate) => candidate.id));
-  return [
+  const candidates = [
     ...loaded.filter(
       (candidate) =>
         matched.has(candidate.id) ||
@@ -31,10 +46,19 @@ function mergeIssueAssigneeCandidates(
     ),
     ...searched.filter((candidate) => !known.has(candidate.id)),
   ];
+  // The current assignee can be outside the team or the page the tracker returned.
+  const current = detail && singleAssignee(detail) ? detail.assignees[0] : undefined;
+  if (current && foldSearchText(`${current.login} ${current.name ?? ""}`).includes(needle)) {
+    const index = candidates.findIndex((person) => sameLogin(person, current));
+    if (index < 0) candidates.unshift(asCandidate(current));
+    else if (index > 0) candidates.unshift(...candidates.splice(index, 1));
+  }
+  return candidates;
 }
 
 /** An assignee picker's list while the tracker searches past what it loaded; a stale answer never shows. */
 export function issueAssigneeSearchView(input: {
+  readonly detail: Assigned | null;
   readonly loaded: ReadonlyArray<IssueAssigneeCandidate>;
   readonly searchable: boolean;
   readonly query: string;
@@ -47,7 +71,8 @@ export function issueAssigneeSearchView(input: {
 }) {
   const searching = input.searchable && input.query.trim().length > 0;
   const current = searching && input.query.trim() === input.debouncedQuery;
-  const candidates = mergeIssueAssigneeCandidates(
+  const candidates = matchingIssueAssignees(
+    input.detail,
     input.loaded,
     current ? (input.search.data?.assignees ?? []) : [],
     input.query,
@@ -86,8 +111,35 @@ export function issueLabelsAfterPicks(
   return [...names.filter((name) => !removed.has(name)), ...add.map((label) => label.name)];
 }
 
-export const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
-  detail.assignees.some((actor) => actor.login.toLowerCase() === candidate.login.toLowerCase());
+const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
+  detail.assignees.some((actor) => sameLogin(actor, candidate));
+
+/** A single-assignee draft holds just the last choice, including an explicit uncheck. */
+export function issueAssigneeSelection(
+  detail: Assigned | null,
+  draft: SelectionDraft<IssueAssigneeCandidate>,
+) {
+  const single = detail !== null && singleAssignee(detail);
+  const held = (candidate: IssueAssigneeCandidate) =>
+    detail !== null && issueAssigneeHeld(detail, candidate);
+  const selected = (candidate: IssueAssigneeCandidate) =>
+    isSelected(draft, candidate.id, single && draft.size > 0 ? false : held(candidate));
+  return {
+    selected,
+    toggle(candidate: IssueAssigneeCandidate): SelectionDraft<IssueAssigneeCandidate> {
+      if (!single) return toggleSelection(draft, candidate.id, candidate, held(candidate));
+      if (selected(candidate)) {
+        // Clear only the person we saw, even if the issue refreshes before the picker closes.
+        const current = detail.assignees[0];
+        return current
+          ? new Map([[current.login, { item: asCandidate(current), selected: false }]])
+          : new Map();
+      }
+      if (held(candidate)) return new Map();
+      return new Map([[candidate.id, { item: candidate, selected: true }]]);
+    },
+  };
+}
 
 /** People already assigned are written by login, the newly picked by the tracker's own id. */
 export function issueAssigneesAfterPicks(
@@ -98,6 +150,7 @@ export function issueAssigneesAfterPicks(
     issueAssigneeHeld(detail, candidate),
   );
   if (add.length + remove.length === 0) return null;
+  if (singleAssignee(detail)) return add.map((candidate) => candidate.id);
   const removed = new Set(remove.map((candidate) => candidate.login.toLowerCase()));
   return [
     ...detail.assignees
