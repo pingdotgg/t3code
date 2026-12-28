@@ -212,7 +212,10 @@ function VoiceActionButton(props: {
       ) : (
         <View
           style={{ width: circleSize, height: circleSize }}
-          className={cn("items-center justify-center rounded-full", secondary && "bg-secondary")}
+          className={cn(
+            "items-center justify-center rounded-full",
+            secondary && "border border-secondary-border bg-secondary",
+          )}
         >
           <SymbolView
             name={props.icon}

@@ -278,8 +278,10 @@ function RoundButton(props: {
             height: sendSize,
             justifyContent: "center",
             alignItems: "center",
+            ...(secondary ? { borderWidth: 1 } : {}),
           }}
           style={{
+            ...(secondary ? { borderColor: theme.secondaryFillBorder } : {}),
             background:
               !enabled && !busy
                 ? theme.composerSendDisabled
