@@ -612,6 +612,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     heldRowRef.current = null;
     setHeldRowAnchor(null);
   });
+  const releaseSettledHeldRow = useStableCallback(() => {
+    const held = heldRowRef.current;
+    const list = listRef.current;
+    if (held !== null && list !== null && held.identity === listIdentityKey) {
+      list.cancelScroll();
+    }
+    releaseHeldRow();
+  });
   const scheduleHeldRowSettle = useStableCallback(() => {
     if (heldRowRef.current === null) return;
     if (heldRowSettleFrameRef.current !== null) {
@@ -628,12 +636,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }
       const state = list.getState();
       if (state.indexByKey(held.key) === undefined) {
-        releaseHeldRow();
+        releaseSettledHeldRow();
         return;
       }
       quietFrames += 1;
       if (quietFrames >= 2) {
-        releaseHeldRow();
+        releaseSettledHeldRow();
         return;
       }
       heldRowSettleFrameRef.current = requestAnimationFrame(settle);
