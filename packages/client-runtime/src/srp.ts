@@ -1,17 +1,10 @@
-import type {
-  SrpDiffPreflight,
-  SrpProjectState,
-  SrpUnknownSummary,
-} from "@t3tools/contracts/srp";
+import type { SrpDiffPreflight, SrpProjectState, SrpUnknownSummary } from "@t3tools/contracts/srp";
 import { msg, type Msg, part, plural } from "gt-i18n";
 
 /**
  * SRP (Smart Repository Protocol, created by Marcus Frossard Teixeira)
- * presentation shared by web, desktop (which wraps web), mobile and
- * mobile-nitro. Pure and deterministic: the same wire state always renders
- * the same badge, panel lines and preflight warnings on every surface.
- * Discovering a contract is not authorization to change it, and a warning
- * here never blocks anything; it is evidence for a human to judge.
+ * presentation shared by every client. Pure and deterministic; a warning
+ * here is evidence for a human to judge and never blocks anything.
  */
 
 export type SrpBadgeTone = "declared" | "muted" | "error";
@@ -53,7 +46,9 @@ export function srpPanelSummaryLines(state: SrpProjectState): ReadonlyArray<stri
   const lines: Array<string | Msg> = [];
   if (state.status === "no-declaration") {
     lines.push(
-      msg("No .srp/ declaration in this repository. A generated proposal writes nothing until you approve it."),
+      msg(
+        "No .srp/ declaration in this repository. A generated proposal writes nothing until you approve it.",
+      ),
     );
   } else {
     if (state.repositoryId !== undefined) {

@@ -118,9 +118,7 @@ describe("srpPreflightWarningLines", () => {
           coveredBy: ["urn:srp:example:system-change:orders-v2"],
         }),
       ),
-    ).toEqual([
-      "SRP: touched contracts are covered by urn:srp:example:system-change:orders-v2.",
-    ]);
+    ).toEqual(["SRP: touched contracts are covered by urn:srp:example:system-change:orders-v2."]);
   });
 
   it("stays silent without a declaration or a preflight", () => {

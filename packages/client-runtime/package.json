@@ -349,7 +349,8 @@
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
-    "./srp": "./src/srp.ts"
+    "./srp": "./src/srp.ts",
+    "./state/srp": "./src/state/srp.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",
