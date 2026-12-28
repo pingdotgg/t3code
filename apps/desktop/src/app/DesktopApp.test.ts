@@ -466,37 +466,34 @@ it.effect.each(["Turn off and open", "Quit"])(
 
 const DESKTOP_PORT_CASES: ReadonlyArray<{
   readonly remembered: number | null;
-  readonly occupied: ReadonlyArray<number>;
-  readonly denied: ReadonlyArray<number>;
+  readonly unavailable: ReadonlyArray<number>;
   readonly expected: number;
 }> = [
-  // Another program holds the default port: count up.
-  { remembered: 3773, occupied: [3773, 3774], denied: [], expected: 3775 },
-  // An earlier start chose a port that still binds: keep it, whatever else became free.
-  { remembered: 3865, occupied: [], denied: [3773, 3774], expected: 3865 },
-  // Nothing remembered, so the last start may have counted past a reserved block: do the same.
-  { remembered: null, occupied: [], denied: [3773, 3774], expected: 3775 },
-  // Windows reserved the remembered port since the last start: go where paired clients look.
-  { remembered: 3773, occupied: [], denied: [3773, 3774, 3775], expected: 23_773 },
-  { remembered: 3865, occupied: [23_773], denied: [3773, 3774, 3865], expected: 28_773 },
-  { remembered: 3773, occupied: [23_773, 28_773], denied: [3773, 3774], expected: 3775 },
+  // The default port is taken whenever it binds, so a host that moved comes back to it.
+  { remembered: 3865, unavailable: [], expected: 3773 },
+  { remembered: 23_773, unavailable: [], expected: 3773 },
+  // The port of the last start still binds: keep it, wherever it is.
+  { remembered: 3865, unavailable: [3773, 3774], expected: 3865 },
+  { remembered: 3775, unavailable: [3773, 3774], expected: 3775 },
+  // Nothing remembered, so the last start may have counted up: do the same and find its port.
+  { remembered: null, unavailable: [3773, 3774], expected: 3775 },
+  // The last port is gone: go where paired clients look before counting up.
+  { remembered: 3773, unavailable: [3773], expected: 3774 },
+  { remembered: 3773, unavailable: [3773, 3774], expected: 23_773 },
+  { remembered: 3865, unavailable: [3773, 3774, 3865, 23_773], expected: 28_773 },
+  { remembered: 3773, unavailable: [3773, 3774, 23_773, 28_773], expected: 3775 },
 ];
 
 it.effect.each(DESKTOP_PORT_CASES)(
-  "picks desktop port $expected after $remembered with $occupied occupied and $denied refused",
-  ({ remembered, occupied, denied, expected }) =>
+  "picks desktop port $expected after $remembered with $unavailable unavailable",
+  ({ remembered, unavailable, expected }) =>
     Effect.gen(function* () {
       const selection = yield* DesktopApp.resolveDesktopBackendPort(Option.none(), remembered);
       assert.deepEqual(selection, { port: expected, selectedByScan: true });
     }).pipe(
       Effect.provide(
         Layer.mock(NetService.NetService, {
-          probeListenOnHost: (port: number, host: string) =>
-            denied.includes(port)
-              ? Effect.fail(
-                  new NetService.NetListenError({ host, port, code: "EACCES", cause: null }),
-                )
-              : Effect.succeed(!occupied.includes(port)),
+          canListenOnHost: (port: number) => Effect.succeed(!unavailable.includes(port)),
         }),
       ),
     ),

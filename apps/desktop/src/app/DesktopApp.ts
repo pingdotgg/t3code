@@ -106,39 +106,28 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
   }
 
   const net = yield* NetService.NetService;
-  const probe = Effect.fnUntraced(function* (port: number) {
+  const isFree = Effect.fnUntraced(function* (port: number) {
     for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
-      const state = yield* net.probeListenOnHost(port, host).pipe(
-        Effect.map((free) => (free ? "free" : "occupied")),
-        Effect.catchTags({
-          NetListenError: (error) =>
-            Effect.succeed(error.code === "EACCES" ? "denied" : "occupied"),
-        }),
-      );
-      if (state !== "free") return state;
+      if (!(yield* net.canListenOnHost(port, host))) return false;
     }
-    return "free";
+    return true;
   });
-  // Paired devices and bookmarks hold the port of the last start, so it is kept while it binds.
-  if (rememberedPort !== null && (yield* probe(rememberedPort)) === "free") {
-    return { port: rememberedPort, selectedByScan: true } as const;
+  if (yield* isFree(DEFAULT_SERVER_PORT)) {
+    return { port: DEFAULT_SERVER_PORT, selectedByScan: true } as const;
   }
-  // With nothing remembered, the last start may be from a version that only counted up, and
-  // counting up again finds its port.
-  let triedBackups = rememberedPort === null;
-  for (let port = DEFAULT_SERVER_PORT; port <= MAX_TCP_PORT; port += 1) {
-    const state = port === rememberedPort ? "occupied" : yield* probe(port);
-    if (state === "free") return { port, selectedByScan: true } as const;
-    // Windows reserves ports in blocks that move between restarts and refuses the bind. Counting
-    // past a block lands where no paired client looks, so the backup ports come first.
-    if (state === "denied" && !triedBackups) {
-      triedBackups = true;
-      for (const backup of BACKUP_SERVER_PORTS) {
-        if (backup > port && (yield* probe(backup)) === "free") {
-          return { port: backup, selectedByScan: true } as const;
-        }
+  // The port of the last start is where paired devices, firewall rules and bookmarks point, so
+  // it is kept while it binds. After it, the backup ports are where paired clients look. With
+  // nothing remembered, the last start may be from a version that only counted up, and counting
+  // up again finds its port.
+  if (rememberedPort !== null) {
+    for (const port of [rememberedPort, ...BACKUP_SERVER_PORTS]) {
+      if (port !== DEFAULT_SERVER_PORT && (yield* isFree(port))) {
+        return { port, selectedByScan: true } as const;
       }
     }
+  }
+  for (let port = DEFAULT_SERVER_PORT + 1; port <= MAX_TCP_PORT; port += 1) {
+    if (yield* isFree(port)) return { port, selectedByScan: true } as const;
   }
 
   return yield* new DesktopBackendPortUnavailableError({
@@ -298,13 +287,13 @@ const startLocalBackend = Effect.gen(function* () {
   );
   const backendPort = backendPortSelection.port;
   if (backendPortSelection.selectedByScan) {
-    yield* desktopSettings
-      .setBackendPort(backendPort)
-      .pipe(
-        Effect.catch((error) =>
-          logBootstrapWarning("could not remember the backend port", { message: error.message }),
-        ),
-      );
+    // Forked so the backend does not wait for the settings file.
+    yield* desktopSettings.setBackendPort(backendPort).pipe(
+      Effect.catch((error) =>
+        logBootstrapWarning("could not remember the backend port", { message: error.message }),
+      ),
+      Effect.forkScoped,
+    );
   }
   yield* logBootstrapInfo(
     backendPortSelection.selectedByScan
