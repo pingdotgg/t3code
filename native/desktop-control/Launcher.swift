@@ -8,6 +8,7 @@ import Accelerate
 import AppKit
 import AVFoundation
 import Carbon.HIToolbox
+import CoreAudio
 import CoreMedia
 import Speech
 
@@ -464,6 +465,11 @@ final class VoiceSounds {
 final class SpeechEnvelope {
   private var noiseFloor: Float = 0.015
   private var smoothed: Float = 0
+
+  func reset() {
+    noiseFloor = 0.015
+    smoothed = 0
+  }
 
   func process(_ buffer: AVAudioPCMBuffer) -> CGFloat {
     guard let samples = buffer.floatChannelData?[0] else { return 0 }
@@ -1584,12 +1590,23 @@ let globalHotkeys = GlobalHotkeys()
 // MARK: - Listening: On-Device SpeechAnalyzer + FFT SpeechEnvelope
 
 final class Listener {
+  private static let rebuildDebounceSeconds: TimeInterval = 0.15
+  private static let rebuildRetryDelays: [TimeInterval] = [0.2, 0.4, 0.8, 1.2]
+
+  private let audioQueue = DispatchQueue(label: "tandem.listener.audio")
   private var engine: AVAudioEngine?
+  private var configObserver: NSObjectProtocol?
+  private var defaultInputListener: AudioObjectPropertyListenerBlock?
+  private var pendingRebuild: DispatchWorkItem?
+  private var targetFormat: AVAudioFormat?
+  private var onLevelCallback: ((CGFloat) -> Void)?
+  private var onFailureCallback: ((String) -> Void)?
   private var continuation: AsyncStream<AnalyzerInput>.Continuation?
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
-  private let sampleLock = NSLock()
+  private let stateLock = NSLock()
+  private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
 
@@ -1598,9 +1615,11 @@ final class Listener {
     onFailure: @escaping (String) -> Void
   ) {
     stop()
-    sampleLock.withLock {
+    let currentSession: Int = stateLock.withLock {
+      sessionID += 1
       fedSamples = 0
       sampleRate = 0
+      return sessionID
     }
     task = Task { [weak self] in
       do {
@@ -1608,6 +1627,7 @@ final class Listener {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
           throw ListenFailure("Allow the microphone for TruHub")
         }
+        try Task.checkCancellation()
         let locale =
           await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
         let transcriber = SpeechTranscriber(
@@ -1619,81 +1639,206 @@ final class Listener {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
           throw ListenFailure("No audio format for speech")
         }
+        try Task.checkCancellation()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
-          throw ListenFailure("Can't read the microphone")
-        }
-        input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
-          if let level = self?.envelope.process(buffer) { onLevel(level) }
-          let ratio = format.sampleRate / inputFormat.sampleRate
-          let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
-          guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-          var fed = false
-          var error: NSError?
-          converter.convert(to: out, error: &error) { _, status in
-            if fed {
-              status.pointee = .noDataNow
-              return nil
-            }
-            fed = true
-            status.pointee = .haveData
-            return buffer
-          }
-          if error == nil, out.frameLength > 0 {
-            let startSample: Int64 =
-              self?.sampleLock.withLock {
-                let s = self?.fedSamples ?? 0
-                self?.fedSamples = s + Int64(out.frameLength)
-                self?.sampleRate = format.sampleRate
-                return s
-              } ?? 0
-            let startTime = CMTime(value: startSample, timescale: CMTimeScale(format.sampleRate))
-            continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: startTime))
+        guard let self else { return }
+
+        let started: Result<Void, Error> = self.audioQueue.sync {
+          guard self.isActive(currentSession) else { return .failure(CancellationError()) }
+          self.targetFormat = format
+          self.onLevelCallback = onLevel
+          self.onFailureCallback = onFailure
+          self.continuation = continuation
+          self.analyzer = analyzer
+          self.installDefaultInputListener(for: currentSession)
+          do {
+            try self.openEngineOnAudioQueue(for: currentSession)
+            return .success(())
+          } catch {
+            self.teardownOnAudioQueue()
+            return .failure(error)
           }
         }
-        engine.prepare()
-        try engine.start()
-        self?.engine = engine
-        self?.continuation = continuation
-        self?.analyzer = analyzer
+        try started.get()
+
         try await analyzer.start(inputSequence: stream)
         for try await result in transcriber.results {
+          guard self.isActive(currentSession) else { break }
           onText(String(result.text.characters), result.isFinal)
         }
       } catch is CancellationError {
       } catch let failure as ListenFailure {
-        onFailure(failure.message)
+        if self?.isActive(currentSession) == true { onFailure(failure.message) }
       } catch {
-        onFailure("Listening stopped: \(error.localizedDescription)")
+        if self?.isActive(currentSession) == true {
+          onFailure("Listening stopped: \(error.localizedDescription)")
+        }
       }
     }
   }
 
-  /// Makes the volatile text heard so far final through the last audio sample fed to the analyzer.
-  func finalize() {
-    guard let analyzer else { return }
-    let through: CMTime? = sampleLock.withLock {
-      fedSamples > 0 && sampleRate > 0
-        ? CMTime(value: fedSamples, timescale: CMTimeScale(sampleRate))
-        : nil
-    }
-    Task { try? await analyzer.finalize(through: through) }
+  private func isActive(_ session: Int) -> Bool {
+    stateLock.withLock { sessionID == session }
   }
 
-  func stop() {
+  private func installDefaultInputListener(for session: Int) {
+    removeDefaultInputListener()
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
+    }
+    if AudioObjectAddPropertyListenerBlock(
+      AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block) == noErr
+    {
+      defaultInputListener = block
+    }
+  }
+
+  private func removeDefaultInputListener() {
+    guard let block = defaultInputListener else { return }
+    defaultInputListener = nil
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    AudioObjectRemovePropertyListenerBlock(
+      AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block)
+  }
+
+  private func teardownEngineOnAudioQueue() {
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+      configObserver = nil
+    }
     engine?.inputNode.removeTap(onBus: 0)
     engine?.stop()
     engine = nil
+  }
+
+  /// Creates a fresh AVAudioEngine bound to the current default input device so channel count and
+  /// sample rate always match hardware (an existing engine caches its old inputNode outputFormat).
+  private func openEngineOnAudioQueue(for session: Int) throws {
+    guard let format = targetFormat, let continuation, let onLevel = onLevelCallback else {
+      throw CancellationError()
+    }
+    teardownEngineOnAudioQueue()
+    envelope.reset()
+
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    let inputFormat = input.outputFormat(forBus: 0)
+    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+      let converter = AVAudioConverter(from: inputFormat, to: format)
+    else {
+      throw ListenFailure("Can't read the microphone")
+    }
+    input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
+      guard let self, self.isActive(session), buffer.format == converter.inputFormat else { return }
+      let level = self.envelope.process(buffer)
+      onLevel(level)
+      let ratio = format.sampleRate / inputFormat.sampleRate
+      let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
+      guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+      var fed = false
+      var error: NSError?
+      converter.convert(to: out, error: &error) { _, status in
+        if fed {
+          status.pointee = .noDataNow
+          return nil
+        }
+        fed = true
+        status.pointee = .haveData
+        return buffer
+      }
+      if error == nil, out.frameLength > 0 {
+        let startSample: Int64 = self.stateLock.withLock {
+          let s = self.fedSamples
+          self.fedSamples = s + Int64(out.frameLength)
+          self.sampleRate = format.sampleRate
+          return s
+        }
+        let startTime = CMTime(value: startSample, timescale: CMTimeScale(format.sampleRate))
+        continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: startTime))
+      }
+    }
+    engine.prepare()
+    try engine.start()
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { [weak self] _ in
+      self?.audioQueue.async {
+        self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
+      }
+    }
+    self.engine = engine
+  }
+
+  private func scheduleRebuildOnAudioQueue(for session: Int, delay: TimeInterval, attempt: Int) {
+    guard isActive(session), continuation != nil else { return }
+    pendingRebuild?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.performRebuildOnAudioQueue(for: session, attempt: attempt)
+    }
+    pendingRebuild = work
+    audioQueue.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  private func performRebuildOnAudioQueue(for session: Int, attempt: Int) {
+    pendingRebuild = nil
+    guard isActive(session), continuation != nil else { return }
+    do {
+      try openEngineOnAudioQueue(for: session)
+    } catch {
+      if attempt < Self.rebuildRetryDelays.count {
+        scheduleRebuildOnAudioQueue(
+          for: session, delay: Self.rebuildRetryDelays[attempt], attempt: attempt + 1)
+        return
+      }
+      let onFailure = onFailureCallback
+      teardownOnAudioQueue()
+      if let onFailure {
+        let message = (error as? ListenFailure)?.message
+          ?? "Microphone switched and couldn't restart: \(error.localizedDescription)"
+        DispatchQueue.global(qos: .userInitiated).async { onFailure(message) }
+      }
+    }
+  }
+
+  private func teardownOnAudioQueue() {
+    pendingRebuild?.cancel()
+    pendingRebuild = nil
+    removeDefaultInputListener()
+    teardownEngineOnAudioQueue()
+    targetFormat = nil
+    onLevelCallback = nil
+    onFailureCallback = nil
     continuation?.finish()
     continuation = nil
     if let analyzer { Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() } }
     analyzer = nil
+  }
+
+  /// Makes the volatile text heard so far final through the last audio sample fed to the analyzer.
+  func finalize() {
+    let activeAnalyzer: SpeechAnalyzer? = audioQueue.sync { analyzer }
+    guard let activeAnalyzer else { return }
+    let through: CMTime? = stateLock.withLock {
+      fedSamples > 0 && sampleRate > 0
+        ? CMTime(value: fedSamples, timescale: CMTimeScale(sampleRate))
+        : nil
+    }
+    Task { try? await activeAnalyzer.finalize(through: through) }
+  }
+
+  func stop() {
+    stateLock.withLock { sessionID += 1 }
     task?.cancel()
     task = nil
+    audioQueue.sync { teardownOnAudioQueue() }
   }
 }
 
