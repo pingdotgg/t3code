@@ -10,6 +10,7 @@
     "./scoped-switch": "./src/scopedSwitch.ts",
     "./machine-symbols": "./src/machineSymbols.ts",
     "./scoped-choice": "./src/scopedChoice.ts",
+    "./scoped-model-selection": "./src/scopedModelSelection.ts",
     "./provider-advanced": "./src/providerAdvanced.ts",
     "./created-pairing-links": "./src/createdPairingLinks.ts",
     "./cloud-link": "./src/cloudLink.ts",

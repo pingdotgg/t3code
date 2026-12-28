@@ -8,7 +8,11 @@ import { useMessages } from "gt-react";
 import { createContext, type ReactNode, useContext } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
@@ -93,6 +97,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
   const scope = resolveSettingsScope(search, groups, availableEnvironments, m);
   const projectFiles = useMemberProjectFiles(scope);
   const pendingWrites = useAtomValue(pendingScopedWritesAtom);
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const selected = selectScopedSettingsEnvironments(
     scope,
     availableEnvironments,
@@ -102,6 +107,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     scope,
     applyPendingScopedWrites(selected.connectedEnvironments, pendingWrites),
     projectFiles,
+    providersByEnvironment,
   );
   const target =
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??

@@ -1,6 +1,7 @@
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { localModelSelectionPatch } from "@t3tools/client-runtime/scoped-model-selection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ServerSettings,
@@ -901,6 +902,79 @@ describe("partial object patches at project scope", () => {
         },
       },
     });
+  });
+});
+
+describe("model selections for an account with a different ID on each machine", () => {
+  const laptopCodex = ProviderInstanceId.make("codex_laptop");
+  const serverCodex = ProviderInstanceId.make("codex_server");
+  const auth = { status: "authenticated", email: "me@example.test", workspaceId: "work" } as const;
+  const driver = ProviderDriverKind.make("codex");
+  const providers = new Map([
+    [laptop.environmentId, [{ instanceId: laptopCodex, driver, auth }]],
+    [server.environmentId, [{ instanceId: serverCodex, driver, auth }]],
+  ]);
+  const forEnvironment = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
+    localModelSelectionPatch(
+      patch,
+      { settings: DEFAULT_SERVER_SETTINGS, providers: providers.get(laptop.environmentId) },
+      providers.get(environmentId),
+    );
+  const selection = { instanceId: laptopCodex, model: "gpt-6-luna" };
+
+  // regression: #30270 every machine was sent the shown machine's provider instance ID
+  it("saves each environment's own provider instance ID", () => {
+    const plan = planScopedSettingsPatch(
+      all,
+      environments,
+      { textGenerationModelSelection: selection },
+      { forEnvironment },
+    );
+    expect(plan.serverWrites.map((write) => write.patch.textGenerationModelSelection)).toEqual([
+      selection,
+      { instanceId: serverCodex, model: "gpt-6-luna" },
+    ]);
+  });
+
+  it("saves each checkout's override with its environment's ID", () => {
+    const plan = planScopedSettingsPatch(
+      project,
+      environments,
+      { defaultModelSelection: selection },
+      { forEnvironment },
+    );
+    expect(
+      Object.fromEntries(
+        plan.serverWrites.map((write) => [
+          write.environmentId,
+          Object.values(write.patch.projectSettingsOverrides ?? {}).map(
+            (override) => override?.defaultModelSelection?.instanceId,
+          ),
+        ]),
+      ),
+    ).toEqual({ Laptop: [laptopCodex], Server: [serverCodex] });
+  });
+
+  it("shows the saved result as one value, and a different model as mixed", () => {
+    const targets = (serverModel: string) => [
+      {
+        settings: { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: selection },
+        providers: providers.get(laptop.environmentId) as never,
+      },
+      {
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          textGenerationModelSelection: { instanceId: serverCodex, model: serverModel },
+        },
+        providers: providers.get(server.environmentId) as never,
+      },
+    ];
+    expect(scopedSettingsAreMixed(targets("gpt-6-luna"), ["textGenerationModelSelection"])).toBe(
+      false,
+    );
+    expect(scopedSettingsAreMixed(targets("gpt-6-sol"), ["textGenerationModelSelection"])).toBe(
+      true,
+    );
   });
 });
 

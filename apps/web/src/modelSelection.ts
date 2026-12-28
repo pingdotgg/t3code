@@ -1,4 +1,5 @@
 import { resolveTextGenerationProvider } from "@t3tools/client-runtime/provider-instance-settings";
+import { modelSelectionsAreMixed } from "@t3tools/client-runtime/scoped-model-selection";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
@@ -26,7 +27,6 @@ import {
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
-import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
@@ -346,6 +346,7 @@ export function defaultModelSelectionsAreMixed(
         ? resolveProjectDefaultProviderModelSelection(providers, settings, projectId)
         : resolveDefaultProviderModelSelection(providers, stored);
     return {
+      providers,
       stored,
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
@@ -360,7 +361,14 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
-  return selections.some((selection) => !Equal.equals(selection, selections[0]));
+  return (
+    modelSelectionsAreMixed(
+      selections.map(({ providers, stored }) => ({ providers, selection: stored })),
+    ) ||
+    modelSelectionsAreMixed(
+      selections.map(({ providers, effective }) => ({ providers, selection: effective })),
+    )
+  );
 }
 
 export function getCustomModelOptionsByInstance(

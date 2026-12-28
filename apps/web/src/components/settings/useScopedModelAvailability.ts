@@ -1,4 +1,6 @@
 import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
+import { localProviderInstanceId } from "@t3tools/client-runtime/scoped-model-selection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -43,17 +45,18 @@ function lacksModel(
   { settings, projectId }: ScopedSettingsTarget,
   providers: readonly ServerProvider[] | undefined,
   key: ModelSettingKey,
-  { instanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
+  { instanceId: sourceInstanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
   source: {
     readonly settings: Pick<ServerSettings, "textGenerators">;
     readonly driver: ProviderDriverKind | undefined;
+    readonly providers: readonly ServerProvider[] | undefined;
   },
   clientSettings: ClientSettings,
 ): boolean {
   const textGeneration = key !== "defaultModelSelection" && key !== "fallbackModelSelection";
   if (textGeneration) {
-    const shownGenerator = textGeneratorForSelection(source.settings, instanceId);
-    const generator = textGeneratorForSelection(settings, instanceId);
+    const shownGenerator = textGeneratorForSelection(source.settings, sourceInstanceId);
+    const generator = textGeneratorForSelection(settings, sourceInstanceId);
     if (shownGenerator !== undefined || generator !== undefined) {
       // Only the shown environment's model list is loaded; elsewhere it must reach the same API.
       return (
@@ -64,6 +67,7 @@ function lacksModel(
     }
   }
   if (!providers) return false;
+  const instanceId = localProviderInstanceId(sourceInstanceId, source.providers, providers);
   const eligibleProviders =
     key === "reviewGuideModelSelection"
       ? providers.filter(isProviderCheckoutInvestigationCapable)
@@ -93,6 +97,9 @@ export function targetsLackingModel(
   targets: readonly ScopedSettingsTarget[],
   source: ScopedSettingsTarget,
   patch: ServerSettingsPatch,
+  providersFor: (
+    environmentId: EnvironmentId,
+  ) => readonly ServerProvider[] | undefined = readEnvironmentProviders,
 ): readonly ScopedSettingsTarget[] {
   return Object.keys(patch)
     .filter(isModelSettingKey)
@@ -106,16 +113,15 @@ export function targetsLackingModel(
       ) {
         return [];
       }
-      const driver = readEnvironmentProviders(source.environmentId)?.find(
-        (provider) => provider.instanceId === instanceId,
-      )?.driver;
+      const providers = providersFor(source.environmentId);
+      const driver = providers?.find((provider) => provider.instanceId === instanceId)?.driver;
       return targets.filter((target) =>
         lacksModel(
           target,
-          readEnvironmentProviders(target.environmentId),
+          providersFor(target.environmentId),
           key,
           { instanceId, model },
-          { settings: source.settings, driver },
+          { settings: source.settings, driver, providers },
           getClientSettings(),
         ),
       );
@@ -156,8 +162,9 @@ export function useScopedModelDisabledReason(
   entries: readonly ProviderInstanceEntry[],
 ) {
   const gt = useGT();
-  const { targets } = useSettingsScope();
+  const { targets, target: shown } = useSettingsScope();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const providers = shown ? providersByEnvironment.get(shown.environmentId) : undefined;
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     const driver = entries.find((entry) => entry.instanceId === instanceId)?.driverKind;
     const first = targets[0];
@@ -168,7 +175,7 @@ export function useScopedModelDisabledReason(
           providersByEnvironment.get(target.environmentId),
           key,
           { instanceId, model },
-          { settings, driver },
+          { settings, driver, providers },
           settings,
         ),
       )

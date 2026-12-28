@@ -1,3 +1,4 @@
+import { localModelSelectionPatch } from "@t3tools/client-runtime/scoped-model-selection";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -16,7 +17,7 @@ import { useMessages, msg } from "gt-react";
 import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readEnvironment } from "../../state/environments";
+import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
@@ -183,7 +184,29 @@ export function useUpdateScopedSettings() {
           );
     run(
       environments,
-      (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m),
+      (current) =>
+        planScopedSettingsPatch(
+          receivingScope,
+          current,
+          patch,
+          {
+            deviceOnly,
+            ...(source && targets.length > 1
+              ? {
+                  forEnvironment: (environmentId, shared) =>
+                    localModelSelectionPatch(
+                      shared,
+                      {
+                        settings: source.settings,
+                        providers: readEnvironmentProviders(source.environmentId),
+                      },
+                      readEnvironmentProviders(environmentId),
+                    ),
+                }
+              : {}),
+          },
+          m,
+        ),
       options?.onFailed,
     );
   };
