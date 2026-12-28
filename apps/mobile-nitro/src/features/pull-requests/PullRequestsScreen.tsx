@@ -284,9 +284,16 @@ export function PullRequestsScreen() {
     },
     hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(query).filters),
     onChange: (next, reset) => {
-      const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
+      const fieldQuery = searchField.getText().trim();
+      const update = applyPullRequestFilterChange(
+        fieldQuery,
+        controls.filters,
+        next.filters,
+        reset,
+        query,
+      );
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
-      if (update.query !== query) {
+      if (update.query !== fieldQuery) {
         searchField.setText(update.query);
         setQuery(update.query);
       }

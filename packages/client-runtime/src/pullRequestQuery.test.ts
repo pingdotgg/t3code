@@ -146,6 +146,27 @@ describe("changing a menu filter after typing its qualifier", () => {
     ).toEqual({ query: "fix", filters: { author: "me" } });
   });
 
+  it("preserves typing that the filter menu has not seen yet", () => {
+    expect(
+      applyPullRequestFilterChange(
+        "author:alice bug",
+        {},
+        { author: "bob" },
+        false,
+        "author:alice",
+      ),
+    ).toEqual({ query: "bug", filters: { author: "bob" } });
+    expect(
+      applyPullRequestFilterChange(
+        "author:bob bug",
+        {},
+        { author: "alice", checks: "passing" },
+        false,
+        "author:alice",
+      ),
+    ).toEqual({ query: "author:bob bug", filters: { checks: "passing" } });
+  });
+
   it("resets a stored author hidden behind conflicting typed authors", () => {
     const menu = { author: "me" };
     const typed = parsePullRequestQuery("author:alice author:bob fix").filters;
