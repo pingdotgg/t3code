@@ -245,11 +245,22 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(destination(vec![window(1, "Pipeline"), window(1, "Pipeline")], 1, "Pipeline").is_err());
         assert!(
-            destination(vec![window(2, "Pipeline"), window(1, "Pipeline")], 1, "Pipeline")
-                .unwrap()
-                .is_some()
+            destination(
+                vec![window(1, "Pipeline"), window(1, "Pipeline")],
+                1,
+                "Pipeline"
+            )
+            .is_err()
+        );
+        assert!(
+            destination(
+                vec![window(2, "Pipeline"), window(1, "Pipeline")],
+                1,
+                "Pipeline"
+            )
+            .unwrap()
+            .is_some()
         );
     }
     #[test]
@@ -263,7 +274,9 @@ mod tests {
             next_event(&mut events, deadline).unwrap_err().to_string(),
             "Pipeline did not become visible."
         );
-        hyprland.write_all(b"openwindow>>1,1,t3,Pipeline\n").unwrap();
+        hyprland
+            .write_all(b"openwindow>>1,1,t3,Pipeline\n")
+            .unwrap();
         assert!(next_event(&mut events, deadline).is_ok());
         drop(hyprland);
         assert_eq!(
