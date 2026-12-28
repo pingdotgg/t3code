@@ -15,6 +15,7 @@ import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -535,6 +536,7 @@ const make = Effect.gen(function* () {
   const deliveryQueue = yield* ApnsDeliveryQueue.ApnsDeliveryQueue;
   const config = yield* RelayConfiguration.RelayConfiguration;
   const mac = yield* Mac.Mac;
+  const random = yield* SecureRandom.SecureRandom;
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
 
@@ -601,7 +603,7 @@ const make = Effect.gen(function* () {
         const { aggregate } = input;
         if (currentStates.length < aggregate.activeCount) return false;
         // Only extra rows can hide a new wait or result from the per-row check below.
-        // Use enqueue time so expiry in the queue cannot suppress a valid update.
+        // Use snapshot time so expiry before delivery cannot suppress a valid update.
         if (currentStates.length > aggregate.activities.length) {
           const current = makeAggregateState({
             activeStates: currentStates,
@@ -670,9 +672,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sendLiveActivity: ApnsDeliveries["Service"]["sendLiveActivity"] = Effect.fn(
-    "relay.apns_deliveries.send_live_activity",
-  )(function* (input) {
+  function* deliverLiveActivity(input: SendLiveActivityDeliveryInput) {
     if (!config.apns) {
       return {
         deviceId: input.target.device_id,
@@ -705,7 +705,7 @@ const make = Effect.gen(function* () {
       userId: input.target.user_id,
       deviceId: input.target.device_id,
       token: input.token,
-      now,
+      owner: yield* random.uuidV4(),
     };
     const currentTarget = yield* liveActivities.claimDelivery(card);
     // Registration clears delivery history. A later successful send can include
@@ -809,6 +809,15 @@ const make = Effect.gen(function* () {
       yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
+    // Registration can replace the token while a slow state check is in flight.
+    if (
+      (yield* DateTime.now).epochMilliseconds - now.epochMilliseconds >=
+        LiveActivities.DELIVERY_RENEWAL_MS &&
+      !(yield* currentTarget.renew.pipe(Effect.retry({ times: 2 })))
+    ) {
+      yield* completeJob({ apnsReason: "Live Activity ownership changed before dispatch." });
+      return staleJobResult({ deviceId: card.deviceId, kind: input.kind });
+    }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
@@ -866,7 +875,11 @@ const make = Effect.gen(function* () {
       apnsReason: result.reason ?? null,
       apnsId: result.apnsId,
     };
-  });
+  }
+
+  const sendLiveActivity: ApnsDeliveries["Service"]["sendLiveActivity"] = Effect.fn(
+    "relay.apns_deliveries.send_live_activity",
+  )(deliverLiveActivity, Effect.scoped);
 
   const sendPushNotification: ApnsDeliveries["Service"]["sendPushNotification"] = Effect.fn(
     "relay.apns_deliveries.send_push_notification",
@@ -1174,7 +1187,8 @@ const make = Effect.gen(function* () {
         apsEnvironment: input.target.aps_environment,
         aggregate: delivery.aggregate,
         alert,
-        ...(input.replay && !delivery.aggregate?.activeCount ? { replayAtMs: input.nowMs } : {}),
+        snapshotAtMs: input.nowMs,
+        replay: input.replay === true && !delivery.aggregate?.activeCount,
       });
       if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {
         yield* deliveryQueue.enqueuePushNotification({

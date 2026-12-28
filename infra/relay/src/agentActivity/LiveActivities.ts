@@ -13,7 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, gte, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import type * as Scope from "effect/Scope";
+import { and, eq, gte, isNotNull, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
@@ -161,13 +162,18 @@ export const DeliveryTime = Context.Reference<
     ),
 });
 
-type ClaimedTarget = TargetRow & { readonly activity_updated_at: string };
+export const DELIVERY_RENEWAL_MS = 20_000;
+
+type ClaimedTarget = TargetRow & {
+  readonly activity_updated_at: string;
+  readonly renew: Effect.Effect<boolean, LiveActivityDeliveryMarkPersistenceError>;
+};
 
 interface DeliveryClaim {
   readonly userId: string;
   readonly deviceId: string;
   readonly token: string;
-  readonly now: DateTime.DateTime;
+  readonly owner: string;
 }
 
 const ownsDelivery = (claim: DeliveryClaim) =>
@@ -175,7 +181,7 @@ const ownsDelivery = (claim: DeliveryClaim) =>
     eq(relayLiveActivities.userId, claim.userId),
     eq(relayLiveActivities.deviceId, claim.deviceId),
     eq(relayLiveActivities.activityPushToken, claim.token),
-    eq(relayLiveActivities.deliveryClaimedAt, DateTime.formatIso(claim.now)),
+    eq(sql`split_part(${relayLiveActivities.deliveryClaimedAt}, '/', 2)`, claim.owner),
   );
 
 export interface DeliveryTargetsForUser {
@@ -219,7 +225,11 @@ export class LiveActivities extends Context.Service<
     >;
     readonly claimDelivery: (
       input: DeliveryClaim,
-    ) => Effect.Effect<ClaimedTarget | undefined, LiveActivityDeliveryMarkPersistenceError>;
+    ) => Effect.Effect<
+      ClaimedTarget | undefined,
+      LiveActivityDeliveryMarkPersistenceError,
+      Scope.Scope
+    >;
     readonly releaseDelivery: (
       input: DeliveryClaim,
     ) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
@@ -529,13 +539,21 @@ const make = Effect.gen(function* () {
       },
     ),
 
-    // Read history and reserve just this card in one statement. The lease spans both 10s
-    // APNs stages without a transaction around HTTP or an attempt row per silent update.
+    // Reserve just this card without a transaction around APNs. The database clock
+    // determines expiry. A stable suffix keeps the same owner across renewals.
     claimDelivery: Effect.fn("relay.live_activities.claim_delivery")(function* (input) {
-      const cutoff = DateTime.formatIso(DateTime.subtract(input.now, { seconds: 60 }));
+      const claimError = (cause: unknown) =>
+        new LiveActivityDeliveryMarkPersistenceError({
+          operation: "claim-delivery",
+          userId: input.userId,
+          deviceId: input.deviceId,
+          kind: null,
+          cause,
+        });
+      const lease = Effect.map(writeTime, (at) => sql<string>`${at} || '/' || ${input.owner}`);
       const [target] = yield* db
         .update(relayLiveActivities)
-        .set({ deliveryClaimedAt: DateTime.formatIso(input.now) })
+        .set({ deliveryClaimedAt: yield* lease })
         .from(relayMobileDevices)
         .where(
           and(
@@ -545,25 +563,35 @@ const make = Effect.gen(function* () {
             eq(relayLiveActivities.activityPushToken, input.token),
             or(
               isNull(relayLiveActivities.deliveryClaimedAt),
-              lte(relayLiveActivities.deliveryClaimedAt, cutoff),
+              sql`split_part(${relayLiveActivities.deliveryClaimedAt}, '/', 1)::timestamptz <= ${yield* replayTime}::timestamptz - interval '60 seconds'`,
             ),
           ),
         )
         .returning({ ...targetColumns, activity_updated_at: relayLiveActivities.updatedAt })
-        .pipe(
-          Effect.flatMap(normalizeTargetRows),
-          Effect.mapError(
-            (cause) =>
-              new LiveActivityDeliveryMarkPersistenceError({
-                operation: "claim-delivery",
-                userId: input.userId,
-                deviceId: input.deviceId,
-                kind: null,
-                cause,
-              }),
+        .pipe(Effect.flatMap(normalizeTargetRows), Effect.mapError(claimError));
+      if (!target) return undefined;
+
+      const renew = Effect.gen(function* () {
+        const [held] = yield* db
+          .update(relayLiveActivities)
+          .set({ deliveryClaimedAt: yield* lease })
+          .where(ownsDelivery(input))
+          .returning({ held: sql`true` })
+          .pipe(Effect.mapError(claimError));
+        return held !== undefined;
+      });
+      // Normal requests finish before the first wake. A crashed consumer stops
+      // renewing, so queue retries can still take over after one minute.
+      yield* Effect.forkScoped(
+        renew.pipe(
+          Effect.delay(DELIVERY_RENEWAL_MS),
+          Effect.catch(() =>
+            Effect.logWarning("Live Activity lease renewal failed").pipe(Effect.as(true)),
           ),
-        );
-      return target;
+          Effect.repeat({ while: (held) => held }),
+        ),
+      );
+      return { ...target, renew };
     }),
 
     releaseDelivery: Effect.fn("relay.live_activities.release_delivery")(function* (input) {
@@ -610,7 +638,15 @@ const make = Effect.gen(function* () {
           updatedAt: input.claim ? yield* writeTime : input.deliveredAt,
         };
         if (input.claim) {
-          yield* db.update(relayLiveActivities).set(delivered).where(ownsDelivery(input.claim));
+          const [saved] = yield* db
+            .update(relayLiveActivities)
+            .set(delivered)
+            .where(ownsDelivery(input.claim))
+            .returning({ delivered: sql`true` });
+          if (!saved) {
+            // APNs already accepted this request. Never retry it over a newer owner.
+            yield* Effect.logWarning("Live Activity ownership changed before recording delivery");
+          }
           return;
         }
         yield* db

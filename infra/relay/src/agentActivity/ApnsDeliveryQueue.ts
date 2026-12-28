@@ -64,7 +64,8 @@ export class ApnsDeliveryQueue extends Context.Service<
       readonly apsEnvironment?: "sandbox" | "production" | null;
       readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
       readonly alert?: ApnsDeliveryJobPayload["alert"];
-      readonly replayAtMs?: number;
+      readonly snapshotAtMs: number;
+      readonly replay: boolean;
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
     readonly enqueuePushNotification: (input: {
       readonly userId: string;
@@ -90,12 +91,9 @@ const make = Effect.gen(function* () {
           "relay.mobile.device_id": input.deviceId,
           "relay.delivery.kind": input.kind,
         });
-        // A delivery may finish between registration and enqueue. Order the replay
-        // from registration and keep its signed lifetime relative to that same time.
-        const now =
-          input.replayAtMs === undefined
-            ? yield* DateTime.now
-            : DateTime.makeUnsafe(input.replayAtMs);
+        // Queueing can cross a row's expiry or a registration replay can race a send.
+        // Validate the signed job against the same instant that built its snapshot.
+        const now = DateTime.makeUnsafe(input.snapshotAtMs);
         const jobId = yield* random.uuidV4().pipe(
           Effect.mapError(
             (cause) =>
@@ -112,7 +110,6 @@ const make = Effect.gen(function* () {
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
         const payload = makeApnsDeliveryJobPayload({
           ...input,
-          replay: input.replayAtMs !== undefined,
           aggregate:
             input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate),
           jobId,
