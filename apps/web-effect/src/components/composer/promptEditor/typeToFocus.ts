@@ -142,6 +142,8 @@ export function shouldTypeToFocusComposer(press: TypedKey, focused: Element | nu
   }
   // Tests run without a document.
   const document: Document | undefined = focused?.ownerDocument ?? globalThis.document;
+  // Space and the arrow keys belong to a fullscreen video.
+  if (document?.fullscreenElement) return false;
   if (openFloatingLayer(document) !== null) return false;
   // The right-panel launcher takes its own letters.
   const launcherKeys = queryOnScreen("[data-surface-launcher-keys]", document)

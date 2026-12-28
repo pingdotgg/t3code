@@ -14,6 +14,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LinkButton, LucideIcon } from "../../ui/index.ts";
 import { mergeClasses } from "../../ui/internal.ts";
 import { MediaSize } from "../../lib/markdown/mediaSize.ts";
+import { focusFullscreenVideo } from "@t3tools/shared/videoFullscreenFocus";
 
 // apps/web's MediaVideoPlayer: native controls once the source loads, a placeholder while it is
 // minted, and "Video unavailable" with Retry and a link out when it fails. The video loads its
@@ -136,8 +137,12 @@ export const AttachVideo = Mount.makeStream(
             leaveTimer = setTimeout(pauseWhenHidden, 500);
           };
           const firstFrame = () => showFirstFrame(video);
+          const onFullscreenChange = () => {
+            pauseWhenHidden();
+            focusFullscreenVideo(video);
+          };
           page.addEventListener("visibilitychange", pauseWhenHidden);
-          page.addEventListener("fullscreenchange", pauseWhenHidden);
+          page.addEventListener("fullscreenchange", onFullscreenChange);
           video.addEventListener("webkitendfullscreen", pauseWhenHidden);
           video.addEventListener("leavepictureinpicture", pauseIfStillHidden);
           video.addEventListener("loadedmetadata", firstFrame);
@@ -159,7 +164,7 @@ export const AttachVideo = Mount.makeStream(
           return () => {
             observer?.disconnect();
             page.removeEventListener("visibilitychange", pauseWhenHidden);
-            page.removeEventListener("fullscreenchange", pauseWhenHidden);
+            page.removeEventListener("fullscreenchange", onFullscreenChange);
             video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
             video.removeEventListener("leavepictureinpicture", pauseIfStillHidden);
             clearTimeout(leaveTimer);

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { focusFullscreenVideo } from "@t3tools/shared/videoFullscreenFocus";
 
 // apps/web's sandboxed document and EPUB frames (DocumentPages, epubSource, EpubViewer's
 // ReadingFrame). Scripts never run in either frame; each carries its own CSP.
@@ -524,6 +525,9 @@ export const MountEpubFrame = Mount.makeStream(
           const doc = frame.contentDocument;
           if (!doc?.body) return;
           prepareEpubDocument(doc);
+          for (const video of doc.querySelectorAll("video")) {
+            video.addEventListener("fullscreenchange", () => focusFullscreenVideo(video));
+          }
           layout();
           goToAnchor(doc, current.location.anchor);
           doc.addEventListener("click", (click) => {

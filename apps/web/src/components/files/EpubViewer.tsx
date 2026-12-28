@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
-import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
+import { focusFullscreenVideo } from "@t3tools/shared/videoFullscreenFocus";
 import { externalUrl } from "./office/links";
 import { useTheme } from "~/hooks/useTheme";
 import { FileSurfaceAction, FileSurfaceLoading } from "./fileSurfaceChrome";

@@ -31,6 +31,30 @@ describe("shouldTypeToFocusComposer", () => {
       ),
     );
   });
+
+  it("keeps Space out of the composer while a video is fullscreen, as apps/web (#67190)", () => {
+    const space = {
+      key: " ",
+      code: "Space",
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      composing: false,
+      editable: false,
+      defaultPrevented: false,
+      modal: false,
+    };
+    const body = (fullscreenElement: object | null) =>
+      ({
+        closest: () => null,
+        getAttribute: () => null,
+        parentElement: null,
+        ownerDocument: { ...documentWith([]), fullscreenElement },
+      }) as unknown as Element;
+    assert.isTrue(shouldTypeToFocusComposer(space, body(null)));
+    assert.isFalse(shouldTypeToFocusComposer(space, body({})));
+  });
 });
 
 describe("escapeTakenBeforeDictation", () => {

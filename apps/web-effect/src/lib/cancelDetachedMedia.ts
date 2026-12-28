@@ -1,6 +1,7 @@
 import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { focusFullscreenVideo } from "@t3tools/shared/videoFullscreenFocus";
 
 /**
  * apps/web's cancelDetachedAudio and cancelDetachedVideo: removing an audio or video element
@@ -26,7 +27,10 @@ export const pauseOtherAudio = (audio: HTMLMediaElement) => {
   playingAudio = audio;
 };
 
-/** Cancels a removed element's download; an audio element also plays alone. */
+/**
+ * Cancels a removed element's download; an audio element also plays alone, and a fullscreen video
+ * takes the keyboard.
+ */
 export const CancelDetachedMedia = Mount.makeStream(
   "CancelDetachedMedia",
   { args: {} },
@@ -34,13 +38,19 @@ export const CancelDetachedMedia = Mount.makeStream(
     Stream.callback<never>(() => {
       const play = () => pauseOtherAudio(media);
       const audio = media instanceof HTMLAudioElement;
+      const video = media instanceof HTMLVideoElement ? media : null;
+      const fullscreen = () => {
+        if (video !== null) focusFullscreenVideo(video);
+      };
       return Effect.acquireRelease(
         Effect.sync(() => {
           if (audio) media.addEventListener("play", play);
+          media.addEventListener("fullscreenchange", fullscreen);
         }),
         () =>
           Effect.sync(() => {
             if (audio) media.removeEventListener("play", play);
+            media.removeEventListener("fullscreenchange", fullscreen);
             cancelDetachedMedia(media);
           }),
       );
