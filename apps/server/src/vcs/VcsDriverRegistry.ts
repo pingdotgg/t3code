@@ -13,6 +13,7 @@ import {
   type VcsRepositoryIdentity,
   VcsUnsupportedOperationError,
 } from "@t3tools/contracts/vcs";
+import { hasNoGitEntry } from "./gitDiscovery.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -135,21 +136,6 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
-  // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
-  // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.
-  const hasNoGitEntry = Effect.fn("VcsDriverRegistry.hasNoGitEntry")(
-    function* (cwd: string) {
-      let folder = yield* fileSystem.realPath(cwd);
-      while (!(yield* fileSystem.exists(path.join(folder, ".git")))) {
-        const parent = path.dirname(folder);
-        if (parent === folder) return true;
-        folder = parent;
-      }
-      return false;
-    },
-    Effect.orElseSucceed(() => false),
-  );
-
   // A null handle is a cached "not a repository"; a null entry is one that must not be cached.
   const detectionCache = yield* Cache.makeWith<
     string,
@@ -163,7 +149,9 @@ const make = Effect.gen(function* () {
         const { cwd, kind } = parseDetectionCacheKey(key);
         const driver = yield* get(kind);
         const handle = yield* detectWithDriver(kind, driver, cwd);
-        if (handle === null) return (yield* hasNoGitEntry(cwd)) ? { handle } : null;
+        if (handle === null) {
+          return (yield* hasNoGitEntry(fileSystem, path, cwd)) ? { handle } : null;
+        }
         const disk = yield* readDiskState(cwd, handle.repository);
         return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
@@ -189,7 +177,7 @@ const make = Effect.gen(function* () {
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
       if (cached.handle === null) {
-        if (yield* hasNoGitEntry(input.cwd)) return null;
+        if (yield* hasNoGitEntry(fileSystem, path, input.cwd)) return null;
       } else {
         const disk = yield* readDiskState(input.cwd, cached.handle.repository);
         if (

@@ -24,6 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { hasNoGitEntry } from "../vcs/gitDiscovery.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -37,6 +38,8 @@ const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 const GIT_PROCESS_CONCURRENCY = 4;
 // `rev-parse`, two bare-repository probes, `remote` and `config`.
 const GIT_CHECKS_PER_FOLDER = 5;
+// On deep paths, let one Git process do the walk instead of scheduling a file call per level.
+const MAX_GIT_DISCOVERY_DEPTH = 16;
 
 // A repository without a usable remote. With a stamp of the config files that said so, the miss
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
@@ -344,26 +347,38 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     const path = yield* Path.Path;
     const env = gitEnv(yield* HostProcess.Platform);
 
-    // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
-    const isFolder = yield* fileSystem.stat(cwd).pipe(
-      Effect.map((info) => info.type === "Directory"),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-      Effect.orElseSucceed(() => true),
-    );
-    if (!isFolder) return null;
+    // An empty -C means the server's own directory to Git.
+    if (cwd.length === 0) return null;
+    // A local .git entry also proves cwd is a directory.
+    const localGit = yield* fileSystem
+      .exists(path.join(cwd, ".git"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!localGit) {
+      // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
+      const isFolder = yield* fileSystem.stat(cwd).pipe(
+        Effect.map((info) => info.type === "Directory"),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+        Effect.orElseSucceed(() => true),
+      );
+      if (!isFolder) return null;
+    }
 
-    // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
-    const topLevelResult = yield* runGitProbe(processRunner, cwd, {
-      command: "git",
-      args: ["-C", cwd, "rev-parse", "--show-toplevel"],
-      env,
-    });
-    if (topLevelResult.code === 0) {
-      // Git appends LF on every platform; a preceding CR belongs to the path.
-      const rootPath = topLevelResult.stdout.replace(/\n$/, "");
-      return rootPath.length > 0
-        ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
-        : null;
+    // Opening a plain folder in Git can take seconds on macOS. A bare repository
+    // with only a HEAD still needs the explicit probes below.
+    if (localGit || !(yield* hasNoGitEntry(fileSystem, path, cwd, MAX_GIT_DISCOVERY_DEPTH))) {
+      // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
+      const topLevelResult = yield* runGitProbe(processRunner, cwd, {
+        command: "git",
+        args: ["-C", cwd, "rev-parse", "--show-toplevel"],
+        env,
+      });
+      if (topLevelResult.code === 0) {
+        // Git appends LF on every platform; a preceding CR belongs to the path.
+        const rootPath = topLevelResult.stdout.replace(/\n$/, "");
+        return rootPath.length > 0
+          ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
+          : null;
+      }
     }
 
     // Explicit Git directories preserve safe.bareRepository=explicit for both layouts.

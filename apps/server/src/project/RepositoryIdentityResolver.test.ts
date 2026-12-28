@@ -210,14 +210,16 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
               }),
           }),
         );
-        const bareProbes = () =>
-          runs.filter((args) => args.some((arg) => arg.startsWith("--git-dir=")));
-
+        const child = path.join(nonGitDir, "child");
+        yield* fileSystem.makeDirectory(child);
         expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
+        expect(yield* resolver.resolve(child)).toBeNull();
         expect(runs).toEqual([]);
 
-        expect(yield* resolver.resolve(nonGitDir)).toBeNull();
-        expect(bareProbes()).toEqual([]);
+        yield* git(nonGitDir, ["init"]);
+        yield* git(nonGitDir, ["remote", "add", "origin", "https://github.com/me/new.git"]);
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* resolver.resolve(child))?.canonicalKey).toBe("github.com/me/new");
 
         expect(yield* resolver.resolve(gitDir)).toBeNull();
       }).pipe(Effect.provide(ProcessRunner.layer)),
