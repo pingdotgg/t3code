@@ -2141,6 +2141,7 @@ export default function DiffPanel({
                               <DiffStatLabel
                                 additions={stat.additions}
                                 deletions={stat.deletions}
+                                hideZero
                               />
                             ) : null;
                           },

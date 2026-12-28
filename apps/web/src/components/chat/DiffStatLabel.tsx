@@ -42,8 +42,10 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
   deletions: number;
   className?: string;
   layout?: "aligned" | "inline";
+  /** For a diff's file header: a one-sided change shows only its own count. */
+  hideZero?: boolean;
 }) {
-  const { additions, deletions, className, layout = "aligned" } = props;
+  const { additions, deletions, className, layout = "aligned", hideZero = false } = props;
   const gt = useGT();
   const decimal = compactDiffFormat(useFormattingLocale());
   return (
@@ -57,12 +59,16 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
         className,
       )}
     >
-      <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
-        +{formatCompactDiffCount(additions, decimal)}
-      </span>
-      <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
-        -{formatCompactDiffCount(deletions, decimal)}
-      </span>
+      {hideZero && additions === 0 && deletions > 0 ? null : (
+        <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
+          +{formatCompactDiffCount(additions, decimal)}
+        </span>
+      )}
+      {hideZero && deletions === 0 && additions > 0 ? null : (
+        <span aria-hidden="true" className="col-start-2 font-mono text-diff-deletion-foreground">
+          -{formatCompactDiffCount(deletions, decimal)}
+        </span>
+      )}
     </span>
   );
 });

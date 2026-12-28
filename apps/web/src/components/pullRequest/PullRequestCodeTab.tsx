@@ -370,6 +370,7 @@ const FileHeaderMetadata = memo(function FileHeaderMetadata({
     <PullRequestDiffStat
       additions={additions}
       deletions={deletions}
+      hideZero
       className="font-mono text-2xs"
     />
   );

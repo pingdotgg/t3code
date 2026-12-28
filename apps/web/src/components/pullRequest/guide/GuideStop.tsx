@@ -223,6 +223,7 @@ export function GuideStop({
                             <PullRequestDiffStat
                               additions={stat.additions}
                               deletions={stat.deletions}
+                              hideZero
                               className="shrink-0 font-mono"
                             />
                           ) : null}

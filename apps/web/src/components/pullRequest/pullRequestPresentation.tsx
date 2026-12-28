@@ -580,11 +580,14 @@ export function PullRequestDiffStat({
   formatCount = formatDiffCount,
   additions,
   deletions,
+  hideZero = false,
   className,
 }: {
   formatCount?: typeof formatDiffCount;
   additions: number;
   deletions: number;
+  /** For a diff's file header: a one-sided change shows only its own count. */
+  hideZero?: boolean;
   className?: string;
 }) {
   const gt = useGT();
@@ -597,12 +600,16 @@ export function PullRequestDiffStat({
       aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
       className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
     >
-      <span aria-hidden="true" className="text-diff-addition-foreground">
-        +{formatCount(additions)}
-      </span>
-      <span aria-hidden="true" className="text-diff-deletion">
-        -{formatCount(deletions)}
-      </span>
+      {hideZero && additions === 0 ? null : (
+        <span aria-hidden="true" className="text-diff-addition-foreground">
+          +{formatCount(additions)}
+        </span>
+      )}
+      {hideZero && deletions === 0 ? null : (
+        <span aria-hidden="true" className="text-diff-deletion">
+          -{formatCount(deletions)}
+        </span>
+      )}
     </span>
   );
 }
