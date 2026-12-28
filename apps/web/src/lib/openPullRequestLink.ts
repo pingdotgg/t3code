@@ -130,7 +130,26 @@ export function useOpenChangeRequestLink(
       });
       if (target === null) return false;
       const { project, repository, number, host } = target;
-      const revealUrl = parsePullRequestAnchor(targetUrl) === null ? undefined : targetUrl;
+      const linkAnchor = parsePullRequestAnchor(targetUrl);
+      if (
+        resolvedThreadRef &&
+        project.environmentId === resolvedThreadRef.environmentId &&
+        new URL(targetUrl).hostname === "github.com" &&
+        (linkAnchor?.kind === "diff" ||
+          (linkAnchor?.kind === "code" && !targetUrl.includes("/commits/")))
+      ) {
+        useRightPanelStore.getState().openDiff(resolvedThreadRef, {
+          service: repository,
+          projectId: project.id,
+          pullNumber: number,
+          mode: "review",
+          ...(linkAnchor.kind === "diff"
+            ? { digest: linkAnchor.digest, line: linkAnchor.range?.start ?? 1 }
+            : {}),
+        });
+        return true;
+      }
+      const revealUrl = linkAnchor === null ? undefined : targetUrl;
       const pullRequestsSearch = {
         repository,
         number,

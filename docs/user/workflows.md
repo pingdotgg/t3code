@@ -46,23 +46,23 @@ If a later step needs the result of delegated work, give `T3.agent` a `returns` 
 
 Choose a `quiet` period longer than the expected wait. With `quiet: "20 minutes"`, the workflow can prompt the agent for a missing result after its thread has been idle for 20 minutes, even if a delegated task is still running. The `timeout: "45 minutes"` timer starts after the first turn launches and includes the wait for the result and any corrections.
 
-Without `quiet`, the workflow asks for a missing result as soon as the turn ends. Without `returns`, the step ignores `quiet` and returns the agent's last message when the first turn completes. If the agent sends no text, T3 Code supplies `Child task completed without an assistant result.` on the workflow server or an empty string in a linked environment.
+Without `quiet`, the workflow asks for a missing result as soon as the turn ends. Without `returns`, the step ignores `quiet` and returns the agent's last message when the first turn completes. If the agent sends no text, Pipeline supplies `Child task completed without an assistant result.` on the workflow server or an empty string in a linked environment.
 
 ## CLI commands
 
 ```sh
-t3 workflow start <name> --input '<json>' --key <key>
-t3 workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
-t3 workflow show <run>
-t3 workflow resume <run>
-t3 workflow cancel <run> [--reason '<why>']
-t3 workflow questions [--kind <kind>]
-t3 workflow signal '{"choice":"yes"}' --run <run> --wait <name>
-t3 workflow signal '<json>' --workflow <name> --channel <channel>
-t3 workflow withdraw --run <run> --wait <name> [--reason '<why>']
-t3 workflow hooks
-t3 workflow store list
-t3 workflow store set <key> '<json>'
+pipeline workflow start <name> --input '<json>' --key <key>
+pipeline workflow list [--status paused] [--tag <tag>] [--subject <url or id>]
+pipeline workflow show <run>
+pipeline workflow resume <run>
+pipeline workflow cancel <run> [--reason '<why>']
+pipeline workflow questions [--kind <kind>]
+pipeline workflow signal '{"choice":"yes"}' --run <run> --wait <name>
+pipeline workflow signal '<json>' --workflow <name> --channel <channel>
+pipeline workflow withdraw --run <run> --wait <name> [--reason '<why>']
+pipeline workflow hooks
+pipeline workflow store list
+pipeline workflow store set <key> '<json>'
 ```
 
 - `--key` deduplicates starts across retries and version bumps.
@@ -72,9 +72,9 @@ t3 workflow store set <key> '<json>'
 
 ## Questions, tags, and subjects
 
-- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `t3 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
+- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `pipeline workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
-- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t3 workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
+- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `pipeline workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
 
 ## Concurrency limits
 
@@ -85,7 +85,7 @@ t3 workflow store set <key> '<json>'
 ## Triggers
 
 - **Schedules**: `every` runs on an interval; `daily` runs at a local time of day (skipped if missed by >10 minutes while offline).
-- **Webhooks**: Run `t3 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
+- **Webhooks**: Run `pipeline workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
 
 ## Follow runs, agent threads, and failures

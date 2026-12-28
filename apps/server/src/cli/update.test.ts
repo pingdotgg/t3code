@@ -173,7 +173,7 @@ it.effect("reads the newest version from the update feed file a mirror publishes
   }),
 );
 
-it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
+it.layer(NodeServices.layer)("pipeline update under a managed policy", (it) => {
   const runWithPolicy = (
     updates: ManagedUpdatesPolicy,
     input: { readonly channel?: "stable" | "nightly"; readonly requestedVersion?: string } = {},
@@ -208,7 +208,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
   it.effect("refuses to update when updates are off", () =>
     Effect.gen(function* () {
       const error = yield* runWithPolicy({ mode: "off" });
-      assert.equal(error.message, "Example Corp manages T3 Code updates.");
+      assert.equal(error.message, "Example Corp manages Pipeline updates.");
     }),
   );
 
@@ -225,7 +225,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
       for (const error of [byChannel, byVersion]) {
         assert.equal(
           error.message,
-          "Example Corp manages T3 Code updates. Only stable releases can be installed.",
+          "Example Corp manages Pipeline updates. Only stable releases can be installed.",
         );
       }
     }),
@@ -250,10 +250,10 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("t3 update launcher", (it) => {
+it.layer(NodeServices.layer)("pipeline update launcher", (it) => {
   it.effect.each([
-    { via: "the physical T3 home", symlinked: false },
-    { via: "a symlink to the T3 home", symlinked: true },
+    { via: "the physical Pipeline home", symlinked: false },
+    { via: "a symlink to the Pipeline home", symlinked: true },
     { via: "an alias to the launcher", symlinked: false, throughAlias: true },
   ])("updates the version a legacy symlink runs using $via", ({ symlinked, throughAlias }) =>
     Effect.gen(function* () {
@@ -606,7 +606,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("t3 update checks the database before switching", (it) => {
+it.layer(NodeServices.layer)("pipeline update checks the database before switching", (it) => {
   const preflightOutput = (stdout: string, code = 0) => ({
     stdout,
     stderr: code === 0 ? "" : "Unknown command: __service-preflight",
@@ -617,7 +617,8 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason = "This database has migrations that t3@0.1.8 does not know: 79_example.";
+  const blockedReason =
+    "This database has migrations that pipeline@0.1.8 does not know: 79_example.";
 
   it.effect.each([
     {
@@ -644,7 +645,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
+        "pipeline@0.1.8 could not confirm it supports this database (its check exited with code 1), so pipeline did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.

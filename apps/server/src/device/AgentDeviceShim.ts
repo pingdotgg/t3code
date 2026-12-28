@@ -9,7 +9,7 @@ import { rawAsset } from "../rawAsset.ts";
 const SHIM_DIR = "device/bin";
 const TARGETS_DIR = "device/targets";
 const STALE_RUNTIME =
-  "This agent-device command is out of date because T3 Code moved or updated its runtime. Call device_open again for a fresh one.";
+  "This agent-device command is out of date because Pipeline moved or updated its runtime. Call device_open again for a fresh one.";
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 

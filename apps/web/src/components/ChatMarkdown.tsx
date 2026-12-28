@@ -1,3 +1,5 @@
+import { parseReadingChain } from "@t3tools/client-runtime/state/pipelineReadingPath";
+import { ReadingChainCard } from "./workbench/ReadingChainCard";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -2269,6 +2271,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   pre: function MarkdownPre({ node, children, ...props }) {
     const gt = useGT();
     const {
+      threadRef,
       resolvedTheme,
       diffThemeName,
       expandMedia,
@@ -2283,6 +2286,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const language = extractFenceLanguage(codeBlock.className);
+    if (
+      language === "reading-chain" &&
+      threadRef &&
+      (!isStreaming || isClosedCodeFence(node, text, codeBlock.code))
+    ) {
+      const chain = parseReadingChain(codeBlock.code);
+      if (chain) return <ReadingChainCard chain={chain} threadRef={threadRef} />;
+    }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node, text));
     const highlightedCode = (
       <RenderErrorBoundary

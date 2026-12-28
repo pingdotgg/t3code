@@ -385,7 +385,7 @@ export const make = Effect.gen(function* () {
     readOnly,
     Effect.map((rows): ReadonlySet<string> => new Set(rows.map(({ sessionId }) => sessionId))),
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(
+      Effect.logWarning("Could not read which sessions Pipeline ran", cause).pipe(
         Effect.as<ReadonlySet<string>>(new Set()),
       ),
     ),

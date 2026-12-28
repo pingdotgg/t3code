@@ -215,23 +215,25 @@ describe("unlinkEnvironmentFromCloud", () => {
       ),
     );
 
-  it.effect("removes the link from T3 Connect when the tunnel closes before it can answer", () =>
-    Effect.gen(function* () {
-      const requested: string[] = [];
-      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const { origin } = new URL(new Request(input, init).url);
-        requested.push(origin);
-        return origin === TARGET.httpBaseUrl
-          ? new Response("The tunnel is gone", { status: 530 })
-          : Response.json({ ok: true });
-      });
+  it.effect(
+    "removes the link from Pipeline Connect when the tunnel closes before it can answer",
+    () =>
+      Effect.gen(function* () {
+        const requested: string[] = [];
+        vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+          const { origin } = new URL(new Request(input, init).url);
+          requested.push(origin);
+          return origin === TARGET.httpBaseUrl
+            ? new Response("The tunnel is gone", { status: 530 })
+            : Response.json({ ok: true });
+        });
 
-      yield* unlink({ throughTunnel: true });
-      expect(requested).toEqual([TARGET.httpBaseUrl, "https://relay.example.test"]);
+        yield* unlink({ throughTunnel: true });
+        expect(requested).toEqual([TARGET.httpBaseUrl, "https://relay.example.test"]);
 
-      requested.length = 0;
-      yield* Effect.flip(unlink({}));
-      expect(requested).toEqual([TARGET.httpBaseUrl]);
-    }),
+        requested.length = 0;
+        yield* Effect.flip(unlink({}));
+        expect(requested).toEqual([TARGET.httpBaseUrl]);
+      }),
   );
 });

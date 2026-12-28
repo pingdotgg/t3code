@@ -11,6 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
+  codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
@@ -61,6 +62,26 @@ const onWindowsWithoutSymlinks = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
   describe("resolveCodexHomeLayout", () => {
+    it.effect("only isolates the default home when a server and instance own it", () =>
+      Effect.gen(function* () {
+        const stateDir = yield* makeTempDir("pipeline-state-");
+        const options = { stateDir, instanceId: "work" };
+        const settings = decodeCodexSettings({});
+        expect(settings.isolateSessions).toBe(true);
+        expect((yield* resolveCodexHomeLayout(settings)).mode).toBe("direct");
+        expect((yield* resolveCodexHomeLayout(settings, { stateDir })).mode).toBe("direct");
+        expect(
+          (yield* resolveCodexHomeLayout({ ...settings, isolateSessions: false }, options)).mode,
+        ).toBe("direct");
+        expect(
+          (yield* resolveCodexHomeLayout({ ...settings, homePath: stateDir }, options)).mode,
+        ).toBe("direct");
+        expect(
+          (yield* resolveCodexHomeLayout({ ...settings, shadowHomePath: stateDir }, options)).mode,
+        ).toBe("authOverlay");
+      }),
+    );
+
     it.effect("uses the shared home for continuation and the shadow home for runtime", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -86,6 +107,102 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
   });
 
   describe("materializeCodexShadowHome", () => {
+    it.effect.skipIf(!symlinksSupported)(
+      "shares only Codex resources and sign-in while keeping Pipeline state and refreshed files local",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* makeTempDir("pipeline-home-");
+          const shared = path.join(root, ".codex");
+          const local = path.join(root, "providers", "codex", "work", "isolated-home");
+          const layout = yield* resolveCodexHomeLayout(decodeCodexSettings({}), {
+            stateDir: root,
+            instanceId: "work",
+          }).pipe(Effect.provideService(HostProcess.HomeDirectory, root));
+          expect(layout).toEqual({
+            mode: "sessionIsolated",
+            sharedHomePath: shared,
+            effectiveHomePath: local,
+            continuationKey: `codex:home:${local}`,
+          });
+          expect(withCodexSqliteHome(layout, { CODEX_SQLITE_HOME: shared }).CODEX_SQLITE_HOME).toBe(
+            local,
+          );
+          expect(codexHomeLaunchArgs(path, layout, "")).toContain(
+            "marketplaces.openai-bundled.source",
+          );
+
+          const privateFiles = ["AGENTS.md", "hooks.json", "state_5.sqlite", "state_5.sqlite-wal"];
+          const credentials = ["auth.json", "config.toml"];
+          for (const file of [...privateFiles, ...credentials]) {
+            yield* writeTextFile(path.join(shared, file), "shared");
+          }
+          yield* fs.makeDirectory(path.join(shared, ".tmp"));
+          yield* writeTextFile(path.join(shared, "sessions", "outside.jsonl"), "outside");
+          yield* fs.makeDirectory(path.dirname(local), { recursive: true });
+          yield* fs.symlink(shared, local);
+          yield* materializeCodexShadowHome(layout);
+          expect(yield* fs.realPath(local)).toBe(
+            path.join(yield* fs.realPath(root), "providers", "codex", "work", "isolated-home"),
+          );
+          for (const name of [
+            "skills",
+            "plugins",
+            "cache",
+            "mcp-oauth-locks",
+            ".tmp",
+            ...credentials,
+          ]) {
+            expect(yield* fs.readLink(path.join(local, name))).toBe(path.join(shared, name));
+            expect(yield* fs.exists(path.join(local, name))).toBe(true);
+          }
+          for (const file of privateFiles) {
+            expect(yield* fs.exists(path.join(local, file))).toBe(false);
+            yield* fs.symlink(path.join(shared, file), path.join(local, file));
+          }
+          yield* fs.remove(path.join(local, "sessions"), { recursive: true });
+          yield* fs.symlink(path.join(shared, "sessions"), path.join(local, "sessions"));
+          yield* fs.remove(path.join(local, "auth.json"));
+          yield* fs.symlink(path.join(root, "stale"), path.join(local, "auth.json"));
+          yield* materializeCodexShadowHome(layout);
+          expect(yield* fs.readLink(path.join(local, "auth.json"))).toBe(
+            path.join(shared, "auth.json"),
+          );
+          for (const name of [
+            "sessions",
+            "archived_sessions",
+            "memories",
+            "sqlite",
+            "log",
+            "logs",
+            "tmp",
+            "shell_snapshots",
+            "worktrees",
+          ]) {
+            expect((yield* fs.stat(path.join(local, name))).type).toBe("Directory");
+            expect(yield* fs.realPath(path.join(local, name))).toBe(
+              path.join(yield* fs.realPath(local), name),
+            );
+          }
+          expect(yield* fs.exists(path.join(local, "sessions", "outside.jsonl"))).toBe(false);
+          expect(yield* fs.readFileString(path.join(shared, "sessions", "outside.jsonl"))).toBe(
+            "outside",
+          );
+          for (const file of privateFiles)
+            expect(yield* fs.exists(path.join(local, file))).toBe(false);
+          for (const file of credentials) {
+            yield* writeTextFile(path.join(local, "replacement"), "refreshed");
+            yield* fs.rename(path.join(local, "replacement"), path.join(local, file));
+          }
+          yield* materializeCodexShadowHome(layout);
+          for (const file of credentials) {
+            expect(yield* fs.readFileString(path.join(local, file))).toBe("refreshed");
+            expect(yield* fs.readFileString(path.join(shared, file))).toBe("shared");
+          }
+        }),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "materializes a shadow home with shared state links and private auth",
       () =>

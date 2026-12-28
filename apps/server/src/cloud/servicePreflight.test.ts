@@ -59,7 +59,7 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
 );
 
 const GiB = 1024 ** 3;
-const noMemory = { cacheBytes: 0, updateCommand: "t3 update --yes" };
+const noMemory = { cacheBytes: 0, updateCommand: "pipeline update --yes" };
 const timedOut = {
   id: "update-1",
   fromVersion: "0.1.16",
@@ -105,7 +105,7 @@ it.each([
   });
 
   expect(result.status).toBe(status);
-  if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
+  if (result.status === "blocked") expect(result.reason).toContain("`pipeline update --yes`");
 });
 
 it.each([
@@ -114,9 +114,9 @@ it.each([
     {
       runningLauncherVersion: "0.1.17-nightly.20261217.6347",
       nextLauncherVersion: "0.1.18-nightly.20261223.6656",
-      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+      restartCommand: "pipeline service restart --base-dir /home/me/.t3",
     },
-    "Run `t3 service restart --base-dir /home/me/.t3`",
+    "Run `pipeline service restart --base-dir /home/me/.t3`",
     true,
   ],
   [
@@ -124,9 +124,9 @@ it.each([
     {
       runningLauncherVersion: "0.1.17-nightly.20261217.6347",
       nextLauncherVersion: "0.1.17-nightly.20261217.6347",
-      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+      restartCommand: "pipeline service restart --base-dir /home/me/.t3",
     },
-    "The running t3@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
+    "The running pipeline@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
     true,
   ],
   [
@@ -134,9 +134,9 @@ it.each([
     {
       runningLauncherVersion: null,
       nextLauncherVersion: "0.1.18-nightly.20261223.6656",
-      restartCommand: "t3 service restart",
+      restartCommand: "pipeline service restart",
     },
-    "Run `t3 service restart`",
+    "Run `pipeline service restart`",
     false,
   ],
   [
@@ -216,12 +216,12 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       {},
     ],
     [
-      "`t3 update` in a T3 terminal, after an older launcher timed out",
+      "`pipeline update` in a Pipeline terminal, after an older launcher timed out",
       "ready",
       { ...launcher, update: timedOut },
       { T3CODE_THREAD_ID: "thread-1" },
     ],
-    ["`t3 update` in a plain shell", "ready", undefined, {}],
+    ["`pipeline update` in a plain shell", "ready", undefined, {}],
   ] as const)("an update of a small database asked for by %s is %s", ([, status, context, env]) =>
     Effect.gen(function* () {
       const databasePath = yield* makeDatabase();
@@ -261,7 +261,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
       const word = hostShellWord(yield* HostProcess.Platform, baseDir);
       expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
-      expect(reason).toContain(`\`t3 update ${version} --yes --base-dir ${word}\``);
+      expect(reason).toContain(`\`pipeline update ${version} --yes --base-dir ${word}\``);
     }),
   );
 

@@ -411,7 +411,7 @@ export function copilotFailureMessage({ reason, operation, version }: CopilotSdk
     case "not_installed":
       return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its Command in Settings > Providers.";
     case "unsupported_version":
-      return `${version === undefined ? "This GitHub Copilot CLI version" : `GitHub Copilot CLI ${version}`} is not compatible with T3 Code. Update it in Settings > Providers or run \`copilot ${COPILOT_UPDATE_ARGS.join(" ")}\`, then try again.`;
+      return `${version === undefined ? "This GitHub Copilot CLI version" : `GitHub Copilot CLI ${version}`} is not compatible with Pipeline. Update it in Settings > Providers or run \`copilot ${COPILOT_UPDATE_ARGS.join(" ")}\`, then try again.`;
     case "not_signed_in":
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
@@ -636,7 +636,7 @@ function sessionHandle(
         ({ name, status }) => name === server && status === "connected",
       ),
     signInToMcp: async (server) =>
-      (await session.rpc.mcp.oauth.login({ serverName: server, clientName: "T3 Code" }))
+      (await session.rpc.mcp.oauth.login({ serverName: server, clientName: "Pipeline" }))
         .authorizationUrl,
     events: () => session.getEvents(),
     disconnect: () => session.disconnect(),

@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ReadingTarget } from "@t3tools/contracts/pipelineReadingPath";
+import type { DiffDestination } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -31,7 +31,6 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "knowledge",
-  "reading-path",
   "subagents",
   "issue",
   "thread",
@@ -63,7 +62,13 @@ export type RightPanelSurface =
       activeTerminalId: string;
       splitDirection?: "horizontal" | "vertical";
     }
-  | { id: "diff"; kind: "diff" }
+  | {
+      id: "diff";
+      kind: "diff";
+      target?: DiffDestination;
+      environmentId?: EnvironmentId;
+      reveal?: number;
+    }
   | {
       id: "files";
       kind: "files";
@@ -97,12 +102,6 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "knowledge"; kind: "knowledge" }
-  | {
-      id: "reading-path";
-      kind: "reading-path";
-      target?: ReadingTarget;
-      environmentId?: EnvironmentId;
-    }
   | { id: "subagents"; kind: "subagents" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
@@ -227,11 +226,7 @@ interface RightPanelStoreState {
       "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
   ) => void;
-  openReadingPath: (
-    ref: ScopedThreadRef,
-    target: ReadingTarget | undefined,
-    environmentId?: EnvironmentId,
-  ) => void;
+  openDiff: (ref: ScopedThreadRef, target: DiffDestination, environmentId?: EnvironmentId) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -377,8 +372,6 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "knowledge":
       return { id: "knowledge", kind };
-    case "reading-path":
-      return { id: "reading-path", kind };
     case "subagents":
       return { id: "subagents", kind };
     case "device":
@@ -1202,21 +1195,30 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
             }
-            return upsertSurface(current, singletonSurface(kind));
+            const next = upsertSurface(current, singletonSurface(kind));
+            return kind === "diff"
+              ? {
+                  ...next,
+                  surfaces: next.surfaces.map((entry) =>
+                    entry.kind === "diff" ? singletonSurface("diff") : entry,
+                  ),
+                }
+              : next;
           }),
         ),
-      openReadingPath: (ref, target, environmentId) =>
+      openDiff: (ref, target, environmentId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const surface: RightPanelSurface = {
-              id: "reading-path",
-              kind: "reading-path",
-              ...(target === undefined ? {} : { target }),
+              id: "diff",
+              kind: "diff",
+              target,
+              reveal: (current.surfaces.find((entry) => entry.kind === "diff")?.reveal ?? 0) + 1,
               ...(environmentId === undefined ? {} : { environmentId }),
             };
             const next = upsertSurface(current, surface);
             return {
-              ...next,
+              ...(target.maximize ? { ...next, maximized: true as const } : next),
               surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
             };
           }),

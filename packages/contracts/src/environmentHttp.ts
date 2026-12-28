@@ -851,6 +851,26 @@ const readingPathEndpoint = {
 
 class PipelineReadingPathHttpApi extends HttpApiGroup.make("pipelineReadingPath")
   .add(
+    HttpApiEndpoint.post("workspace", "/api/pipeline/diff/workspace", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.WorkspaceRequest,
+      success: ReadingPath.WorkspaceSnapshot,
+    }),
+    HttpApiEndpoint.post("document", "/api/pipeline/diff/document", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.DocumentRequest,
+      success: ReadingPath.WorkbenchDocument,
+    }),
+    HttpApiEndpoint.post("inspect", "/api/pipeline/diff/inspect", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.InspectRequest,
+      success: ReadingPath.Inspection,
+    }),
+    HttpApiEndpoint.post("search", "/api/pipeline/diff/search", {
+      ...readingPathEndpoint,
+      payload: ReadingPath.SearchRequest,
+      success: ReadingPath.SearchResults,
+    }),
     HttpApiEndpoint.get("targets", "/api/pipeline/reading-path/targets", {
       ...readingPathEndpoint,
       query: ReadingPath.ReadingTargetsQuery,

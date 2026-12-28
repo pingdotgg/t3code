@@ -213,7 +213,7 @@ describe("DesktopLinuxUrlHandler", () => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "T3 Code (Beta)",
+        displayName: "Pipeline (Beta)",
         execTarget: previous,
         scheme: "t3code",
       });
@@ -271,11 +271,11 @@ describe("DesktopLinuxUrlHandler", () => {
       const refreshed = emptyRecording();
       yield* runRegister(refreshed, {
         existingHandler: CURRENT_HANDLER,
-        environment: { configuredT3Home: Option.some("/home/alice/T3's $HOME") },
+        environment: { configuredT3Home: Option.some("/home/alice/Pipeline's $HOME") },
       });
       assert.include(
         refreshed.files[0]?.content,
-        `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/T3'"'"'s $HOME'`,
+        `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/Pipeline'"'"'s $HOME'`,
       );
       assert.deepEqual(refreshed.renames, [{ from: refreshed.files[0]?.path, to: HANDLER_PATH }]);
     });
@@ -311,7 +311,7 @@ describe("DesktopLinuxUrlHandler", () => {
       const entry = recorded.files.find(({ path }) => path.endsWith(".desktop"))?.content ?? "";
       const command = /^Exec=(\S+)/mu.exec(entry)?.[1];
       assert.match(command ?? "", /^\/[^"]*\/[^/"]+$/u);
-      assert.notEqual(command, "/opt/T3");
+      assert.notEqual(command, "/opt/Pipeline");
       assert.equal(recorded.links[0]?.target, process.execPath);
       assert.deepEqual(recorded.renames, [{ from: recorded.links[0]?.path, to: command }]);
     }).pipe(

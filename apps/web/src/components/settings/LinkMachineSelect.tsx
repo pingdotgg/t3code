@@ -18,7 +18,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-const T3_CONNECT_NAME = "T3 Connect";
+const T3_CONNECT_NAME = "Pipeline Connect";
 
 /**
  * Shown wherever a link goes to an address this app does not already have for a

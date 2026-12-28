@@ -30,9 +30,9 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "T3 Code Docs",
+  title: "Pipeline Docs",
   description:
-    "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
+    "How to install, use, and run Pipeline, the open-source control plane for coding agents.",
   logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
   github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
@@ -45,7 +45,7 @@ export default defineConfig({
   },
   // Mirrors the t3.codes footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
-    copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
+    copyright: `© ${new Date().getFullYear()} Pipeline · MIT licensed`,
     links: [
       { label: "GitHub", href: "https://github.com/pingdotgg/t3code" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },

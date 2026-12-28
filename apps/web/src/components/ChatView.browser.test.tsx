@@ -36,11 +36,6 @@ import {
   type PipelineGraph,
   type ScratchItem,
 } from "@t3tools/contracts/pipelineKnowledge";
-import {
-  type ReadingMarkInput,
-  type ReadingPathSnapshot,
-} from "@t3tools/contracts/pipelineReadingPath";
-import { formatReferenceUri } from "@t3tools/shared/pipelineReferences";
 import { CHECKLIST_SPECS } from "@t3tools/shared/crystalChecklist";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -1344,7 +1339,11 @@ it("a delegated thread names its source by the environment's current name in bot
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
     ...threadWithHistory("thread-delegated", 1),
-    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    linkOrigin: {
+      sessionId: "session-source",
+      label: "Pipeline · old-name",
+      access: "full-access",
+    },
     delegatedFrom: {
       environmentId: ENVIRONMENT_ID,
       threadId: ThreadId.make("parent"),
@@ -2030,167 +2029,94 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
   expect(attachedReferences).toEqual([{ threadId: thread.id, reference: bwsReference }]);
 });
 
-it("opens Reading Path from the thread panel launcher and reviews a branch in the composer", async () => {
-  const thread = threadWithHistory("reading-path", 0);
-  const target = { kind: "local", projectId: PROJECT_ID, repoPath: "/project/web" } as const;
-  const a = "a".repeat(64);
-  const b = "b".repeat(64);
-  const config = "c".repeat(64);
-  const revision = "d".repeat(64);
-  const sha = "e".repeat(64);
-  let branch: ReadingPathSnapshot = {
-    targetKey: "branch:web:main..feature@WORKTREE",
-    title: "web · feature",
-    baseRef: "main",
-    headRef: "feature@WORKTREE",
-    headSha: "head",
-    observedSha: "new-head",
-    diffBehind: true,
-    read: {},
-    version: {
-      sha,
-      baseSha: "base",
-      files: [
-        { path: "a.ts", status: "modified", add: 1, del: 0, nodeIds: [a] },
-        { path: "b.ts", status: "modified", add: 1, del: 0, nodeIds: [b] },
-        { path: "config.json", status: "modified", add: 1, del: 0, nodeIds: [config] },
-      ],
-      nodes: {
-        [a]: {
-          label: "a.ts#a",
-          change: "modified",
-          path: "a.ts",
-          side: "head",
-          line: 2,
-          end: 2,
-          rev: revision,
-          rows: [{ t: "add", code: "return b();", n: 2 }],
-        },
-        [b]: {
-          label: "b.ts#b",
-          change: "modified",
-          path: "b.ts",
-          side: "head",
-          line: 4,
-          end: 5,
-          rev: revision,
-          rows: [
-            { t: "del", old: 4, code: "return false;" },
-            { t: "add", n: 4, code: "return true;" },
-          ],
-        },
-        [config]: {
-          label: "config.json:1",
-          change: "modified",
-          path: "config.json",
-          side: "head",
-          line: 1,
-          end: 1,
-          rev: revision,
-          rows: [{ t: "add", code: "{}", n: 1 }],
-        },
-      },
-      slices: [
-        {
-          id: "slice",
-          name: "a.ts#a",
-          tests: ["a.test.ts"],
-          roots: [{ n: a, c: [{ n: b, relation: "calls", c: [] }] }],
-        },
-      ],
-      outside: [{ id: config, path: "config.json", why: "no-symbol" }],
-    },
+it("opens an unchanged repository in Diff and keeps the live composer while maximizing", async () => {
+  const history = threadWithHistory("diff-workbench", 1);
+  const blocks = ["feature", "pr"].map((kind) =>
+    [
+      "```reading-chain",
+      JSON.stringify({
+        kind,
+        slices: [
+          {
+            label: "Slice A",
+            title: "Index",
+            steps: [{ symbol: "index", kind: "const", service: "web", path: "index.ts", line: 2 }],
+          },
+        ],
+      }),
+      "```",
+    ].join("\n"),
+  );
+  const thread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "assistant_message" ? { ...item, text: blocks.join("\n\n") } : item,
+    ),
   };
-  const marked: Array<typeof ReadingMarkInput.Type> = [];
-  const loaded: unknown[] = [];
   using _environment = installFakeEnvironment([thread], {
     serveShellOverHttp: true,
     httpResponse(request) {
       const url = new URL(request.url);
       if (url.pathname === "/api/observability/v1/traces")
         return new Response(null, { status: 204 });
-      if (url.pathname === "/api/pipeline/reading-path/targets") {
-        expect(url.searchParams.get("projectId")).toBe(PROJECT_ID);
-        return Response.json([{ title: "web", branch: "feature", target }]);
-      }
-      if (url.pathname === "/api/pipeline/reading-path/load")
-        return request.json().then((input) => {
-          loaded.push(input);
-          return Response.json(
-            input.kind === "pr"
-              ? { ...branch, title: "owner/repo#42 · PR fixture", targetKey: "pr:owner/repo#42" }
-              : branch,
-          );
+      if (url.pathname === "/api/pipeline/diff/workspace")
+        return Response.json({
+          services: [{ name: "web", branch: "main" }],
+          active: "web",
+          branch: "main",
+          head: "a".repeat(40),
+          mergeBase: "a".repeat(40),
+          baseRef: "main",
+          pull: null,
+          files: ["index.ts"],
+          changes: [],
+          snapshot: "a".repeat(64),
         });
-      if (url.pathname === "/api/pipeline/reading-path/mark-read")
-        return request.json().then((input: typeof ReadingMarkInput.Type) => {
-          marked.push(input);
-          const read = { ...branch.read };
-          for (const id of input.nodeIds) {
-            if (input.read) read[id] = revision;
-            else delete read[id];
-          }
-          branch = { ...branch, read };
-          return Response.json(read);
+      if (url.pathname === "/api/pipeline/diff/document")
+        return Response.json({ head: "\nconst index = 1;", base: "\nconst index = 1;", hunks: [] });
+      if (url.pathname === "/api/pipeline/diff/inspect")
+        return Response.json({
+          engine: "TypeScript",
+          name: "",
+          signature: "",
+          documentation: "",
+          definition: null,
+          references: [],
+          vision: [],
         });
-      if (url.pathname === "/api/pipeline/reading-path/refresh")
-        return request.json().then((input) => {
-          expect(input).toEqual(target);
-          branch = {
-            ...branch,
-            headSha: branch.observedSha,
-            diffBehind: false,
-            version: { ...branch.version, sha: revision },
-          };
-          return Response.json(branch);
-        });
-      if (url.pathname === "/api/pipeline/reading-path/file") {
-        expect(url.searchParams.get("path")).toBe("b.ts");
-        expect(url.searchParams.get("sha")).toBe(sha);
-        return Response.json([
-          ...branch.version.nodes[b]!.rows,
-          { t: "ctx", n: 22, old: 22, code: "// untouched line" },
-        ]);
-      }
     },
   });
   await page.viewport(1400, 900);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer).toBeVisible();
+  const original = composer.element();
   await page.getByRole("button", { name: "Toggle right panel", exact: true }).click();
-  const entry = page.getByText("Reading Path", { exact: true });
-  await expect.element(entry).toBeVisible();
-  await entry.click();
-  const panel = page.getByRole("region", { name: "Reading Path" });
-  await expect.element(panel.getByText("Read 0 / 3 files")).toBeVisible();
-  await expect.element(panel.getByText("a.test.ts")).toBeVisible();
-  await expect.element(panel.getByRole("heading", { name: "Outside changes" })).toBeVisible();
-  await panel.getByRole("button", { name: "Next unread" }).click();
-  await expect.element(panel.getByText("b.ts:4-5")).toBeVisible();
-  await panel.getByRole("button", { name: "Full file" }).click();
-  await expect.element(panel.getByText("// untouched line")).toBeVisible();
-  await userEvent.keyboard("r");
-  await expect.element(panel.getByText("Read 1 / 3 files")).toBeVisible();
-  expect(marked[0]).toEqual({ targetKey: branch.targetKey, sha, nodeIds: [b], read: true });
-  await panel.getByRole("button", { name: "Quote to composer" }).click();
-  const draft = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  expect(readComposerDraftPrompt(draft)).toContain(
-    `@[web · b.ts:4-5](${formatReferenceUri("review", branch.targetKey)})`,
-  );
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("@web · b.ts:4-5");
-  await panel.getByRole("button", { name: "New commits · Refresh reading path" }).click();
-  await expect.element(panel.getByRole("button", { name: "Check for changes" })).toBeVisible();
-  await expect.element(panel.getByText("Read 1 / 3 files")).toBeVisible();
-  await panel.getByRole("textbox", { name: "GitHub pull request" }).fill("owner/repo#42");
-  await panel.getByRole("button", { name: "Open PR" }).click();
-  await expect
-    .element(panel.getByText("owner/repo#42 · PR fixture", { exact: true }))
-    .toBeVisible();
-  expect(loaded).toContainEqual({
-    kind: "pr",
-    projectId: PROJECT_ID,
-    repoSlug: "owner/repo",
-    pullNumber: 42,
-  });
+  await page.getByText("Diff", { exact: true }).click();
+  await expect.element(page.getByRole("tab", { name: "index.ts" })).toBeVisible();
+  await page.getByRole("button", { name: "Maximize panel", exact: true }).first().click();
+  await expect.element(page.getByRole("button", { name: "Select Opened File" })).toBeVisible();
+  for (const [kind, mode] of [
+    ["pr", "review"],
+    ["feature", "source"],
+  ] as const) {
+    await page.getByRole("button", { name: "Restore panel", exact: true }).first().click();
+    const step = document.querySelector<HTMLButtonElement>(
+      `[data-reading-chain="${kind}"] [data-chain-step]`,
+    );
+    expect(step).toBeTruthy();
+    step!.click();
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector(
+          `[data-workbench-editor="index.ts"][data-line="2"][data-mode="${mode}"]`,
+        ),
+      ).toBeTruthy();
+      expect(document.querySelector("[data-diff-companion]")).toBeTruthy();
+    });
+    expect(composer.element()).toBe(original);
+  }
+  await expect.element(composer).toBeVisible();
 });
 
 describe("Wave B Knowledge", () => {

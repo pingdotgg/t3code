@@ -40,7 +40,7 @@ const AUTH_ERROR_PATTERN =
 const RATE_LIMIT_PATTERN = /\b(?:HTTP\s+429|RATE_LIMITED|rate limit)\b/i;
 const GLOBAL_GRAPHQL_ERROR_TYPES = new Set(["FORBIDDEN", "UNAUTHORIZED", "RATE_LIMITED"]);
 
-const SUMMARY_INSTRUCTIONS = `Write up to 7 bullet points for the T3 Code update popover. Cover web, desktop, and server. Mobile has its own release notes.
+const SUMMARY_INSTRUCTIONS = `Write up to 7 bullet points for the Pipeline update popover. Cover web, desktop, and server. Mobile has its own release notes.
 
 Give a feature a bullet only when it lets users do something they could not do before, removes a real limitation they hit in normal use, or cuts meaningful steps or wait time from a common task. Judge the outcome, regardless of the commit prefix. A new setting, a large diff, or support for one more edge case is not enough.
 

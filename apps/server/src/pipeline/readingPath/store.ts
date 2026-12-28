@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { readingPathBuilder } from "./diffBuilder.ts";
 
 const decodeVersion = Schema.decodeEffect(Schema.fromJsonString(ReadingVersion));
 const ReadJson = Schema.fromJsonString(ReadMap);
@@ -20,6 +21,7 @@ const encodeRead = Schema.encodeEffect(ReadJson);
 const encodeVersion = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
+      builder: Schema.String,
       version: ReadingVersion,
       headFiles: Schema.Record(Schema.String, Schema.String),
     }),
@@ -34,6 +36,7 @@ interface Row {
   readonly headSha: string;
   readonly observedSha: string;
   readonly sha: string;
+  readonly builder: string | null;
   readonly versionJson: string;
   readonly readJson: string;
 }
@@ -43,6 +46,7 @@ export const makeStore = Effect.gen(function* () {
   const columns = sql`
     target_key AS key, title, base_ref AS baseRef, head_ref AS headRef, head_sha AS headSha,
     observed_sha AS observedSha, json_extract(version_json, '$.version.sha') AS sha,
+    json_extract(version_json, '$.builder') AS builder,
     version_json -> '$.version' AS versionJson, read_json AS readJson
   `;
 
@@ -95,7 +99,7 @@ export const makeStore = Effect.gen(function* () {
   ) {
     const { key, title, target, repoPath, baseRef, headRef, headSha, version, headFiles } = input;
     const now = DateTime.formatIso(yield* DateTime.now);
-    const json = yield* encodeVersion({ version, headFiles });
+    const json = yield* encodeVersion({ builder: readingPathBuilder, version, headFiles });
     const repoSlug = target.kind === "pr" ? target.repoSlug : null;
     const pullNumber = target.kind === "pr" ? target.pullNumber : null;
     const [saved] = yield* sql<Row>`

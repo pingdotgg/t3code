@@ -1,3 +1,5 @@
+import type * as Api from "@t3tools/contracts/pipelineReadingPath";
+import { makeWorkbench } from "./workbench.ts";
 import {
   ReadingPathConflict,
   ReadingPathInvalid,
@@ -13,13 +15,10 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 import type * as SqlError from "effect/sql/SqlError";
 
-import * as FeishuBridge from "../feishu/bridge.ts";
-import { notifyProjectOwner } from "../feishu/notifications.ts";
-import { buildVersion, fileRows } from "./diffBuilder.ts";
+import { buildVersion, fileRows, readingPathBuilder } from "./diffBuilder.ts";
 import type { ReadingPathSourceError } from "./gitSource.ts";
 import { makeStore } from "./store.ts";
 import { makeTargets } from "./targets.ts";
@@ -33,6 +32,18 @@ export type ReadingPathFailure =
 export class ReadingPathService extends Context.Service<
   ReadingPathService,
   {
+    readonly workspace: (
+      input: typeof Api.WorkspaceRequest.Type,
+    ) => Effect.Effect<Api.WorkspaceSnapshot, ReadingPathFailure>;
+    readonly document: (
+      input: typeof Api.DocumentRequest.Type,
+    ) => Effect.Effect<Api.WorkbenchDocument, ReadingPathFailure>;
+    readonly inspect: (
+      input: typeof Api.InspectRequest.Type,
+    ) => Effect.Effect<Api.Inspection, ReadingPathFailure>;
+    readonly search: (
+      input: typeof Api.SearchRequest.Type,
+    ) => Effect.Effect<typeof Api.SearchResults.Type, ReadingPathFailure>;
     readonly targets: (
       input: typeof ReadingTargetsQuery.Type,
     ) => Effect.Effect<readonly ReadingTargetChoice[], ReadingPathFailure>;
@@ -53,8 +64,6 @@ export class ReadingPathService extends Context.Service<
 
 const make = Effect.gen(function* () {
   const store = yield* makeStore;
-  const bridge = yield* Effect.serviceOption(FeishuBridge.FeishuBridge);
-  const scope = yield* Effect.scope;
   const targets = yield* makeTargets;
   const observe = Effect.fn("ReadingPathService.observe")((target: ReadingTarget) =>
     target.kind === "local" ? targets.local(target) : targets.pull(target),
@@ -65,7 +74,8 @@ const make = Effect.gen(function* () {
   ) {
     const observed = yield* observe(target);
     const current = yield* store.get(observed.key);
-    if (current && (!refresh || current.sha === observed.sha)) {
+    // Preserve manual refresh for new commits, but rebuild legacy slices on first load.
+    if (current?.builder === readingPathBuilder && (!refresh || current.sha === observed.sha)) {
       return yield* store.view(yield* store.observe(current, observed.headSha), observed.sha);
     }
     return yield* Effect.scoped(
@@ -106,13 +116,6 @@ const make = Effect.gen(function* () {
           },
           current,
         );
-        if (target.kind === "pr" && target.projectId && Option.isSome(bridge)) {
-          yield* notifyProjectOwner(bridge.value, target.projectId, {
-            kind: "reading-chain",
-            text: `PR 阅读链已就绪：${snapshot.title}。请打开 Pipeline 查看。`,
-            dedupeKey: `reading-chain:${snapshot.targetKey.slice(0, 95)}:${snapshot.version.sha}`,
-          }).pipe(Effect.forkIn(scope));
-        }
         return snapshot;
       }),
     );
@@ -128,6 +131,7 @@ const make = Effect.gen(function* () {
   });
 
   return ReadingPathService.of({
+    ...(yield* makeWorkbench(targets)),
     targets: targets.list,
     load: Effect.fn("ReadingPathService.load")((target: ReadingTarget) => read(target, false)),
     refresh: Effect.fn("ReadingPathService.refresh")((target: ReadingTarget) => read(target, true)),

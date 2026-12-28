@@ -76,7 +76,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { makeRun } from "../../testkit/PersistenceFixtures.ts";
+import { makeRun, sharedSessionCapabilities } from "../../testkit/PersistenceFixtures.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -281,14 +281,7 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
     }),
   ).pipe(Layer.provide(layerTestStores));
 
-const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
-const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
-  ...CodexCapabilities,
-  sessions: {
-    ...CodexCapabilities.sessions,
-    supportsMultipleProviderThreadsPerSession: false,
-  },
-};
+const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 
 interface TestProviderRuntimeState {
   readonly openCount: number;
@@ -336,7 +329,7 @@ function makeProviderSession(input: {
     status: "ready",
     cwd: input.cwd,
     model: "gpt-5.4",
-    capabilities: input.capabilities ?? CodexCapabilities,
+    capabilities: input.capabilities ?? sharedSessionCapabilities,
     createdAt: input.now,
     updatedAt: input.now,
     lastError: null,
@@ -512,7 +505,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     driver: CODEX_DRIVER,
     viewedIdlePolicy: codexViewedIdlePolicy,
     requiresInstallationWhileRunning: true,
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities: () => Effect.succeed(options.capabilities ?? sharedSessionCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -2005,12 +1998,12 @@ it.effect.each([
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
-        ...CodexCapabilities,
+        ...sharedSessionCapabilities,
         sessions: {
-          ...CodexCapabilities.sessions,
+          ...sharedSessionCapabilities.sessions,
           supportsMultipleProviderThreadsPerSession: shared,
         },
-        turns: { ...CodexCapabilities.turns, supportsNativeResume },
+        turns: { ...sharedSessionCapabilities.turns, supportsNativeResume },
       };
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -3102,7 +3095,7 @@ it.effect(
 
 it.effect.each([
   { kind: "exclusive", capabilities: ExclusiveCapabilities, reopen: true },
-  { kind: "shared", capabilities: CodexCapabilities, reopen: false },
+  { kind: "shared", capabilities: sharedSessionCapabilities, reopen: false },
 ])("handles a workspace change for $kind sessions", ({ capabilities, reopen }) =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

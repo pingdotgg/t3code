@@ -431,7 +431,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     }
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
 
-    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
+    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in Pipeline.`;
     for (const { pending, message, detail } of [
       {
         pending: [
@@ -439,7 +439,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
           { id: "size", options: [] },
         ],
         message: "blue",
-        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in Pipeline.`,
       },
       { pending: [fixed], message: "red", detail: unanswered },
       { pending: [fixed], message: "blue ", detail: unanswered },
@@ -561,7 +561,7 @@ it.effect("list resolves external tracked folders without overriding registered 
     yield* list(path.join(external, "src", "not-created.ts"));
     assert.deepStrictEqual(calls, [first.id, first.id]);
     const notFound = yield* Effect.flip(list(unrelated));
-    assert.include(notFound.message, "No T3 Code project matches");
+    assert.include(notFound.message, "No Pipeline project matches");
 
     projects = [first, other];
     const ambiguous = yield* Effect.flip(list());

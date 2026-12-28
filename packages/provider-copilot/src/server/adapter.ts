@@ -130,7 +130,7 @@ const CONSENT_OPTIONS = [
 
 // Copilot ends this with "update the plan based on this feedback and try again".
 const PLAN_REVIEW_FEEDBACK =
-  "The plan was submitted and the user will review it in T3 Code. It needs no changes now, so do not update or submit it again. Do not start on it. End your turn without calling more tools.";
+  "The plan was submitted and the user will review it in Pipeline. It needs no changes now, so do not update or submit it again. Do not start on it. End your turn without calling more tools.";
 
 type RequestItem =
   | Pick<

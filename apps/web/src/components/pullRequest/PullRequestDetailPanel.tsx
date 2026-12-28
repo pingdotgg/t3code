@@ -22,7 +22,7 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ReadingTarget } from "@t3tools/contracts/pipelineReadingPath";
+import type { DiffDestination } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type {
   PullRequestAction,
   PullRequestDetail,
@@ -40,7 +40,6 @@ import {
   CircleDotIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
-  ListTree,
   MessageSquareIcon,
   PanelRightIcon,
   TriangleAlertIcon,
@@ -101,7 +100,6 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { BackgroundThreadContext } from "../chat/backgroundThread";
-import { ReadingPathPanel, preloadReadingPathPanel } from "../chat/rightPanelSurfacePreload";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -429,7 +427,7 @@ export function PullRequestDetailPanel({
   context = "page",
   composerDraftTarget,
   onBack,
-  onOpenReadingPath,
+  onOpenDiff,
   onSelectPullRequest,
   onGuideShown,
   revealUrl,
@@ -459,7 +457,7 @@ export function PullRequestDetailPanel({
   context?: "page" | "thread";
   composerDraftTarget?: ScopedThreadRef | DraftId;
   onBack?: (() => void) | undefined;
-  onOpenReadingPath?: ((target: ReadingTarget) => void) | undefined;
+  onOpenDiff?: ((target: DiffDestination) => void) | undefined;
   onGuideShown?: (() => void) | undefined;
   /** A clicked link into this pull request, waiting to be shown. */
   revealUrl?: string | undefined;
@@ -469,8 +467,7 @@ export function PullRequestDetailPanel({
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
   const gt = useGT();
-  const canReadReadingPath = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const [readingPathOpen, setReadingPathOpen] = useState(false);
+  const canReadCode = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const resolve = useMessages();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
@@ -596,7 +593,18 @@ export function PullRequestDetailPanel({
     selectTab("code");
   };
   const [codeRevealRequest, setCodeRevealRequest] = useState<PullRequestCodeReveal | null>(null);
+  const codeLink = detail ? sourceControlClients.parseChangeRequestUrl(detail.url)?.link : null;
+  const codeTarget: DiffDestination | null =
+    canReadCode && codeLink?.host === "github.com"
+      ? {
+          mode: "review",
+          projectId: reference.projectId,
+          service: reference.repository,
+          pullNumber: reference.number,
+        }
+      : null;
   const openFileInCode = (path: string, at?: PullRequestCodeReveal["at"]) => {
+    if (onOpenDiff && codeTarget) return onOpenDiff({ ...codeTarget, path, line: at?.start ?? 1 });
     selectCodeCommit(null);
     setCodeRevealRequest((previous) => ({ path, at, nonce: (previous?.nonce ?? 0) + 1 }));
     void loadCodeTab();
@@ -1775,31 +1783,6 @@ export function PullRequestDetailPanel({
   const refreshFromHostStable = useStableCallback(refreshFromHost);
   const openFileInCodeStable = useStableCallback(openFileInCode);
 
-  const readingLink = detail ? sourceControlClients.parseChangeRequestUrl(detail.url)?.link : null;
-  const readingTarget: ReadingTarget | null =
-    canReadReadingPath && readingLink?.host === "github.com"
-      ? {
-          kind: "pr",
-          projectId: reference.projectId,
-          repoSlug: reference.repository,
-          pullNumber: reference.number,
-        }
-      : null;
-  if (readingPathOpen && readingTarget) {
-    return (
-      <Suspense fallback={null}>
-        <ReadingPathPanel
-          environmentId={environmentId}
-          projectId={reference.projectId}
-          threadId={threadRef?.threadId ?? null}
-          initialTarget={readingTarget}
-          visible={shortcutsEnabled}
-          onBack={() => setReadingPathOpen(false)}
-        />
-      </Suspense>
-    );
-  }
-
   if (detailQuery.isPending && !detail) {
     return (
       <PullRequestDetailGhost
@@ -1942,23 +1925,18 @@ export function PullRequestDetailPanel({
                 resolveConflicts={resolveConflictsControl}
               />
               {checkoutControl}
-              {readingTarget ? (
+              {codeTarget && onOpenDiff ? (
                 <SharedTooltipTrigger
-                  label={gt`Reading Path`}
+                  label={gt`View code`}
                   render={
                     <Button
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      aria-label={gt`Open Reading Path`}
-                      onPointerEnter={preloadReadingPathPanel}
-                      onFocus={preloadReadingPathPanel}
-                      onClick={() => {
-                        if (onOpenReadingPath) onOpenReadingPath(readingTarget);
-                        else setReadingPathOpen(true);
-                      }}
+                      aria-label={gt`View code`}
+                      onClick={() => onOpenDiff(codeTarget)}
                     >
-                      <ListTree aria-hidden />
+                      <FileDiffIcon aria-hidden />
                     </Button>
                   }
                 />

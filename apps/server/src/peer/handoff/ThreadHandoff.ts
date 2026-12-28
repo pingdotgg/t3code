@@ -187,9 +187,9 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
     message: refusesArgument(cause, "scratch")
-      ? "Update T3 Code on the other machine before moving a No project thread."
+      ? "Update Pipeline on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
-        ? "Update T3 Code on the other machine before moving a thread with subagent branches."
+        ? "Update Pipeline on the other machine before moving a thread with subagent branches."
         : // A lost transport's message ends in retry advice for an agent; a user reads this one.
           isPeerTransportFailure(cause)
           ? cause.diagnosis
@@ -1260,7 +1260,7 @@ const make = Effect.gen(function* () {
       if (scope.thread === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
-          message: "Only an agent running in a T3 thread can ask to move it.",
+          message: "Only an agent running in a Pipeline thread can ask to move it.",
         });
       }
       const threadId = scope.thread.threadId;

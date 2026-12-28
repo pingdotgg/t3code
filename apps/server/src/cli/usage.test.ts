@@ -465,7 +465,7 @@ describe("t3 usage", () => {
       const result = yield* Effect.result(runCli(["usage", "limits", "--base-dir", baseDir]));
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure")
-        assert.include(String(result.failure), "running T3 Code server");
+        assert.include(String(result.failure), "running Pipeline server");
       assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

@@ -1,6 +1,6 @@
 import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolvePathLinkTarget, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import {
@@ -445,23 +445,24 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
+  const { path: file, line } = splitFilePathPosition(path);
   const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
-    resolvePathLinkTarget(path, actions.cwd ?? ""),
+    resolvePathLinkTarget(file, actions.cwd ?? ""),
   );
   const chip = (
     <ContextChip
       {...nativeDrag}
-      kind={documentChipKindForFileName(path) ?? "mention"}
+      kind={documentChipKindForFileName(file) ?? "mention"}
       dir="ltr"
       render={<button type="button" />}
-      onClick={() => actions.openMention(path)}
+      onClick={() => actions.openMention(file, line)}
       aria-label={gt`Preview ${{ path }}`}
       contentEditable={false}
       spellCheck={false}
       data-composer-mention-chip="true"
     >
       <FileTagChipContent
-        path={path}
+        path={file}
         environmentId={actions.environmentId}
         cwd={actions.cwd}
         label={fileDisplayName(path)}
@@ -476,7 +477,8 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         label={
           <>
             <WorkspaceEntryTooltip
-              path={path}
+              path={file}
+              label={path}
               environmentId={actions.environmentId}
               cwd={actions.cwd}
             />

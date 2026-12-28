@@ -269,7 +269,7 @@ export function McpConsent({
               On a device already connected to this environment, open Settings → Sharing & access
               and approve the code. Or run{" "}
               <code>
-                t3 auth connect-device approve <Var>{loaded.deviceCode}</Var>
+                pipeline auth connect-device approve <Var>{loaded.deviceCode}</Var>
               </code>{" "}
               on the environment's machine. Then reload this page.
             </T>
@@ -378,8 +378,8 @@ export function McpConsent({
             />
             <p className="text-xs text-muted-foreground">
               <T>
-                Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or{" "}
-                <code>t3 auth pairing create</code> on this machine.
+                Get one from Use Pipeline in another app (MCP), Settings → Sharing & access, or{" "}
+                <code>pipeline auth pairing create</code> on this machine.
               </T>
             </p>
           </div>

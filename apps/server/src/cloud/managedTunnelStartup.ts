@@ -305,14 +305,14 @@ export const watchManagedTunnelOrigin = Effect.fn("ManagedTunnelOrigin.watch")(f
       continue;
     }
     yield* Effect.logWarning(
-      "T3 Connect routes this server's tunnel to another origin; registering this server again",
+      "Pipeline Connect routes this server's tunnel to another origin; registering this server again",
       { ingressOrigin: ingressOrigin ?? "unparseable", localOrigin },
     );
     yield* options.register.pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
-          : Effect.logWarning("Failed to register this server's T3 Connect origin again", {
+          : Effect.logWarning("Failed to register this server's Pipeline Connect origin again", {
               cause,
             }),
       ),

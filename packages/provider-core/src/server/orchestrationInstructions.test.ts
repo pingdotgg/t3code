@@ -11,10 +11,10 @@ import {
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
-describe("T3 device instructions", () => {
+describe("Pipeline device instructions", () => {
   it.each([
-    ["device", "## T3 Code devices"],
-    ["browser", "## T3 Code browser"],
+    ["device", "## Pipeline devices"],
+    ["browser", "## Pipeline browser"],
   ] as const)(
     "reach OpenCode and Cursor only when the session holds %s access",
     (tool, heading) => {
@@ -99,7 +99,7 @@ describe("T3 device instructions", () => {
         state: next,
         previousState: state,
       });
-      assert.equal(text.includes("## T3 Code browser"), hasBrowserTools);
+      assert.equal(text.includes("## Pipeline browser"), hasBrowserTools);
       assert.equal(
         t3AcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
         "Again.",
@@ -110,7 +110,7 @@ describe("T3 device instructions", () => {
           state,
           previousState: { ...state, hasBrowserTools: true },
         }),
-        "## T3 Code browser",
+        "## Pipeline browser",
       );
     }
     assert.include(withDevices, T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
@@ -118,7 +118,7 @@ describe("T3 device instructions", () => {
       t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
+    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## Pipeline devices");
     const withProxy = t3AcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
@@ -128,7 +128,7 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
-  it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
+  it("strips echoed Pipeline prompt-instruction envelopes without mangling normal prose", () => {
     const wrappedAcp = t3AcpPromptWithInstructions({
       prompt: "PR #123 checks failed.\nPlease fix them.",
       state: {
@@ -192,7 +192,7 @@ describe("T3 device instructions", () => {
     });
     assert.equal(stripT3PromptInstructions(wrappedOrch), "Run tests.");
 
-    const instructionsFirst = `<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\nOld turn.\n</user_request>`;
+    const instructionsFirst = `<t3_code_instructions>\n## Pipeline interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\nOld turn.\n</user_request>`;
     assert.equal(stripT3PromptInstructions(instructionsFirst), "Old turn.");
     const quotesEnvelope = t3AcpPromptWithInstructions({
       prompt: `${wrappedAcp}\nWhat is this?`,
@@ -205,11 +205,11 @@ describe("T3 device instructions", () => {
     });
     assert.equal(stripT3PromptInstructions(quotesEnvelope), `${wrappedAcp}\nWhat is this?`);
     for (const own of [
-      "<user_request>\nHi\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: default\nWhy is this present?\n</t3_code_instructions>",
+      "<user_request>\nHi\n</user_request>\n\n<t3_code_instructions>\n## Pipeline interaction mode: default\nWhy is this present?\n</t3_code_instructions>",
       "<user_request>\nMine\n</user_request>\n\n<t3_code_instructions>\nMine too\n</t3_code_instructions>",
       `${wrappedAcp}\nWhat is this?</runtime_info>`,
       wrappedAcp.replace("\n</t3_code", "\nWhy did you run this command?\n</t3_code"),
-      wrappedAcp.replace("\n\n[T3 Code ", "\nWhy did you run this command?\n\n[T3 Code "),
+      wrappedAcp.replace("\n\n[Pipeline ", "\nWhy did you run this command?\n\n[Pipeline "),
     ]) {
       assert.equal(stripT3PromptInstructions(own), own);
     }

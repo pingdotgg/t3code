@@ -9,6 +9,8 @@ import { structuredPatch, type StructuredPatchHunk } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- snapshot and hunk IDs are computed synchronously inside the diff builder.
 import * as NodeCrypto from "node:crypto";
 
+export const readingPathBuilder = "reading-path-v2:";
+
 export const digest = (value: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 

@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeThread, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -28,7 +29,9 @@ import { layerKnowledgeTest } from "../knowledge.testkit.ts";
 import { buildReferencedObjectsContext } from "../references/context.ts";
 import * as Links from "../references/links.ts";
 import * as Registry from "../references/registry.ts";
+import { buildVersion, digest } from "./diffBuilder.ts";
 import * as ReadingPath from "./service.ts";
+import { buildSlices } from "./sliceBuilder.ts";
 
 const projectId = ProjectId.make("reading-path-project");
 const timestamp = "2026-12-28T00:00:00.000Z";
@@ -172,6 +175,184 @@ function hunkOf(version: ReadingVersion, path: string) {
 }
 
 describe("Pipeline Reading Path", () => {
+  it.live("binds full documents and language navigation to one mounted checkout", () =>
+    Effect.gen(function* () {
+      const repo = yield* fixture();
+      const service = yield* ReadingPath.ReadingPathService;
+      const workspace = yield* service.workspace({ projectId, service: "service" });
+      assert.equal(workspace.mergeBase, repo.baseSha);
+      assert.equal(workspace.services.length, 2);
+      const request = { projectId, snapshot: workspace.snapshot };
+      const file = yield* service.document({ ...request, path: "b.ts" });
+      assert.include(file.base, "return value;");
+      assert.include(file.head, "return value * 2;");
+      assert.include(file.head, "// unchanged 11");
+      assert.equal(file.hunks[0]?.first, 2);
+      const result = yield* service.inspect({
+        ...request,
+        path: "a.ts",
+        operation: "definition",
+        line: 4,
+        column: 10,
+      });
+      assert.equal(result.engine, "TypeScript");
+      assert.equal(result.definition?.path, "b.ts");
+      assert.equal(result.definition?.line, 1);
+      const usages = yield* service.inspect({
+        ...request,
+        path: "b.ts",
+        operation: "references",
+        line: 1,
+        column: 17,
+      });
+      assert.isTrue(usages.references.some((hit) => hit.path === "a.ts"));
+      const client = yield* service.workspace({ projectId, service: "client" });
+      assert.isEmpty(client.changes);
+      assert.isTrue(
+        (yield* service.document({ ...request, path: "widget.py" }).pipe(Effect.result))._tag ===
+          "Failure",
+      );
+      assert.isTrue(
+        (yield* service
+          .document({ ...request, projectId: ProjectId.make("other"), path: "a.ts" })
+          .pipe(Effect.result))._tag === "Failure",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "follows aliased JSX and wrapped router calls through two unchanged service exports",
+    () =>
+      Effect.gen(function* () {
+        const gap = Array.from({ length: 9 }, (_, i) => "    // unchanged " + i).join("\n");
+        const page = "src/app/(admin)/permissions/page.tsx";
+        const component = "src/features/components/perms/workbench/index.tsx";
+        const service = "src/server/services/perms/index.ts";
+        const router = "src/server/routers/perms.ts";
+        const repository = "src/data/perms.ts";
+        const files = (value: number) =>
+          new Map([
+            ["src/features/service.ts", 'export { permsService } from "./registry";'],
+            ["src/features/registry.ts", 'export { permsService } from "~/server/services/perms";'],
+            [
+              component,
+              `export const Workbench = memo(React.forwardRef((props, ref) => {
+          return <div ref={ref}>{props.value + ${value}}</div>;
+        }));`,
+            ],
+            [
+              "src/helper.tsx",
+              `import { Workbench } from "@/components/perms/workbench";
+          export const _helper = () => <Workbench value={${value}} />;`,
+            ],
+            [
+              page,
+              `import { Workbench } from "@/components/perms/workbench";
+          export default function PermsPage() {
+            return <Workbench value={${value}} />;
+          }`,
+            ],
+            [repository, `export function persist(n: number) { return n + ${value}; }`],
+            [
+              service,
+              `import { persist } from "data/perms";
+          export function createPermsService() {
+            const save = async (n: number) => persist(n + ${value});
+            return { save };
+          }
+          export const permsService = createPermsService();`,
+            ],
+            [
+              router,
+              `import { permsService } from "@/service";
+          import { persist } from "legacy/perms";
+          export function makePermsRouter(deps: typeof permsService) {
+            return router({
+              directory: adminStep.query(() => ${value === 1 ? "persist(1)" : "2"}),
+${gap}
+              save: adminStep.input(schema${value}).mutation(
+                async ({input}) => deps.save(input)
+              ),
+            });
+          }`,
+            ],
+            [
+              "plugin.js",
+              `function plugin(n) {
+          n += ${value};
+${gap}
+          return n + ${value};
+        }`,
+            ],
+          ]);
+        const base = files(1);
+        const head = files(2);
+        const sources = (files: Map<string, string>) => ({
+          paths: new Set(files.keys()),
+          read: (path: string) => Effect.succeed(files.get(path) ?? null),
+        });
+        const changes = [...head]
+          .filter(([path, text]) => base.get(path) !== text)
+          .map(([path, text]) => ({
+            path,
+            status: "modified" as const,
+            modes: "100644",
+            base: { text: base.get(path)!, fingerprint: "base" },
+            head: { text, fingerprint: "head" },
+          }));
+        base.set("jsconfig.json", '{"compilerOptions":{"paths":{"legacy/*":["./src/data/*"]}}}');
+        head.set(
+          "tsconfig.json",
+          `{
+          // Resolve @ from the feature root and bare imports from src.
+          "compilerOptions": { "baseUrl": "./src", "paths": { "@/*": ["./features/*"], }, },
+        }`,
+        );
+        const { version } = buildVersion(changes, "a".repeat(64), "base");
+        const result = yield* buildSlices(version, changes, sources(base), sources(head));
+        assert.deepEqual(
+          result.slices.map((slice) => slice.name),
+          ["A · perms.ts#makePermsRouter.save", "B · [permissions]/PermsPage"],
+        );
+        const labels = (trees: readonly TreeSpec[]) => trees.map(({ n }) => result.nodes[n]?.label);
+        const [backend, frontend] = result.slices;
+        assert.deepEqual(labels(backend!.roots), [
+          "perms.ts#makePermsRouter.save",
+          "perms.ts#makePermsRouter.directory",
+        ]);
+        assert.equal(backend!.roots[1]!.c[0]?.relation, "called-before");
+        assert.equal(backend!.roots[0]!.c[0]?.relation, "calls");
+        assert.deepEqual(labels(backend!.roots[0]!.c), ["[perms]/createPermsService.save"]);
+        assert.deepEqual(labels(backend!.roots[0]!.c[0]!.c), ["perms.ts#persist"]);
+        assert.deepEqual(labels(frontend!.roots), [
+          "[permissions]/PermsPage",
+          "helper.tsx#_helper",
+        ]);
+        assert.deepEqual(labels(frontend!.roots[0]!.c), ["[workbench]/Workbench"]);
+        assert.deepEqual(
+          result.outside.map(({ path, why }) => [path, why]),
+          [
+            ["plugin.js", "standalone"],
+            ["plugin.js", "standalone"],
+          ],
+        );
+        const ids = new Set([
+          ...result.slices.flatMap(({ roots }) => treeIds(roots)),
+          ...result.outside.map(({ id }) => id),
+        ]);
+        assert.sameMembers(
+          [...ids],
+          result.files.flatMap((file) => file.nodeIds),
+        );
+        const read = Object.fromEntries([...ids].map((id) => [id, result.nodes[id]!.rev]));
+        assert.deepEqual(fileProgress(result, read), {
+          total: changes.length,
+          done: changes.length,
+        });
+        assert.deepEqual(unreadFileQueue(result, read), []);
+      }),
+  );
+
   it.live(
     "builds cross-file slices, accounts for every hunk, and preserves read marks across a new commit",
     () =>
@@ -239,7 +420,18 @@ describe("Pipeline Reading Path", () => {
           (id) => service.markRead({ ...request, nodeIds: [id] }),
           { concurrency: "unbounded" },
         );
+        const sql = yield* SqlClient.SqlClient;
+        const legacy = digest(JSON.stringify([repo.baseSha, first.headSha, null]));
+        assert.equal(
+          version.sha,
+          digest("reading-path-v2:" + JSON.stringify([repo.baseSha, first.headSha, null])),
+        );
+        yield* sql`UPDATE pipeline_reading_paths
+          SET version_json = json_set(json_remove(version_json, '$.builder'), '$.version.sha', ${legacy}, '$.version.slices', json('[]'))
+          WHERE target_key = ${first.targetKey}`;
         const marked = yield* service.load(target);
+        assert.equal(marked.version.sha, version.sha);
+        assert.equal(marked.version.slices[0]?.name, "A · a.ts#a");
         assert.deepEqual(fileProgress(marked.version, marked.read), { total: 6, done: 3 });
         assert.notInclude(
           unreadFileQueue(marked.version, marked.read).map((item) => item.path),

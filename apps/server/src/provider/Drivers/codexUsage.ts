@@ -15,7 +15,7 @@ import {
 } from "@t3tools/provider-core/server/usage";
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
+import { resolveCodexInstanceHome } from "./CodexHomeLayout.ts";
 
 const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const CodexTokenUsage = Schema.Struct({
@@ -566,20 +566,21 @@ export const codexUsageReader: ProviderUsageReader<
   }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;
-    const environmentHome = environment.CODEX_HOME?.trim();
-    const layout = yield* resolveCodexHomeLayout(
-      config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
-        ? { ...config, homePath: environmentHome }
-        : config,
-    );
-    const sessionsDir = path.resolve(layout.sharedHomePath, "sessions");
+    const { stateDir } = yield* ServerConfig;
+    const layout = yield* resolveCodexInstanceHome(config, environment.CODEX_HOME, {
+      stateDir,
+      instanceId,
+    });
+    const home =
+      layout.mode === "sessionIsolated" ? layout.effectiveHomePath : layout.sharedHomePath;
+    const sessionsDir = path.resolve(home, "sessions");
     return [
       {
         dir: sessionsDir,
         transcriptDirs: [
           sessionsDir,
-          path.resolve(layout.sharedHomePath, "archived_sessions"),
-          CodexSampleUsage.instanceDirectory(path, (yield* ServerConfig).stateDir, instanceId),
+          path.resolve(home, "archived_sessions"),
+          CodexSampleUsage.instanceDirectory(path, stateDir, instanceId),
         ],
       },
     ];

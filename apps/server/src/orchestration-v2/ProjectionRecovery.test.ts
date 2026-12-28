@@ -49,6 +49,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
+import { sharedSessionCapabilities } from "../../testkit/PersistenceFixtures.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const layerTest = Layer.mergeAll(
@@ -847,7 +848,7 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilities,
+          capabilities: sharedSessionCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,

@@ -10,6 +10,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderSwitch from "./ProviderSwitchService.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { sharedSessionCapabilities } from "../../testkit/PersistenceFixtures.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -176,7 +177,13 @@ it.effect(
       const result = yield* service.plan({
         projection: {
           ...thread,
-          providerSessions: [{ ...thread.providerSessions[0]!, cwd: "/other-thread-worktree" }],
+          providerSessions: [
+            {
+              ...thread.providerSessions[0]!,
+              capabilities: sharedSessionCapabilities,
+              cwd: "/other-thread-worktree",
+            },
+          ],
         },
         targetModelSelection: {
           instanceId: currentInstanceId,

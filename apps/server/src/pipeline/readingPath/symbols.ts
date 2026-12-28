@@ -13,6 +13,7 @@ export interface SymbolSpan {
   readonly name: string;
   readonly line: number;
   readonly end: number;
+  readonly width?: number;
 }
 
 export interface SymbolIndex {
@@ -20,40 +21,82 @@ export interface SymbolIndex {
   readonly calls: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-function modulePath(files: ReadonlySet<string>, from: string, name: string) {
-  if (!name.startsWith("./") && !name.startsWith("../")) return undefined;
-  const base = posix.normalize(posix.join(posix.dirname(from), name));
-  const stem = base.replace(/\.[cm]?jsx?$/, "");
-  return [
-    base,
-    stem + ".ts",
-    stem + ".tsx",
-    stem + ".mts",
-    stem + ".cts",
-    stem + ".js",
-    stem + ".jsx",
-    base + "/index.ts",
-    base + "/index.tsx",
-    base + "/index.js",
-  ].find((candidate) => files.has(candidate));
+type PathAliases = Record<string, string[]>;
+
+export function normalizeAliases(
+  baseUrl: string | undefined,
+  paths: Readonly<Record<string, readonly string[]>>,
+  available: ReadonlySet<string>,
+) {
+  const base = posix.resolve("/", baseUrl ?? ".");
+  const aliases: PathAliases = Object.create(null);
+  for (const [pattern, targets] of Object.entries(paths)) {
+    aliases[pattern] = targets.map((target) => posix.resolve(base, target));
+  }
+  if (base !== "/") aliases["*"] ??= [posix.join(base, "*")];
+  if (available.values().some((path) => path.startsWith("src/"))) {
+    aliases["@/*"] ??= ["/src/*"];
+    aliases["~/*"] ??= ["/src/*"];
+  }
+  return aliases;
 }
 
-export function localImports(available: ReadonlySet<string>, path: string, text: string) {
+const compilerOptions = (paths: PathAliases): ts.CompilerOptions => ({
+  noLib: true,
+  types: [],
+  allowJs: true,
+  target: ts.ScriptTarget.Latest,
+  module: ts.ModuleKind.Preserve,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  jsx: ts.JsxEmit.Preserve,
+  baseUrl: "/",
+  paths,
+});
+
+function modulePath(
+  files: ReadonlySet<string>,
+  from: string,
+  name: string,
+  pathAliases: PathAliases,
+) {
+  const resolved = ts.resolveModuleName(name, "/" + from, compilerOptions(pathAliases), {
+    fileExists: (path) => files.has(path.slice(1)),
+    readFile: () => undefined,
+  }).resolvedModule?.resolvedFileName;
+  return resolved?.startsWith("/") && typescriptPath.test(resolved) ? resolved.slice(1) : undefined;
+}
+
+export function localImports(
+  available: ReadonlySet<string>,
+  path: string,
+  text: string,
+  pathAliases: PathAliases,
+) {
   if (!typescriptPath.test(path)) return [];
   return ts.preProcessFile(text, true, true).importedFiles.flatMap(({ fileName }) => {
-    const resolved = modulePath(available, path, fileName);
+    const resolved = modulePath(available, path, fileName, pathAliases);
     return resolved === undefined ? [] : [resolved];
   });
 }
 
 function callable(node: ts.Node, source: ts.SourceFile) {
   if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-    const decl = node.parent;
+    let value: ts.Expression = node;
+    while (
+      ts.isCallExpression(value.parent) ||
+      ts.isPropertyAccessExpression(value.parent) ||
+      ts.isParenthesizedExpression(value.parent) ||
+      ts.isAsExpression(value.parent) ||
+      ts.isSatisfiesExpression(value.parent)
+    ) {
+      value = value.parent;
+    }
+    const decl = value.parent;
     if (
       (ts.isVariableDeclaration(decl) ||
         ts.isPropertyDeclaration(decl) ||
         ts.isPropertyAssignment(decl)) &&
-      decl.initializer === node
+      decl.initializer === value
     )
       return { node: decl, name: decl.name.getText(source) };
     if (ts.isExportAssignment(decl)) return { node: decl, name: "default" };
@@ -80,6 +123,7 @@ function addCall(calls: Map<string, Set<string>>, caller: string, callee: string
 
 function scanTypeScript(
   inputs: ReadonlyMap<string, string>,
+  pathAliases: PathAliases,
   symbols: Map<string, SymbolSpan>,
   calls: Map<string, Set<string>>,
 ) {
@@ -92,29 +136,17 @@ function scanTypeScript(
   if (sources.size === 0) return;
   // The checker resolves aliases and methods inside the snapshot, without loading libraries,
   // executing project configuration, or looking at the server's own filesystem.
-  const program = ts.createProgram(
-    [...sources.keys()],
-    {
-      noLib: true,
-      types: [],
-      allowJs: true,
-      target: ts.ScriptTarget.Latest,
-      module: ts.ModuleKind.Preserve,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      jsx: ts.JsxEmit.Preserve,
-    },
-    {
-      getSourceFile: (name) => sources.get(name),
-      getDefaultLibFileName: () => "/lib.d.ts",
-      writeFile: () => {},
-      getCurrentDirectory: () => "/",
-      getCanonicalFileName: (name) => name,
-      useCaseSensitiveFileNames: () => true,
-      getNewLine: () => "\n",
-      fileExists: (name) => sources.has(name),
-      readFile: (name) => sources.get(name)?.text,
-    },
-  );
+  const program = ts.createProgram([...sources.keys()], compilerOptions(pathAliases), {
+    getSourceFile: (name) => sources.get(name),
+    getDefaultLibFileName: () => "/lib.d.ts",
+    writeFile: () => {},
+    getCurrentDirectory: () => "/",
+    getCanonicalFileName: (name) => name,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    fileExists: (name) => sources.has(name),
+    readFile: (name) => sources.get(name)?.text,
+  });
   const declarations = new Map<ts.Node, string>();
   const callSites: { readonly caller: string; readonly expression: ts.Expression }[] = [];
   for (const [virtualPath, source] of sources) {
@@ -127,17 +159,21 @@ function scanTypeScript(
       const name = fn ? prefix + fn.name : undefined;
       let owner = enclosing;
       if (name !== undefined && fn !== undefined) {
-        const ordinal = ordinals.get(name) ?? 0;
-        ordinals.set(name, ordinal + 1);
-        owner = JSON.stringify([path, name, ordinal]);
+        owner = declarations.get(fn.node);
+        if (!owner) {
+          const ordinal = ordinals.get(name) ?? 0;
+          ordinals.set(name, ordinal + 1);
+          owner = JSON.stringify([path, name, ordinal]);
+          declarations.set(fn.node, owner);
+          symbols.set(owner, {
+            path,
+            name,
+            line: source.getLineAndCharacterOfPosition(fn.node.getStart(source)).line + 1,
+            end: source.getLineAndCharacterOfPosition(fn.node.end).line + 1,
+            width: fn.node.getWidth(source),
+          });
+        }
         declarations.set(node, owner);
-        declarations.set(fn.node, owner);
-        symbols.set(owner, {
-          path,
-          name,
-          line: source.getLineAndCharacterOfPosition(fn.node.getStart(source)).line + 1,
-          end: source.getLineAndCharacterOfPosition(node.end).line + 1,
-        });
       }
       if (owner !== undefined) {
         if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -157,6 +193,9 @@ function scanTypeScript(
     let target = checker.getSymbolAtLocation(
       ts.isPropertyAccessExpression(expression) ? expression.name : expression,
     );
+    if (target?.valueDeclaration && ts.isShorthandPropertyAssignment(target.valueDeclaration)) {
+      target = checker.getShorthandAssignmentValueSymbol(target.valueDeclaration);
+    }
     if (target && target.flags & ts.SymbolFlags.Alias) target = checker.getAliasedSymbol(target);
     for (const declaration of target?.declarations ?? []) {
       const callee = declarations.get(declaration);
@@ -234,10 +273,13 @@ function scanFallback(
   }
 }
 
-export function indexSymbols(inputs: ReadonlyMap<string, string>): SymbolIndex {
+export function indexSymbols(
+  inputs: ReadonlyMap<string, string>,
+  pathAliases: PathAliases,
+): SymbolIndex {
   const symbols = new Map<string, SymbolSpan>();
   const calls = new Map<string, Set<string>>();
-  scanTypeScript(inputs, symbols, calls);
+  scanTypeScript(inputs, pathAliases, symbols, calls);
   scanFallback(inputs, symbols, calls);
   return { symbols, calls };
 }

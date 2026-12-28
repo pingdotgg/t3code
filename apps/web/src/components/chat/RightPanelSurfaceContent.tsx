@@ -39,7 +39,6 @@ import {
   IssueDetailPanel,
   KnowledgePanel,
   loadPullRequestDetailPanel,
-  ReadingPathPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -81,6 +80,7 @@ interface RightPanelFileProps {
 
 interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
+  readonly maximized?: boolean;
   /** Every open tab of this panel; a kept document leaves when its tab closes. */
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
@@ -283,14 +283,19 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         <Suspense fallback={null}>
           <DiffPanel
             key={scopedThreadKey(threadRef)}
-            mode="embedded"
             threadRef={props.serverThreadRef}
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
-            onOpenReadingPath={(target) =>
-              useRightPanelStore.getState().openReadingPath(threadRef, target)
+            projectId={
+              surface.target?.projectId ?? props.files.projectId ?? props.pullRequest.projectId
             }
+            environmentId={surface.environmentId ?? props.environmentId}
+            maximized={props.maximized === true}
+            onRestore={() => useRightPanelStore.getState().setMaximized(threadRef, false)}
+            destination={surface.target}
+            reveal={surface.reveal}
+            onInsert={props.onInsertKnowledgeReference}
           />
         </Suspense>
       );
@@ -301,7 +306,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt`Pull requests unavailable`}
-            error={gt`Update this environment's T3 Code server to browse pull requests.`}
+            error={gt`Update this environment's Pipeline server to browse pull requests.`}
           />
         );
       }
@@ -353,14 +358,10 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             )}
             composerDraftTarget={props.composerDraftTarget}
             onBack={pullRequest.onBack}
-            onOpenReadingPath={(target) =>
+            onOpenDiff={(target) =>
               useRightPanelStore
                 .getState()
-                .openReadingPath(
-                  threadRef,
-                  target,
-                  surface.environmentId as EnvironmentId | undefined,
-                )
+                .openDiff(threadRef, target, surface.environmentId as EnvironmentId | undefined)
             }
           />
         </Suspense>
@@ -373,7 +374,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <PullRequestsUnavailableState
             icon={<IssueGlyph.issue />}
             title={gt`Issues unavailable`}
-            error={gt`Update this environment's T3 Code server to browse issues.`}
+            error={gt`Update this environment's Pipeline server to browse issues.`}
           />
         );
       }
@@ -428,27 +429,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
-    case "reading-path": {
-      const environmentId = surface.environmentId ?? props.environmentId;
-      return (
-        <Suspense fallback={null}>
-          <ReadingPathPanel
-            key={JSON.stringify([scopedThreadKey(threadRef), environmentId, surface.target])}
-            environmentId={environmentId}
-            threadId={
-              environmentId === props.environmentId
-                ? (props.serverThreadRef?.threadId ?? null)
-                : null
-            }
-            projectId={surface.target?.projectId ?? props.files.projectId ?? null}
-            initialTarget={surface.target}
-            workspaceRevision={props.workspaceRevision}
-            visible={visible}
-            onInsert={props.onInsertKnowledgeReference}
-          />
-        </Suspense>
-      );
-    }
     case "pull-requests":
       return (
         <Suspense fallback={null}>

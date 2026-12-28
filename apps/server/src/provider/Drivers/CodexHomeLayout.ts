@@ -13,24 +13,41 @@ import * as PlatformError from "effect/PlatformError";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-export interface CodexHomeLayout {
-  readonly mode: "direct" | "authOverlay";
+export type CodexHomeLayout = {
   readonly sharedHomePath: string;
-  readonly effectiveHomePath: string | undefined;
   readonly continuationKey: string;
-}
+} & (
+  | { readonly mode: "direct"; readonly effectiveHomePath: string | undefined }
+  | { readonly mode: "authOverlay" | "sessionIsolated"; readonly effectiveHomePath: string }
+);
 
+const SHARED_RESOURCES = ["skills", "plugins", "cache", "mcp-oauth-locks"] as const;
+const SHARED_FILES = new Set(["auth.json", "config.toml"]);
+const ISOLATED_DIRECTORIES = [
+  "sessions",
+  "archived_sessions",
+  "memories",
+  "sqlite",
+  "log",
+  "logs",
+  "tmp",
+  "shell_snapshots",
+  "worktrees",
+] as const;
+const ISOLATED_ENTRIES = new Set<string>([
+  ...ISOLATED_DIRECTORIES,
+  "AGENTS.md",
+  "hooks.json",
+  "thread-writer-locks",
+]);
 const KNOWN_SHARED_DIRECTORIES = [
+  ...SHARED_RESOURCES,
   "sessions",
   "archived_sessions",
   "sqlite",
   "shell_snapshots",
   "worktrees",
-  "skills",
-  "plugins",
-  "cache",
   "logs",
-  "mcp-oauth-locks",
   "thread-writer-locks",
 ] as const;
 const KNOWN_SHARED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(KNOWN_SHARED_DIRECTORIES);
@@ -65,12 +82,33 @@ function resolveHomePath(path: Path.Path, home: string, value: string | undefine
 
 export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(function* (
   config: CodexSettings,
+  options?: { readonly stateDir?: string; readonly instanceId?: string },
 ): Effect.fn.Return<CodexHomeLayout, never, Path.Path> {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const sharedHomePath = resolveHomePath(path, home, config.homePath);
   const shadowHomePath = config.shadowHomePath.trim();
   if (shadowHomePath.length === 0) {
+    if (
+      config.isolateSessions !== false &&
+      !config.homePath.trim() &&
+      options?.stateDir?.trim() &&
+      options.instanceId?.trim()
+    ) {
+      const effectiveHomePath = path.resolve(
+        options.stateDir,
+        "providers",
+        "codex",
+        options.instanceId,
+        "isolated-home",
+      );
+      return {
+        mode: "sessionIsolated",
+        sharedHomePath,
+        effectiveHomePath,
+        continuationKey: `codex:home:${effectiveHomePath}`,
+      };
+    }
     return {
       mode: "direct",
       sharedHomePath,
@@ -88,6 +126,37 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
   };
 });
 
+export const resolveCodexInstanceHome = Effect.fn("resolveCodexInstanceHome")(function* (
+  config: CodexSettings,
+  environmentHome: string | undefined,
+  options: { readonly stateDir: string; readonly instanceId: string },
+) {
+  const managed = config.setupMode === "managed";
+  const homeConfig =
+    !managed && !config.homePath.trim() && environmentHome?.trim()
+      ? { ...config, homePath: environmentHome }
+      : config;
+  const layout = yield* resolveCodexHomeLayout(
+    homeConfig,
+    environmentHome?.trim() ? undefined : options,
+  );
+  // Secondary managed accounts need a private login even when sharing a session store.
+  if (managed && layout.mode === "direct" && options.instanceId !== "codex") {
+    const path = yield* Path.Path;
+    return yield* resolveCodexHomeLayout({
+      ...config,
+      shadowHomePath: path.join(
+        options.stateDir,
+        "providers",
+        "codex",
+        options.instanceId,
+        "shadow",
+      ),
+    });
+  }
+  return layout;
+});
+
 // Codex accepts bundled plugins only from this path under CODEX_HOME. The shared
 // config names the original home, so shadow homes must override it through their .tmp link.
 const BUNDLED_MARKETPLACE = "openai-bundled";
@@ -95,8 +164,8 @@ const BUNDLED_MARKETPLACE = "openai-bundled";
 const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
 
 export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, launchArgs: string) {
+  if (layout.mode === "direct") return launchArgs;
   const homePath = layout.effectiveHomePath;
-  if (layout.mode !== "authOverlay" || homePath === undefined) return launchArgs;
   const source = path.join(homePath, ".tmp", "bundled-marketplaces", BUNDLED_MARKETPLACE);
   const setting = `marketplaces.${BUNDLED_MARKETPLACE}.source=${JSON.stringify(source)}`;
   const override = `-c ${quoteCliArg(setting)}`;
@@ -108,6 +177,9 @@ export function withCodexSqliteHome(
   layout: CodexHomeLayout,
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
+  if (layout.mode === "sessionIsolated") {
+    return { ...environment, CODEX_SQLITE_HOME: layout.effectiveHomePath };
+  }
   // A root sqlite_home in the shared config.toml still wins over this, for every instance alike.
   if (layout.mode !== "authOverlay" || environment.CODEX_SQLITE_HOME?.trim()) return environment;
   return { ...environment, CODEX_SQLITE_HOME: layout.sharedHomePath };
@@ -266,6 +338,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
+  readonly keepLocalFile?: boolean;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const target = path.join(input.sharedHomePath, input.entryName);
@@ -308,6 +381,8 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   );
 
   if (state._tag === "NotSymlink") {
+    // Codex can replace an auth or config link with a local file by atomic rename.
+    if (input.keepLocalFile) return;
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
@@ -409,9 +484,8 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
 ) {
-  if (layout.mode !== "authOverlay") return;
+  if (layout.mode === "direct") return;
   const effectiveHomePath = layout.effectiveHomePath;
-  if (!effectiveHomePath) return;
   if (layout.sharedHomePath === effectiveHomePath) {
     return yield* new CodexShadowHomePathConflictError({
       sharedHomePath: layout.sharedHomePath,
@@ -436,11 +510,15 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       }),
     );
 
+  const isolated = layout.mode === "sessionIsolated";
+  const sharedDirectories = isolated ? SHARED_RESOURCES : KNOWN_SHARED_DIRECTORIES;
+  const context = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  if (isolated) yield* removeShadowSymlink({ ...context, entryName: "." });
   yield* Effect.all(
     [
       makeDirectory(layout.sharedHomePath),
       makeDirectory(effectiveHomePath),
-      ...KNOWN_SHARED_DIRECTORIES.map((directory) =>
+      ...sharedDirectories.map((directory) =>
         makeDirectory(path.join(layout.sharedHomePath, directory)),
       ),
     ],
@@ -465,9 +543,13 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     [readDirectoryEntries(layout.sharedHomePath), readDirectoryEntries(effectiveHomePath)],
     { concurrency: "unbounded" },
   );
-  const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
+  const entries = new Set<string>(sharedDirectories);
   for (const entryName of sharedEntryNames) {
-    if (
+    if (isolated) {
+      if (SHARED_FILES.has(entryName) || entryName === ".tmp") {
+        entries.add(entryName);
+      }
+    } else if (
       !isPrivateEntryName(entryName) &&
       !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
       !SQLITE_ENTRY_PATTERN.test(entryName)
@@ -477,32 +559,31 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   }
 
   yield* Effect.forEach(
-    shadowEntryNames,
-    (entryName) =>
-      (entryName !== "auth.json" && isPrivateEntryName(entryName)) ||
-      SQLITE_ENTRY_PATTERN.test(entryName)
-        ? removeShadowSymlink({
-            fileSystem,
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            entryName,
-          })
-        : Effect.void,
+    shadowEntryNames.filter((name) =>
+      isolated
+        ? ISOLATED_ENTRIES.has(name) || /\.sqlite/i.test(name)
+        : (name !== "auth.json" && isPrivateEntryName(name)) || SQLITE_ENTRY_PATTERN.test(name),
+    ),
+    (entryName) => removeShadowSymlink({ ...context, entryName }),
     { discard: true },
   );
+
+  if (isolated) {
+    yield* Effect.forEach(
+      ISOLATED_DIRECTORIES,
+      (name) => makeDirectory(path.join(effectiveHomePath, name)),
+      { concurrency: "unbounded", discard: true },
+    );
+  }
 
   const isWindows = yield* HostProcess.isWindows;
   yield* Effect.forEach(
     entries,
     (entryName) => {
-      if (isPrivateEntryName(entryName)) {
-        return Effect.void;
-      }
       const linked = ensureSymlink({
-        fileSystem,
-        sharedHomePath: layout.sharedHomePath,
-        effectiveHomePath,
+        ...context,
         entryName,
+        keepLocalFile: isolated && SHARED_FILES.has(entryName),
       });
       // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
       // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
@@ -524,11 +605,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { discard: true },
   );
 
-  yield* ensureShadowAuthIsPrivate({
-    fileSystem,
-    sharedHomePath: layout.sharedHomePath,
-    effectiveHomePath,
-  });
+  if (!isolated) yield* ensureShadowAuthIsPrivate(context);
 });
 
 /** Edits of the shared config.toml. Watches its folder, because editors often replace the file. */

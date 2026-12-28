@@ -24,7 +24,8 @@ const maxFileBytes = 1024 * 1024;
 const maxCaptureBytes = 24 * 1024 * 1024;
 const maxGitOutputBytes = 8 * 1024 * 1024;
 
-function restricted(relative: string) {
+export function restricted(relative: string) {
+  if (relative.includes("\\") || relative.includes("\0")) return true;
   return relative
     .split("/")
     .some(
@@ -32,7 +33,7 @@ function restricted(relative: string) {
         !segment ||
         segment === "." ||
         segment === ".." ||
-        /^(?:\.env(?:\.|$)|\.git$|\.ssh$|\.aws$|credentials(?:\.|$)|secrets(?:\.|$))/i.test(
+        /^(?:\.env(?:\.|$)|auth\.json$|\.npmrc$|.*\.(pem|key|p12)$|\.git$|\.ssh$|\.aws$|credentials(?:\.|$)|secrets(?:\.|$))/i.test(
           segment,
         ),
     );

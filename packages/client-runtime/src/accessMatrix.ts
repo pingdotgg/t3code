@@ -50,7 +50,7 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 
 // The server's `MCP_CLIENT_SUBJECT` and `LINK_CLIENT_NAME_PREFIX`.
 const MCP_CLIENT_SUBJECT = "mcp-client";
-const LINKED_MACHINE_PREFIX = "T3 Code · ";
+const LINKED_MACHINE_PREFIX = "Pipeline · ";
 
 export interface AccessEnvironment extends MatrixEnvironment {
   /** "denied": this client may not see who has access. "pending" also while offline. */
@@ -871,7 +871,7 @@ export function deviceRevocationCopy(
       ...(usesConnect && returns.length > 0
         ? [
             resolve(
-              msg`On ${{ environments: labels(returns) }} it can sign back in through T3 Connect, because approval is off.`,
+              msg`On ${{ environments: labels(returns) }} it can sign back in through Pipeline Connect, because approval is off.`,
             ),
           ]
         : []),
@@ -1092,7 +1092,7 @@ export function otherClientsRevocationCopy(
         ? []
         : [
             resolve(
-              msg`On ${{ environments: labels(returns) }} they can sign back in through T3 Connect, because approval is off.`,
+              msg`On ${{ environments: labels(returns) }} they can sign back in through Pipeline Connect, because approval is off.`,
             ),
           ]),
     ].join("\n\n"),

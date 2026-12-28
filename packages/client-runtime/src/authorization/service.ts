@@ -357,7 +357,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const sessionPending = () =>
     new ConnectionTransientError({
       reason: "session-pending",
-      ...translatableDetail(msg("Waiting for the T3 Connect sign-in to load.")),
+      ...translatableDetail(msg("Waiting for the Pipeline Connect sign-in to load.")),
     });
 
   const signInMissing = () =>
@@ -365,7 +365,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       reason: "session-pending",
       hop: "device",
       failureCause: "sign_in_missing",
-      ...translatableDetail(msg("The T3 Connect sign-in did not load.")),
+      ...translatableDetail(msg("The Pipeline Connect sign-in did not load.")),
     });
 
   const assertSession = Effect.fnUntraced(function* (

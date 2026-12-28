@@ -183,7 +183,7 @@ import {
 import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
-  resolveCodexHomeLayout,
+  resolveCodexInstanceHome,
   withCodexSqliteHome,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
@@ -2176,7 +2176,7 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
     name: "codex",
     threadId: input.threadId,
     env: input.env,
-    shared: true,
+    shared: CodexProviderCapabilities.sessions.supportsMultipleProviderThreadsPerSession,
   });
   const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, {
     ...(input.env === undefined ? {} : { env: input.env }),
@@ -2549,7 +2549,11 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
-  const homeLayout = yield* resolveCodexHomeLayout(config);
+  const instanceEnv = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const homeLayout = yield* resolveCodexInstanceHome(config, instanceEnv.CODEX_HOME, {
+    stateDir: serverConfig.stateDir,
+    instanceId,
+  });
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
     Effect.mapError(
@@ -2571,10 +2575,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
-  const mergedEnvironment = withCodexSqliteHome(
-    homeLayout,
-    yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
-  );
+  const mergedEnvironment = withCodexSqliteHome(homeLayout, instanceEnv);
   return yield* makeCodexAdapter({
     instanceId,
     settings,
@@ -2761,7 +2762,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const initializeTimeout = yield* Ref.make<
           ProviderAdapter.ProviderAdapterEventStreamError | undefined
         >(undefined);
-        // Codex rejects a second initialize on the shared app-server.
+        // Codex rejects a second initialize on the same app-server.
         const initializePermit = yield* Semaphore.make(1);
         let programReplaced = Effect.succeed(false);
         const ensureInitialized = initializePermit.withPermit(
@@ -2985,7 +2986,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const load = mcpStartupLoads.get(nativeThreadId);
           if (load !== undefined) load.ended = true;
         };
-        // By server name: the shared app-server signs a server in for every thread at once.
+        // Codex signs in once per MCP server on this connection.
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
         const turnTokenUsageByThread = new Map<string, CodexTurnTokenUsageState>();
         const usageStateForThread = (nativeThreadId: string) => {
@@ -7869,7 +7870,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         context,
                         `mcp-approval-save-failed:${artifacts.request.id}`,
                         "Tool approval not saved",
-                        `Approved ${projectApproval.tool} for this call only. T3 Code couldn't save the project approval and will ask again next time.`,
+                        `Approved ${projectApproval.tool} for this call only. Pipeline couldn't save the project approval and will ask again next time.`,
                         "warning",
                       ),
                   }),
@@ -9220,7 +9221,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitSystemNotice(
                 context,
                 `codex-program-replaced:${payload.turn.id}`,
-                "Codex was updated outside T3 Code",
+                "Codex was updated outside Pipeline",
                 "Send another message if a tool failed. Codex was updated.",
                 "warning",
               );
@@ -10029,7 +10030,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             payload: cause,
           });
         // Codex unloads idle threads; MCP requests against one fail until it is resumed.
-        // The session's model and cwd belong to whichever thread opened this shared
+        // The session's model and cwd belong to the thread that opened this
         // app-server, so leave them out: Codex resumes with the thread's saved settings
         // and loads that workspace's project MCP servers.
         const withLoadedThread = <A, E, R>(
@@ -10724,7 +10725,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           releaseOnNetworkChange: Effect.succeed(true),
           programReplaced: Effect.suspend(() => programReplaced),
-          // Dropping this connection's subscription lets the shared app-server
+          // Dropping this connection's subscription lets the app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
             function* (unloadInput) {
@@ -11479,7 +11480,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   catch: () =>
                     new ProviderMcpSignInError({
                       server,
-                      detail: `Codex returned a sign-in page for ${server} that T3 Code can't open.`,
+                      detail: `Codex returned a sign-in page for ${server} that Pipeline can't open.`,
                     }),
                 });
                 const redirectUri = params.get("redirect_uri");

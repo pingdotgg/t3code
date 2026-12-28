@@ -41,6 +41,18 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const service = yield* ReadingPath.ReadingPathService;
     return handlers
+      .handle("workspace", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.workspace(payload)),
+      )
+      .handle("document", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.document(payload)),
+      )
+      .handle("inspect", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.inspect(payload)),
+      )
+      .handle("search", ({ endpoint, payload }) =>
+        handle(endpoint.identifier, service.search(payload)),
+      )
       .handle("targets", ({ endpoint, query }) =>
         handle(endpoint.identifier, service.targets(query)),
       )

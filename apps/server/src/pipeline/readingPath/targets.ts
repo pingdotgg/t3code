@@ -19,26 +19,27 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
-import { digest } from "./diffBuilder.ts";
+import { digest, readingPathBuilder } from "./diffBuilder.ts";
 import { GitObject, type Checkout, makeGitSource, ReadingPathSourceError } from "./gitSource.ts";
 
 const isGitHubRepo = Schema.is(GitHubReadingRepo);
 const snapshotSha = (base: string, head: string, worktree: AwaitedWorktree = null) =>
   digest(
-    JSON.stringify([
-      base,
-      head,
-      worktree
-        ?.toSorted((a, b) => a.path.localeCompare(b.path))
-        .map((file) => [
-          file.path,
-          file.oldPath,
-          file.baseMode,
-          file.headMode,
-          file.baseOid,
-          file.head?.fingerprint,
-        ]),
-    ]),
+    readingPathBuilder +
+      JSON.stringify([
+        base,
+        head,
+        worktree
+          ?.toSorted((a, b) => a.path.localeCompare(b.path))
+          .map((file) => [
+            file.path,
+            file.oldPath,
+            file.baseMode,
+            file.headMode,
+            file.baseOid,
+            file.head?.fingerprint,
+          ]),
+      ]),
   );
 const PullMetadata = Schema.Struct({
   title: Schema.String,
@@ -116,6 +117,25 @@ export const makeTargets = Effect.gen(function* () {
       { concurrency: 4 },
     );
     return [...new Map([...roots, ...grouped.flat()].map((root) => [root.cwd, root])).values()];
+  });
+
+  const mounted = Effect.fn("DiffWorkbench.mounted")(function* (input: {
+    projectId: ProjectId;
+    threadId?: string;
+  }) {
+    const known = yield* roots(input.projectId);
+    if (!input.threadId) return known;
+    const [thread] = yield* sql<{ cwd: string | null }>`
+      SELECT json_extract(payload_json, '$.worktreePath') AS cwd
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${input.threadId} AND project_id = ${input.projectId} AND deleted_at IS NULL
+    `;
+    const cwd = thread?.cwd;
+    if (!cwd) return known;
+    const active = (yield* worktrees(known, (root) => isWithinRoot(path, root, cwd))).filter(
+      (root) => isWithinRoot(path, root.cwd, cwd),
+    );
+    return [...active, ...known.filter((root) => !active.some((item) => item.name === root.name))];
   });
 
   const list = Effect.fn("ReadingPath.targets")(function* (input: typeof ReadingTargetsQuery.Type) {
@@ -394,5 +414,5 @@ export const makeTargets = Effect.gen(function* () {
     return { checkout: temporary, baseSha: sha };
   });
 
-  return { list, local, pull, captureCheckout, source };
+  return { list, local, pull, captureCheckout, source, mounted, gh };
 });

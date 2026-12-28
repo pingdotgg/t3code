@@ -424,7 +424,7 @@ function initialThreadTitlePrompt(
   projectTitle: string | undefined,
   hasInstructions: boolean,
 ): string {
-  return `Generate a title that will help the user recognize this T3 Code thread weeks later.
+  return `Generate a title that will help the user recognize this Pipeline thread weeks later.
 Return JSON with keys title and needsRefinement.
 Set needsRefinement to true only if the subject is still unknown, such as an unresolved link, "fix this", or an unexplained attachment. Otherwise set it to false.
 
@@ -457,7 +457,7 @@ function regenerateThreadTitlePrompt(
   projectTitle: string | undefined,
   hasInstructions: boolean,
 ): string {
-  return `Regenerate the title for an existing T3 Code thread so the user can recognize it weeks later.
+  return `Regenerate the title for an existing Pipeline thread so the user can recognize it weeks later.
 The previous title was ${JSON.stringify(previousTitle)}.
 Return JSON with keys title, needsRefinement, and declined. Set needsRefinement to false.
 Set declined to true only if you will not name the thread's subject, such as when the user asked to keep it out of the title. The thread then keeps its previous title. Never answer with a refusal or a stand-in such as "Private thread" as the title. Otherwise set declined to false.

@@ -148,13 +148,13 @@ export function AccessSettingsSection(props: {
           <ListRow
             key={environmentId}
             icon="exclamationmark.triangle"
-            label={gt`Couldn't check T3 Connect`}
+            label={gt`Couldn't check Pipeline Connect`}
             description={linkFailure.retrying ? gt`Checking…` : label}
             oneLine
             disabled={linkFailure.retrying}
             onPress={() =>
               Dialog.alert(
-                gt`Couldn't check T3 Connect`,
+                gt`Couldn't check Pipeline Connect`,
                 errorDisplayMessage(linkFailure.error, messages) ??
                   gt`The environment request failed.`,
                 [

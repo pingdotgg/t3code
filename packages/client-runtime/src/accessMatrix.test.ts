@@ -131,7 +131,7 @@ describe("access clients", () => {
   });
 
   it("shows a linked machine as one only for a session from that sign-in, and never joins them", () => {
-    const client = { label: "T3 Code · cups", deviceType: "bot" as const };
+    const client = { label: "Pipeline · cups", deviceType: "bot" as const };
     const environments = [
       environment("mac", [
         session("mine", OWN, { current: true }),
@@ -150,7 +150,7 @@ describe("access clients", () => {
       ]),
     ).toEqual([
       ["cups", "laptop", [1, 1]],
-      ["T3 Code · cups", null, [1]],
+      ["Pipeline · cups", null, [1]],
     ]);
     expect(otherClientsRevocationCopy(environments, mSource).message).toContain(
       "Links from other machines stop working: cups.",

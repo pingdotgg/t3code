@@ -79,7 +79,7 @@ import {
   codexHomeLaunchArgs,
   codexSharedConfigChanges,
   materializeCodexShadowHome,
-  resolveCodexHomeLayout,
+  resolveCodexInstanceHome,
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
@@ -236,12 +236,10 @@ export const CodexDriver: ProviderDriver<
     const instanceEnv = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
-    const environmentHome = instanceEnv.CODEX_HOME;
-    const homeConfig =
-      !config.homePath.trim() && environmentHome?.trim()
-        ? { ...config, homePath: environmentHome }
-        : config;
-    const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    const homeLayout = yield* resolveCodexInstanceHome(config, instanceEnv.CODEX_HOME, {
+      stateDir: host.paths.stateDir,
+      instanceId,
+    });
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
@@ -316,7 +314,7 @@ export const CodexDriver: ProviderDriver<
             accentColor,
             environment,
             enabled,
-            config: homeConfig,
+            config,
           },
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -568,7 +566,7 @@ export const CodexDriver: ProviderDriver<
           .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
       }).pipe(Effect.ignoreCause({ log: true }));
       const changes =
-        homeLayout.mode === "authOverlay"
+        homeLayout.mode !== "direct"
           ? Stream.merge(
               homeChanges,
               codexSharedConfigChanges(homeLayout).pipe(Stream.tap(() => linkSharedConfig)),

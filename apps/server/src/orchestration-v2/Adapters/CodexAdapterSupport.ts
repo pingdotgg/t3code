@@ -38,7 +38,7 @@ export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.
 
 export const CodexProviderCapabilities = {
   sessions: {
-    supportsMultipleProviderThreadsPerSession: true,
+    supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,
     supportsProviderSwitchingViaHandoff: true,
     supportsRuntimeModeSwitchInSession: true,

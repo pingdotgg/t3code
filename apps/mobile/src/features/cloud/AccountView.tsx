@@ -12,7 +12,7 @@ import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 const USER_PROFILE_CUSTOM_PAGES = [
   {
     path: "t3-connect",
-    label: "T3 Connect",
+    label: "Pipeline Connect",
     icon: "globe",
     content: <T3ConnectProfilePage />,
   },

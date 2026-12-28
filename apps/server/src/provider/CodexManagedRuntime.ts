@@ -1,4 +1,3 @@
-import { resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { CodexSettings } from "@t3tools/contracts/settings";
@@ -14,7 +13,12 @@ import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeR
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import { COMMAND_TIMEOUT_MS, TOKEN_REFRESH_INTERVAL_MS } from "./CodexManagedTokenProtocol.ts";
-import { materializeCodexShadowHome, withCodexSqliteHome } from "./Drivers/CodexHomeLayout.ts";
+import {
+  codexHomeLaunchArgs,
+  materializeCodexShadowHome,
+  resolveCodexInstanceHome,
+  withCodexSqliteHome,
+} from "./Drivers/CodexHomeLayout.ts";
 
 export interface CodexEffectiveRuntime {
   readonly config: CodexSettings;
@@ -57,10 +61,10 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
       config.devUrl ?? resolveLocalOrigin(config.host, config.port),
     ).toString(),
   });
-  const homeLayout = yield* resolveManagedCodexHomeLayout(
-    config.stateDir,
-    options.instanceId,
+  const homeLayout = yield* resolveCodexInstanceHome(
     options.config,
+    options.environment.CODEX_HOME,
+    { stateDir: config.stateDir, instanceId: options.instanceId },
   );
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
   const resolve = Effect.gen(function* () {
@@ -72,7 +76,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
             instanceId: options.instanceId,
             operation: "runtime",
             detail:
-              "Could not prepare the private managed Codex token listener. Restart T3 and retry.",
+              "Could not prepare the private managed Codex token listener. Restart Pipeline and retry.",
             cause,
           }),
       ),
@@ -135,7 +139,11 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         setupMode: "managed",
         binaryPath: executable.executablePath,
         homePath,
-        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs),
+        launchArgs: codexHomeLaunchArgs(
+          path,
+          homeLayout,
+          managedCodexLaunchArgs(invocation.command, authArgs),
+        ),
       }),
       environment,
       revision: profileKey,

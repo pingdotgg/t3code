@@ -5,9 +5,17 @@ import type {
   TreeSpec,
 } from "@t3tools/contracts/pipelineReadingPath";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { parse, type ParseError } from "jsonc-parser";
 
 import { digest, type FileChange, sourceLines } from "./diffBuilder.ts";
-import { indexSymbols, localImports, type SymbolIndex, type SymbolSpan } from "./symbols.ts";
+import {
+  indexSymbols,
+  localImports,
+  normalizeAliases,
+  type SymbolIndex,
+  type SymbolSpan,
+} from "./symbols.ts";
 import type { ReadingPathSourceError } from "./gitSource.ts";
 import type { ReadingPathConflict } from "@t3tools/contracts/pipelineReadingPath";
 
@@ -27,35 +35,79 @@ const testStem = (path: string) =>
     .replace(/(?:[._-](?:test|spec))?(\.[^.]+)$/, "");
 const isTest = (path: string) => testPath.test(path);
 
+const isConfig = Schema.is(
+  Schema.Struct({
+    compilerOptions: Schema.Struct({
+      baseUrl: Schema.optionalKey(Schema.String),
+      paths: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+    }),
+  }),
+);
+
+function pathAliases(text: string | null, available: ReadonlySet<string>) {
+  if (text) {
+    const errors: ParseError[] = [];
+    const parsed: unknown = parse(text, errors, { allowTrailingComma: true });
+    if (!errors.length && isConfig(parsed)) {
+      const { baseUrl, paths } = parsed.compilerOptions;
+      return normalizeAliases(baseUrl, paths ?? {}, available);
+    }
+  }
+  return normalizeAliases(undefined, {}, available);
+}
+
 const withImports = Effect.fn("ReadingPath.withImports")(function* (
   inputs: Map<string, string>,
   source: Sources,
 ) {
-  const imports = new Map(
-    [...inputs].map(([path, text]) => [path, localImports(source.paths, path, text)]),
-  );
-  const missing = new Set([...imports.values()].flat().filter((path) => !inputs.has(path)));
-  const loaded = yield* Effect.forEach(
-    missing,
-    (path) => source.read(path).pipe(Effect.map((text) => ({ path, text }))),
-    { concurrency: 4 },
-  );
-  for (const { path, text } of loaded) {
-    if (text !== null) inputs.set(path, text);
+  const readConfig = (name: string) =>
+    source.paths.has(name) ? source.read(name) : Effect.succeed(null);
+  const config = (yield* readConfig("tsconfig.json")) ?? (yield* readConfig("jsconfig.json"));
+  const aliases = pathAliases(config, source.paths);
+  const imports = new Map<string, string[]>();
+  const seen = new Set(inputs.keys());
+  let frontier = [...inputs.keys()];
+  // Only auxiliary sources count towards the budget. Every changed file stays in the program.
+  let filesLeft = 96;
+  let bytesLeft = 4 * 1024 * 1024;
+  for (let hop = 0; hop < 2 && frontier.length && filesLeft && bytesLeft > 0; hop++) {
+    const missing: string[] = [];
+    for (const path of frontier) {
+      const dependencies = localImports(source.paths, path, inputs.get(path)!, aliases);
+      imports.set(path, dependencies);
+      for (const file of dependencies) {
+        if (!filesLeft || seen.has(file)) continue;
+        seen.add(file);
+        missing.push(file);
+        filesLeft--;
+      }
+    }
+    frontier = [];
+    for (let i = 0; i < missing.length && bytesLeft > 0; i += 4) {
+      const batch = missing.slice(i, i + 4);
+      const loaded = yield* Effect.forEach(batch, source.read, { concurrency: 4 });
+      for (const [index, text] of loaded.entries()) {
+        if (text === null) continue;
+        bytesLeft -= Buffer.byteLength(text);
+        if (bytesLeft < 0) break;
+        const path = batch[index]!;
+        inputs.set(path, text);
+        frontier.push(path);
+      }
+    }
   }
-  return imports;
+  return { imports, aliases };
 });
 
 function symbolFor(index: SymbolIndex, path: string, lines: readonly number[]) {
+  const width = (span: SymbolSpan) => span.width ?? span.end - span.line;
   let best: { id: string; span: SymbolSpan; hits: number } | undefined;
   for (const [id, span] of index.symbols) {
     if (span.path !== path) continue;
     const hits = lines.filter((line) => line >= span.line && line <= span.end).length;
     if (
       hits > 0 &&
-      (!best ||
-        hits > best.hits ||
-        (hits === best.hits && span.end - span.line < best.span.end - best.span.line))
+      (!best || hits > best.hits || (hits === best.hits && width(span) < width(best.span)))
     ) {
       best = { id, span, hits };
     }
@@ -63,7 +115,30 @@ function symbolFor(index: SymbolIndex, path: string, lines: readonly number[]) {
   return best;
 }
 
-const labelOf = (span: SymbolSpan) => (span.path.split("/").at(-1) ?? span.path) + "#" + span.name;
+function labelOf(span: SymbolSpan) {
+  const segments = span.path.split("/");
+  const file = segments.pop()!;
+  if (/^(index|page|route|layout)\./i.test(file)) {
+    const feature = segments.findLast((part) => !/^\(.+\)$/.test(part)) ?? segments.at(-1);
+    if (feature) return `[${feature}]/${span.name}`;
+  }
+  return `${file}#${span.name}`;
+}
+
+function entryPriority(span: SymbolSpan) {
+  const name = span.name.split(".").at(-1)!;
+  if (name.startsWith("_")) return -1;
+  if (/(^|\/)(page|route|layout)\./i.test(span.path)) return 3;
+  if (/router/i.test(span.name) || /(^|\/)routers?\//i.test(span.path)) return 2;
+  if (/\.[jt]sx$/i.test(span.path) && (/^[A-Z]/.test(name) || name === "default")) return 1;
+  return 0;
+}
+
+function sliceLetter(index: number): string {
+  const letter = String.fromCharCode(65 + (index % 26));
+  return index < 26 ? letter : sliceLetter(Math.floor(index / 26) - 1) + letter;
+}
+
 type Edge = "calls" | "called-before";
 
 export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
@@ -78,14 +153,15 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
     if (file.base && "text" in file.base) oldText.set(file.oldPath ?? file.path, file.base.text);
     if (file.head && "text" in file.head) newText.set(file.path, file.head.text);
   }
-  const [oldImports, newImports] = yield* Effect.all(
+  const [oldSource, newSource] = yield* Effect.all(
     [withImports(oldText, base), withImports(newText, head)],
     { concurrency: 2 },
   );
-  const before = indexSymbols(oldText);
-  const after = indexSymbols(newText);
+  const before = indexSymbols(oldText, oldSource.aliases);
+  const after = indexSymbols(newText, newSource.aliases);
   const symbols = new Map([...before.symbols, ...after.symbols]);
   const members = new Map<string, string[]>();
+  const matched = new Set<string>();
   const nodes = { ...version.nodes };
   const linkedTestPaths = new Map<string, string>();
   const changedTests = new Map<string, readonly string[]>();
@@ -106,6 +182,7 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
       const match =
         symbolFor(after, file.path, added) ?? symbolFor(before, file.oldPath ?? file.path, deleted);
       if (!match) continue;
+      matched.add(id);
       nodes[id] = { ...node, label: labelOf(match.span) };
       if (isTest(file.path)) continue;
       const group = members.get(match.id);
@@ -158,8 +235,8 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
   }
   const testsBySymbol = new Map<string, Set<string>>();
   for (const [index, imports] of [
-    [after, newImports],
-    [before, oldImports],
+    [after, newSource.imports],
+    [before, oldSource.imports],
   ] as const) {
     for (const [id, span] of index.symbols) {
       if (!isTest(span.path)) continue;
@@ -192,7 +269,7 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
   }
 
   const visited = new Set<string>();
-  const slices: Slice[] = [];
+  const slices: { slice: Slice; count: number; priority: number }[] = [];
   const inSlice = new Set<string>();
   for (const seed of members.keys()) {
     if (visited.has(seed)) continue;
@@ -208,7 +285,7 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
       const span = symbols.get(id);
       if (span) for (const test of testsByStem.get(testStem(span.path)) ?? []) tests.add(test);
     }
-    if (changed.length < 2 && tests.size === 0) continue;
+    if (group.size < 2 && tests.size === 0) continue;
 
     const roots: TreeSpec[] = [];
     const expanded = new Set<string>();
@@ -251,8 +328,17 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
       }
       return { n, ...(relation ? { relation } : {}), c: extra };
     };
-    for (const id of group) {
-      if (!hasParent.has(id) && !expanded.has(id)) roots.push(makeTree(id));
+    const candidates = [...group].filter((id) => !hasParent.has(id));
+    const ranked = (candidates.length ? candidates : [...group]).map((id) => {
+      const reachable = new Set([id]);
+      for (const node of reachable) {
+        for (const child of edges.get(node)?.keys() ?? []) reachable.add(child);
+      }
+      return { id, priority: entryPriority(symbols.get(id)!), size: reachable.size };
+    });
+    ranked.sort((a, b) => b.priority - a.priority || b.size - a.size || a.id.localeCompare(b.id));
+    for (const { id } of ranked) {
+      if (!expanded.has(id)) roots.push(makeTree(id));
     }
     for (const id of group) {
       if (!expanded.has(id)) roots.push(makeTree(id));
@@ -264,23 +350,32 @@ export const buildSlices = Effect.fn("ReadingPath.buildSlices")(function* (
         inSlice.add(id);
       }
     }
-    const core = symbols.get(seed)!;
+    const primary = ranked[0]!;
     slices.push({
-      id: digest("slice:" + seed),
-      name: labelOf(core),
-      tests: [...tests].sort(),
-      roots,
+      count: [...group].filter((id) => members.has(id)).length,
+      priority: primary.priority,
+      slice: {
+        id: digest("slice:" + primary.id),
+        name: nodes[roots[0]!.n]!.label,
+        tests: [...tests].sort(),
+        roots,
+      },
     });
   }
 
   return {
     ...version,
     nodes,
-    slices,
+    slices: slices
+      .sort(
+        (a, b) =>
+          b.count - a.count || b.priority - a.priority || a.slice.name.localeCompare(b.slice.name),
+      )
+      .map(({ slice }, index) => ({ ...slice, name: `${sliceLetter(index)} · ${slice.name}` })),
     outside: version.outside
       .filter(({ id }) => !inSlice.has(id))
       .map((item) =>
-        item.why === "no-symbol" && nodes[item.id]?.label.includes("#")
+        item.why === "no-symbol" && matched.has(item.id)
           ? { ...item, why: "standalone" as const }
           : item,
       ),

@@ -118,7 +118,7 @@ const threadTitle = (ref: ThreadRef) =>
 // after Siri or Shortcuts reported failure, and a retry would run it twice.
 const expiredReply = (): Reply => ({
   ok: false,
-  message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
+  message: m(msg("That took too long, so Pipeline didn't do it. Try again.")),
 });
 
 async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
@@ -174,7 +174,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       if (refs === null) {
         return {
           ok: false,
-          message: m(msg("T3 Code couldn't read the project's branches. Try again.")),
+          message: m(msg("Pipeline couldn't read the project's branches. Try again.")),
         };
       }
       if (expired()) return expiredReply();
@@ -233,7 +233,7 @@ export function installAppIntents(): () => void {
     if (envelope._tag === "None") return;
     const { id, expiresAt, request } = envelope.value;
     void perform(request, expiresAt)
-      .catch(() => ({ ok: false, message: m(msg("T3 Code couldn't do that.")) }))
+      .catch(() => ({ ok: false, message: m(msg("Pipeline couldn't do that.")) }))
       .then((reply) => platform.resolveIntent(id, JSON.stringify(reply)));
   });
 

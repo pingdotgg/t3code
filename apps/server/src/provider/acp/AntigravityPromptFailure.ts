@@ -49,7 +49,7 @@ export const antigravityPromptFailure = (cause: unknown) =>
         class: "provider_error",
         code: "provider_storage_full",
         message:
-          "Antigravity could not save the turn because its disk or database was full. Check free space on the machine running T3 Code before retrying.",
+          "Antigravity could not save the turn because its disk or database was full. Check free space on the machine running Pipeline before retrying.",
         retryable: false,
       })
     : undefined;

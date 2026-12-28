@@ -345,6 +345,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "b" &&
+        document.querySelector("[data-diff-workbench]")
+      )
+        return;
+      if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
       ) {
