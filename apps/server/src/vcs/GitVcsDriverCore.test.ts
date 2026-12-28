@@ -1895,6 +1895,12 @@ describe("pullCurrentBranch", () => {
         Effect.map((error) => error.detail),
       );
 
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* git(cwd, ["push", "-u", "origin", "topic"]);
+      yield* git(updater, ["push", "origin", ":topic"]);
+      assert.match(yield* readFailure, /^The upstream branch was not fetched from the remote/);
+      yield* git(cwd, ["checkout", initialBranch]);
+
       yield* writeTextFile(cwd, "README.md", "uncommitted work\n");
       assert.match(yield* readFailure, /^Your local changes .+ Commit, stash, or discard/);
       yield* git(cwd, ["config", "pull.rebase", "true"]);
@@ -7414,6 +7420,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps commit message lines starting with a custom Git comment prefix", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* git(cwd, ["config", "core.commentChar", ":"]);
+        yield* writeTextFile(cwd, "README.md", "updated\n");
+        yield* driver.commit(cwd, ":bug: Fix startup", "Details", { stage: {} });
+        assert.equal(yield* git(cwd, ["log", "-1", "--format=%B"]), ":bug: Fix startup\n\nDetails");
+
+        if (gitAtLeast(45)) {
+          yield* git(cwd, ["config", "core.commentString", "//"]);
+          yield* writeTextFile(cwd, "README.md", "updated again\n");
+          yield* driver.commit(cwd, "Document startup", "Example\n// Start here", { stage: {} });
+          assert.equal(
+            yield* git(cwd, ["log", "-1", "--format=%B"]),
+            "Document startup\n\nExample\n// Start here",
+          );
+        }
+      }),
+    );
+
     it.effect("commits renamed and non-ASCII paths with the original message", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -10173,6 +10202,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(read(parent, aside, "logs", "dev.log"), "older\n");
         assert.equal(read(parent, aside, "logs", "cache", "entry"), "older\n");
       }),
+    );
+
+    // Electron's rmSync on Windows refuses a file whose other hard link is loaded; unlinkSync does not.
+    it.effect(
+      "removes a worktree holding a hard link to a library another program has loaded",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "finished");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          const cache = yield* makeTmpDir("package-cache-");
+          yield* writeTextFile(cache, "lib.pyd", "library\n");
+          yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+          yield* writeTextFile(worktreePath, ".venv/app.py", "content\n");
+          const fs = process.getBuiltinModule("node:fs");
+          const cached = pathService.join(cache, "lib.pyd");
+          fs.linkSync(cached, pathService.join(worktreePath, ".venv", "lib.pyd"));
+          const { rmSync } = fs;
+          const rm = vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
+            if (fs.existsSync(pathService.join(String(path), ".venv", "lib.pyd")))
+              throw Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" });
+            return rmSync(path, options);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => rm.mockRestore()));
+
+          removeWorktreeContents(worktreePath, mark, process.pid);
+
+          assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+          assert.equal(fs.readFileSync(cached, "utf8"), "library\n");
+        }),
     );
 
     it.effect("removes a worktree on a disk with no room for a new folder", () =>
