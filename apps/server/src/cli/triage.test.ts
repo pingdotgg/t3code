@@ -164,7 +164,7 @@ it.live("says a requested agent is not installed without a stack trace", () =>
     const result = await setup.run(["--agent", "claude"]);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("`claude` is not installed or was not found on PATH.");
+    expect(result.stderr).not.toMatch(/^\s+at /m);
     expect(result.stderr).not.toContain("TriageAgentUnavailableError");
-    expect(result.stderr).not.toContain("triage.ts:");
   }),
 );
