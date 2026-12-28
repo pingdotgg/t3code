@@ -626,7 +626,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           ["off", "plugin.json"],
           ["bare", "skills/bare/SKILL.md"],
           ["local", "plugin.json"],
-          ["opted-in", "plugin.json", '{"disabled":true}'],
+          ["__proto__", "plugin.json", '{"disabled":true}'],
           ["kept-off", "plugin.json", '{"disabled":true}'],
           ["shadowed", "plugin.json", '{"disabled":true}'],
         ] as const) {
@@ -670,7 +670,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         );
 
         // A user enabled override for a plugin that ships disabled must reach the profile.
-        yield* configure({ on: false, "opted-in": true, "kept-off": true, shadowed: true });
+        yield* configure({ on: false, ["__proto__"]: true, "kept-off": true, shadowed: true });
         yield* write(path.join(profilePlugins, "shadowed", "plugin.json"), "{}");
         yield* write(
           profileConfig,
@@ -684,16 +684,16 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.symlink(path.join(userPlugins, "off"), path.join(profilePlugins, "gem"));
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect((yield* fs.readDirectory(profilePlugins)).toSorted()).toEqual([
+          "__proto__",
           "custom",
           "foreign",
           "gem",
           "kept-off",
           "local",
           "off",
-          "opted-in",
           "shadowed",
         ]);
-        for (const plugin of ["gem", "off", "opted-in", "kept-off"]) {
+        for (const plugin of ["gem", "off", "__proto__", "kept-off"]) {
           expect(yield* linkTarget(plugin)).toBe(path.join(userPlugins, plugin));
         }
         expect(yield* fs.exists(path.join(profilePlugins, "local", "plugin.json"))).toBe(true);
@@ -705,7 +705,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           plugins: {
             "kept-off": { enabled: false },
             other: { enabled: true, note: 1 },
-            "opted-in": { enabled: true },
+            ["__proto__"]: { enabled: true },
           },
         });
 

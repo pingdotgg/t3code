@@ -588,13 +588,14 @@ const enableAntigravityProfilePlugins = Effect.fn("enableAntigravityProfilePlugi
     if (yield* isSymlink(fs, configPath)) return;
     const raw = yield* readAntigravityBoundedFile(configPath);
     const config = yield* decodeProfileConfig(raw?.trim() ? raw : "{}");
-    const plugins = { ...config.plugins };
-    const missing = names.filter((name) => plugins[name]?.enabled == null);
+    const missing = names.filter((name) => config.plugins?.[name]?.enabled == null);
     if (missing.length === 0) return;
-    for (const name of missing) plugins[name] = { ...plugins[name], enabled: true };
+    const overrides = Object.fromEntries(
+      missing.map((name) => [name, { ...config.plugins?.[name], enabled: true }]),
+    );
     yield* writeFileStringAtomically({
       filePath: configPath,
-      contents: encodeProfileConfig({ ...config, plugins }),
+      contents: encodeProfileConfig({ ...config, plugins: { ...config.plugins, ...overrides } }),
     });
   },
   (effect, configPath) =>
