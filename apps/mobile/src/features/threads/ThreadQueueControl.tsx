@@ -355,7 +355,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...((workflow?.canPromoteToSteer || workflow?.canSendNow) && !row.sendPending
                       ? [
                           {
                             id: "steer",

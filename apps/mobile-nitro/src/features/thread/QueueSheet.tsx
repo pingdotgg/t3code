@@ -319,7 +319,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 <MenuOverlay
                   accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
                   items={[
-                    ...(offersSend
+                    ...(offersSend && !row.sendPending
                       ? [
                           {
                             id: "steer",
