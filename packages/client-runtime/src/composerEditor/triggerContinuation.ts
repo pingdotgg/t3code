@@ -139,6 +139,8 @@ export function settleComposerSearch<
     readonly path?: string;
     /** `searchText` from `rankComposerModelMentions`. */
     readonly modelSearchText?: string;
+    /** From `matchComposerThreadItems`. */
+    readonly matchedByTypo?: boolean;
   },
 >(input: {
   readonly trigger: ComposerTrigger | null;
@@ -147,7 +149,7 @@ export function settleComposerSearch<
   readonly isPending: boolean;
 }): { readonly trigger: ComposerTrigger | null; readonly items: T[] } {
   const { trigger, results } = input;
-  if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
+  if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
     const typed = foldName(text);
     const matchesModel = composerModelMentionMatcher(text);
@@ -156,6 +158,12 @@ export function settleComposerSearch<
       (item.path !== undefined && foldName(item.path).includes(typed)) ||
       (item.modelSearchText !== undefined && matchesModel(item.modelSearchText));
   };
+  if (!/\s/u.test(trigger.query)) {
+    // Threads are ranked apart from the other results, so a typo match has not yet given way to them.
+    if (!results.some((item) => item.matchedByTypo)) return { trigger, items: results };
+    const exact = results.filter((item) => !item.matchedByTypo);
+    return { trigger, items: exact.some(named(trigger.query)) ? exact : results };
+  }
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };
   const finished = finishedWords(trigger.query);

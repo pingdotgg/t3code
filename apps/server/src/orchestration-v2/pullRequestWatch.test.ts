@@ -303,26 +303,24 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
-  it.each(["success"] as const)(
-    "reports %s on checks that appear after a first read without any",
-    (status) => {
-      const empty = evaluatePullRequestWatch(
-        watch({ awaitingBaseline: "all" }),
-        detail({ checks: [] }),
+  it("reports success on checks that appear after a first read without any", () => {
+    const empty = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ checks: [] }),
+      noRemarks,
+    );
+    assert.deepEqual(empty.changes, []);
+    assert.isUndefined(empty.next.awaitingBaseline);
+    assert.isTrue(empty.next.checksPending);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        empty.next,
+        detail({ checks: [check("test", "success")] }),
         noRemarks,
-      );
-      assert.deepEqual(empty.changes, []);
-      assert.isUndefined(empty.next.awaitingBaseline);
-      assert.isTrue(empty.next.checksPending);
-      assert.deepEqual(
-        evaluatePullRequestWatch(empty.next, detail({ checks: [check("test", status)] }), noRemarks)
-          .changes,
-        status === "success"
-          ? [{ kind: "checks-passed", count: 1, required: false }]
-          : [{ kind: "checks-failed", failed: [check("test", "failure")] }],
-      );
-    },
-  );
+      ).changes,
+      [{ kind: "checks-passed", count: 1, required: false }],
+    );
+  });
 
   it("reports pending advisory checks finishing after a required-check baseline", () => {
     const initial = detail({
