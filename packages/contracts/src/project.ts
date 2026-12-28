@@ -124,7 +124,7 @@ const ProjectMonogramIcon = Schema.Struct({
 });
 export const ProjectFaviconPath = NonBlankString.check(
   Schema.isMaxLength(1024),
-  Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|png|svg|webp)$/i),
+  Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|jpe|png|svg|webp)$/i),
 );
 export type ProjectFaviconPath = typeof ProjectFaviconPath.Type;
 
