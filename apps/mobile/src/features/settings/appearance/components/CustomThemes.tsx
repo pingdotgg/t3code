@@ -8,7 +8,6 @@ import {
   themeDraftProblem,
   themeDraftSections,
   themeFromDraft,
-  type ThemeDraftField,
 } from "@t3tools/client-runtime/theme-editor";
 import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import * as Clipboard from "expo-clipboard";
@@ -18,12 +17,8 @@ import { Keyboard, Pressable, View } from "react-native";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
-import {
-  AppText as Text,
-  AppTextInput,
-  PLAIN_INPUT_CLASS_NAME,
-  PLAIN_INPUT_LINE_STYLE,
-} from "../../../../components/ui/AppText";
+import { AppText as Text } from "../../../../components/ui/AppText";
+import { ColorRow } from "../../../../components/ui/ColorRow";
 import * as Dialog from "../../../../components/ui/Dialog";
 import { ListInputRow } from "../../../../components/ui/ListInputRow";
 import { ListSection } from "../../../../components/ui/ListSection";
@@ -173,52 +168,6 @@ export function AddThemeCard(props: { readonly disabled: boolean; readonly onCre
   );
 }
 
-function ColorRow(props: {
-  readonly label: string;
-  readonly field: ThemeDraftField;
-  readonly onChange: (text: string) => void;
-}) {
-  const input = useRef<{ readonly focus: () => void } | null>(null);
-  return (
-    <Pressable
-      accessible={false}
-      onPress={() => input.current?.focus()}
-      className="min-h-14 flex-row items-center gap-3 px-4 py-3"
-    >
-      <Text
-        textRole="body"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        numberOfLines={1}
-        className="min-w-0 flex-1 text-foreground"
-      >
-        {props.label}
-      </Text>
-      <AppTextInput
-        ref={(view) => {
-          input.current = view;
-        }}
-        accessibilityLabel={props.label}
-        value={props.field.value}
-        onChangeText={props.onChange}
-        placeholder="#2563eb"
-        autoCapitalize="none"
-        autoComplete="off"
-        autoCorrect={false}
-        importantForAutofill="no"
-        spellCheck={false}
-        textContentType="none"
-        className={`${PLAIN_INPUT_CLASS_NAME} w-28 text-right ${props.field.invalid ? "text-danger-foreground" : ""}`}
-        style={PLAIN_INPUT_LINE_STYLE}
-      />
-      <View
-        className="size-6 rounded-full border border-border"
-        style={{ backgroundColor: props.field.color }}
-      />
-    </Pressable>
-  );
-}
-
 /** Creates a theme, or changes one: two colors that shape the rest, or every color. */
 export function ThemeEditorSheet(props: {
   readonly theme: ThemeDefinition | null;
@@ -336,12 +285,14 @@ export function ThemeEditorSheet(props: {
           >
             {section.fields.map((field) => (
               <ColorRow
-                key={field.role}
+                key={`${appearance}:${field.role}`}
                 label={m(field.label)}
-                field={field}
-                onChange={(text) =>
-                  setDraft((current) => setThemeDraftColor(current, appearance, field.role, text))
-                }
+                value={field.value}
+                showsValue
+                onPick={(color) => {
+                  if (color === undefined) return;
+                  setDraft((current) => setThemeDraftColor(current, appearance, field.role, color));
+                }}
               />
             ))}
           </ListSection>
