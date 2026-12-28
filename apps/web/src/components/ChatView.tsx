@@ -202,7 +202,7 @@ import {
   assistantCitationFromLocation,
   selectAssistantCitationHref,
   selectAssistantCitationKey,
-  usePanelCitationReveal,
+  useSideChatCitationReveal,
 } from "../lib/assistantCitationNavigation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { useStore } from "zustand";
@@ -881,7 +881,7 @@ export default function ChatView(props: ChatViewProps) {
       ? { citation: locationCitation, key: citationActivation }
       : null
   ) as AssistantCitationRequest | null;
-  usePanelCitationReveal(
+  useSideChatCitationReveal(
     embedded || poppedOut ? null : routeThreadRef,
     locationCitation,
     citationActivation,

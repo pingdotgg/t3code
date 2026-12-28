@@ -5,7 +5,7 @@ import {
   assistantCitationLabel,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
@@ -22,10 +22,9 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
-  useCitationPanelParentId,
+  openCitedSubagentTab,
+  useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
-import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
-import { useClientSettings } from "../../hooks/useSettings";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -43,11 +42,9 @@ import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
-  const route = useThreadRouteRef();
-  const inPanel = useClientSettings((settings) => settings.sideThreadOpenTarget === "panel");
-  const parentThreadId = useCitationPanelParentId(
+  const router = useRouter();
+  const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
-    inPanel ? route : null,
   );
   return {
     ...assistantCitationRoute(citation, parentThreadId),
@@ -57,7 +54,11 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
         return;
       }
       event.preventDefault();
-      openAssistantCitation(navigate, citation, parentThreadId);
+      openAssistantCitation(
+        navigate,
+        citation,
+        parentThreadId ?? openCitedSubagentTab(router, citation),
+      );
     },
   };
 }

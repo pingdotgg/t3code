@@ -617,15 +617,19 @@ export function queueComposerDraft(
 /**
  * Inserts an assistant citation chip into the thread's composer and focuses it. A read-only
  * subagent has no composer, so its quote goes to the parent's draft once the user confirms.
+ * `closeSource` closes the sheet the quote was picked in. It runs after any alert is answered: iOS
+ * drops an alert presented over a closing sheet.
  */
 export async function insertComposerCitation(
   ref: ScopedThreadRef,
   citation: AssistantCitation,
+  closeSource?: () => void,
 ): Promise<boolean> {
   const parent = subagentCitationParent(
     appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref)),
   );
-  if (parent) return citeInParent(parent, citation);
+  if (parent) return citeInParent(parent, citation, closeSource);
+  closeSource?.();
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
   const inserter = citationInserters.get(key);
@@ -636,7 +640,11 @@ export async function insertComposerCitation(
   return true;
 }
 
-async function citeInParent(parent: ScopedThreadRef, citation: AssistantCitation) {
+async function citeInParent(
+  parent: ScopedThreadRef,
+  citation: AssistantCitation,
+  closeSource?: () => void,
+) {
   const choice = await showAlert(mNow(msg("Cite selection")), "", [
     { title: mNow(msg("Cancel")), style: "cancel" },
     { title: mNow(msg("Cite in parent chat")) },
@@ -667,6 +675,7 @@ async function citeInParent(parent: ScopedThreadRef, citation: AssistantCitation
     );
     return false;
   }
+  closeSource?.();
   queueComposerDraft(parent, text, "append");
   return true;
 }

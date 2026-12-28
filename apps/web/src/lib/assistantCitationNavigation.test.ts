@@ -19,10 +19,10 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import {
   assistantCitationFromLocation,
   assistantCitationNavigation,
-  revealPanelCitation,
+  revealSideChatCitation,
   selectAssistantCitationHref,
   selectAssistantCitationKey,
-  citationPanelParentId,
+  sideChatParentId,
 } from "./assistantCitationNavigation";
 
 const citation: AssistantCitation = {
@@ -95,7 +95,7 @@ describe("assistant citation navigation", () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
     await router.navigate(
-      assistantCitationNavigation(sideChatCitation, citationPanelParentId(sideChatShell)),
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
     );
     expect(router.state.location.pathname).toBe("/environment-one/thread-parent");
     await revealAtRoute(router);
@@ -103,26 +103,11 @@ describe("assistant citation navigation", () => {
     expectSideChatRevealedOnParent(router);
   });
 
-  it("only opens a read-only subagent beside its own parent", () => {
-    const source = {
-      creationSource: "provider" as const,
-      lineage: {
-        ...sideChatShell.lineage,
-        sideChat: false,
-        relationshipToParent: "subagent" as const,
-      },
-    };
-    expect(citationPanelParentId(source, parentThreadId)).toBe(parentThreadId);
-    expect(citationPanelParentId(source, citation.threadId)).toBeNull();
-    expect(citationPanelParentId(source)).toBeNull();
-  });
-
   it("keeps quotes from forks on their own thread", () => {
-    const forkShell = { ...sideChatShell, lineage: { ...sideChatShell.lineage, sideChat: false } };
+    const forkShell = { lineage: { ...sideChatShell.lineage, sideChat: false } };
 
     expect(
-      assistantCitationNavigation(sideChatCitation, citationPanelParentId(forkShell)).params
-        .threadId,
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(forkShell)).params.threadId,
     ).toBe(sideChatCitation.threadId);
   });
 });
@@ -130,7 +115,6 @@ describe("assistant citation navigation", () => {
 const parentThreadId = ThreadId.make("thread-parent");
 const sideChatCitation = { ...citation, threadId: ThreadId.make("side-chat-one") };
 const sideChatShell = {
-  creationSource: "web" as const,
   lineage: {
     parentThreadId,
     relationshipToParent: "fork" as const,
@@ -149,7 +133,7 @@ function revealAtRoute(
   sideChatThreadId = sideChatCitation.threadId,
 ) {
   const { pathname, state } = router.state.location;
-  return revealPanelCitation(
+  return revealSideChatCitation(
     router,
     scopeThreadRef(citation.environmentId, ThreadId.make(pathname.split("/").at(-1) ?? "")),
     sideChatThreadId,

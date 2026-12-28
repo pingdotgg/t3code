@@ -2167,7 +2167,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
-      onQuote: (citation) => void insertComposerCitation(threadRef, citation),
+      onQuote: (citation, closeSource) =>
+        void insertComposerCitation(threadRef, citation, closeSource),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
