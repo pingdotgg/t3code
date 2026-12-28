@@ -1,14 +1,8 @@
-import {
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  type OrchestrationV2ProviderTurn,
-  type ServerProvider,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -16,6 +10,8 @@ import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
+import { projectEvent } from "./eventProjection.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
 import {
   ProviderTurnAnalytics,
@@ -104,21 +100,18 @@ describe("provider usage reporting", () => {
   it.effect(
     "records one request across a continuation, a child, a replay, and a late child",
     () => {
-      const recorded: Array<readonly [string, unknown]> = [];
+      const recorded: Array<readonly [string, Readonly<Record<string, unknown>> | undefined]> = [];
       const layerTest = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(
               AnalyticsService.AnalyticsService,
-              AnalyticsService.AnalyticsService.of({
-                record: (event, properties) =>
-                  Effect.sync(() => {
-                    recorded.push([event, properties]);
-                    return true;
-                  }),
-                flush: Effect.void,
-                recordOwners: () => Effect.void,
-              }),
+              makeTestAnalytics((event, properties) =>
+                Effect.sync(() => {
+                  recorded.push([event, properties]);
+                  return true;
+                }),
+              ),
             ),
             Layer.effect(
               ProviderRegistry.ProviderRegistry,
@@ -167,8 +160,12 @@ describe("provider usage reporting", () => {
         const requests = recorded.filter(([event]) => event === "provider.request.completed");
         expect(recorded.filter(([event]) => event === "provider.turn.completed")).toHaveLength(5);
         expect(requests).toHaveLength(2);
-        // The whole payload: no run, turn, or thread ids, prompts, or raw model names.
-        expect(requests[0]?.[1]).toEqual({
+        const sentAt = (tier: "minimal" | "full") =>
+          projectEvent(tier, "provider.request.completed", requests[0]?.[1])?.properties;
+        // Raw model names leave at Full only.
+        expect(sentAt("full")).toMatchObject({ rawModel: "gpt-6-sol" });
+        // The whole Minimal payload: no run, turn, or thread ids, prompts, or raw model names.
+        expect(sentAt("minimal")).toEqual({
           reportVersion: 2,
           provider: "codex",
           requestKind: "user",

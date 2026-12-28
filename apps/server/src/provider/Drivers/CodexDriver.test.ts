@@ -5,7 +5,8 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -132,6 +133,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
       const catalogTokens: Array<string | undefined> = [];
+      const catalogReads = yield* Queue.unbounded<void>();
+      const sharedHomeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const fs = yield* FileSystem.FileSystem;
       const probeEntered = yield* Deferred.make<void>();
       const resumeProbe = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
@@ -201,6 +205,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
           environment: [{ name: "OPENAI_API_KEY", value: "ambient-key", sensitive: true }],
           config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
         }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: (directory, options) =>
+              directory === sharedHome
+                ? Stream.fromQueue(sharedHomeEvents)
+                : fs.watch(directory, options),
+          }),
           Effect.provideService(
             CodexAdapterSupport.CodexAppServerClientFactory,
             CodexAdapterSupport.CodexAppServerClientFactory.of({
@@ -248,6 +259,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
           Effect.forkScoped,
         );
         yield* Deferred.await(startupChecksInterrupted);
+        expect((yield* instance.snapshot.getSnapshot).auth).toMatchObject({
+          status: "unknown",
+          subscriptionSharing: true,
+        });
         const refresh = yield* instance.snapshot.refresh.pipe(Effect.forkChild);
         if (replacementTiming === "during-probe") {
           yield* Deferred.await(probeEntered);
@@ -263,6 +278,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
           return;
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
+        yield* Queue.take(catalogReads);
+        yield* fromTimer(Queue.offer(sharedHomeEvents, { _tag: "Update", path: "config.toml" }));
+        yield* TestClock.adjust("251 millis");
+        yield* Queue.take(catalogReads);
         expect(restored.auth.email).toBe("account@example.test");
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
@@ -322,7 +341,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               expect([
                 "https://auth.openai.com/.well-known/openid-configuration",
                 "https://auth.openai.com/revoke",
@@ -330,6 +349,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ]).toContain(request.url);
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
+                yield* Queue.offer(catalogReads, undefined);
                 return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
               }
               return HttpClientResponse.fromWeb(
@@ -720,7 +740,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
-  it.effect("ends idle retention and probes again when auth.json in the Codex home changes", () =>
+  it.effect("probes config edits but only ends idle retention for auth changes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-auth-watch-" });
@@ -764,6 +784,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* Queue.take(probes);
       const policy = instance.orchestrationAdapter.viewedIdlePolicy!();
       const invalidated = yield* Effect.forkScoped(policy.invalidated);
+
+      yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "config.toml" }));
+      yield* TestClock.adjust("251 millis");
+
+      yield* Queue.take(probes);
+      expect(invalidated.pollUnsafe()).toBeUndefined();
 
       yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
       yield* TestClock.adjust("251 millis");

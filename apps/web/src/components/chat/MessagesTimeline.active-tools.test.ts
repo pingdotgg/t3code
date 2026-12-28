@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { deriveMessagesTimelineRows, liveWorkEntryLabel } from "./MessagesTimeline.logic";
 
@@ -48,4 +48,40 @@ describe("long active tool groups", () => {
       }
     },
   );
+});
+
+it.each([
+  { status: "inProgress", label: "Running pwd" },
+  { status: "completed", label: "Ran pwd" },
+] as const)("labels a $status command in an active turn as $label", ({ status, label }) => {
+  const runId = RunId.make("active-run");
+  const createdAt = "2026-10-12T00:00:00Z";
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      {
+        id: "command",
+        kind: "work",
+        createdAt,
+        entry: {
+          id: "command",
+          createdAt,
+          runId,
+          label: "Command",
+          tone: "tool",
+          itemType: "command_execution",
+          command: "pwd",
+          toolLifecycleStatus: status,
+        },
+      },
+    ],
+    isWorking: true,
+    runningRunId: runId,
+    activeTurnStartedAt: createdAt,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+
+  const row = rows.find((row) => row.kind === "work-live");
+  expect(row?.active).toBe(true);
+  expect(row && liveWorkEntryLabel(row.entry, undefined, row.active)).toBe(label);
 });

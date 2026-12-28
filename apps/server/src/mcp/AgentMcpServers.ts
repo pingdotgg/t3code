@@ -3,16 +3,21 @@
  * to add them to T3's list. Read-only: T3 never writes a provider's config.
  */
 import {
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
-  type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
-  resolveProviderInstanceEnabled,
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+} from "@t3tools/contracts/providerInstance";
+import {
+  ClaudeSettings,
+  CodexSettings,
+  resolveProviderInstanceEnabled,
+} from "@t3tools/contracts/settings";
+import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -51,11 +56,25 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-/** Written values stay behind for the user to enter again; a plain reference or "" comes along. */
-function variables(record: unknown, valuesToEnter: Array<string>, label = (name: string) => name) {
+const headerKey = (name: string) => name.toLowerCase();
+
+/**
+ * Written values stay behind for the user to enter again; a plain reference or "" comes along.
+ * A blank name would fail the whole server's decode, so it is skipped, and only the first entry
+ * per `key` is kept so a discarded duplicate never asks for a value.
+ */
+function variables(
+  record: unknown,
+  valuesToEnter: Array<string>,
+  label = (name: string) => name,
+  key = (name: string) => name,
+) {
   if (!isRecord(record)) return [];
-  return Object.entries(record).flatMap(([name, value]) => {
-    if (typeof value !== "string") return [];
+  const seen = new Set<string>();
+  return Object.entries(record).flatMap(([rawName, value]) => {
+    const name = rawName.trim();
+    if (name === "" || typeof value !== "string" || seen.has(key(name))) return [];
+    seen.add(key(name));
     if (value === "" || REFERENCE.test(value)) return [{ name, value, sensitive: false }];
     valuesToEnter.push(label(name));
     return [{ name, value: "", sensitive: true }];
@@ -72,7 +91,7 @@ function found(
   return Option.isSome(decoded) ? { name, transport: decoded.value, ...rest } : undefined;
 }
 
-// The `mcpServers` shape Claude, Cursor (Grok Build), Kiro, Antigravity and fx share.
+// The `mcpServers` shape Claude, Cursor (Grok Build), GitHub Copilot, Kiro, Antigravity and fx share.
 const JSON_ENTRY_KEYS = new Set([
   "type",
   "command",
@@ -114,7 +133,12 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
   // Claude's WebSocket servers aren't HTTP ones, and T3 has no transport for them.
   if (entry.type === "ws") return undefined;
-  const headers = variables(entry.headers, valuesToEnter, (header) => `${header} header`);
+  const headers = variables(
+    entry.headers,
+    valuesToEnter,
+    (header) => `${header} header`,
+    headerKey,
+  );
   return found(name, { type: "http", url, headers }, common);
 }
 
@@ -184,9 +208,10 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     // keeps T3 from leaving the whole server out over one.
     const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap((item) => {
       // Codex also takes `{ name, source }`; T3 starts the server on its own host either way.
-      const variable =
-        typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined;
-      return variable === undefined ? [] : [{ name: variable, value: `\${${variable}:-}` }];
+      const variable = (
+        typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined
+      )?.trim();
+      return variable ? [{ name: variable, value: `\${${variable}:-}` }] : [];
     });
     const command = stringOf(entry.command);
     if (command !== undefined) {
@@ -198,18 +223,20 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     }
     const url = stringOf(entry.url);
     if (url === undefined) return [];
-    const bearer = stringOf(entry.bearer_token_env_var);
+    const bearer = stringOf(entry.bearer_token_env_var)?.trim();
     const headers = firstByName(
       [
-        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
-        ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
+        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`, headerKey),
+        ...(bearer ? [{ name: "Authorization", value: `Bearer \${${bearer}}` }] : []),
         ...(isRecord(entry.env_http_headers)
-          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
-              typeof variable === "string" ? [{ name: header, value: `\${${variable}:-}` }] : [],
-            )
+          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) => {
+              const name = header.trim();
+              const reference = stringOf(variable)?.trim();
+              return name && reference ? [{ name, value: `\${${reference}:-}` }] : [];
+            })
           : []),
       ],
-      (header) => header.toLowerCase(),
+      headerKey,
     );
     return found(name, { type: "http", url, headers }, common) ?? [];
   });
@@ -227,7 +254,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex",
+  driver: "claudeAgent" | "codex" | "githubCopilot",
 ) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
@@ -246,7 +273,9 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   // An instance's own environment can move its home, as it does when T3 starts the agent.
   const variable = (instance: ProviderInstanceConfig, name: string) => {
     const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
-    return (typeof value === "string" ? value : env[name])?.trim() ?? "";
+    return (
+      (typeof value === "string" ? expandHomeVariable(name, value, home) : env[name])?.trim() ?? ""
+    );
   };
   const claudeFiles: Array<string> = [];
   for (const instance of enabledInstances(providerInstances, "claudeAgent")) {
@@ -276,6 +305,13 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     const layout = yield* resolveCodexHomeLayout(settings);
     codexFiles.push(path.join(layout.sharedHomePath, "config.toml"));
   }
+  const copilotHome = path.join(home, ".copilot");
+  const copilotFiles = [
+    dir("COPILOT_HOME", ".copilot"),
+    ...enabledInstances(providerInstances, "githubCopilot").map(
+      (instance) => variable(instance, "COPILOT_HOME") || copilotHome,
+    ),
+  ].map((folder) => path.join(folder, "mcp-config.json"));
   const unique = (files: Array<string>) => [...new Set(files)];
   return [
     ...unique(claudeFiles).map((file) => ({
@@ -297,6 +333,12 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       path: path.join(home, ".cursor", "mcp.json"),
       parse: parseMcpServersJson,
     },
+    ...unique(copilotFiles).map((file) => ({
+      agent: "GitHub Copilot",
+      driver: ProviderDriverKind.make("githubCopilot"),
+      path: file,
+      parse: parseMcpServersJson,
+    })),
     {
       agent: "Kiro",
       driver: ProviderDriverKind.make("kiro"),

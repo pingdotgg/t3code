@@ -605,6 +605,46 @@ it.effect("keeps read-only work inside a write transaction on the writer", () =>
   ),
 );
 
+it.effect("writes again after the writer stops, with the caller's pragmas intact", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
+      // Node turns foreign keys on by default, so only OFF shows that the setting was restored.
+      yield* sql`PRAGMA foreign_keys(OFF)`;
+      yield* sql.withTransaction(sql`PRAGMA foreign_keys = ON`);
+      yield* sql
+        .batch([sql`PRAGMA cache_size = -1234`, sql`SELECT * FROM missing`])
+        .pipe(Effect.flip);
+      yield* sql`CREATE TABLE after_stop(name TEXT NOT NULL)`;
+      yield* Effect.promise(() => worker.terminate());
+
+      yield* sql`INSERT INTO after_stop VALUES ('saved')`;
+      assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [{ name: "saved" }]);
+      assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 0 }]);
+      assert.deepEqual(yield* sql`PRAGMA cache_size`, [{ cache_size: -1234 }]);
+
+      // A transaction must not carry on outside itself on the replacement.
+      const error = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO after_stop VALUES ('before the stop')`;
+            yield* Effect.promise(() => startedWorkers.at(-1)!.terminate());
+            yield* sql`INSERT INTO after_stop VALUES ('after the stop')`;
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.include(String(error.reason.cause), "Database writer exited");
+      yield* sql.withTransaction(sql`INSERT INTO after_stop VALUES ('next')`);
+      assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [
+        { name: "saved" },
+        { name: "next" },
+      ]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("fails a read-only transaction whose reader stops, then starts a new reader", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
@@ -955,4 +995,23 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       assert.deepEqual(yield* sql`SELECT COUNT(*) FROM blobs`.values, [[23]]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("fails with the statement error when SQLite already rolled the transaction back", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE blobs(value BLOB)`;
+    yield* sql`PRAGMA max_page_count = 20`;
+    // SQLITE_FULL makes SQLite end the transaction itself, so the cleanup ROLLBACK finds none.
+    const exit = yield* sql
+      .withTransaction(
+        Effect.forEach(
+          Array.from({ length: 100 }),
+          () => sql`INSERT INTO blobs VALUES (randomblob(4000))`,
+        ),
+      )
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.hasFails(exit), String(exit));
+    assert.isFalse(Exit.hasDies(exit), String(exit));
+  }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );

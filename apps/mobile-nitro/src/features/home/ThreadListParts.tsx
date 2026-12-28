@@ -2,14 +2,23 @@ import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-projec
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
   type ProjectFolderDot,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  threadGroupPinnable,
+  type ThreadGroupDestination,
+} from "@t3tools/client-runtime/state/thread-groups";
+import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
 import { Platform } from "nitro-ui-core";
+import { useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -19,10 +28,18 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
-import { ungroupThreadGroup } from "./threadGroupActions.ts";
+import {
+  chooseNewThreadInGroup,
+  runThreadGroupHeadingAction,
+  startNewThreadInGroup,
+  ungroupThreadGroup,
+} from "./threadGroupActions.ts";
+import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -83,7 +100,16 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   working: (theme) => theme.working,
 };
 
-const GROUP_MENU_ACTION_IDS = { edit: "group:edit", ungroup: "group:ungroup" } as const;
+const GROUP_MENU_ACTION_IDS = {
+  newThread: "group:new-thread",
+  edit: "group:edit",
+  ungroup: "group:ungroup",
+  pin: "group:pin",
+  settle: "group:settle",
+  wake: "group:wake",
+  snooze: "group:snooze",
+  snoozeCustom: "snooze:custom",
+} as const;
 const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
@@ -105,12 +131,25 @@ const GROUP_PRESSABLE_LAYOUT = {
   paddingRight: 4,
 };
 
-/** apps/mobile's ThreadListGroupHeader: toggles a group's rows, and long press or ⋯ edits it. */
+/**
+ * apps/mobile's ThreadListGroupHeader: toggles a group's rows, and long press or ⋯ pins, settles,
+ * snoozes or edits it.
+ */
 export function ThreadGroupHeader(props: {
   readonly heading: ThreadListGroupHeading;
   readonly sharedWakeLabelText: string | undefined;
   /** Every machine under the heading lets this connection change its threads. */
   readonly canEdit: boolean;
+  /** Every machine under the heading supports pinning and lets this connection change threads. */
+  readonly canPin: boolean;
+  /** Every machine under the heading supports settling and lets this connection triage. */
+  readonly canSettle: boolean;
+  /** Every machine under the heading supports snoozing and lets this connection triage. */
+  readonly canSnooze: boolean;
+  /** The snooze presets of the heading's first machine. */
+  readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  /** The projects and machines a new thread in the group can start in. */
+  readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
   readonly onToggle: () => void;
   readonly sidebarPane?: boolean;
 }) {
@@ -124,8 +163,33 @@ export function ThreadGroupHeader(props: {
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const ungroupTitle = m(msg("Ungroup threads"));
-  const contextMenuItems: ReadonlyArray<MenuEntry> = [
+  const settled = heading.section === "settled";
+  const snoozed = heading.section === "snoozed";
+  const pinned = heading.section === "pinned";
+  const snoozeTitle = m(msg("Snooze group"));
+  const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
+  // Resolved when the long-press menu opens, so the presets' times are current there.
+  const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
+  const newThreadTitle = m(msg("New thread in group"));
+  const leadingEntries: ReadonlyArray<MenuEntry> = [
+    ...(threadGroupPinnable(heading.section)
+      ? [
+          {
+            id: GROUP_MENU_ACTION_IDS.pin,
+            title: pinned ? m(msg("Unpin group")) : m(msg("Pin group")),
+            systemImage: pinned ? "pin.slash" : "pin",
+            disabled: !props.canPin,
+          },
+        ]
+      : []),
+    {
+      id: GROUP_MENU_ACTION_IDS.settle,
+      title: settled ? m(msg("Reopen group")) : m(msg("Settle group")),
+      systemImage: settled ? "arrow.uturn.backward" : "checkmark",
+      disabled: !props.canSettle,
+    },
+  ];
+  const editEntries: ReadonlyArray<MenuEntry> = [
     {
       id: GROUP_MENU_ACTION_IDS.edit,
       title: m(msg("Edit group")),
@@ -134,13 +198,90 @@ export function ThreadGroupHeader(props: {
     },
     {
       id: GROUP_MENU_ACTION_IDS.ungroup,
-      title: ungroupTitle,
+      title: m(msg("Ungroup threads")),
       systemImage: "list.bullet.indent",
       disabled: !props.canEdit,
       destructive: true,
     },
   ];
-  const overflowMenuItems: ReadonlyArray<MenuItem> = contextMenuItems.map((entry) => ({
+  const wakeEntry: MenuEntry = {
+    id: GROUP_MENU_ACTION_IDS.wake,
+    title: m(msg("Wake group")),
+    systemImage: "clock",
+    disabled: !props.canSnooze,
+  };
+  // The long-press menu lists the snooze presets in a submenu.
+  const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
+    const destinations = props.newThreadDestinations;
+    const newThreadEntry: MenuEntry =
+      destinations.length > 1
+        ? {
+            id: GROUP_MENU_ACTION_IDS.newThread,
+            title: newThreadTitle,
+            systemImage: "square.and.pencil",
+            children: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+              id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
+              title: projectLabel,
+              ...(environmentLabel === null ? {} : { subtitle: environmentLabel }),
+            })),
+          }
+        : {
+            id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+            title: newThreadTitle,
+            systemImage: "square.and.pencil",
+            disabled: destinations.length === 0,
+          };
+    if (snoozed) return [newThreadEntry, ...leadingEntries, wakeEntry, ...editEntries];
+    const presets = resolveThreadListSnoozePresets(
+      { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
+      m,
+    );
+    shownSnoozePresets.current = presets;
+    return [
+      newThreadEntry,
+      ...leadingEntries,
+      {
+        id: GROUP_MENU_ACTION_IDS.snooze,
+        title: snoozeTitle,
+        systemImage: "clock",
+        disabled: !props.canSnooze,
+        children: [
+          // Native submenus do not inherit the parent's disabled state.
+          ...presets.map((preset) => ({
+            id: `snooze:${preset.id}`,
+            title: preset.label,
+            subtitle: preset.whenLabel,
+            disabled: !props.canSnooze,
+          })),
+          {
+            id: GROUP_MENU_ACTION_IDS.snoozeCustom,
+            title: customSnoozeTitle,
+            disabled: !props.canSnooze,
+          },
+        ],
+      },
+      ...editEntries,
+    ];
+  };
+  // The ⋯ menu has no submenus, so its Snooze group asks for a custom time, as the selection bar's More menu does.
+  const overflowMenuItems: ReadonlyArray<MenuItem> = [
+    {
+      id: GROUP_MENU_ACTION_IDS.newThread,
+      title: newThreadTitle,
+      systemImage: "square.and.pencil",
+      disabled: props.newThreadDestinations.length === 0,
+    },
+    ...leadingEntries,
+    snoozed
+      ? wakeEntry
+      : {
+          id: GROUP_MENU_ACTION_IDS.snoozeCustom,
+          title: m(msg("Snooze group…")),
+          systemImage: "clock",
+          disabled: !props.canSnooze,
+        },
+    ...editEntries,
+  ].map((entry) => ({
     id: entry.id,
     title: entry.title,
     group: "",
@@ -150,8 +291,52 @@ export function ThreadGroupHeader(props: {
     ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
   }));
   const handleMenuAction = (id: string) => {
+    if (id === GROUP_MENU_ACTION_IDS.newThread) {
+      void chooseNewThreadInGroup(heading.group, props.newThreadDestinations);
+      return;
+    }
+    if (id.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
+      // An open menu keeps its items while the destinations change: look the project up, not a row.
+      const key = id.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
+      const destination = props.newThreadDestinations.find(
+        (entry) => scopedProjectKey(entry.projectRef) === key,
+      );
+      if (destination) startNewThreadInGroup(heading.group, destination);
+      return;
+    }
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
+    if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {
+      void runThreadGroupHeadingAction(heading, "pin");
+    }
+    if (id === GROUP_MENU_ACTION_IDS.settle && props.canSettle) {
+      void runThreadGroupHeadingAction(heading, "settle");
+    }
+    if (id === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) {
+      void runThreadGroupHeadingAction(heading, "wake");
+    }
+    if (!props.canSnooze) return;
+    if (id === GROUP_MENU_ACTION_IDS.snoozeCustom) {
+      void chooseCustomSnooze().then((snoozedUntil) => {
+        if (snoozedUntil !== undefined) void runThreadGroupHeadingAction(heading, { snoozedUntil });
+      });
+      return;
+    }
+    const selection = resolveThreadListSnoozeMenuSelection({
+      event: id,
+      displayedPresets: shownSnoozePresets.current,
+      now: new Date(),
+      presets: props.snoozePresetSettings,
+      resolve: m,
+    });
+    if (selection._tag === "selected") {
+      void runThreadGroupHeadingAction(heading, { snoozedUntil: selection.preset.snoozedUntil });
+    } else if (selection._tag === "expired") {
+      alert(
+        m(msg("Could not snooze group")),
+        m(msg("That snooze time has passed. Choose another time.")),
+      );
+    }
   };
   return (
     <View
@@ -247,6 +432,7 @@ export function ProjectFolderHeader(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const project = props.scope.representative;
   const sidebarPane = props.sidebarPane === true;
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
@@ -306,6 +492,7 @@ export function ProjectFolderHeader(props: {
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}
+          accessibilityTitle={m(msg`New thread in ${{ project: props.scope.title }}`)}
           layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="plus" size={14} color={mutedColor} />
@@ -313,6 +500,11 @@ export function ProjectFolderHeader(props: {
       )}
       <Pressable
         onPress={props.onToggle}
+        accessibilityTitle={
+          props.collapsed
+            ? m(msg`Open ${{ title: props.scope.title }}`)
+            : m(msg`Close ${{ title: props.scope.title }}`)
+        }
         layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
       >
         <Icon
@@ -435,7 +627,8 @@ export function HomeEmptyState(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
-  const insets = useSafeArea("top", "bottom", "left", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
@@ -443,7 +636,7 @@ export function HomeEmptyState(props: {
         alignItems: "center",
         justifyContent: "center",
         paddingTop: insets.top,
-        paddingBottom: insets.bottom,
+        paddingBottom: bottomInset,
         paddingLeft: insets.left + 32,
         paddingRight: insets.right + 32,
       }}

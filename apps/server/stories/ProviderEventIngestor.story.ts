@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  RuntimeRequestId,
-  MessageId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { RuntimeRequestId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -333,18 +330,23 @@ describe("Regressions: Provider Event Ingestion", () => {
     { name: "after the answer when read at the next prompt", atPromptStart: true },
   ])("[PR #45978] keeps a late-read steer $name", ({ atPromptStart }) => {
     const t1 = Thread.ref(`late-steer-${atPromptStart ? "prompt-start" : "queued"}`);
+    const steerStory = Story.make({
+      name: "steer-receipt",
+      providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+    });
     let queuedAt = -1;
     let answerAt = -1;
     const steerOf = (p: OrchestrationV2ThreadProjection) =>
       p.turnItems.find((item) => item.type === "user_message" && item.inputIntent === "steer");
     const answerOf = (p: OrchestrationV2ThreadProjection) =>
       p.turnItems.find((item) => item.id === "answer-before-steer");
-    return story(
+    return steerStory(
       Story.runningTurn(t1, "run the build"),
       Story.when(Thread.steer(t1, "Steer behind a command")),
       Story.call(Provider.steerTurn, { threadId: t1, text: "Steer behind a command" }),
+      Story.projection(t1, (p) => assert.equal(steerOf(p)?.status, "pending")),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.emit(Provider.noWait(Provider.steerUpdated(t1, { status: "pending" }))),
       Story.projection(t1, (p) => {
         queuedAt = steerOf(p)?.ordinal ?? -1;
       }),
