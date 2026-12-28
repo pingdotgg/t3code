@@ -4289,7 +4289,6 @@ it.effect("reads and preview_open use the remaining tab when the remembered tab 
         operation: "open",
         input: { show: false },
       });
-
       const evaluate = broker.invoke<unknown>({
         scope,
         operation: "evaluate",

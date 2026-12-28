@@ -3048,7 +3048,7 @@ const make = Effect.gen(function* () {
             findTab(request.threadId, request.tabId).pipe(
               Effect.catchTags({
                 ServerBrowserTabNotFoundError: () =>
-                  Effect.sync(() =>
+                  Effect.succeed(
                     mayFallBack
                       ? latestThreadTab(request.threadId, request.agentSessionId)
                       : undefined,
