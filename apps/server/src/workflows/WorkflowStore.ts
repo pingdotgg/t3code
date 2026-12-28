@@ -221,9 +221,11 @@ const stepResultKept = (value: Schema.Json): string => {
   const full = jsonText(value);
   if (full.length <= STEP_RESULT_KEPT) return full;
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    let cut: Schema.Json = value;
     for (let kept = STEP_RESULT_KEPT / 2; kept >= 50; kept = Math.floor(kept / 2)) {
-      const cut = jsonText(cutFields(value, kept));
-      if (cut.length <= STEP_RESULT_KEPT) return cut;
+      cut = cutFields(cut, kept);
+      const text = jsonText(cut);
+      if (text.length <= STEP_RESULT_KEPT) return text;
     }
   }
   return jsonText(stepResultCut(full));
