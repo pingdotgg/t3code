@@ -260,14 +260,15 @@ export const make = Effect.gen(function* () {
       const key = WorkspaceSearchIndex.workspaceSearchIndexKey(root, variant);
       const previous = searches.get(key);
       if (previous && previous.identity !== identity) {
-        yield* workspaceSearchIndexes.invalidate(key);
         searches.delete(key);
+        yield* workspaceSearchIndexes.invalidate(key);
       }
     }
     if (searching) {
       const now = yield* Clock.currentTimeMillis;
+      // A refresh just before the timeout keeps an index for one more, and it needs its identity.
       for (const [key, search] of searches) {
-        if (now - search.at >= indexIdleMillis) searches.delete(key);
+        if (now - search.at >= 2 * indexIdleMillis) searches.delete(key);
       }
       searches.set(WorkspaceSearchIndex.workspaceSearchIndexKey(root, searching), {
         at: now,
