@@ -46,6 +46,7 @@ export interface ConnectionDiagnosisInput {
     "status" | "endpointFailure" | "endpointStatus" | "offlineReason"
   > | null;
   readonly clientVersion?: string | undefined;
+  /** From the last connection; the host may have been updated since. */
   readonly serverVersion?: string | null | undefined;
   readonly isSandbox?: boolean | undefined;
   readonly sandboxSleepState?: SandboxSleepState | null | undefined;
@@ -552,7 +553,7 @@ export function presentConnectionDiagnosis(
     relayPath ? "S3 Connect" : resolve(msg({ context: "connection route" })`Direct`),
   );
   add(resolve(msg("App version")), input.clientVersion);
-  add(resolve(msg("Host version")), input.serverVersion);
+  add(resolve(msg("Last known host version")), input.serverVersion);
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 

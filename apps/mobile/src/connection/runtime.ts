@@ -61,8 +61,10 @@ const layerProvidedClientConnection = layerClientState.pipe(
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       // Exceeds the server's 20 s heartbeat so healthy idle sockets send no client Ping frames,
-      // letting mobile radios sleep for the full 20 s window. Silent drops still time out at 30 s.
+      // letting mobile radios sleep for the full 20 s window.
       pingInterval: "25 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
     }),
   ),
   Layer.provideMerge(

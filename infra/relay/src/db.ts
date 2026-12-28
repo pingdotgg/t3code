@@ -38,7 +38,7 @@ export class RelayTransactions extends Context.Service<
 // A fork's relay can adopt its own, smaller database; T3 Code's values are the defaults.
 const relayDatabase = {
   name: process.env.RELAY_DATABASE_NAME ?? "t3coderelay",
-  clusterSize: process.env.RELAY_DATABASE_CLUSTER_SIZE ?? "PS_640",
+  clusterSize: process.env.RELAY_DATABASE_CLUSTER_SIZE ?? "PS_1280",
   replicas: Number(process.env.RELAY_DATABASE_REPLICAS ?? "2"),
   pooled: process.env.RELAY_DATABASE_POOLED === "true",
 };
@@ -85,14 +85,13 @@ export const RelayHyperdrive = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const { runtimeRole } = yield* PlanetscaleDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    // Hyperdrive opens every connection the limit allows; Postgres burns more CPU per query as
-    // backends grow (150 cost ~10 points on PS-320; at 80 the busiest regional pool queued on
-    // PS-640). It pools itself, so PgBouncer only adds work, except on a fork's small database,
-    // which has fewer connection slots than this limit.
+    // Hyperdrive pools itself, so PgBouncer only adds work, except on a fork's small database with
+    // fewer connection slots than this limit. Too low a limit queues clients while Postgres idles;
+    // more backends cost CPU, and Hyperdrive can briefly exceed it: stay well under 250.
     origin: relayDatabase.pooled ? runtimeRole.pooledOrigin : runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 120 : 40,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 180 : 40,
   });
 });

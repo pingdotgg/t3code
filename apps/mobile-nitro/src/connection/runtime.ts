@@ -180,6 +180,8 @@ const layerConnection = layerClientState.pipe(
       directWebSocketHeaders: true,
       // Exceeds the server's 20 s heartbeat so healthy idle sockets send no client Ping frames.
       pingInterval: "25 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),
   ),

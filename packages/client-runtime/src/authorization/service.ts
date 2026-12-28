@@ -397,7 +397,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     yield* assertSession(identity);
     const [clerkToken, deviceId] = yield* Effect.all(
       [
-        cloudSession.clerkToken.pipe(Effect.withSpan("relay.connection.cloudSessionToken.resolve")),
+        cloudSession.clerkToken.pipe(
+          // The sign-in service failed here, before any request reached the host.
+          Effect.mapError((error) =>
+            error._tag === "ConnectionTransientError"
+              ? new ConnectionTransientError({ ...error, hop: "relay" })
+              : error,
+          ),
+          Effect.withSpan("relay.connection.cloudSessionToken.resolve"),
+        ),
         deviceIdentity.deviceId.pipe(Effect.withSpan("relay.connection.deviceIdentity.resolve")),
       ],
       { concurrency: "unbounded" },

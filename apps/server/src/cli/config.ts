@@ -10,6 +10,7 @@ import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serve
 import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import { SecretRequestPersistence } from "@t3tools/contracts/settings";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -628,6 +629,12 @@ const parseDurationInput = (value: string): Duration.Duration | null => {
   return Option.isSome(decoded) ? decoded.value : null;
 };
 
+const invalidDuration = Effect.fail(
+  new SchemaIssue.InvalidValue({
+    message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
+  }),
+);
+
 export const DurationFromString = Schema.String.pipe(
   Schema.decodeTo(
     Schema.Duration,
@@ -637,13 +644,29 @@ export const DurationFromString = Schema.String.pipe(
         if (duration !== null) {
           return Effect.succeed(duration);
         }
-        return Effect.fail(
-          new SchemaIssue.InvalidValue({
-            message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
-          }),
-        );
+        return invalidDuration;
       },
       encode: (duration) => Effect.succeed(Duration.format(duration)),
+    }),
+  ),
+);
+
+/** A token lifetime: `Infinity` or `100000000000d` would put the expiry outside the dates a token can carry. */
+export const TtlFromString = DurationFromString.pipe(
+  Schema.decodeTo(
+    Schema.Duration,
+    SchemaTransformation.transformEffect({
+      decode: (ttl) =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            Number.isNaN(
+              DateTime.add(now, { milliseconds: Duration.toMillis(ttl) }).epochMilliseconds,
+            )
+              ? invalidDuration
+              : Effect.succeed(ttl),
+          ),
+        ),
+      encode: Effect.succeed,
     }),
   ),
 );

@@ -27,6 +27,9 @@ import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
 import type { RelayEnvironmentLinkKind } from "../persistence/schema.ts";
 
+// Matches `verifyRelayJwt`, which accepts a challenge for this long past its expiry.
+const LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS = 60;
+
 export class EnvironmentLinkProofExpired extends Schema.TaggedError<EnvironmentLinkProofExpired>()(
   "EnvironmentLinkProofExpired",
   {
@@ -282,7 +285,10 @@ const make = Effect.gen(function* () {
         thumbprint: "relay-environment-link-challenge",
         jti: challenge.jti,
         iat: challenge.iat,
-        expiresAt: expiresAt.value,
+        // Its own expiry, not the proof's: a host with a slow clock signs proofs that end sooner.
+        expiresAt: DateTime.makeUnsafe(
+          (challenge.exp + LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS + 1) * 1_000,
+        ),
       });
       if (!consumedChallenge) {
         return yield* new EnvironmentLinkProofInvalid({

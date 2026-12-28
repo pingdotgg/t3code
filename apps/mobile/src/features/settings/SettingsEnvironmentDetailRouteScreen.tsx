@@ -321,9 +321,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 <SettingsSection title="S3 Code">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
-                      <T>
-                        Version <Var>{version}</Var>
-                      </T>
+                      {connected ? (
+                        <T>
+                          Version <Var>{version}</Var>
+                        </T>
+                      ) : (
+                        gt`Last known host version ${{ version: config.environment.serverVersion }}`
+                      )}
                     </Text>
                     {managedPolicy ? (
                       <Text className="text-sm text-foreground-muted">

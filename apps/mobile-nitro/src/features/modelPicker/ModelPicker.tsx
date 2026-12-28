@@ -92,7 +92,7 @@ import {
   optionDescriptors,
   withOption,
 } from "./modelOptions.ts";
-import { ProviderIcon } from "./ProviderIcon.tsx";
+import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -189,6 +189,7 @@ export function useModelSummary(ref: ThreadRef) {
     driver: current?.driver ?? null,
     modelCount: multipleModels?.length,
     iconUrl: current?.providerIconUrl ?? null,
+    badge: multipleModels ? undefined : current?.providerBadge,
     label: multipleModels
       ? m(modelCountLabel(multipleModels.length))
       : (current?.shortName ?? selection?.model ?? m(msg("Model"))),
@@ -202,9 +203,15 @@ type RailRowMap = {
     readonly title: string;
     readonly driver: string | null;
     readonly iconUrl: string | null;
+    readonly badge: ModelOption["providerBadge"];
     readonly selected: boolean;
   };
 };
+
+const isSameBadge = (left: ModelOption["providerBadge"], right: ModelOption["providerBadge"]) =>
+  left?.showBadge === right?.showBadge &&
+  left?.initials === right?.initials &&
+  left?.accentColor === right?.accentColor;
 
 type MainRowMap = {
   header: {
@@ -218,6 +225,8 @@ type MainRowMap = {
     readonly selected: boolean;
     readonly favorite: boolean;
     readonly showProvider: boolean;
+    /** Another listed row has an account badge, so every title starts after one. */
+    readonly reserveBadge: boolean;
   };
   legacyToggle: {
     readonly providerKey: string;
@@ -251,10 +260,13 @@ type OptionsState = {
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
 const OptionsContext = createContext<OptionsState | null>(null);
+const RAIL_WIDTH = 58;
 /** How far the model list fades out above the pinned options. */
 const OPTIONS_FADE = 20;
 /** How far the lists fade under the grabber or search field. */
 const SEARCH_FADE = 12;
+/** A row's 20 pt provider icon with the widest usual two-letter account badge. */
+const BADGED_ICON_WIDTH = 42;
 /** Below this much room (a phone in landscape) the options scroll at the end of the models. */
 const PINNED_OPTIONS_MIN_HEIGHT = 400;
 
@@ -280,12 +292,27 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
-          <ProviderIcon
-            driver={props.driver}
-            iconUrl={props.iconUrl}
-            size={24}
-            opacity={props.selected ? 1 : 0.72}
-          />
+          // Android clips a faded view to its bounds, and the badge hangs outside the icon's.
+          <View
+            layout={{
+              width: RAIL_WIDTH,
+              height: 44,
+              justifyContent: "center",
+              alignItems: "center",
+            }}
+            style={{ opacity: props.selected ? 1 : 0.72 }}
+          >
+            <ProviderInstanceIcon
+              driver={props.driver}
+              iconUrl={props.iconUrl}
+              displayName={props.title}
+              accentColor={props.badge?.accentColor}
+              badgeText={props.badge?.initials}
+              showBadge={props.badge?.showBadge === true}
+              surfaceColor={props.selected ? theme.groupedCard : theme.screen}
+              size={24}
+            />
+          </View>
         )}
       </Pressable>
     </View>
@@ -354,11 +381,23 @@ function ModelRowView(props: MainRowMap["model"]) {
           }}
         >
           {props.showProvider ? (
-            <ProviderIcon
-              driver={props.option.driver}
-              iconUrl={props.option.providerIconUrl}
-              size={20}
-            />
+            <View
+              layout={{
+                minWidth: props.reserveBadge ? BADGED_ICON_WIDTH : 20,
+                alignItems: "flex-start",
+              }}
+            >
+              <ProviderInstanceIcon
+                driver={props.option.driver}
+                iconUrl={props.option.providerIconUrl}
+                displayName={props.option.providerLabel}
+                accentColor={props.option.providerBadge?.accentColor}
+                badgeText={props.option.providerBadge?.initials}
+                showBadge={props.option.providerBadge?.showBadge === true}
+                surfaceColor={props.selected ? theme.groupedCard : theme.screen}
+                size={20}
+              />
+            </View>
           ) : null}
           <View layout={{ flex: 1, paddingTop: 6, paddingBottom: 6, gap: 2 }}>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -897,6 +936,7 @@ function ModelPickerContent() {
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
+            isSameBadge(left.data.badge, right.data.badge) &&
             left.data.selected === right.data.selected,
         },
       }),
@@ -916,12 +956,14 @@ function ModelPickerContent() {
             left.data.option.label === right.data.option.label &&
             left.data.option.providerLabel === right.data.option.providerLabel &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
+            isSameBadge(left.data.option.providerBadge, right.data.option.providerBadge) &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.option.notice === right.data.option.notice &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
-            left.data.showProvider === right.data.showProvider,
+            left.data.showProvider === right.data.showProvider &&
+            left.data.reserveBadge === right.data.reserveBadge,
           legacyToggle: (left, right) =>
             left.data.providerKey === right.data.providerKey &&
             left.data.expanded === right.data.expanded,
@@ -969,6 +1011,7 @@ function ModelPickerContent() {
         title: m(msg({ context: "section heading for favorite models" })`Favorites`),
         driver: null,
         iconUrl: null,
+        badge: undefined,
         selected: rail === "favorites",
       },
     },
@@ -980,6 +1023,7 @@ function ModelPickerContent() {
         title: group.providerLabel,
         driver: group.driver as string | null,
         iconUrl: group.providerIconUrl,
+        badge: group.providerBadge,
         selected: rail === group.providerKey,
       },
     })),
@@ -1040,6 +1084,7 @@ function ModelPickerContent() {
       },
     });
   } else {
+    const reserveBadge = visible.some((option) => option.providerBadge?.showBadge);
     for (const option of visible) {
       mainItems.push({
         type: "model",
@@ -1051,6 +1096,7 @@ function ModelPickerContent() {
             : option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
+          reserveBadge,
         },
       });
     }
@@ -1094,7 +1140,7 @@ function ModelPickerContent() {
           }}
           style={{ background: theme.screen }}
         >
-          <View layout={{ width: 58 }}>
+          <View layout={{ width: RAIL_WIDTH }}>
             <List
               dataSource={railDataSource}
               renderers={railRenderers}

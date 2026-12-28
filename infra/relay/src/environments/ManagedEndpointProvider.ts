@@ -441,6 +441,25 @@ function isManagedEndpointNotFound(cause: unknown): boolean {
   return "cause" in cause && isManagedEndpointNotFound(cause.cause);
 }
 
+/**
+ * The kind of refusal when Cloudflare turned a record down as invalid or conflicting, or null for any
+ * other failure. The SDK gives timeouts, rate limits, auth and server errors their own tags, even
+ * when they arrive as a 400. Its own span has Cloudflare's message.
+ */
+function managedEndpointDnsRefusal(cause: unknown): string | null {
+  if (typeof cause !== "object" || cause === null || !("_tag" in cause)) {
+    return null;
+  }
+  switch (cause._tag) {
+    case "BadRequest":
+    case "Conflict":
+    case "DnsRecordAlreadyExists":
+      return cause._tag;
+    default:
+      return null;
+  }
+}
+
 export class CloudflareApiPaused extends Schema.TaggedError<CloudflareApiPaused>()(
   "CloudflareApiPaused",
   { retryAfterMillis: Schema.Number },
@@ -709,39 +728,40 @@ const make = Effect.gen(function* () {
         return preferredDnsRecordId;
       }
     }
-    const existingDnsRecords = yield* dns.listRecords(hostname);
-    const existingDnsRecordId = yield* updateExistingDnsRecords(
-      existingDnsRecords,
-      preferredDnsRecordId,
-      dnsRecord,
-    );
-    if (existingDnsRecordId !== null) {
-      return existingDnsRecordId;
-    }
+    // Listing takes about a second and can outlast the whole request, so it waits until Cloudflare
+    // refuses the record. An attempt that was cut off after creating it causes that.
     return yield* dns.createRecord(dnsRecord).pipe(
       Effect.map((record) => record.id),
       Effect.catchTags({
         ManagedEndpointDnsClientError: (createError) =>
-          isDnsRecordQuotaExceeded(createError.cause)
-            ? Effect.fail(createError)
-            : Effect.gen(function* () {
-                let records = yield* dns.listRecords(hostname);
-                for (let attempt = 0; records.length === 0 && attempt < 4; attempt++) {
-                  yield* Effect.sleep("200 millis");
-                  records = yield* dns.listRecords(hostname);
-                }
-                return records;
-              }).pipe(
-                Effect.flatMap((records) =>
-                  records.length > 0
-                    ? updateExistingDnsRecords(records, preferredDnsRecordId, dnsRecord)
-                    : Effect.fail(createError),
-                ),
-                Effect.filterOrFail(
-                  (dnsRecordId) => dnsRecordId !== null,
-                  () => createError,
-                ),
-              ),
+          Effect.gen(function* () {
+            const refusal = managedEndpointDnsRefusal(createError.cause);
+            if (refusal === null || isDnsRecordQuotaExceeded(createError.cause)) {
+              return yield* createError;
+            }
+            yield* Effect.annotateCurrentSpan({
+              "relay.managed_endpoint.dns_create_refusal": refusal,
+            });
+            let records = yield* dns.listRecords(hostname);
+            for (let attempt = 0; records.length === 0 && attempt < 4; attempt++) {
+              yield* Effect.sleep("200 millis");
+              records = yield* dns.listRecords(hostname);
+            }
+            yield* Effect.annotateCurrentSpan({
+              "relay.managed_endpoint.dns_record_found": records.length > 0,
+            });
+            return records;
+          }).pipe(
+            Effect.flatMap((records) =>
+              records.length > 0
+                ? updateExistingDnsRecords(records, preferredDnsRecordId, dnsRecord)
+                : Effect.fail(createError),
+            ),
+            Effect.filterOrFail(
+              (dnsRecordId) => dnsRecordId !== null,
+              () => createError,
+            ),
+          ),
       }),
     );
   });

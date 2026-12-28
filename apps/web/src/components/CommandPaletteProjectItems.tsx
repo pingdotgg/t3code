@@ -108,6 +108,7 @@ export function buildProjectSearchItems(
 /** Projects to start a thread in or move one to, with the "No project" row in its place. */
 export function buildNewThreadInProjectItems(
   input: ProjectItemsInput & {
+    readonly searchScope: "group" | "project";
     readonly entries: ReadonlyArray<{
       readonly group: Pick<SidebarProjectSnapshot, "displayName" | "pinned">;
       readonly targetProject: Project;
@@ -129,7 +130,10 @@ export function buildNewThreadInProjectItems(
       .map(({ group, targetProject }) => ({ ...targetProject, displayName: group.displayName })),
     valuePrefix: "new-thread-in",
     searchTerms: (project) => {
-      const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+      const group =
+        input.searchScope === "group"
+          ? input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)
+          : undefined;
       const location = input.locationByEnvironmentId.get(project.environmentId);
       return [
         ...(group?.memberProjects.flatMap((member) => {
