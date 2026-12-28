@@ -49,6 +49,9 @@ const RELOAD_SETTLE = "300 millis";
 // How often a change held back by unfinished runs, or an engine that did not start, is tried
 // again, so it goes in once the runs end or the failure clears.
 const HELD_RETRY = "15 seconds";
+// macOS can drop a file event under load and say nothing, so the files are also compared with
+// what was loaded from them.
+const MISSED_EDIT_CHECK = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
@@ -411,6 +414,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const definitionNames = (all: ReadonlyArray<string>) =>
     all.filter((entry) => DEFINITION_FILE.test(entry));
   const names = Effect.map(entries, definitionNames);
+  // A leading dot keeps a file out on purpose; any other code file left out is a surprise.
+  const misnamedIn = (all: ReadonlyArray<string>) =>
+    all.filter((entry) => /^[^.].*\.(ts|mts|js|mjs)$/.test(entry) && !DEFINITION_FILE.test(entry));
 
   /** A fresh engine for these definitions in its own scope, or the failure that stopped it. */
   const build = Effect.fn("WorkflowRuntime.build")(function* (
@@ -516,11 +522,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       return false;
     }
     const present = definitionNames(listed.value);
-    // A leading dot keeps a file out on purpose; any other code file left out is a surprise.
     const wasMisnamed = misnamed;
-    misnamed = listed.value
-      .filter((entry) => /^[^.].*\.(ts|mts|js|mjs)$/.test(entry) && !DEFINITION_FILE.test(entry))
-      .map((entry) => ({ message: `It is not loaded. ${NAMING}`, file: entry }));
+    misnamed = misnamedIn(listed.value).map((entry) => ({
+      message: `It is not loaded. ${NAMING}`,
+      file: entry,
+    }));
     const renamed =
       misnamed.map((problem) => problem.file).join("/") !==
       wasMisnamed.map((problem) => problem.file).join("/");
@@ -667,7 +673,31 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
           ),
     ),
   );
+  /** Whether the folder differs from what the last reload saw. */
+  const missedEdit = Effect.gen(function* () {
+    const listed = yield* Effect.option(entries);
+    if (Option.isNone(listed)) return false;
+    const present = definitionNames(listed.value);
+    if ([...seen.keys()].some((known) => !present.includes(known))) return true;
+    if (misnamedIn(listed.value).join("/") !== misnamed.map((problem) => problem.file).join("/")) {
+      return true;
+    }
+    for (const name of present) {
+      const source = yield* fileSystem
+        .readFileString(path.join(directory, name))
+        .pipe(Effect.option);
+      if (Option.isNone(source)) continue;
+      if (seen.get(name) !== (yield* snapshot(source.value, helpers.get(name) ?? []))) return true;
+    }
+    return false;
+  });
+  const missedEdits = Stream.tick(MISSED_EDIT_CHECK).pipe(
+    Stream.drop(1),
+    Stream.filterEffect(() => lock.withPermits(1)(missedEdit)),
+  );
   yield* watchDirectoryPath(directory, watchFolder, Ref.getAndSet(directoryMissing, false)).pipe(
+    // Through the same settling as an event, so a save caught half written is not loaded.
+    Stream.merge(missedEdits),
     Stream.debounce(RELOAD_SETTLE),
     Stream.runForEach(() =>
       lock
