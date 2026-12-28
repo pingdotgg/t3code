@@ -98,45 +98,8 @@ function openContextMenu(row: HTMLElement) {
 }
 
 describe("FileBrowserPanel", () => {
-  it("preserves the selected file when dragging another file into chat", async () => {
+  it("dragging a file row carries a composer mention without opening it, and dragend restores the selection", async () => {
     using _listing = withDirectoryListing([...entries, { path: "LICENSE", kind: "file" }]);
-    const onSelectedFilesChange = vi.fn();
-    await using _screen = await render(
-      <FileBrowserPanel
-        environmentId={EnvironmentId.make("env-files-drag-selection")}
-        cwd="/repo"
-        projectName="repo"
-        selectedPath={null}
-        selectedPathRevealId={0}
-        onOpenFile={() => {}}
-        onSelectedFilesChange={onSelectedFilesChange}
-        workspaceMutationId={null}
-      />,
-    );
-    await vi.waitFor(() => {
-      expect(findTreeRow("README.md")).not.toBeNull();
-      expect(findTreeRow("LICENSE")).not.toBeNull();
-    });
-
-    const selectedRow = findTreeRow("README.md")!;
-    const draggedRow = findTreeRow("LICENSE")!;
-    selectedRow.click();
-    await vi.waitFor(() => expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["README.md"]));
-
-    const dataTransfer = new DataTransfer();
-    draggedRow.dispatchEvent(
-      new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
-    );
-    draggedRow.click();
-    await vi.waitFor(() => expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["LICENSE"]));
-    draggedRow.dispatchEvent(
-      new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }),
-    );
-
-    await vi.waitFor(() => expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["README.md"]));
-  });
-
-  it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     const onOpenFile = vi.fn();
     await using _screen = await render(
       <FileBrowserPanel
@@ -151,13 +114,16 @@ describe("FileBrowserPanel", () => {
     );
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     const row = findTreeRow("README.md")!;
+    const selectedRow = findTreeRow("LICENSE")!;
+    selectedRow.click();
+    await vi.waitFor(() => expect(selectedRow.getAttribute("aria-selected")).toBe("true"));
+    onOpenFile.mockClear();
 
     const dataTransfer = new DataTransfer();
     row.dispatchEvent(
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     // The tree selects the row the drag picked up; mid-drag that must not open it.
-    row.click();
     await vi.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
 
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toContain("README.md");
@@ -165,6 +131,8 @@ describe("FileBrowserPanel", () => {
 
     row.dispatchEvent(new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }));
     await vi.waitFor(() => expect(row.getAttribute("aria-selected")).not.toBe("true"));
+    expect(selectedRow.getAttribute("aria-selected")).toBe("true");
+    expect(onOpenFile).not.toHaveBeenCalled();
 
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(1));

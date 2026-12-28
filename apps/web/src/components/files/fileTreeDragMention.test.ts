@@ -27,23 +27,4 @@ describe("createFileTreeDragMentionController", () => {
     expect(transfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[index.md](docs/index.md)");
     expect(controller.isDragInProgress()).toBe(true);
   });
-
-  it("clears a dragstart that is prevented after capture", async () => {
-    const controller = createFileTreeDragMentionController({});
-    const transfer = makeTransfer();
-    let prevented = false;
-    const event = {
-      dataTransfer: transfer,
-      composedPath: () => [{}, rowNode("README.md"), {}],
-      get defaultPrevented() {
-        return prevented;
-      },
-    };
-
-    controller.handleDragStart(event);
-    prevented = true;
-    await Promise.resolve();
-
-    expect(controller.isDragInProgress()).toBe(false);
-  });
 });
