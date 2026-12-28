@@ -571,7 +571,7 @@
   "b4dc01021faf4127": "Verknüpfe diese Umgebung mit T3 Connect, um eine öffentliche URL zu erhalten.",
   "c197c95f5ed66584": "Nur dieser Computer kann diese Adresse aufrufen. Verknüpfe T3 Connect für eine öffentliche URL.",
   "656bc2938fa43ab7": "Funktioniert überall, wo die Adresse dieser Umgebung erreichbar ist, zum Beispiel über Tailscale oder deinen eigenen Proxy. Verknüpfe T3 Connect für eine öffentliche URL.",
-  "d2d5eb00c9005b0e": [["count", "plural", { "one": [["count"], " übersprungene anzeigen"], "other": [["count"], " übersprungene anzeigen"] }]],
+  "d2d5eb00c9005b0e": [["count", "plural", { "one": [["count"], " übersprungenen Lauf anzeigen"], "other": [["count"], " übersprungene anzeigen"] }]],
   "a39bd5adbd093b60": "Braucht dich",
   "8f12754030c723ca": "Arbeitet",
   "295506a7f56f39ef": "Pausiert",
