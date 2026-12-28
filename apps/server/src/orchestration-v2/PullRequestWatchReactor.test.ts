@@ -23,6 +23,7 @@ import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSou
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -1467,6 +1468,52 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  // regression: #68065 one slow host held the wakes of every other thread until the pass ended
+  it.effect("wakes a thread while another thread's pull request is still being read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const merged = yield* createWatchedThread("read-merged");
+      const slow = yield* createWatchedThread("read-slow");
+      const slowRead = yield* Deferred.make<void>();
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: ({ projectId, number }) => {
+                const detail = watchedPullRequestDetail({
+                  projectId,
+                  number,
+                  at: "2026-10-02T12:00:00.000Z",
+                });
+                return projectId === `${slow.threadId}-project`
+                  ? Deferred.succeed(slowRead, undefined).pipe(
+                      Effect.andThen(Effect.sleep("5 minutes")),
+                      Effect.as(detail),
+                    )
+                  : Effect.succeed({ ...detail, state: "merged" as const });
+              },
+            }),
+          ),
+        ),
+      );
+      const wakes = Effect.map(
+        orchestrator.getThreadRecords(merged.threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+      const sweep = yield* Effect.forkChild(reactor.sweep);
+      yield* Deferred.await(slowRead);
+      yield* TestClock.adjust("1 minute");
+      const duringSlowRead = yield* wakes;
+      yield* TestClock.adjust("5 minutes");
+      yield* Fiber.join(sweep);
+
+      assert.deepEqual(yield* wakes, ["#7: merged, stopped watching"]);
+      assert.deepEqual(duringSlowRead, ["#7: merged, stopped watching"]);
+    }),
+  );
 
   it.effect("batches approvals and failures separately per watched head", () =>
     Effect.gen(function* () {
