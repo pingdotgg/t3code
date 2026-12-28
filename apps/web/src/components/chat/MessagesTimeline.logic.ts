@@ -85,10 +85,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentThreadStatus,
-  ThreadHistoryGapSeam,
-} from "@t3tools/client-runtime/state/threads";
+import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
@@ -395,68 +392,6 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   }
   // LegendList double-subtracts the composer inset, so its isAtEnd is only a fallback.
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
-}
-
-export type OpeningCatchUpPhase = "pending" | "catching-up" | "settled";
-
-export interface OpeningCatchUpState {
-  readonly identity: string;
-  readonly phase: OpeningCatchUpPhase;
-}
-
-export interface OpeningCatchUpInput {
-  readonly identity: string;
-  readonly detailLoaded: boolean;
-  readonly detailBehindShell: boolean;
-  readonly threadStatus: EnvironmentThreadStatus;
-  readonly syncFailed: boolean;
-  readonly openingAtEnd: boolean;
-}
-
-export function nextOpeningCatchUp(
-  current: OpeningCatchUpState | null,
-  input: OpeningCatchUpInput,
-): OpeningCatchUpState {
-  if (current?.identity !== input.identity) {
-    return { identity: input.identity, phase: "pending" };
-  }
-  if (current.phase === "pending") {
-    if (
-      input.detailLoaded &&
-      input.detailBehindShell &&
-      input.threadStatus === "live" &&
-      input.openingAtEnd
-    ) {
-      return { identity: input.identity, phase: "catching-up" };
-    }
-    if (input.detailLoaded || input.syncFailed || input.threadStatus === "deleted") {
-      return { identity: input.identity, phase: "settled" };
-    }
-    return current;
-  }
-  if (
-    current.phase === "catching-up" &&
-    (!input.detailLoaded ||
-      !input.detailBehindShell ||
-      !input.openingAtEnd ||
-      input.syncFailed ||
-      (input.threadStatus !== "live" && input.threadStatus !== "synchronizing"))
-  ) {
-    return { identity: input.identity, phase: "settled" };
-  }
-  return current;
-}
-
-export function isOpeningCatchUp(state: OpeningCatchUpState, input: OpeningCatchUpInput): boolean {
-  return (
-    state.identity === input.identity &&
-    state.phase === "catching-up" &&
-    input.detailLoaded &&
-    input.detailBehindShell &&
-    input.openingAtEnd &&
-    !input.syncFailed &&
-    (input.threadStatus === "live" || input.threadStatus === "synchronizing")
-  );
 }
 
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {

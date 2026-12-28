@@ -33,12 +33,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
-  isOpeningCatchUp,
   liveAnswerPreview,
-  nextOpeningCatchUp,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
-  type OpeningCatchUpInput,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
@@ -4345,81 +4342,4 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
-});
-
-describe("opening catch-up", () => {
-  const input = (overrides: Partial<OpeningCatchUpInput> = {}): OpeningCatchUpInput => ({
-    identity: "thread-a",
-    detailLoaded: false,
-    detailBehindShell: false,
-    threadStatus: "live",
-    syncFailed: false,
-    openingAtEnd: true,
-    ...overrides,
-  });
-
-  it("hides a warm resume at the end until the detail catches up", () => {
-    const loading = input({ threadStatus: "empty" });
-    const pending = nextOpeningCatchUp(nextOpeningCatchUp(null, loading), loading);
-    expect(pending.phase).toBe("pending");
-    expect(isOpeningCatchUp(pending, loading)).toBe(false);
-
-    const behind = input({ detailLoaded: true, detailBehindShell: true });
-    const catchingUp = nextOpeningCatchUp(pending, behind);
-    expect(catchingUp.phase).toBe("catching-up");
-    expect(isOpeningCatchUp(catchingUp, behind)).toBe(true);
-
-    const caughtUp = input({ detailLoaded: true, detailBehindShell: false });
-    const settled = nextOpeningCatchUp(catchingUp, caughtUp);
-    expect(settled.phase).toBe("settled");
-    expect(isOpeningCatchUp(settled, caughtUp)).toBe(false);
-  });
-
-  it("keeps a thread that was not behind visible", () => {
-    const loaded = input({ detailLoaded: true });
-    const state = nextOpeningCatchUp(nextOpeningCatchUp(null, loaded), loaded);
-    expect(state.phase).toBe("settled");
-    expect(isOpeningCatchUp(state, loaded)).toBe(false);
-  });
-
-  it("does not hide a thread opened away from the end", () => {
-    const away = input({ detailLoaded: true, detailBehindShell: true, openingAtEnd: false });
-    const state = nextOpeningCatchUp(nextOpeningCatchUp(null, away), away);
-    expect(state.phase).toBe("settled");
-    expect(isOpeningCatchUp(state, away)).toBe(false);
-  });
-
-  it("reveals the timeline when the catch-up fails or disconnects", () => {
-    const behind = input({ detailLoaded: true, detailBehindShell: true });
-    const catchingUp = nextOpeningCatchUp(nextOpeningCatchUp(null, input()), behind);
-    expect(catchingUp.phase).toBe("catching-up");
-
-    const disconnected = { ...behind, threadStatus: "cached" as const };
-    const settled = nextOpeningCatchUp(catchingUp, disconnected);
-    expect(settled.phase).toBe("settled");
-    expect(isOpeningCatchUp(settled, disconnected)).toBe(false);
-
-    const failed = { ...behind, syncFailed: true };
-    expect(nextOpeningCatchUp(catchingUp, failed).phase).toBe("settled");
-  });
-
-  it("does not hide again when the shell moves ahead after the catch-up", () => {
-    const behind = input({ detailLoaded: true, detailBehindShell: true });
-    const catchingUp = nextOpeningCatchUp(nextOpeningCatchUp(null, input()), behind);
-    const caughtUp = input({ detailLoaded: true, detailBehindShell: false });
-    const settled = nextOpeningCatchUp(catchingUp, caughtUp);
-    expect(settled.phase).toBe("settled");
-
-    const aheadAgain = input({ detailLoaded: true, detailBehindShell: true });
-    expect(nextOpeningCatchUp(settled, aheadAgain)).toBe(settled);
-    expect(isOpeningCatchUp(settled, aheadAgain)).toBe(false);
-  });
-
-  it("resets when the thread changes", () => {
-    const behind = input({ detailLoaded: true, detailBehindShell: true });
-    const catchingUp = nextOpeningCatchUp(nextOpeningCatchUp(null, input()), behind);
-    const other = input({ identity: "thread-b" });
-    const reset = nextOpeningCatchUp(catchingUp, other);
-    expect(reset).toEqual({ identity: "thread-b", phase: "pending" });
-  });
 });

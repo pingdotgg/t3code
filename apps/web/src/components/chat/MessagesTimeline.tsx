@@ -16,7 +16,6 @@ import {
   type ThreadHistoryAutoLoadState,
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
-  type EnvironmentThreadStatus,
 } from "@t3tools/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -124,10 +123,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
-  nextOpeningCatchUp,
-  isOpeningCatchUp,
   type MessagesTimelineRow,
-  type OpeningCatchUpState,
   type TimelineLatestRun,
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
@@ -323,10 +319,8 @@ interface MessagesTimelineProps {
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
   detailBehindShell?: boolean;
-  /** The thread's detail has loaded, so detailBehindShell compares real rows. */
-  detailLoaded?: boolean;
-  threadStatus?: EnvironmentThreadStatus;
-  syncFailed?: boolean;
+  /** See createThreadOpeningHoldAtom. */
+  openingHeld?: boolean;
   runningRunId?: RunId | null;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
@@ -472,9 +466,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
-  detailLoaded = true,
-  threadStatus = "live",
-  syncFailed = false,
+  openingHeld = false,
   runningRunId = null,
   turnDiffSummaries,
   routeThreadKey,
@@ -820,19 +812,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition?.atEnd !== false &&
     lastUserMessageRowIndex(rows) >= 0;
   const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
-  const openingAtEnd = !opensAwayFromEnd && !findActive && citationRequest === null;
-  const openingCatchUpInput = {
-    identity: listIdentityKey,
-    detailLoaded,
-    detailBehindShell,
-    threadStatus,
-    syncFailed,
-    openingAtEnd,
-  };
-  const [openingCatchUp, setOpeningCatchUp] = useState<OpeningCatchUpState | null>(null);
-  const nextCatchUp = nextOpeningCatchUp(openingCatchUp, openingCatchUpInput);
-  if (nextCatchUp !== openingCatchUp) setOpeningCatchUp(nextCatchUp);
-  const catchingUpAtEnd = isOpeningCatchUp(nextCatchUp, openingCatchUpInput);
   // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
   // height the animated follow only chases, so the end follows instantly until new rows land.
   const [insetShrink, setInsetShrink] = useState({
@@ -2029,8 +2008,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   restoreRowIndex >= 0 &&
                   alignedThreadKey !== listIdentityKey &&
                   "invisible",
-                // A warm resume paints the old end until the catch-up lands; keep it hidden until then.
-                catchingUpAtEnd && "invisible",
+                openingHeld &&
+                  !opensAwayFromEnd &&
+                  !findActive &&
+                  citationRequest === null &&
+                  "invisible",
               )}
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
