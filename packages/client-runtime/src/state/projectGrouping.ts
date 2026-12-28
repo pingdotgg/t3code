@@ -521,6 +521,20 @@ export function pickableProjectGroups<
   return [...open.filter((group) => group.pinned), ...open.filter((group) => !group.pinned)];
 }
 
+/**
+ * Project keys in the order a picker's number shortcuts count them: pinned projects in their saved
+ * order, then the rest as listed. Empty without pins, when the listed order already is that order.
+ */
+export function projectShortcutOrder<
+  TGroup extends { readonly projectKey: string; readonly pinned: boolean },
+>(pickableGroups: ReadonlyArray<TGroup>, listedGroups: ReadonlyArray<TGroup>): string[] {
+  if (!pickableGroups[0]?.pinned) return [];
+  return [
+    ...pickableGroups.filter((group) => group.pinned),
+    ...listedGroups.filter((group) => !group.pinned),
+  ].map((group) => group.projectKey);
+}
+
 export function isPickableProjectMember(member: Pick<EnvironmentProject, "archivedAt">): boolean {
   return member.archivedAt == null;
 }

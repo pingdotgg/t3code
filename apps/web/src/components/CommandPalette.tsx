@@ -307,7 +307,10 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { useComposerHandleContext } from "../composerHandleContext";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  pickableProjectGroups,
+  projectShortcutOrder,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { projectHasReadyProvider } from "@t3tools/client-runtime/state/new-thread-project";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -1108,24 +1111,26 @@ function OpenCommandPaletteDialog(props: {
     rowOrderKey("new-thread-in"),
     true,
   );
-  // The current project leads the rows, but pinned projects take the first numbers in their saved
-  // order, so their shortcuts stay the same whichever thread is open.
-  const openingJumpOrder = useOrderWhileOpen(
-    [
-      ...pickerGroups.filter((group) => group.pinned),
-      ...projectPickerEntries.flatMap(({ group }) => (group.pinned ? [] : [group])),
-    ].map((group) => group.projectKey),
-    (projectKey) => projectKey,
-    true,
+  // The current project leads the rows, but its place must not shift the pinned projects' numbers.
+  // Set once per opening, so a pin cannot move a number to another row.
+  const [openingJumpOrder, setOpeningJumpOrder] = useState<ReadonlyArray<string> | null>(null);
+  if (openingJumpOrder === null && pickerGroups.length > 0) {
+    setOpeningJumpOrder(
+      projectShortcutOrder(
+        pickerGroups,
+        projectPickerEntries.map(({ group }) => group),
+      ),
+    );
+  }
+  const openingProjectItems = openingOrderThreadItems.filter(
+    (item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE,
   );
   // Root search suggestions copy these numbers; a filtered picker renumbers its shown rows below.
   const projectJumpItems = new Map(
     enumerateCommandPaletteItems(
-      keepOrder(
-        openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
-        openingJumpOrder,
-        rowOrderKey("new-thread-in"),
-      ),
+      openingJumpOrder?.length
+        ? keepOrder(openingProjectItems, openingJumpOrder, rowOrderKey("new-thread-in"))
+        : openingProjectItems,
     ).map((item) => [item.value, item] as const),
   );
   const projectThreadItems = openingOrderThreadItems.map(
