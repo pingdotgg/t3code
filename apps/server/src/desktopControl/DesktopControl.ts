@@ -929,8 +929,11 @@ const FRAME_INTERVAL = Duration.seconds(1);
 const FRESH_FRAME_MS = 1200;
 /** Frames run while the pill is open, and stop this long after the agent's last desktop call. */
 const STREAM_IDLE_MS = 20_000;
-/** Above this shrink, as on an ultrawide, a description is found again on a closer look. */
-const ZOOM_ABOVE_SHRINK = 1.6;
+/** Above this shrink, as on a 5K super-ultrawide, a description is found again on a closer look. */
+const ZOOM_ABOVE_SHRINK = 2.5;
+/** Focused crop around the first-pass point when zooming in on a heavily shrunk display or retry. */
+const ZOOM_CROP_WIDTH = 800;
+const ZOOM_CROP_HEIGHT = 600;
 
 const STOPPED: Readonly<Record<StopReason, string>> = {
   escape: "The user pressed Escape twice",
@@ -1595,6 +1598,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   }
   const latest = yield* Ref.make<Shot | undefined>(undefined);
   const lastAction = yield* Ref.make(0);
+  const lastSinglePassLocate = yield* Ref.make<
+    { readonly displayId: number; readonly description: string; readonly data: string } | undefined
+  >(undefined);
   const lastCall = yield* Ref.make(0);
   const streamed = yield* Ref.make<HelperDisplay | undefined>(undefined);
   const streaming = yield* Ref.make(false);
@@ -1713,7 +1719,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  /** A description to global points: once on the frame, then zoomed in when it was shrunk a lot. */
+  /** A description to global points: once on the frame, then zoomed in when shrunk past 2.5x or on an unchanged retry. */
   const locate = Effect.fn("DesktopControl.locate")(function* (
     display: HelperDisplay,
     description: string,
@@ -1726,13 +1732,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const rough = yield* finder.locate(shot, description);
     const x = display.x + (rough.x / 1000) * display.width;
     const y = display.y + (rough.y / 1000) * display.height;
-    if (display.width / shot.width < ZOOM_ABOVE_SHRINK) return { x, y };
-    // An ultrawide shrunk to the image limit is too small to read, so look again at its half.
-    const width = display.width / 2;
+    const normalizedDescription = description.trim().toLowerCase();
+    const previous = yield* Ref.get(lastSinglePassLocate);
+    const retryUnchanged =
+      previous !== undefined &&
+      previous.displayId === display.id &&
+      previous.description === normalizedDescription &&
+      previous.data === shot.data;
+    if (display.width / shot.width < ZOOM_ABOVE_SHRINK && !retryUnchanged) {
+      yield* Ref.set(lastSinglePassLocate, {
+        displayId: display.id,
+        description: normalizedDescription,
+        data: shot.data,
+      });
+      return { x, y };
+    }
+    yield* Ref.set(lastSinglePassLocate, undefined);
+    // Focus on an ~800x600 crop around the first-pass point rather than half the display.
+    const width = Math.min(ZOOM_CROP_WIDTH, display.width);
+    const height = Math.min(ZOOM_CROP_HEIGHT, display.height);
     const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
-    const size = imageSize({ width, height: display.height });
+    const top = Math.min(Math.max(y - display.y - height / 2, 0), display.height - height);
+    const size = imageSize({ width, height });
     const { data, capturedAt } = yield* helper.capture(display.id, size, {
-      rect: { x: left, y: 0, width, height: display.height },
+      rect: { x: left, y: top, width, height },
     });
     if (threadId !== undefined && capturedAt !== undefined) {
       yield* voiceTiming.observed(threadId, capturedAt);
@@ -1740,7 +1763,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const fine = yield* finder.locate({ data, ...size }, description);
     return {
       x: display.x + left + (fine.x / 1000) * width,
-      y: display.y + (fine.y / 1000) * display.height,
+      y: display.y + top + (fine.y / 1000) * height,
     };
   });
 

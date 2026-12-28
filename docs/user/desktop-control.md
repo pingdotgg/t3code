@@ -57,7 +57,7 @@ The actor must be a model API you add in **Settings → Providers**, such as Cla
 
 ## Extended tools
 
-Turn on **Settings → Tandem → Extended tools** (off by default) to let agents read your screen as text, press buttons and fill fields by name, arrange windows across displays, and list, open and switch tabs in Brave, Chrome and Safari. They then need screenshots far less often.
+With **Settings → Tandem → Extended tools** on (the default), agents can read your screen as text, press buttons and fill fields by name, arrange windows across displays, and list, open and switch tabs in Brave, Chrome and Safari. They then need screenshots far less often. Turn it off there at any time.
 
 The first time an agent works with browser tabs, macOS asks whether The Hub may control that browser. Window titles, on-screen text and tab addresses the agent reads go to your model provider.
 
@@ -65,9 +65,9 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
-## Task ledger and reader card (experimental)
+## Task ledger and reader card
 
-Turn on **Settings → Tandem → Task ledger & reader card (experimental)** to have Tandem keep a to-do list across conversations. It's off by default. When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
+With **Settings → Tandem → Task ledger & reader card** on (the default), Tandem keeps a to-do list across conversations (turn it off there at any time). When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
 
 To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
 

@@ -3,7 +3,7 @@
 `tandem_read_screen`, `tandem_act_element`, `tandem_list_windows`, `tandem_manage_window`,
 `tandem_list_tabs` and `tandem_manage_tab` let an agent work by name (element, window, tab) where
 [desktop_observe and desktop_act](./19_desktop-control.md) work by screenshot pixel. They exist to
-cut screenshot tokens and pixel guessing, and sit behind `tandemExtendedToolsEnabled` (off) on top
+cut screenshot tokens and pixel guessing, and sit behind `tandemExtendedToolsEnabled` (default on) on top
 of the Tandem rules: the `desktop_control` flag, the Tandem switch, owner threads only, and a user
 stop refusing the rest of the turn.
 
