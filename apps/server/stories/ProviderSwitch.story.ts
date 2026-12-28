@@ -97,13 +97,14 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     "[#63583] an answer given during a conversation turn waits for the session that asked",
     () => {
       const t = Thread.ref("scheduled-ask-busy");
+      const newerPick = { ...codexModel, model: "gpt-5.5" };
       return story(
         ...scheduledRunAsks(t),
-        Story.when(Thread.send(t, "keep planning")),
-        Story.turnStarts(t, /keep planning$/),
+        Story.when(Thread.send(t, "keep planning", { modelSelection: newerPick })),
+        Story.turnStarts(t, /keep planning$/, { provider: codex, model: newerPick.model }),
         Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
         Story.emit(Provider.turnCompleted(t)),
-        Story.turnStarts(t, /Delete these\?\nYes$/),
+        Story.turnStarts(t, /Delete these\?\nYes$/, { provider: codex, model: newerPick.model }),
         Story.emit(Provider.assistantMessage(t, "Deleted A. Delete B too?")),
         Story.emit(Provider.turnCompleted(t)),
         // The conversation never saw the session's reply, so a bare "yes" needs it quoted.
@@ -160,39 +161,28 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   });
 
   it.effect(
-    "[#67574] a scheduled answer keeps its Codex session behind an earlier held Claude message",
+    "[#67719] an answer given while Stop settles keeps its provider behind a held provider switch",
     () => {
       const t = Thread.ref("scheduled-ask-stop-provider-switch");
       return story(
-        Story.when(Thread.create(t, { modelSelection: claudeModel })),
-        Story.when(Thread.send(t, "plan the release")),
-        Story.turnStarts(t, /plan the release/, { provider: claude, model: claudeModel.model }),
+        Story.runningTurn(t, "plan the release"),
         Story.emit(Provider.turnCompleted(t)),
-        Story.when(Thread.send(t, "check the branches", { ...daily, modelSelection: codexModel })),
-        Story.call(claude.unloadThread, { threadId: t }),
-        Story.succeed(claude.unloadThread),
-        Story.turnStarts(t, /check the branches/, { provider: codex, model: codexModel.model }),
+        Story.when(Thread.send(t, "check the branches", daily)),
+        Story.turnStarts(t, /check the branches/),
         Story.emit(askToDelete(t)),
-
         Story.when(Thread.queue(t, "run with Claude", { modelSelection: claudeModel })),
         Story.when(Thread.stop(t)),
         Story.call(Provider.interruptTurn, { threadId: t }),
         Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
         Story.runs(t, ["completed", "running", "queued:held", "queued:held"]),
         Story.projection(t, ({ runs, messages }) => {
-          const answerMessage = messages.find((message) =>
-            /Delete these\?\nYes$/.test(message.text),
-          );
-          const answerRun = runs.find((run) =>
-            /Delete these\?\nYes$/.test(
-              messages.find((message) => message.id === run.userMessageId)?.text ?? "",
-            ),
-          );
-          assert.isUndefined(answerMessage?.followsThreadSelection);
-          assert.equal(answerRun?.modelSelection.instanceId, codexModel.instanceId);
+          const answer = messages.find((message) => /Delete these\?\nYes$/.test(message.text));
+          const answerRun = runs.find((run) => run.userMessageId === answer?.id);
+          // Following the thread would move the answer to Claude once the held message starts.
+          assert.isUndefined(answer?.followsThreadSelection);
+          assert.deepEqual(answerRun?.modelSelection, codexModel);
           assert.equal(answerRun?.providerThreadId, runs[1]?.providerThreadId);
         }),
-
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(t)),
       );
