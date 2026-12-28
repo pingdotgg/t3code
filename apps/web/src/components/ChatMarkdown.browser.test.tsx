@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { type ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -13,6 +13,7 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { ChatMarkdownImage } from "./chat/ChatMarkdownMedia";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
@@ -620,6 +621,69 @@ it("loads a host image through the page's own route when there is no environment
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),
   );
+});
+
+describe("an image that fails to load", () => {
+  const pixel =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+  /** Copies of one file, which share its signed URL as they do in a thread. */
+  function SignedImages(props: {
+    readonly alts: ReadonlyArray<string>;
+    readonly urlFor: (signing: number) => string;
+    readonly onSign: () => void;
+  }) {
+    const [signing, setSigning] = useState(0);
+    const src = props.urlFor(signing);
+    return props.alts.map((alt) => (
+      <ChatMarkdownImage
+        key={alt}
+        src={src}
+        alt={alt}
+        copyMarkdown={undefined}
+        standalone
+        actionsSource={{ kind: "image", name: alt, src }}
+        onRetry={async () => {
+          props.onSign();
+          setSigning((current) => current + 1);
+        }}
+      />
+    ));
+  }
+  const unreadable = (signing: number) => `data:image/png;base64,AAAA#${signing}`;
+
+  it("shows once its URL is signed again, and reloads one that is signed the same", async () => {
+    setup();
+    const onSign = vi.fn();
+    await using screen = await render(
+      <SignedImages
+        alts={["Shot"]}
+        urlFor={(signing) => (signing === 0 ? unreadable(0) : pixel)}
+        onSign={onSign}
+      />,
+    );
+    const shot = screen.getByAltText("Shot");
+    await expect.element(shot).toBeVisible();
+    expect(onSign).toHaveBeenCalledTimes(1);
+
+    const dropped = shot.element();
+    dropped.dispatchEvent(new Event("error"));
+    await expect.poll(() => shot.query()).not.toBe(dropped);
+    await expect.element(shot).toBeVisible();
+    expect(onSign).toHaveBeenCalledTimes(2);
+    expect(screen.container.textContent).not.toContain("Image unavailable");
+  });
+
+  it("stays unavailable after one retry per copy", async () => {
+    setup();
+    const onSign = vi.fn();
+    await using screen = await render(
+      <SignedImages alts={["First", "Second"]} urlFor={unreadable} onSign={onSign} />,
+    );
+    await expect.element(screen.getByText("Image unavailable · First")).toBeVisible();
+    await expect.element(screen.getByText("Image unavailable · Second")).toBeVisible();
+    expect(onSign).toHaveBeenCalledTimes(2);
+  });
 });
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {

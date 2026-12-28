@@ -1,5 +1,6 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   AssetImageDimensions,
   AssetResource,
@@ -252,14 +253,21 @@ export function ChatMarkdownImage(props: {
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  /** Runs before a failed image loads again, to sign its URL anew. */
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  // One retry until the image shows again, not one per URL: copies of an unreadable image share
+  // a URL, so each copy's re-signing would grant the others another retry without end.
+  const [retry, setRetry] = useState<"ready" | "pending" | "spent">("ready");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
-  const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
+  const settled =
+    src !== null && !failed && retry !== "pending" && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
@@ -272,14 +280,23 @@ export function ChatMarkdownImage(props: {
     });
     return cancelDetachedImage(image);
   };
+  const retryLoad = async () => {
+    setRetry("pending");
+    await settlePromise(async () => props.onRetry?.());
+    // The URL can come back unchanged, so only a new element loads it again.
+    setLoadAttempt((current) => current + 1);
+    setRetry("spent");
+  };
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
       setFailedSrc(null);
+      if (settled) setRetry("ready");
     },
     onError: () => {
-      setFailedSrc(loadingSrc);
       setLoadedSrc(null);
+      if (retry === "ready") void retryLoad();
+      else setFailedSrc(loadingSrc);
     },
   });
 
@@ -287,6 +304,7 @@ export function ChatMarkdownImage(props: {
     return (
       <MediaActions source={props.actionsSource}>
         <img
+          key={loadAttempt}
           {...props.imageProps}
           ref={markLoadedIfComplete}
           src={src}
@@ -343,8 +361,9 @@ export function ChatMarkdownImage(props: {
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
             <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
           </span>
-        ) : src !== null ? (
+        ) : src !== null && retry !== "pending" ? (
           <img
+            key={loadAttempt}
             ref={markLoadedIfComplete}
             src={src}
             alt={props.alt}
@@ -608,6 +627,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
       onImageExpand={props.onImageExpand}
+      onRetry={assetUrl._tag === "Success" ? refreshAssetUrl : undefined}
     />
   );
 });

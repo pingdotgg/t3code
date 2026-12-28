@@ -21,7 +21,7 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useImageAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
@@ -124,6 +124,8 @@ export function ThreadMarkdownImageView(props: {
   readonly format?: "svg";
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+  /** Runs before a failed image loads again, to sign its URL anew. */
+  readonly onRetry?: () => Promise<unknown>;
 }) {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
@@ -146,6 +148,17 @@ export function ThreadMarkdownImageView(props: {
   // A failure belongs to one URI; any URI change, including through null, retries.
   const [failure, setFailure] = useState({ uri: props.uri, failed: false });
   if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
+  // One retry until the image loads again, not one per URI: copies of an unreadable image share
+  // a URI, so each copy's re-signing would grant the others another retry without end.
+  const [retry, setRetry] = useState<"ready" | "pending" | "spent">("ready");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = async () => {
+    setRetry("pending");
+    await props.onRetry?.();
+    // The URI can come back unchanged, so only a new element loads it again.
+    setLoadAttempt((current) => current + 1);
+    setRetry("spent");
+  };
 
   const sourceSize = decodedSize ?? props.knownSize ?? null;
   const displaySize: MarkdownImageDisplaySize | null =
@@ -218,11 +231,15 @@ export function ThreadMarkdownImageView(props: {
               >
                 {props.format === "svg" ? (
                   <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
+                ) : retry === "pending" ? (
+                  <ThreadMarkdownImageLoading />
                 ) : (
                   <ThreadMarkdownImageRequest
+                    key={loadAttempt}
                     uri={props.uri}
                     cacheKey={props.cacheKey}
-                    onLoad={(size) =>
+                    onLoad={(size) => {
+                      setRetry("ready");
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -230,9 +247,12 @@ export function ThreadMarkdownImageView(props: {
                         current?.sourceKey === props.sourceKey
                           ? current
                           : { sourceKey: props.sourceKey, size },
-                      )
-                    }
-                    onError={() => setFailure({ uri: props.uri, failed: true })}
+                      );
+                    }}
+                    onError={() => {
+                      if (retry === "ready") void retryLoad();
+                      else setFailure({ uri: props.uri, failed: true });
+                    }}
                   />
                 )}
               </ZoomableImagePressable>
@@ -328,6 +348,7 @@ export function ThreadMarkdownImage(props: {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
+  const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, props.resource);
   const assetUrl = useImageAssetUrlState(
     props.environmentId,
     props.resource,
@@ -377,6 +398,7 @@ export function ThreadMarkdownImage(props: {
       }
       alt={props.alt}
       actionsSource={props.actionsSource}
+      onRetry={refreshAssetUrl}
       onPressPreview={(source) => {
         const { uri: _uri, ...rest } = source as FilePreviewSource & { uri?: string };
         props.onPressPreview(

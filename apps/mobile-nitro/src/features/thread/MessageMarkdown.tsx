@@ -100,6 +100,7 @@ import {
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
+import { loadWithOneRetry } from "./loadWithOneRetry.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
@@ -1424,7 +1425,8 @@ function EnvironmentMessageImage(props: {
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
-  const state = useImageAssetUrlState(props.environmentId, props.resource);
+  const { environmentId, resource } = props;
+  const state = useImageAssetUrlState(environmentId, resource);
   const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
@@ -1444,16 +1446,26 @@ function EnvironmentMessageImage(props: {
     (measured?.key === cacheKey ? measured.dimensions : undefined) ??
     cachedImageDimensions(cacheKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const retrySpent = useRef(false);
+  // The view does not ask its loader again by itself after a failed load.
+  const [reloaded, setReloaded] = useState(false);
 
   // Only probe dimensions via loadImage() when the server didn't provide them (e.g. SVG or older server).
   useEffect(() => {
     if (loader === null || knownDimensions !== undefined) return;
     let live = true;
-    loader.loadImage().then(
-      (loaded) => {
-        const dimensions = { width: loaded.width, height: loaded.height };
+    void loadWithOneRetry({
+      load: () => loader.loadImage(),
+      spent: retrySpent,
+      refresh: () => refreshAssetUrl(environmentId, resource),
+      isLive: () => live,
+    }).then(
+      ({ image, retried }) => {
+        const dimensions = { width: image.width, height: image.height };
         rememberImageDimensions(cacheKey, dimensions);
-        if (live) setMeasured({ key: cacheKey, dimensions });
+        if (!live) return;
+        setMeasured({ key: cacheKey, dimensions });
+        if (retried) setReloaded(true);
       },
       () => {
         if (live) setFailedUrl(url);
@@ -1462,7 +1474,7 @@ function EnvironmentMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, knownDimensions, loader, url]);
+  }, [cacheKey, environmentId, knownDimensions, loader, resource, url]);
 
   if (state._tag === "Failure") {
     const detail =
@@ -1509,6 +1521,7 @@ function EnvironmentMessageImage(props: {
         }
       >
         <Image
+          key={String(reloaded)}
           ref={(view: NativeView | null) => {
             thumbnail.current = view;
           }}
@@ -1538,7 +1551,8 @@ function DirectMessageImage(props: {
   useImageLayoutNotification();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
-  const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
+  const { environmentId, forgeResource } = props;
+  const forgeAsset = useAssetUrlState(environmentId, forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
   const cacheKey = props.uri;
@@ -1555,16 +1569,28 @@ function DirectMessageImage(props: {
     (measured?.key === cacheKey ? measured.dimensions : undefined) ??
     cachedImageDimensions(cacheKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const retrySpent = useRef(false);
+  // The view does not ask its loader again by itself after a failed load.
+  const [reloaded, setReloaded] = useState(false);
 
   useEffect(() => {
     if (effectiveUrl === null || knownDimensions !== undefined) return;
     let live = true;
     const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
-    loader.loadImage().then(
-      (loaded) => {
-        const dimensions = { width: loaded.width, height: loaded.height };
+    void loadWithOneRetry({
+      load: () => loader.loadImage(),
+      spent: retrySpent,
+      refresh: async () => {
+        if (forgeResource !== undefined) await refreshAssetUrl(environmentId, forgeResource);
+      },
+      isLive: () => live,
+    }).then(
+      ({ image, retried }) => {
+        const dimensions = { width: image.width, height: image.height };
         rememberImageDimensions(cacheKey, dimensions);
-        if (live) setMeasured({ key: cacheKey, dimensions });
+        if (!live) return;
+        setMeasured({ key: cacheKey, dimensions });
+        if (retried) setReloaded(true);
       },
       () => {
         if (live) setFailedUrl(effectiveUrl);
@@ -1573,7 +1599,7 @@ function DirectMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
+  }, [cacheKey, effectiveUrl, environmentId, forgeResource, knownDimensions, props.svg]);
 
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
     return <ImageUnavailableBox width={props.width} alt={props.alt} />;
@@ -1615,6 +1641,7 @@ function DirectMessageImage(props: {
         }
       >
         <Image
+          key={String(reloaded)}
           ref={(view: NativeView | null) => {
             thumbnail.current = view;
           }}
