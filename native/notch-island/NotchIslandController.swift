@@ -38,9 +38,13 @@ final class NotchIslandController {
     init(emitter: NDJSONEmitter) {
         self.emitter = emitter
         model.onOpenChat = { [weak self] id in self?.openChat(threadId: id) }
+        model.onExpand = { [weak self] in
+            guard let self, !self.model.isExpanded, !self.model.isSuppressed else { return }
+            self.openWork?.cancel()
+            self.showList()
+        }
         model.onToggleSubagents = { [weak self] id in
             guard let self else { return }
-            self.model.hoveredThreadId = nil
             if self.model.isChatDocked {
                 self.model.expandedParentId = id
                 self.showChatList()
@@ -143,22 +147,17 @@ final class NotchIslandController {
             eventMonitors.append(local)
         }
 
-        // A right-click (two-finger click, or Control-click) on the island opens a
-        // chat; Escape closes it. Local: only events in the helper's own panels.
-        let chatMask: NSEvent.EventTypeMask = [.rightMouseDown, .leftMouseDown, .keyDown]
-        if let chatMonitor = NSEvent.addLocalMonitorForEvents(matching: chatMask, handler: { [weak self] event in
-            // Plain values only: events are not sendable into the actor.
-            let type = event.type
-            let keyCode = type == .keyDown ? event.keyCode : 0
-            let control = event.modifierFlags.contains(.control)
-            let windowNumber = event.windowNumber
+        // Keep pointer dispatch in SwiftUI. Only Escape belongs to the panel.
+        if let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard event.keyCode == 53 else { return event }
             let handled = MainActor.assumeIsolated {
-                self?.handleChatEvent(type: type, keyCode: keyCode, control: control, windowNumber: windowNumber)
-                    ?? false
+                guard let self, self.model.isChatDocked else { return false }
+                self.closeChat()
+                return true
             }
             return handled ? nil : event
         }) {
-            eventMonitors.append(chatMonitor)
+            eventMonitors.append(escape)
         }
         // A press anywhere else closes a docked chat, as it would a menu. Presses
         // in the helper's own panels never reach a global monitor.
@@ -202,34 +201,7 @@ final class NotchIslandController {
 
     // MARK: - Chat
 
-    /// Whether the event was used here, and so must not travel further.
-    private func handleChatEvent(
-        type: NSEvent.EventType,
-        keyCode: UInt16,
-        control: Bool,
-        windowNumber: Int
-    ) -> Bool {
-        switch type {
-        case .keyDown:
-            // Escape.
-            guard keyCode == 53, model.chatThreadId != nil else { return false }
-            closeChat()
-            return true
-        case .rightMouseDown, .leftMouseDown:
-            let secondary = type == .rightMouseDown || control
-            // Inside a docked chat a right-click belongs to the text under it.
-            guard secondary, let panel, windowNumber == panel.windowNumber, !model.isChatDocked,
-                  let threadId = model.hoveredThreadId ?? model.snapshot.rows.first?.threadId
-            else { return false }
-            openChat(threadId: threadId)
-            return true
-        default:
-            return false
-        }
-    }
-
     private func openChat(threadId: String) {
-        model.hoveredThreadId = nil
         if model.chatThreadId != threadId { model.chat = nil }
         model.chatThreadId = threadId
         emitter.emit(["type": "island-chat-open", "threadId": threadId])
@@ -297,11 +269,6 @@ final class NotchIslandController {
         model.snapshot = snapshot
         if model.expandedParentId != nil && model.expandedParent == nil {
             model.expandedParentId = nil
-        }
-        if let id = model.hoveredThreadId,
-           !snapshot.rows.contains(where: { $0.id == id }),
-           model.expandedParent?.subagents?.contains(where: { $0.id == id }) != true {
-            model.hoveredThreadId = nil
         }
         refreshInteraction()
     }
@@ -496,6 +463,11 @@ final class NotchIslandController {
         // Re-check: the pointer may have left, or the island hidden, meanwhile.
         let zone = NotchIslandGeometry.hoverZone(presence: model.presence, island: islandScreenRect)
         guard !model.isSuppressed, zone.contains(NSEvent.mouseLocation) else { return }
+        showList()
+    }
+
+    private func showList() {
+        openWork = nil
         model.isExpanded = true
         // A light tick on the trackpad, so opening feels physical.
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -508,7 +480,6 @@ final class NotchIslandController {
         openWork = nil
         closeWork = nil
         guard model.isExpanded else { return }
-        model.hoveredThreadId = nil
         model.expandedParentId = nil
         model.isExpanded = false
         refreshInteraction()

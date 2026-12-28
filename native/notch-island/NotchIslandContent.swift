@@ -42,11 +42,6 @@ struct NotchIslandClosedEars: View {
         }
         .padding(.horizontal, 4)
         .frame(height: model.notchSize.height)
-        .contentShape(Rectangle())
-        .onTapGesture { model.onOpenApp() }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(model.labels.openApp)
     }
 
     @ViewBuilder
@@ -102,6 +97,7 @@ struct NotchIslandSidebarContent: View {
                                 ForEach(row.subagents ?? []) { child in
                                     chatRow(child)
                                         .padding(.leading, CGFloat(min(5, child.depth ?? 1)) * 16)
+                                        .transition(reduceMotion ? .identity : .opacity)
                                         .overlay(alignment: .leading) {
                                             Rectangle().fill(NotchIslandPalette.branch).frame(width: 1)
                                                 .padding(.leading, 17)
@@ -129,13 +125,6 @@ struct NotchIslandSidebarContent: View {
             reduceMotion: model.reduceMotion,
             open: { model.onOpenChat(row.id) }
         )
-        .onHover { inside in
-            if inside {
-                model.hoveredThreadId = row.id
-            } else if model.hoveredThreadId == row.id {
-                model.hoveredThreadId = nil
-            }
-        }
     }
 
     private func sectionTitle(_ group: Int) -> String {
@@ -164,7 +153,9 @@ struct NotchIslandSubagentButton: View {
                 Text(model.labels.subagents)
                     .lineLimit(1)
                 Text(verbatim: "\(count)" + (parent.hasMoreSubagents == true ? "+" : "")).monospacedDigit()
-                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                Image(systemName: "chevron.down")
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+                    .animation(model.reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
                     .font(.system(size: 9, weight: .semibold))
             }
             .notchIslandSecondaryButton()

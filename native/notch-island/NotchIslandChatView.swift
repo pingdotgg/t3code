@@ -164,10 +164,13 @@ private struct NotchIslandTranscript: View {
                             }
                         )
                         .padding(.top, gap(above: index))
+                        .transition(reduceMotion ? .identity : .opacity)
                     }
                     // Also the room for the bottom fade, so the last line rests clear of it.
                     Color.clear.frame(height: NotchIslandChatMetrics.bottomFade).id(Self.bottom)
                 }
+                // Fold and insert rows without animating every streamed token.
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: chat.items.map(\.id))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Room for the top fade, so the first line rests clear of it.
                 .padding(.top, NotchIslandChatMetrics.topFade)
@@ -303,14 +306,19 @@ private struct NotchIslandChatItem: View {
         case .narration:
             prose(NotchIslandPalette.muted).padding(.vertical, item.nested == true ? 4 : 0)
         case .tool, .group, .more, .note:
-            disclosure { workLine }
+            disclosure {
+                if item.shimmer == true && !reduceMotion {
+                    workLine.modifier(NotchIslandShimmer(active: true))
+                } else {
+                    workLine
+                }
+            }
         case .detail:
-            if let detail = item.detail {
-                NotchIslandDetailBlock(text: item.text, detail: detail)
-                    .padding(.leading, NotchIslandChatMetrics.detailInset)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-            } else { Text(verbatim: item.text).font(.system(size: 12, design: .monospaced)) }
+            NotchIslandDetailBlock(text: item.text, detail: item.detail ?? .init(format: .code))
+                .textSelection(.enabled)
+                .padding(.leading, NotchIslandChatMetrics.detailInset)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
         case .working:
             workLine.modifier(
                 NotchIslandShimmer(active: item.shimmer == true && !reduceMotion)
@@ -327,6 +335,7 @@ private struct NotchIslandChatItem: View {
 
     private func prose(_ color: Color) -> some View {
         Text(Self.markdown(item.text))
+            .textSelection(.enabled)
             .font(.system(size: 13))
             .foregroundStyle(color)
             .lineSpacing(3)
@@ -336,7 +345,9 @@ private struct NotchIslandChatItem: View {
     @ViewBuilder
     private func disclosure<Line: View>(@ViewBuilder _ line: () -> Line) -> some View {
         if let open = item.open {
-            Button { toggle(!open) } label: { line().contentShape(Rectangle()) }
+            Button { toggle(!open) } label: {
+                line().frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
                 .buttonStyle(NotchIslandLineButtonStyle())
         } else {
             line().foregroundStyle(NotchIslandPalette.muted)
@@ -347,6 +358,8 @@ private struct NotchIslandChatItem: View {
         HStack(alignment: .center, spacing: 6) {
             if item.kind == .tool || item.kind == .group || icon != nil { glyph }
             sentence
+                .contentTransition(reduceMotion ? .identity : .opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: item.text)
                 .font(.system(size: 13))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -361,6 +374,7 @@ private struct NotchIslandChatItem: View {
             if item.open != nil, item.kind != .more { chevron }
         }
         .frame(height: NotchIslandChatMetrics.workRowHeight)
+        .help(item.text)
     }
 
     /// What failed and what still runs belong to the sentence, so one truncation covers both.
@@ -377,9 +391,10 @@ private struct NotchIslandChatItem: View {
         return line
     }
 
-    @ViewBuilder
     private var glyph: some View {
-        Group {
+        let live = item.shimmer == true
+        let fallback = item.kind == .group ? "square.stack.3d.up" : "wrench.and.screwdriver"
+        return Group {
             if let icon {
                 // Drawn as a mask so every glyph takes the row's ink.
                 Image(nsImage: icon)
@@ -392,13 +407,26 @@ private struct NotchIslandChatItem: View {
                         height: NotchIslandChatMetrics.workGlyph
                     )
             } else {
-                NotchIslandDot(color: NotchIslandPalette.muted.opacity(0.6), size: 5)
+                Image(systemName: item.icon.flatMap {
+                    NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil ? nil : $0
+                } ?? fallback)
+                .font(.system(size: 12, weight: .medium))
             }
         }
+        .foregroundStyle(item.failure != nil ? NotchIslandPalette.status(.failed)
+                         : live ? NotchIslandPalette.status(.working) : NotchIslandPalette.muted)
         .frame(
             width: NotchIslandChatMetrics.workGlyphBox,
             height: NotchIslandChatMetrics.workGlyphBox
         )
+        .overlay(alignment: .bottomTrailing) {
+            if live {
+                NotchIslandDot(color: NotchIslandPalette.status(.working), size: 5)
+                    .overlay(Circle().stroke(Color.black, lineWidth: 1))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: live)
+        .accessibilityHidden(true)
     }
 
     private var turnLine: some View {
@@ -492,7 +520,6 @@ private struct NotchIslandDetailBlock: View {
                     }
                     scrollable {
                         code(text)
-                            .textSelection(.enabled)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)

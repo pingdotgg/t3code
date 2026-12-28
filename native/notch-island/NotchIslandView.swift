@@ -7,18 +7,18 @@ import SwiftUI
 enum NotchIslandMotion {
     /// Opening swells with a touch of overshoot; closing settles without any, so
     /// the outline never dips below the camera housing on the way back.
-    static let open = Animation.spring(response: 0.42, dampingFraction: 0.82)
-    static let close = Animation.spring(response: 0.38, dampingFraction: 1.0)
+    static let open = Animation.spring(response: 0.34, dampingFraction: 0.89)
+    static let close = Animation.spring(response: 0.3, dampingFraction: 1.0)
     /// The closed ears' icon and count: gone at once when opening, back after
     /// the outline has mostly shrunk when closing.
     static let earsOut = Animation.easeOut(duration: 0.1)
-    static let earsIn = Animation.easeOut(duration: 0.18).delay(0.16)
+    static let earsIn = Animation.easeOut(duration: 0.14).delay(0.1)
     /// Open content blurs out quickly when closing.
     static let contentOut = Animation.easeOut(duration: 0.12)
     /// Open content arrives in order (header, then each block) a beat after the
     /// outline starts to grow, so nothing shows clipped.
     static func stagger(_ index: Int) -> Animation {
-        .spring(response: 0.42, dampingFraction: 0.84).delay(0.1 + Double(index) * 0.045)
+        .spring(response: 0.3, dampingFraction: 0.9).delay(0.035 + Double(min(index, 5)) * 0.024)
     }
 
     static func respectingReduceMotion(_ animation: Animation, _ reduceMotion: Bool) -> Animation? {
@@ -104,6 +104,8 @@ struct NotchIslandView: View {
 
                 NotchIslandClosedEars(model: model)
                     .frame(width: compactWidth)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                     .opacity(presence == .compact ? 1 : 0)
                     .animation(
                         NotchIslandMotion.respectingReduceMotion(
@@ -137,13 +139,16 @@ struct NotchIslandView: View {
                 } else if expanded {
                     VStack(spacing: 0) {
                         NotchIslandOpenHeader(model: model)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                             .notchStagger(0, reduceMotion: reduceMotion)
                         NotchIslandSidebarContent(model: model)
                             .frame(height: NotchIslandGeometry.listHeight(model.listShape))
                             .padding(.top, NotchIslandGeometry.contentTop)
                         if model.snapshot.mediaControls == true {
-                            NotchIslandMediaView(labels: model.labels)
+                            NotchIslandMediaView(labels: model.labels, reduceMotion: reduceMotion)
                                 .frame(height: NotchIslandGeometry.mediaHeight)
+                                .notchStagger(2, reduceMotion: reduceMotion)
                         }
                     }
                     .padding(.bottom, NotchIslandGeometry.bottomPadding)
@@ -162,6 +167,17 @@ struct NotchIslandView: View {
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
+            // One stable hit target across hover expansion, even if the timer
+            // fires between mouse-down and mouse-up. Never cover list or chat controls.
+            .overlay(alignment: .top) {
+                if presence == .compact || presence == .expanded {
+                    Button(action: model.openLead) {
+                        Color.clear.frame(height: model.notchSize.height).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.leadRow?.title ?? model.labels.chats)
+                }
+            }
             .clipShape(shape)
             // A tight, dark shadow only when open: a wide soft one reads as a grey
             // haze and makes the black look washed out.
@@ -178,6 +194,12 @@ struct NotchIslandView: View {
             NotchIslandMotion.respectingReduceMotion(NotchIslandMotion.open, reduceMotion),
             value: model.listShape
         )
+        .transaction { transaction in
+            if reduceMotion {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+        }
         .environment(\.colorScheme, .dark)
     }
 }
@@ -221,11 +243,6 @@ private struct NotchIslandOpenHeader: View {
             NotchIslandSummary(model: model).padding(.trailing, 10)
         }
         .frame(height: model.notchSize.height)
-        .contentShape(Rectangle())
-        .onTapGesture { model.onOpenApp() }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(model.labels.openApp)
     }
 }
 
@@ -526,7 +543,7 @@ private struct NotchIslandStagger: ViewModifier {
             .offset(y: shown ? 0 : -5)
             .onAppear {
                 guard !shown else { return }
-                withAnimation(NotchIslandMotion.stagger(index)) { shown = true }
+                withAnimation(reduceMotion ? nil : NotchIslandMotion.stagger(index)) { shown = true }
             }
     }
 }

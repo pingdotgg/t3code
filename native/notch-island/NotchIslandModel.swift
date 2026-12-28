@@ -355,10 +355,22 @@ final class NotchIslandModel: ObservableObject {
     @Published var expandedParentId: String?
     /// The open chat's transcript; nil until the host sends it.
     @Published var chat: NotchIslandChat?
-    /// The row under the pointer, which a right-click opens. Not published:
-    /// nothing is drawn from it.
-    var hoveredThreadId: String?
 
+    // The host orders families by priority. A child can be the only active
+    // thread in a family, even when its parent has already finished.
+    var leadRow: NotchIslandSnapshot.Row? {
+        guard let first = snapshot.rows.first else { return nil }
+        if first.state.group == first.group { return first }
+        return first.subagents?.first { $0.state.group == first.group } ?? first
+    }
+
+    func openLead() {
+        guard !isChatDocked, !isSuppressed else { return }
+        if let row = leadRow { onOpenChat(row.id) }
+        else { onExpand() }
+    }
+
+    var onExpand: () -> Void = {}
     var onOpenThread: (String) -> Void = { _ in }
     var onOpenChat: (String) -> Void = { _ in }
     var onToggleSubagents: (String) -> Void = { _ in }

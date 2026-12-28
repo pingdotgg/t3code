@@ -30,7 +30,7 @@ final class NotchIslandCommandListener {
         let icons: [String: String]
     }
 
-    /// Opens one chat inside the island, as a right-click on its row does.
+    /// Opens one chat inside the island, as selecting its row does.
     private struct ChatOpenCommand: Decodable {
         let threadId: String
     }
