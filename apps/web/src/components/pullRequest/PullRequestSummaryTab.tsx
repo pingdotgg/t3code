@@ -831,7 +831,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
-    if (await saveDescription(body)) setBodyScope(null);
+    const savedPullRequestUrl = detail.url;
+    if (await saveDescription(body)) {
+      setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
+    }
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
     const body = setMarkdownTaskChecked(description, markerOffset, checked);

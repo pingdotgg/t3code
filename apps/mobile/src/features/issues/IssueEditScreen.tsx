@@ -1,4 +1,5 @@
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, useRoute, type StaticScreenProps } from "@react-navigation/native";
+import { isCurrentNavigationRoute } from "@t3tools/client-runtime/navigation-route-identity";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
@@ -18,6 +19,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const params = route.params;
   const gt = useGT();
   const navigation = useNavigation();
+  const routeKey = useRoute().key;
   const target = issueTarget(params);
   const detailQuery = useEnvironmentQuery(issueEnvironment.detail(target));
   const detail = detailQuery.data;
@@ -52,7 +54,9 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       return;
     }
     refreshIssueLists(target.environmentId);
-    navigation.goBack();
+    if (isCurrentNavigationRoute(navigation.getState(), routeKey)) {
+      navigation.goBack();
+    }
   };
   return (
     <PullRequestSheetContent

@@ -79,6 +79,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -212,6 +213,28 @@ describe("IssueDetailPanel", () => {
     await expect.element(description).toBeDisabled();
     await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
     await expect.element(description).toBeEnabled();
+  });
+
+  it("leaves a newly opened title editor alone when the description finishes saving", async () => {
+    setComments([]);
+    const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockClear().mockImplementationOnce(() => saved.promise);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
+    await editDescriptionButton.click();
+    const description = page.getByRole("textbox", { name: "Description" });
+    await userEvent.fill(description, "Updated description");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+
+    await editTitleButton.click();
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    await expect.element(title).toBeDisabled();
+    await act(async () => saved.resolve(AsyncResult.success(undefined)));
+    await expect.element(title).toBeEnabled();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

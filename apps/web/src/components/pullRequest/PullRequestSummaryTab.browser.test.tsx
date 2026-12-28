@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -189,6 +190,40 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
+
+it("keeps a new pull request description editor open when an older save finishes", async () => {
+  setup();
+  const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+  state.update.mockReturnValueOnce(saved.promise);
+  const other = {
+    ...detail,
+    number: 2,
+    title: "Other pull request",
+    url: "https://github.com/owner/repo/pull/2",
+    body: "Other description",
+  };
+  await using screen = await render();
+  await userEvent.click(
+    screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!,
+  );
+  await userEvent.clear(screen.container.querySelector("textarea")!);
+  await userEvent.type(screen.container.querySelector("textarea")!, "Updated description");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+
+  await screen.rerender(tab(other));
+  await userEvent.click(
+    screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!,
+  );
+  await expect
+    .element(screen.container.querySelector("textarea")!)
+    .toHaveValue("Other description");
+
+  await act(async () => saved.resolve(AsyncResult.success(undefined)));
+  await expect
+    .element(screen.container.querySelector("textarea")!)
+    .toHaveValue("Other description");
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {
