@@ -1525,5 +1525,19 @@ export function absoluteFilePathMatches(
   return paths;
 }
 
+const EMPHASIS_BEFORE_ROOT = /[*_~](?:\/|file:\/\/)/;
+const EMPHASIS_BEFORE_ROOT_OR_DRIVE = /[*_~](?:\/|file:\/\/|[A-Za-z]:[\\/])/;
+
+// Whether prose may hold a path to link. Emphasis marks hugging a path (`**/tmp/a.md**`) are not
+// path boundaries in the source, so a mark before a path root also asks for a parse.
+export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
+  return (
+    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0 ||
+    (windowsDrivePaths === false ? EMPHASIS_BEFORE_ROOT : EMPHASIS_BEFORE_ROOT_OR_DRIVE).test(
+      markdown,
+    )
+  );
+}
+
 // A drive path that has not reached whitespace yet: `C:`, `C:\Users\me`, `C:/work`.
 export const UNFINISHED_DRIVE_PATH = /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/;
