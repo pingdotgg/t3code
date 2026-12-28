@@ -16,6 +16,7 @@ import {
   type KnownSourceControlHosts,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
+  resolveAddProjectPath,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
@@ -344,6 +345,13 @@ describe("add project shared logic", () => {
     expect(pick("C:\\Projects\\Repo", false)).toBe("C:\\Projects\\Repo\\");
     expect(pick("C:\\Projects", false)).toBe("C:\\Projects\\repo");
     expect(pick("/")).toBe("/repo");
+  });
+
+  it("ignores a stray space after a typed path but not one inside its last folder name", () => {
+    const resolve = (rawPath: string) => resolveAddProjectPath({ rawPath, platform: "Linux" });
+    expect(resolve("/srv/demo ")).toEqual({ ok: true, path: "/srv/demo" });
+    expect(resolve("/srv/demo/ ")).toEqual({ ok: true, path: "/srv/demo" });
+    expect(resolve("/srv/demo / ").ok).toBe(false);
   });
 
   it("finds existing projects by normalized path in the target environment", () => {

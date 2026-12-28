@@ -149,7 +149,8 @@ function resolveProjectPath(
 
 /**
  * Project roots are stored trimmed. Trimming a POSIX path can name its sibling.
- * Windows file names cannot end in whitespace.
+ * Windows file names cannot end in whitespace. Trim typed text first: a space after the
+ * whole path is a typing slip, while in a picked path it belongs to the folder's name.
  */
 export function hasUnrepresentableProjectPathWhitespace(
   value: string,
@@ -159,7 +160,11 @@ export function hasUnrepresentableProjectPathWhitespace(
   if (isWindowsPlatform(platform)) return false;
   // A separator or a dot segment can follow the whitespace in the final folder name.
   const endsInWhitespace = (path: string) => /\s\/*$/.test(path);
-  return endsInWhitespace(value) || endsInWhitespace(resolveProjectPath(value, cwd, platform));
+  // The server resolves `demo` like `./demo`; without a cwd any base shows the last name.
+  const resolved = /^~?\//.test(value)
+    ? resolveProjectPath(value, null, platform)
+    : resolveProjectPath(`./${value}`, cwd || "/", platform);
+  return endsInWhitespace(value) || endsInWhitespace(resolved);
 }
 
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(

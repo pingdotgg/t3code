@@ -238,10 +238,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     }
     if (
       hasUnrepresentableProjectPathWhitespace(
-        destinationPath,
+        destinationPath.trim(),
         getEnvironmentBrowsePlatform(targetEnvironment?.serverConfig?.environment.platform.os),
-        // The server resolves a relative path; any base shows how its last folder name ends.
-        "/",
       )
     ) {
       setError(m(projectPathWhitespaceMessage));

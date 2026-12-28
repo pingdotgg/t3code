@@ -2900,8 +2900,8 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const resolvedAddProjectPath = hasTrailingPathSeparator(query)
-    ? (browseResult?.parentPath ?? query)
-    : (exactBrowseEntry?.fullPath ?? query);
+    ? (browseResult?.parentPath ?? query.trim())
+    : (exactBrowseEntry?.fullPath ?? query.trim());
 
   const canBrowseUp = !relativePathNeedsActiveProject && browsePath.canBrowseUp;
 

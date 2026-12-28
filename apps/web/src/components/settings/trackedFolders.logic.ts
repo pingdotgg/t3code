@@ -28,7 +28,13 @@ export function resolveTrackedFolderInput(input: {
 }): ProjectTrackedFolder | "ends-in-whitespace" | null {
   const query = input.query.trim();
   if (query.length === 0) return null;
-  if (hasUnrepresentableProjectPathWhitespace(input.query, input.platform, input.workspaceRoot)) {
+  if (
+    hasUnrepresentableProjectPathWhitespace(
+      input.exactEntryPath ?? query,
+      input.platform,
+      input.workspaceRoot,
+    )
+  ) {
     return "ends-in-whitespace";
   }
   const rawPath =

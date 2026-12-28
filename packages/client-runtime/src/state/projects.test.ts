@@ -27,7 +27,12 @@ describe("resolveProjectPathForDispatch", () => {
 
 describe("hasUnrepresentableProjectPathWhitespace", () => {
   it("rejects paths that would lose whitespace from the final folder name", () => {
-    for (const path of ["/workspace/demo ", "/workspace/demo /", "/workspace/demo /child/.."]) {
+    for (const path of [
+      "/workspace/demo ",
+      "/workspace/demo /",
+      "/workspace/demo /child/..",
+      "demo /.",
+    ]) {
       expect(hasUnrepresentableProjectPathWhitespace(path, "Linux"), path).toBe(true);
     }
     expect(hasUnrepresentableProjectPathWhitespace("./demo /.", "Linux", "/workspace")).toBe(true);

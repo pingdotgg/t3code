@@ -496,9 +496,7 @@ export function resolveAddProjectPath(
   if (rawPath.length === 0) {
     return { ok: false, error: resolve(msg("Enter a project path.")) };
   }
-  if (
-    hasUnrepresentableProjectPathWhitespace(input.rawPath, input.platform, input.currentProjectCwd)
-  ) {
+  if (hasUnrepresentableProjectPathWhitespace(rawPath, input.platform, input.currentProjectCwd)) {
     return { ok: false, error: resolve(projectPathWhitespaceMessage) };
   }
   if (isUnsupportedWindowsProjectPath(rawPath, input.platform)) {
