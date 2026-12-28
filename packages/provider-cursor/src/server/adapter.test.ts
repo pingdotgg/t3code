@@ -253,6 +253,41 @@ describe("CursorAdapter", () => {
       failure: { class: "usage_limit", message: "You've hit your usage limit" },
     },
     {
+      reason: "the weekly limit Cursor reports with its pricing code",
+      runError: {
+        message: "Weekly usage limit reached. It resets in 5 days.",
+        code: "USAGE_PRICING_REQUIRED",
+      },
+      failure: {
+        class: "usage_limit",
+        message: "Weekly usage limit reached. It resets in 5 days.",
+      },
+    },
+    {
+      reason: "a model outside the plan, which shares the weekly limit's code",
+      runError: {
+        message: "GPT-6.2 Sol is not included in your weekly usage",
+        code: "USAGE_PRICING_REQUIRED",
+      },
+      failure: {
+        class: "provider_error",
+        message: "GPT-6.2 Sol is not included in your weekly usage",
+      },
+    },
+    {
+      reason: "[#67819] a retry hint when Cursor is out of capacity",
+      runError: {
+        message: "Unable to reach the model provider.",
+        code: "RESOURCE_EXHAUSTED",
+      },
+      failure: {
+        class: "provider_error",
+        code: "rate_limit",
+        message:
+          "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
+      },
+    },
+    {
       reason: "the error Cursor's run ended with",
       runError: {
         message: "Model Blocked Please ask your admin to enable access to Claude Fable 5.",
@@ -270,6 +305,7 @@ describe("CursorAdapter", () => {
       }),
       failure: {
         class: "provider_error",
+        code: "rate_limit",
         message:
           "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
       },
@@ -372,6 +408,7 @@ describe("CursorAdapter", () => {
         assert.equal(terminal.status, failure === null ? "completed" : "failed");
         assert.equal(terminal.failure?.class, failure?.class);
         assert.equal(terminal.failure?.message, failure?.message);
+        if (failure?.code !== undefined) assert.equal(terminal.failure?.code, failure.code);
         if (answers !== undefined) {
           assert.deepEqual(
             harness

@@ -111,7 +111,9 @@ Traps that have broken multiple adapters:
   process replacement.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
-- **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when
-  available) rather than generic failures.
+- **Usage limits.** Classify quota errors as `usage_limit` (with reset time when available) rather
+  than generic failures. When the provider tells a temporary rate limit or lack of capacity apart
+  from an exhausted quota, report it as `provider_error` with code `rate_limit`: delegate launches
+  still back off, and the user is not told their quota is gone.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.

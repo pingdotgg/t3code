@@ -3517,12 +3517,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                                 ? makeProviderFailure({
                                     cause: result.error,
                                     // makeProviderFailure never reads a cause's own text.
-                                    message: CursorAgentSdk.isCursorRateLimitError(result.error)
-                                      ? CursorAgentSdk.CURSOR_RATE_LIMIT_MESSAGE
-                                      : result.error?.message,
-                                    class: CursorAgentSdk.isCursorUsageLimitError(result.error)
-                                      ? "usage_limit"
-                                      : "provider_error",
+                                    message: result.error?.message,
+                                    class: "provider_error",
+                                    ...CursorAgentSdk.cursorLimitFailure(result.error),
                                   })
                                 : makeProviderFailure({
                                     message: transportFailure,
@@ -3549,16 +3546,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         : {
                             failure: makeProviderFailure({
                               cause,
-                              message: CursorAgentSdk.isCursorRateLimitError(cause)
-                                ? CursorAgentSdk.CURSOR_RATE_LIMIT_MESSAGE
-                                : CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
-                                  ? CursorAgentSdk.cursorSdkFailureMessage(cause)
-                                  : undefined,
-                              class: CursorAgentSdk.isCursorUsageLimitError(cause)
-                                ? "usage_limit"
-                                : CursorAgentSdk.isCursorRateLimitError(cause)
-                                  ? "provider_error"
-                                  : "transport_error",
+                              message: CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
+                                ? CursorAgentSdk.cursorSdkFailureMessage(cause)
+                                : undefined,
+                              class: "transport_error",
+                              ...CursorAgentSdk.cursorLimitFailure(cause),
                             }),
                           }),
                     });
