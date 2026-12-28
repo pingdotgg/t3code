@@ -72,11 +72,12 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const source = useQuietThreadShell(
     environmentId && threadId && params.citeItemId ? { environmentId, threadId } : null,
   );
-  const chooseCitation = useParentCitation(source);
+  const { canCiteInParent, cite } = useParentCitation(source);
   const readOnly = source !== null && isProviderNativeSubagentThread(source.source);
   const saving = useQueuedRunEditSaving(threadKey);
   const edit = useQueuedRunEdit(threadKey);
   const citeDraft = threadKey && edit ? queuedEditDraftKey(threadKey, edit.runId) : threadKey;
+  const canCiteHere = !readOnly && !saving && pendingSendOwnerKey !== citeDraft;
   const sizeBytes = Number.parseInt(params.sizeBytes, 10) || 0;
   const draftKey = params.draftKey ?? null;
   const draft = useComposerDraft(draftKey);
@@ -300,8 +301,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           params.citeItemId &&
           threadKey &&
           citeDraft &&
-          (chooseCitation || (!readOnly && !saving && pendingSendOwnerKey !== citeDraft))
-            ? (text) => {
+          (canCiteInParent || canCiteHere)
+            ? (text, onInserted) => {
                 const citation = htmlRenderCitation(
                   { environmentId, threadId },
                   params.citeItemId!,
@@ -328,12 +329,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
                     );
                   return inserted;
                 };
-                if (!chooseCitation) return citeHere();
-                chooseCitation(
-                  citation,
-                  readOnly || saving || pendingSendOwnerKey === citeDraft ? undefined : citeHere,
-                );
-                return true;
+                cite(citation, canCiteHere ? citeHere : undefined, onInserted);
               }
             : undefined
         }

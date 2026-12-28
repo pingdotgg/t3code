@@ -1725,7 +1725,9 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
-  const chooseCitation = useParentCitation(props.canOperateThread ? props.selectedThread : null);
+  const { canCiteInParent, cite } = useParentCitation(
+    props.canOperateThread ? props.selectedThread : null,
+  );
   const canCiteInThread =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1733,9 +1735,9 @@ function ThreadDetailBody(
     !props.draftMode?.interactionLocked;
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
-  const citeHere = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return false;
-    if (!insertComposerCitation(props.composerDraftKey, citation)) {
+  const citeHere = useStableCallback((citation: AssistantCitation, draftKey: string) => {
+    if (!canCiteAssistantText || props.composerDraftKey !== draftKey) return false;
+    if (!insertComposerCitation(draftKey, citation)) {
       Dialog.alert(
         gt`Could not add quote`,
         gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
@@ -1746,11 +1748,16 @@ function ThreadDetailBody(
     return true;
   });
 
-  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!chooseCitation) return citeHere(citation);
-    chooseCitation(citation, canCiteAssistantText ? () => citeHere(citation) : undefined);
-    return true;
-  });
+  const handleCiteAssistantText = useStableCallback(
+    (citation: AssistantCitation, onInserted?: () => void) => {
+      const draftKey = props.composerDraftKey;
+      cite(
+        citation,
+        canCiteAssistantText && draftKey !== null ? () => citeHere(citation, draftKey) : undefined,
+        onInserted,
+      );
+    },
+  );
 
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
     const draftMessage =
@@ -1909,9 +1916,9 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
-    canCiteInThread: canCiteInThread || !!chooseCitation,
+    canCiteInThread: canCiteInThread || canCiteInParent,
     onCiteAssistantText:
-      canCiteAssistantText || chooseCitation ? handleCiteAssistantText : undefined,
+      canCiteAssistantText || canCiteInParent ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&
