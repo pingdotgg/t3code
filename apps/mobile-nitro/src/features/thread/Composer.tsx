@@ -1675,9 +1675,15 @@ export const Composer = memo(function Composer(props: {
         : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
     );
   }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
+  const compactAttachmentLimit = splitExpanded ? 3 : 1;
+  // At large Android font scales, a two-digit count beside the compaction offer can push Send offscreen.
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
+    (Platform.OS === "android" &&
+      sides.contentWidth < 500 &&
+      compaction.tokens !== null &&
+      attachments.length - compactAttachmentLimit >= 10) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
@@ -2224,7 +2230,7 @@ export const Composer = memo(function Composer(props: {
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}
-                    limit={splitExpanded ? 3 : 1}
+                    limit={compactAttachmentLimit}
                     {...(editable
                       ? {
                           onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
