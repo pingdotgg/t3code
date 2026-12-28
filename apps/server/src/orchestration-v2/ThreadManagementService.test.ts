@@ -700,7 +700,7 @@ const promotedMessage = Effect.gen(function* () {
   const wait = Effect.fnUntraced(function* (
     options: Pick<
       Parameters<typeof threads.waitForThread>[0],
-      "questionCursor" | "untilDelegatedWorkSettled" | "untilStarted"
+      "messageId" | "questionCursor" | "runId" | "untilDelegatedWorkSettled" | "untilStarted"
     > = {},
   ) {
     const waiter = yield* threads
@@ -758,6 +758,7 @@ const promotedMessage = Effect.gen(function* () {
     sink,
     now,
     active,
+    message,
     steer,
     wait,
     retry,
@@ -771,11 +772,16 @@ const promotedMessage = Effect.gen(function* () {
 it.effect.each([
   { label: "", options: {} },
   { label: " when its question cursor changed", options: { questionCursor: "answered" } },
-])("waitForThread holds an ended host for its unread promoted message$label", ({ options }) =>
+  { label: " when the wait names the host", options: {}, namesHost: true },
+])("waitForThread holds an ended host for its unread promoted message$label", (row) =>
   Effect.gen(function* () {
-    const { wait, retry, requeue, endHost, endRetry, sawUnread } = yield* promotedMessage;
+    const { wait, active, message, retry, requeue, endHost, endRetry, sawUnread } =
+      yield* promotedMessage;
     yield* endHost;
-    const waiter = yield* wait(options);
+    const waiter = yield* wait({
+      ...row.options,
+      ...(row.namesHost === true ? { runId: active.id, messageId: message.id } : {}),
+    });
     const premature = yield* Effect.raceFirst(Fiber.join(waiter), sawUnread);
     expect(premature).toBeUndefined();
     yield* requeue;

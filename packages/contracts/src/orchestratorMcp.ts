@@ -739,6 +739,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  notifyOnCompletion: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Wake you once when the run that takes this message ends, only to act on its result. Best effort.",
+    }),
+  ),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 

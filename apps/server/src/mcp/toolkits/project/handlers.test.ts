@@ -48,6 +48,10 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
+import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as OrchestratorHandlers from "../orchestrator/handlers.ts";
+import { OrchestratorToolkit } from "../orchestrator/tools.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -1148,7 +1152,7 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
   ),
 );
 
-it.live("notifyOnCompletion wakes the caller after a restart resumes the launched thread", () =>
+it.live("notifyOnCompletion wakes the caller after a restart and after a follow-up", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("launch-notice-restart");
     const driver = ProviderDriverKind.make("claudeAgent");
@@ -1174,7 +1178,12 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
     yield* Effect.provide(Effect.void, databaseLayer);
     // Each build is a server on the same database; the second runs startup recovery.
     const makeServer = (restarted: boolean) =>
-      McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+      Layer.merge(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer),
+        McpToolAccess.HandlersLayer.layer(OrchestratorHandlers.layer),
+      ).pipe(
+        Layer.provideMerge(OrchestratorMcpService.layer),
+        Layer.provide(ThreadMetadataMcpService.layer),
         Layer.provideMerge(
           Layer.mergeAll(
             McpToolkitSupport.makeMcpTestBaseLayer({
@@ -1335,6 +1344,22 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
           event.payload.id !== turns[0]!.turn.runId,
       ).pipe(Effect.timeoutOption("3 seconds"), Effect.map(Option.flatten));
       expect(Option.isSome(woken), "the caller hears that the resumed run ended").toBe(true);
+
+      const wokenTurn = yield* turnStarted(3);
+      yield* (yield* OrchestratorToolkit)
+        .handle("t3_thread_send", {
+          threadId: resumed.turn.threadId,
+          message: "More work",
+          notifyOnCompletion: true,
+        })
+        .pipe(Stream.unwrap, Stream.runDrain);
+      yield* completeTurn(wokenTurn);
+      yield* completeTurn(yield* turnStarted(4));
+      const wokenAgain = yield* turnStarted(5).pipe(Effect.timeoutOption("3 seconds"));
+      expect(
+        Option.map(wokenAgain, ({ turn }) => turn.threadId),
+        "the caller hears that the follow-up ended",
+      ).toEqual(Option.some(callerId));
     }).pipe(Effect.provide(makeServer(true)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

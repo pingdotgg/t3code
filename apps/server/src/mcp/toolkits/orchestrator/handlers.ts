@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadSendInput,
+  type OrchestratorMcpThreadSendResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -7,7 +12,8 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { loadCaller, readCaller } from "../../threadAccess.ts";
+import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
@@ -22,6 +28,43 @@ const UNMATCHED_WAIT_CODES = {
   never_listed: "task_not_found_never_listed",
   foreground_subagent: "task_owned_by_foreground_subagent",
 } as const;
+
+/** Stores the notice a send asked for. The message went out, so a failed read only loses the wake. */
+const notifySender = Effect.fn("mcp.notifySender")(
+  function* (
+    input: OrchestratorMcpThreadSendInput,
+    environmentId: EnvironmentId | null,
+    sent: OrchestratorMcpThreadSendResult,
+  ) {
+    if (input.notifyOnCompletion !== true) return;
+    const { threads, caller } = yield* loadCaller();
+    if (caller === undefined) return;
+    const { threadId } = sent;
+    if (environmentId === null && threadId === caller.id) return;
+    // A task's own completion already wakes the thread that delegated it.
+    const { subagents } = yield* threads.getThreadRecords(caller.id, ["subagents"]);
+    const wakesAsTask = subagents.some(
+      (task) =>
+        (environmentId === null
+          ? task.childThreadId === threadId
+          : task.remoteChild?.environmentId === environmentId &&
+            task.remoteChild.threadId === threadId) &&
+        (task.id === sent.taskId || task.result === null),
+    );
+    if (wakesAsTask) return;
+    const target = environmentId === null ? yield* threads.getThreadShell(threadId) : null;
+    yield* (yield* LaunchNotices.LaunchNotices).watch({
+      callerId: caller.id,
+      environmentId,
+      threadId,
+      projectId: target?.projectId ?? null,
+      runId: sent.runId,
+      messageId: sent.messageId,
+      link: sent.link ?? null,
+    });
+  },
+  Effect.ignoreCause({ log: true }),
+);
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -229,7 +272,9 @@ const handlers = {
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.sendToThread(scope, input);
+          const sent = yield* service.sendToThread(scope, input);
+          yield* notifySender(input, null, sent);
+          return sent;
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.
@@ -237,7 +282,9 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
-        return yield* remote.followUp(scope, environmentId, input, sent);
+        const followed = yield* remote.followUp(scope, environmentId, input, sent);
+        yield* notifySender(input, environmentId, followed);
+        return followed;
       }),
   ),
   t3_thread_wait: McpToolAccess.reads((input) =>

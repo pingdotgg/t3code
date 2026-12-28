@@ -39,8 +39,11 @@ export interface LaunchNotice {
   /** The linked environment the thread runs in; null when it runs here. */
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
+  /** Read only for a thread here; a send to a linked environment does not learn it. */
+  readonly projectId: ProjectId | null;
   readonly runId: RunId;
+  /** The `t3_thread_send` message the caller asked about; null for a launch. */
+  readonly messageId: MessageId | null;
   readonly link: string | null;
 }
 
@@ -49,9 +52,10 @@ interface StoredNotice extends LaunchNotice {
 }
 
 /**
- * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
- * work it delegated end. Pending notices are stored, so a restart waits for them again. A failed
- * read or write is retried until the notice expires; a refusal drops it.
+ * For `notifyOnCompletion`: sends one message to the caller once the launch's first run, or the run
+ * that took a sent message, and the work it delegated end. Pending notices are stored, so a restart
+ * waits for them again. A failed read or write is retried until the notice expires; a refusal drops
+ * it.
  */
 export class LaunchNotices extends Context.Service<
   LaunchNotices,
@@ -62,7 +66,7 @@ export class LaunchNotices extends Context.Service<
 >()("t3/mcp/LaunchNotices") {}
 
 const noticeKey = (notice: LaunchNotice) =>
-  `${notice.environmentId ?? "here"}:${notice.threadId}:${notice.runId}`;
+  `${notice.environmentId ?? "here"}:${notice.threadId}:${notice.messageId ?? notice.runId}`;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -85,7 +89,7 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** How the launch ended, or undefined when it outlasted the wait. */
+  /** The run that ended the wait and how, or undefined when the work outlasted it. */
   const awaitEnd = Effect.fn("LaunchNotices.awaitEnd")(function* (notice: StoredNotice) {
     const remaining = Duration.max(
       MIN_WAIT,
@@ -97,13 +101,16 @@ const make = Effect.gen(function* () {
       untilDelegatedWorkSettled: true,
     };
     if (notice.environmentId === null) {
+      if (notice.projectId === null) return undefined;
       const result = yield* threads.waitForThread({
         ...wait,
+        ...(notice.messageId === null ? {} : { messageId: notice.messageId }),
         projectId: notice.projectId,
         timeoutMs: Duration.toMillis(remaining),
       });
-      const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
-      return run == null ? undefined : runOutcome(run);
+      return result.timedOut || result.run === null
+        ? undefined
+        : { runId: result.run.id, status: runOutcome(result.resultRun ?? result.run) };
     }
     const caller = yield* readCaller(notice.callerId);
     if (caller === undefined) return undefined;
@@ -139,23 +146,29 @@ const make = Effect.gen(function* () {
       );
     return Option.match(result, {
       onNone: () => undefined,
-      onSome: (waited) => waited.resultRun?.status ?? waited.status,
+      onSome: (waited) => ({
+        runId: waited.runId ?? notice.runId,
+        status: waited.resultRun?.status ?? waited.status,
+      }),
     });
   });
 
   const deliver = Effect.fn("LaunchNotices.deliver")(function* (notice: StoredNotice) {
-    const status = yield* awaitEnd(notice);
-    if (status === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
-    const { environmentId, threadId } = notice;
-    // Stable ids make a second delivery of the same notice a replay.
-    const key = noticeKey(notice);
+    const ended = yield* awaitEnd(notice);
+    if (ended === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
+    const { status } = ended;
+    const { callerId, environmentId, threadId } = notice;
+    // Stable ids make a second delivery a replay, also of another notice for the same run.
+    const key = `${callerId}:${environmentId ?? "here"}:${threadId}:${ended.runId}`;
+    const [asked, label] =
+      notice.messageId === null ? ["launched", "Launched"] : ["messaged", "Messaged"];
     const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:launch-notice:${key}`),
-      threadId: notice.callerId,
+      threadId: callerId,
       messageId: MessageId.make(`message:launch-notice:${key}`),
-      text: `The thread you launched, ${notice.link ?? threadId}, ended: ${status}. Read it with t3_thread_read threadId ${threadId}${where}.`,
+      text: `The thread you ${asked}, ${notice.link ?? threadId}, ended: ${status}. Read it with t3_thread_read threadId ${threadId}${where}.`,
       notification: {
         source: { kind: "system", launchedThreadId: threadId },
         threads: [{ threadId, ...(environmentId === null ? {} : { environmentId }) }],
@@ -165,7 +178,7 @@ const make = Effect.gen(function* () {
             : status === "cancelled" || status === "interrupted"
               ? "cancelled"
               : "unknown",
-        summary: `Launched thread ${status}`,
+        summary: `${label} thread ${status}`,
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -206,11 +219,12 @@ const make = Effect.gen(function* () {
       const expiresAt = DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, NOTICE_WAIT));
       yield* sql`
         INSERT INTO launch_notices (
-          notice_key, caller_thread_id, environment_id, thread_id, project_id, run_id, link,
-          expires_at
+          notice_key, caller_thread_id, environment_id, thread_id, project_id, run_id,
+          message_id, link, expires_at
         ) VALUES (
           ${noticeKey(notice)}, ${notice.callerId}, ${notice.environmentId}, ${notice.threadId},
-          ${notice.projectId}, ${notice.runId}, ${notice.link}, ${expiresAt}
+          ${notice.projectId ?? ""}, ${notice.runId}, ${notice.messageId}, ${notice.link},
+          ${expiresAt}
         )
         ON CONFLICT (notice_key) DO NOTHING
       `.pipe(
@@ -224,8 +238,8 @@ const make = Effect.gen(function* () {
   yield* forkParked(
     sql<StoredNotice>`
       SELECT caller_thread_id AS "callerId", environment_id AS "environmentId",
-        thread_id AS "threadId", project_id AS "projectId", run_id AS "runId", link,
-        expires_at AS "expiresAt"
+        thread_id AS "threadId", project_id AS "projectId", run_id AS "runId",
+        message_id AS "messageId", link, expires_at AS "expiresAt"
       FROM launch_notices
     `.pipe(
       Effect.tapError((cause) =>
