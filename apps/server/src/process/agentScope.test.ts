@@ -717,6 +717,7 @@ describe("macOS launch marker", () => {
     };
     expect(launch(["job", "UNIT=argument"], ["HOME=/", "UNIT=marked"])).toEqual({
       executable: "/usr/bin/job",
+      args: ["job", "UNIT=argument"],
       value: "marked",
     });
     expect(launch(["job", "UNIT=argument"], ["HOME=/"]).value).toBeUndefined();

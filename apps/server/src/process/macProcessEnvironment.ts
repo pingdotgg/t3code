@@ -36,10 +36,10 @@ function readProcessArguments<A>(
   { DataType, load }: Binding,
   pids: ReadonlyArray<number>,
   decode: (output: Buffer, length: number) => A,
+  output = Buffer.allocUnsafe(ARG_MAX_BYTES),
 ) {
   const processes = new Map<number, A>();
   try {
-    const output = Buffer.allocUnsafe(ARG_MAX_BYTES);
     const size = Buffer.alloc(8);
     const mib = Buffer.alloc(12);
     mib.writeInt32LE(CTL_KERN, 0);
@@ -86,7 +86,7 @@ export const readMacProcessArguments = Effect.fn("process.readMacProcessArgument
 });
 
 /**
- * The executable path and one launch-environment variable of a `KERN_PROCARGS2` buffer. The
+ * The executable path, arguments and one launch-environment variable of a `KERN_PROCARGS2` buffer. The
  * argument count separates the arguments from the environment, so an argument spelled like the
  * variable is not taken for it.
  */
@@ -101,7 +101,26 @@ export function parseMacProcessLaunch(output: Buffer, length: number, variable: 
     argumentCount < 0
       ? undefined
       : fields.slice(firstArgument + argumentCount).find((field) => field.startsWith(prefix));
-  return { executable: fields[0] ?? "", value: entry?.slice(prefix.length) };
+  return {
+    executable: fields[0] ?? "",
+    args: fields.slice(firstArgument, firstArgument + Math.max(0, argumentCount)),
+    value: entry?.slice(prefix.length),
+  };
+}
+
+/**
+ * Reads one process at a time for a caller that does so all day: a buffer of its own for each read
+ * costs far more than the read. Undefined for a process that ended or cannot be read.
+ */
+export function macProcessLaunchReader(binding: Binding) {
+  const output = Buffer.allocUnsafe(ARG_MAX_BYTES);
+  return (pid: number, variable: string) =>
+    readProcessArguments(
+      binding,
+      [pid],
+      (buffer, length) => parseMacProcessLaunch(buffer, length, variable),
+      output,
+    ).get(pid);
 }
 
 /** What each process was launched as; SIP hides the environment of Apple's own executables. */

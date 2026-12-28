@@ -1707,6 +1707,11 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Shares what Tandem threads learn about this Mac with later ones. */
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Agents' tests, checks, builds and installs take turns across threads, as many at once as free
+   * memory allows; the rest pause until then. macOS only.
+   */
+  heavyRunQueueEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Experimental: persistent Tandem task ledger, completion pings, and long-answer reader card. */
   tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Offers the `tandem_*` screen, window and tab tools (docs/internals/23_tandem-core-tools.md). */
@@ -2597,6 +2602,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
+  heavyRunQueueEnabled: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),

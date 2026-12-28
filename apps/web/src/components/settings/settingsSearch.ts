@@ -1281,6 +1281,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("caffeinate sleep prevent stay awake power laptop lid inhibit")],
   },
   {
+    id: "heavy-run-queue",
+    title: msg("Queue heavy runs"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("memory ram test build check install typecheck limit parallel agents pause")],
+  },
+  {
     id: "background-activity",
     title: msg("Background activity"),
     to: "/settings/maintenance",
@@ -2157,7 +2164,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   background: {
     title: msg("Background activity"),
-    rows: ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
+    rows: [
+      "background-activity",
+      "keep-awake-while-agents-work",
+      "heavy-run-queue",
+      "git-fetch-interval",
+    ],
   },
   "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
   browser: {

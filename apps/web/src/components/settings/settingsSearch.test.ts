@@ -154,6 +154,7 @@ describe("searchSettings", () => {
       expect(searchSettings(query, undefined, german).map((item) => item.id)).toEqual([
         "background-activity",
         "keep-awake-while-agents-work",
+        "heavy-run-queue",
         "git-fetch-interval",
       ]);
     }
