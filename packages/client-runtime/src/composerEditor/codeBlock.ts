@@ -10,7 +10,7 @@ import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
-import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
+import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
 import { HTML_OPEN_TAG } from "./richText.ts";
 import { serializeSelection } from "./richTextDoc.ts";
 
