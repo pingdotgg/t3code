@@ -1320,12 +1320,17 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
   ),
 );
 
+const fileVersion = (stat: NodeFS.BigIntStats): string | undefined =>
+  stat.isFile() && stat.ino !== 0n
+    ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+    : undefined;
+
 /** Reads one direct file inside an already-verified managed directory without following links. */
-async function readManagedChildFile(
+async function readManagedChildFileWithVersion(
   directoryPath: string,
   name: string,
   maxBytes = MAX_STEP_BYTES,
-): Promise<string | undefined> {
+): Promise<{ readonly raw: string; readonly version: string | undefined } | undefined> {
   const filePath = NodePath.join(directoryPath, name);
   const info = await NodeFSP.lstat(filePath).catch(() => undefined);
   if (info === undefined || info.isSymbolicLink() || !info.isFile() || info.size > maxBytes) {
@@ -1337,12 +1342,32 @@ async function readManagedChildFile(
   ).catch(() => undefined);
   if (handle === undefined) return undefined;
   try {
-    const stat = await handle.stat().catch(() => undefined);
-    if (stat === undefined || !stat.isFile() || stat.size > maxBytes) return undefined;
-    return await handle.readFile("utf8").catch(() => undefined);
+    const before = await handle.stat({ bigint: true }).catch(() => undefined);
+    if (before === undefined || !before.isFile() || before.size > BigInt(maxBytes)) {
+      return undefined;
+    }
+    const raw = await handle.readFile("utf8").catch(() => undefined);
+    if (raw === undefined) return undefined;
+    const after = await handle.stat({ bigint: true }).catch(() => undefined);
+    const beforeVersion = fileVersion(before);
+    const afterVersion = after === undefined ? undefined : fileVersion(after);
+    return {
+      raw,
+      version:
+        beforeVersion !== undefined && beforeVersion === afterVersion ? beforeVersion : undefined,
+    };
   } finally {
     await handle.close();
   }
+}
+
+async function readManagedChildFile(
+  directoryPath: string,
+  name: string,
+  maxBytes = MAX_STEP_BYTES,
+): Promise<string | undefined> {
+  const loaded = await readManagedChildFileWithVersion(directoryPath, name, maxBytes);
+  return loaded?.raw;
 }
 
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
@@ -1466,10 +1491,7 @@ function withoutUnreadText(message: ChildMessage): ChildMessage {
 async function readInboxMessage(directoryPath: string, name: string): Promise<ChildMessage> {
   const filePath = NodePath.join(directoryPath, name);
   const info = await NodeFSP.lstat(filePath, { bigint: true });
-  const cacheable = info.isFile() && info.ino !== 0n;
-  const version = cacheable
-    ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
-    : undefined;
+  const version = fileVersion(info);
   const now = performance.now();
   const known = version !== undefined ? decodedMessages.get(filePath) : undefined;
   if (known !== undefined && known.version === version) {
@@ -1479,11 +1501,11 @@ async function readInboxMessage(directoryPath: string, name: string): Promise<Ch
     return known.message;
   }
   deleteDecodedMessage(filePath);
-  const raw = await readManagedChildFile(directoryPath, name);
-  if (raw === undefined) throw new Error("Unreadable");
-  const message = withoutUnreadText(Option.getOrThrow(decodeChildMessage(raw)));
-  if (version !== undefined) {
-    cacheDecodedMessage(directoryPath, name, filePath, version, message, now);
+  const loaded = await readManagedChildFileWithVersion(directoryPath, name);
+  if (loaded === undefined) throw new Error("Unreadable");
+  const message = withoutUnreadText(Option.getOrThrow(decodeChildMessage(loaded.raw)));
+  if (loaded.version !== undefined) {
+    cacheDecodedMessage(directoryPath, name, filePath, loaded.version, message, now);
   }
   return message;
 }
