@@ -306,6 +306,34 @@ describe("FileBrowserPanel", () => {
     await expect.element(search).toHaveValue("generated-");
   });
 
+  it("reveals a file created in a closed folder that was listed before", async () => {
+    const renderPanel = (selectedPath: string | null) => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-reveal-created"
+        projectName="repo"
+        selectedPath={selectedPath}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />
+    );
+    const listed: readonly ProjectEntry[] = [...entries, { path: "src/known.ts", kind: "file" }];
+    using _listing = withDirectoryListing(listed);
+    using _revalidate = vi.spyOn(directory, "revalidate").mockImplementation((path) => {
+      if (path === "src") directory.entries = [...listed, { path: "src/new.ts", kind: "file" }];
+    });
+    await using screen = await render(renderPanel(null));
+    await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+    expect(findTreeRow("src/known.ts")).toBeNull();
+
+    await screen.rerender(renderPanel("src/new.ts"));
+    await screen.rerender(renderPanel("src/new.ts"));
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/new.ts")?.getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+
   it("reports and downloads all selected files while skipping directories", async () => {
     using _listing = withDirectoryListing([
       { path: "src", kind: "directory" },

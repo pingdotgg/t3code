@@ -1,4 +1,8 @@
-import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import {
+  outdatedListingFor,
+  projectEntryPath,
+  projectPanelPath,
+} from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -389,6 +393,20 @@ function ThreadFilesBrowser(props: {
       loadDirectory(dir);
     }
   });
+
+  // Loaded folders are not read again on their own, so one may predate the file being revealed.
+  const selectedPath = props.selectedPath ?? null;
+  const rereadForPathRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (selectedPath === null || rereadForPathRef.current === selectedPath) return;
+    const outdated = outdatedListingFor(selectedPath, (directoryPath) =>
+      directoryPath === "" ? rootListing?.value.entries : directoryEntries.get(directoryPath),
+    );
+    if (outdated === null) return;
+    rereadForPathRef.current = selectedPath;
+    if (outdated !== "") loadDirectory(outdated, true);
+    else if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
+  }, [selectedPath, rootListing, directoryEntries, rootAtom, loadDirectory]);
 
   const searchAtom =
     readable === null || search === ""

@@ -49,7 +49,11 @@ import {
   setAllDirectoriesExpanded,
   writeExpandedDirectories,
 } from "./fileTreeExpansion";
-import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
+import {
+  buildFileTreePathUpdates,
+  parentOf,
+  shouldRebuildFileTree,
+} from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileCopy } from "./useFileCopy";
@@ -404,7 +408,7 @@ export default function FileBrowserPanel({
       const path = item.path.replace(/\/$/, "");
       const open = row.kind === "directory" && row.isExpanded;
       // Pierre calls this for the rows it renders, which is the only sign of what is on screen.
-      revalidateDirectory(open ? path : path.slice(0, Math.max(0, path.lastIndexOf("/"))));
+      revalidateDirectory(open ? path : parentOf(path));
       return open && loadingDirectoriesRef.current.has(path)
         ? { icon: "t3-tree-icon-loading", title: gt`Loading…` }
         : null;
@@ -547,11 +551,13 @@ export default function FileBrowserPanel({
   useEffect(() => {
     if (!selectedPath) return;
     const controller = new AbortController();
+    // A closed folder has no row on screen to revalidate it, and may have gained this file.
+    revalidateDirectory(parentOf(selectedPath));
     void loadFileAncestors(selectedPath, load, { signal: controller.signal });
     return () => {
       controller.abort();
     };
-  }, [load, selectedPath]);
+  }, [load, revalidateDirectory, selectedPath]);
   const stopFollowingReveal = () => {
     followedRevealRef.current = null;
   };
@@ -574,6 +580,8 @@ export default function FileBrowserPanel({
     mutationId: workspaceMutationId,
     refresh: () => {
       refreshDirectories();
+      // The change can arrive with or after the selection of a file it created.
+      if (selectedPath && !entryKinds.has(selectedPath)) revalidate(parentOf(selectedPath));
       if (query.trim()) pathSearch.refresh();
     },
     resourceKey: `files:${environmentId}:${cwd}`,

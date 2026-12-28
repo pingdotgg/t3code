@@ -395,5 +395,24 @@ describe("file tree workspace state", () => {
     screen.press("src");
     expect(screen.rows).toEqual(["src", "src/file.ts"]);
     expect(screen.requests).toHaveLength(2);
+
+    // Revealing a file its listing lacks reads the folder once more, even when it stays missing.
+    screen.press("src");
+    screen.controlSelection("src/new.ts");
+    screen.render();
+    expect(screen.requests).toHaveLength(3);
+    await screen.succeed(2, [
+      { kind: "file", path: "src/file.ts" },
+      { kind: "file", path: "src/new.ts" },
+    ]);
+    expect(screen.rows).toEqual(["src", "src/file.ts", "src/new.ts"]);
+    screen.controlSelection("src/file.ts");
+    screen.render();
+    expect(screen.requests).toHaveLength(3);
+    screen.controlSelection("src/gone.ts");
+    screen.render();
+    await screen.succeed(3, [{ kind: "file", path: "src/file.ts" }]);
+    screen.render();
+    expect(screen.requests).toHaveLength(4);
   });
 });

@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { outdatedListingFor } from "@t3tools/client-runtime/project-entry-path";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProjectListEntriesError, type ProjectEntry } from "@t3tools/contracts/project";
@@ -510,6 +511,15 @@ export function useFileTreeEntries(input: {
 
   const revealSelection = (path: string | null) => {
     if (missingRoot) return;
+    // Loaded folders are not read again on their own, so one may predate the file being revealed.
+    const outdated =
+      path === null || path === directories.revealedSelection.path
+        ? null
+        : outdatedListingFor(path, (directoryPath) =>
+            directoryPath === "" ? rootData?.entries : directories.entries.get(directoryPath),
+          );
+    if (outdated === "") refreshRoot();
+    else if (outdated !== null) void loadDirectory(outdated, true);
     updateDirectories((current) => {
       const previous = current.revealedSelection;
       const handled = previous.path === path ? previous.ancestors : new Set<string>();

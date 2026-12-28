@@ -4,7 +4,7 @@ import type { FileTreeBatchOperation } from "@pierre/trees";
 // folders of 50,000 and 332,000 entries a rebuild won somewhere between 200 and 500 operations.
 const REBUILD_COST_IN_FOLDER_OPERATIONS = 300;
 
-function parentOf(path: string): string {
+export function parentOf(path: string): string {
   const end = path.endsWith("/") ? path.length - 1 : path.length;
   return path.slice(0, Math.max(0, path.lastIndexOf("/", end - 1)));
 }
