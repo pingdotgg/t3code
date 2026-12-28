@@ -6954,6 +6954,29 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #67892 gateways may omit `input` from the initial tool_use block
+  it.effect("starts a streamed tool with empty input when the start frame omits it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Read the notes");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "tool-message" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "tool_use", id: "toolu_no_input", name: "Read" },
+        }),
+        F.result({ result: "" }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const [started] = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "dynamic_tool" ? [e.turnItem] : []));
+      assert.equal(started?.status, "running");
+      assert.deepEqual(started?.input, {});
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17270 root text_delta frames stream into one item before the completed snapshot
   it.effect("streams Claude assistant text deltas before the completed snapshot", () =>
     Effect.gen(function* () {
@@ -10826,6 +10849,103 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.awaitTerminal(4);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // Frame order copied from a live provider log.
+  it.effect.each([
+    { awaited: true, compaction: false },
+    { awaited: false, compaction: false },
+    { awaited: true, compaction: true },
+  ])(
+    "a command that ends during the last request holds settlement until its wake (awaited: $awaited, during compaction: $compaction)",
+    ({ awaited, compaction }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Start the check in the background, then stop.");
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            taskId: WAKE_TASK_ID,
+            toolUseId: WAKE_TOOL_USE_ID,
+            description: WAKE_TASK_DESCRIPTION,
+            isBackgrounded: true,
+            taskType: "local_bash",
+            runId: "run-command",
+          }),
+        );
+        yield* h.claude.emitAndWait(
+          F.bgTasksChanged([
+            { task_id: WAKE_TASK_ID, task_type: "local_bash", description: WAKE_TASK_DESCRIPTION },
+          ]),
+        );
+        if (awaited) {
+          const answer = yield* h.runtime.awaitBackgroundTasks!({
+            providerThread: h.providerThread,
+            taskIds: [WAKE_TASK_ID],
+            awaited: true,
+          });
+          assert.deepStrictEqual(answer.matched, [WAKE_TASK_ID]);
+          yield* h.harness.awaitMatchingEvent(() =>
+            h.publishedRoster().some((task) => task.awaited === true),
+          );
+          assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()), "held while it runs");
+        }
+        if (compaction) {
+          yield* h.claude.emitAll([F.assistantText("Started it."), turnOneResult]);
+          yield* h.awaitTerminal(1);
+          assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()), "held while idle");
+          yield* h.startTurn("/compact", { providerTurnOrdinal: 2 });
+        }
+        yield* h.claude.emitAll([
+          F.taskNotification({
+            taskId: WAKE_TASK_ID,
+            toolUseId: WAKE_TOOL_USE_ID,
+            summary: WAKE_SUMMARY,
+            runId: "run-command",
+          }),
+          F.bgTasksChanged([]),
+          ...(compaction
+            ? [F.result({ result: "", numTurns: 0 })]
+            : [F.assistantText("Started it."), turnOneResult]),
+        ]);
+        yield* h.awaitTerminal(compaction ? 2 : 1);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.deepStrictEqual(
+          h.publishedRoster().map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
+        assert.isTrue(
+          backgroundWorkHoldsCompletion(h.publishedRoster()),
+          `owed wake published as ${JSON.stringify(h.publishedRoster())}`,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([{ status: "stopped" as const }, { ownedBySubagent: true }])(
+    "a command whose end wakes no turn does not hold settlement: %j",
+    (notice) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Start the server in the background, then stop.");
+        yield* h.claude.emitAll([
+          F.taskStarted({
+            taskId: WAKE_TASK_ID,
+            toolUseId: WAKE_TOOL_USE_ID,
+            description: WAKE_TASK_DESCRIPTION,
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+          F.taskNotification({
+            taskId: WAKE_TASK_ID,
+            toolUseId: WAKE_TOOL_USE_ID,
+            summary: WAKE_SUMMARY,
+            ...notice,
+          }),
+          F.assistantText("Started it."),
+          turnOneResult,
+        ]);
+        yield* h.awaitTerminal(1);
+        assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("keeps a replayed wake running when only the earlier wake's result is buffered", () =>
