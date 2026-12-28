@@ -133,9 +133,11 @@ function useCloseMobileSidebarOnOpen(open: boolean) {
   }, [open, setOpenMobile]);
 }
 
-// Landscape phones can be wider than `md`. Check the pointer to exclude short desktop windows.
+// Landscape phones can be wider than `md`. The screen's short side tells them from foldables and
+// tablets: the on-screen keyboard shrinks the viewport height, which would remount the sidebar
+// mid-typing. iOS keeps portrait screen dimensions after rotation, so either side may be the short one.
 const SIDEBAR_MOBILE_QUERY =
-  "(max-width: 767px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse)";
+  "(max-width: 767px), (max-width: 1000px) and (orientation: landscape) and (pointer: coarse) and ((max-device-width: 500px) or (max-device-height: 500px))";
 
 function isMobileViewport(): boolean {
   return typeof window !== "undefined" && window.matchMedia(SIDEBAR_MOBILE_QUERY).matches;
