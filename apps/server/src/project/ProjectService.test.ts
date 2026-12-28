@@ -739,6 +739,49 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("refuses a second action for the same worktree role", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const projectId = ProjectId.make("project:roles");
+      yield* service.create({
+        commandId: CommandId.make("command:roles:create"),
+        projectId,
+        title: "Roles",
+        workspaceRoot: "/work/roles",
+      });
+      const action = (id: string, roles: { runOnWorktreeCreate: boolean; runOnSettle?: true }) => ({
+        id,
+        name: id,
+        command: id,
+        icon: "play" as const,
+        ...roles,
+      });
+      const refused = (scripts: ReadonlyArray<ReturnType<typeof action>>, id: string) =>
+        service.update({ commandId: CommandId.make(id), projectId, scripts }).pipe(Effect.flip);
+      const setup = yield* refused(
+        [
+          action("npm-ci", { runOnWorktreeCreate: true }),
+          action("skills", { runOnWorktreeCreate: true }),
+        ],
+        "command:roles:setup",
+      );
+      assert.equal(setup._tag, "ProjectInvalidError");
+      assert.include(setup.message, "only one action that runs on worktree creation");
+      const settle = yield* refused(
+        [
+          action("lint", { runOnWorktreeCreate: false, runOnSettle: true }),
+          action("test", { runOnWorktreeCreate: false, runOnSettle: true }),
+        ],
+        "command:roles:settle",
+      );
+      assert.include(settle.message, "only one action that runs on settle");
+      assert.isUndefined(
+        (yield* settings.getSettings).projectSettingsOverrides[projectId]?.defaultProjectScripts,
+      );
+    }),
+  );
+
   it.effect("saves a project's default model in its Settings overrides", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
