@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@effect/sql-d1": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },
