@@ -3980,18 +3980,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (!ref || !path) return null;
     const summaries =
       checkpoints ?? appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
-    const candidates = folders.flatMap((thread) => [
-      ...(thread.workingDirectory === undefined ? [] : [thread]),
-      ...(thread.worktreePath === null || thread.worktreePath === undefined
-        ? []
-        : [{ worktreePath: thread.worktreePath }]),
-    ]);
-    if (props.workspaceRoot) candidates.push({ worktreePath: props.workspaceRoot });
-    for (const folder of candidates) {
-      const found = findLatestTurnChangingFile(summaries, path, folder);
-      if (found !== null) return found;
-    }
-    return null;
+    const folder =
+      folders.find((thread) => thread.workingDirectory !== undefined) ??
+      folders.find((thread) => thread.worktreePath !== null && thread.worktreePath !== undefined) ??
+      (props.workspaceRoot ? { worktreePath: props.workspaceRoot } : undefined);
+    return findLatestTurnChangingFile(summaries, path, folder);
   };
   // Prefer the thread workspace before looking across projects or in agent directories.
   const findFileLinkTarget = async (

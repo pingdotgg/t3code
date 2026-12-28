@@ -230,6 +230,15 @@ describe("findLatestTurnChangingFile", () => {
     expect(findLatestTurnChangingFile([summary], "/other/src/main.ts", thread)).toBeNull();
   });
 
+  it("uses the checkpoint folder when a saved subfolder no longer resolves", () => {
+    const thread = { worktreePath: "/tree", workingDirectory: "/tree/apps/ios" };
+    const summary = { ...turn(["src/main.ts"]), cwd: "/tree" };
+
+    expect(findLatestTurnChangingFile([summary], "src/main.ts", thread)).toMatchObject({
+      path: "src/main.ts",
+    });
+  });
+
   it("ignores repositories outside the thread folder for both matching and truncation", () => {
     const older = turn(["demo/math.ts"]);
     const outside = (relativePath: string, truncated = false) => ({
