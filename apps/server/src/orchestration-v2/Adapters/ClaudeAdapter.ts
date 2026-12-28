@@ -13093,6 +13093,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             message.type === "user" ||
             message.type === "result" ||
             message.type === "rate_limit_event" ||
+            // A plugin can run /compact between turns.
+            (message.type === "system" && message.subtype === "compact_boundary") ||
             isBlockedCall;
           if (!isWakeEvidence) {
             return;
