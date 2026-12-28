@@ -193,7 +193,6 @@ import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
-import { resumeFailureAlertMessage } from "./resumeFailureAlert.ts";
 import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
@@ -540,7 +539,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
     if (missingWorkspace !== null) return;
-    const resumeThreadTitle = shell?.title ?? params.title;
     const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
@@ -549,10 +547,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
     }
-    void showAlert(
-      m(msg("Could not resume thread")),
-      resumeFailureAlertMessage(resumeThreadTitle, atomCommandFailureMessage(result, m)),
-    );
+    void showAlert(m(msg("Could not resume thread")), atomCommandFailureMessage(result, m));
   };
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
