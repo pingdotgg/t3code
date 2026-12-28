@@ -2037,19 +2037,23 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               completedAt: input.completed ? now : null,
             },
           });
-          yield* emitProviderEvent({
-            type: "plan.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
-            plan: {
-              id: planId,
-              threadId: input.context.input.threadId,
-              runId: input.context.input.runId,
-              nodeId,
-              kind: "todo_list",
-              status: input.completed ? "active" : "draft",
-              steps: [...steps],
-            },
-          });
+          // A call streams its arguments task by task. Only its result has the whole list, and a
+          // shorter one would drop the times of the tasks it leaves out.
+          if (status === "completed") {
+            yield* emitProviderEvent({
+              type: "plan.updated",
+              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              plan: {
+                id: planId,
+                threadId: input.context.input.threadId,
+                runId: input.context.input.runId,
+                nodeId,
+                kind: "todo_list",
+                status: "active",
+                steps: [...steps],
+              },
+            });
+          }
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CursorAgentSdk.CURSOR_PROVIDER,

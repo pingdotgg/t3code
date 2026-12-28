@@ -1322,6 +1322,43 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("keeps one whole task list per turn while Cursor streams its todo calls", () =>
+    Effect.gen(function* () {
+      const read = { content: "Read", status: "completed" };
+      const lists = ["inProgress", "completed"].map((status) => [read, { content: "Fix", status }]);
+      const { harness, thread } = yield* openCursorHarness({
+        onSend: Effect.fnUntraced(function* ({ emitDelta, agentId, runId }) {
+          for (const [index, todos] of lists.entries()) {
+            const callId = `todos-${index}`;
+            const call = (args: ReadonlyArray<unknown>) =>
+              ({ type: "updateTodos", args: { todos: args } }) as ToolCallPayload;
+            yield* emitDelta(toolDelta("partial-tool-call", callId, call([read])));
+            yield* emitDelta(toolDelta("partial-tool-call", callId, call(todos)));
+            yield* emitDelta(toolDelta("tool-call-started", callId, call(todos)));
+            yield* emitDelta(toolOk(callId, "updateTodos", { todos }, { todos, totalCount: 2 }));
+          }
+          yield* emitDelta(toolErr("todos-failed", "updateTodos", { todos: [read] }, "failed"));
+          return {
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      yield* thread.turn("Fix it.");
+      const plans = harness.eventsOf("plan.updated").map(({ plan }) => plan);
+      assert.deepEqual(
+        plans.map((plan) => plan.kind === "todo_list" && plan.steps.map((step) => step.status)),
+        [
+          ["completed", "running"],
+          ["completed", "completed"],
+        ],
+      );
+      assert.equal(new Set(plans.map((plan) => plan.id)).size, 1);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("streams Cursor Task updates into the child thread before the task completes", () =>
     Effect.gen(function* () {
       const { events, childThreadId } = yield* runCursorTaskTurn(
