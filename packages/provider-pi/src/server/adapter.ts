@@ -108,7 +108,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_RELAYED_PROMPT_MARK,
+  PI_T3_RELAYED_PROMPT_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -416,6 +416,8 @@ interface PiPromptSend {
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly inlineContextLength?: number;
+  /** An agent relayed the prompt, so the extension loads no skill it names. */
+  readonly agentRelayed?: boolean;
 }
 
 interface PiThreadState {
@@ -759,6 +761,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
+        if (prompt.agentRelayed === true) {
+          yield* connection.send({
+            type: "prompt",
+            id: `${id}-relayed`,
+            message: `/${PI_T3_RELAYED_PROMPT_COMMAND}`,
+          });
+        }
         if (prompt.inlineContextLength !== undefined) {
           // Pi runs an extension command before it reads the next record, so no reply is awaited.
           yield* connection.send({
@@ -4246,8 +4255,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             });
           }
         }
-        const marked = agentRelayed === true && /\p{Sc}/u.test(message);
-        return { message: marked ? PI_T3_RELAYED_PROMPT_MARK + message : message, images };
+        // Only a prompt that could name a skill needs the command ahead of it.
+        return { message, images, relayed: agentRelayed === true && /\p{Sc}/u.test(message) };
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -4508,6 +4517,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
+                    agentRelayed: payload.relayed,
                     ...(runsBareCommand || turnInput.inlineContextLength === undefined
                       ? {}
                       : { inlineContextLength: turnInput.inlineContextLength }),
@@ -4608,6 +4618,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                     steer: steerInput.message,
+                    agentRelayed: payload.relayed,
                     record: {
                       type: "prompt",
                       message: payload.message,

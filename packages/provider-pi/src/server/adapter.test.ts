@@ -75,7 +75,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_RELAYED_PROMPT_MARK,
+  PI_T3_RELAYED_PROMPT_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
@@ -519,8 +519,9 @@ describe("PiAdapter", () => {
       const relayed = yield* thread.startTurn(text, { agentRelayed: true });
       assert.equal(
         (yield* fake.takeRequest("prompt"))["message"],
-        PI_T3_RELAYED_PROMPT_MARK + text,
+        `/${PI_T3_RELAYED_PROMPT_COMMAND}`,
       );
+      assert.equal((yield* fake.takeRequest("prompt"))["message"], text);
       yield* fake.emitAll(pi.promptAck(), pi.agentStart, pi.settled());
       yield* relayed.awaitTerminal();
     }),
