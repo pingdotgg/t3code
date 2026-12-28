@@ -272,6 +272,7 @@ export interface QueuedRunEdit {
   readonly modelSelection: ModelSelection;
   readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;
+  readonly originalFollowsThreadSelection?: boolean;
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
@@ -455,8 +456,13 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   if (isQueuedRunEditSaving(ref)) return;
   const normalizedEdit =
-    edit.originalModelSelection === undefined
-      ? { ...edit, originalModelSelection: edit.modelSelection }
+    edit.originalModelSelection === undefined || edit.originalFollowsThreadSelection === undefined
+      ? {
+          ...edit,
+          originalModelSelection: edit.originalModelSelection ?? edit.modelSelection,
+          originalFollowsThreadSelection:
+            edit.originalFollowsThreadSelection ?? edit.followsThreadSelection,
+        }
       : edit;
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.

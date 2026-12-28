@@ -65,6 +65,7 @@ import {
 import { serverEnvironment } from "../../state/server.ts";
 import {
   selectComposerModel,
+  isQueuedRunEditSaving,
   useQueuedRunEdit,
   useQueuedRunEditModel,
 } from "../../state/threadRun.ts";
@@ -734,6 +735,7 @@ function ModelPickerContent() {
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
+  const queuedEdit = useQueuedRunEdit(threadTarget);
   const draftConfig = useAtomValue(
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
@@ -820,7 +822,7 @@ function ModelPickerContent() {
         appAtomRegistry.set(targetAtom, { ...target, selection: next });
         target.onSelectModel(next);
       } else {
-        rememberModelPick(target.threadId, next);
+        if (queuedEdit === null) rememberModelPick(target.threadId, next);
         selectComposerModel(target, next);
       }
     };
@@ -838,6 +840,7 @@ function ModelPickerContent() {
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
+        if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key) {
           applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
         }

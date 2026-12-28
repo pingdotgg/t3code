@@ -52,6 +52,7 @@ describe("queued run edit model picks", () => {
         modelSelection: ORIGINAL_MODEL,
         originalModelSelection: ORIGINAL_MODEL,
         followsThreadSelection,
+        originalFollowsThreadSelection: followsThreadSelection,
       };
 
       const picked = applyQueuedRunEditModelPick(edit, NEXT_MODEL);
@@ -69,10 +70,22 @@ describe("queued run edit model picks", () => {
       modelSelection: ORIGINAL_MODEL,
       originalModelSelection: ORIGINAL_MODEL,
       followsThreadSelection: true,
+      originalFollowsThreadSelection: true,
     };
 
     expect(queuedRunEditModelChanged(edit)).toBe(false);
     expect(queuedRunEditModelForSave(edit)).toBeUndefined();
+  });
+
+  it("counts an inherited edit becoming explicit even when the model is unchanged", () => {
+    const edit = {
+      modelSelection: ORIGINAL_MODEL,
+      originalModelSelection: ORIGINAL_MODEL,
+      followsThreadSelection: false,
+      originalFollowsThreadSelection: true,
+    };
+
+    expect(queuedRunEditModelChanged(edit)).toBe(true);
   });
 });
 
@@ -133,6 +146,17 @@ describe("makeQueuedRunEditStore", () => {
     expect(finishSave?.(true)).toBe(true);
     expect(store.get("env:thread")).toBeNull();
     expect(registry.get(store.savingAtom)).toEqual({});
+  });
+
+  it("does not apply another edit update while a save is in flight", () => {
+    const { store, begin } = setup();
+    begin();
+    const finishSave = store.startSave("env:thread");
+
+    store.update("env:thread", (edit) => ({ ...edit, text: "ignored" }));
+
+    expect(store.get("env:thread")).toEqual({ runId: RUN, text: "draft" });
+    expect(finishSave?.(false)).toBe(true);
   });
 });
 

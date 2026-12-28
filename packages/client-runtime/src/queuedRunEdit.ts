@@ -85,10 +85,13 @@ export function applyQueuedRunEditModelPick<
 export function queuedRunEditModelChanged(edit: {
   readonly modelSelection: ModelSelection;
   readonly originalModelSelection?: ModelSelection;
+  readonly followsThreadSelection: boolean;
+  readonly originalFollowsThreadSelection?: boolean;
 }): boolean {
   return (
     edit.originalModelSelection !== undefined &&
-    !modelSelectionsEqual(edit.modelSelection, edit.originalModelSelection)
+    (!modelSelectionsEqual(edit.modelSelection, edit.originalModelSelection) ||
+      (edit.originalFollowsThreadSelection === true && !edit.followsThreadSelection))
   );
 }
 
@@ -246,6 +249,7 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       return true;
     },
     update(threadKey: string, f: (edit: E) => E) {
+      if (isSaving(threadKey)) return;
       const edit = get(threadKey);
       if (edit !== null) write(threadKey, f(edit));
     },
