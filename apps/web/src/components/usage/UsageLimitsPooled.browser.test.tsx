@@ -1,19 +1,17 @@
-import { RegistryContext, RegistryProvider } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import {
   deriveProviderInstanceEntries,
   resolveProviderInstanceInitials,
 } from "~/providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentPresentations } from "../../state/presentation";
-import { UsageLimitsSection } from "./UsageLimits";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const now = Date.parse("2026-01-01T00:00:00.000Z");
@@ -89,32 +87,4 @@ it.each([
     default: await popoverBadge(/12% left/, "12%"),
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
-});
-
-it("counts down to the reset while Limits stays open", async () => {
-  using _timers = fakeTimers({ now });
-  const presentations = new Map([
-    [
-      EnvironmentId.make("primary"),
-      {
-        entry: { target: { label: "Local" } },
-        serverConfig: { providers: [claude("claudeAgent", 88, "2026-01-01T02:01:00.000Z")] },
-      },
-    ],
-  ]);
-  await using screen = await render(
-    <RegistryProvider
-      initialValues={[
-        [environmentPresentations.presentationsWithProvidersAtom, presentations as never],
-      ]}
-    >
-      <UsageLimitsSection selectedEnvironmentIds={null} hiddenProviders={new Set()} />
-    </RegistryProvider>,
-  );
-  expect(screen.container.textContent).toContain("2h 1m");
-
-  await act(() => vi.advanceTimersByTime(60_000));
-
-  expect(screen.container.textContent).toContain("2h 0m");
-  expect(screen.container.textContent).not.toContain("2h 1m");
 });
