@@ -1490,7 +1490,7 @@ describe("source file highlight quoting", () => {
     );
   });
 
-  it("keeps a file comment's full range when an edit inserts a line inside it", async () => {
+  it("keeps a file comment's full range through an edit inside it, undo and redo", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const thread = { environmentId, threadId: ThreadId.make("range-comment-edit-thread") };
@@ -1527,20 +1527,26 @@ describe("source file highlight quoting", () => {
       return content!;
     });
     await userEvent.click(editor.querySelector<HTMLElement>('[data-line="2"]')!);
-    await userEvent.keyboard("{End}{Enter}");
-
-    await vi.waitFor(() => expect(state.optimistic?.contents).toContain("const three = 3;"));
-    await vi.waitFor(() => {
-      const comment = useComposerDraftStore
+    const savedComment = () =>
+      useComposerDraftStore
         .getState()
         .getComposerDraft(thread)
         ?.reviewComments.find((entry) => entry.id === "range-comment");
-      expect(comment).toMatchObject({
-        startIndex: 1,
-        endIndex: 3,
-        rangeLabel: "L2 to L4",
-      });
-    });
+    const quoted = "const two = 2;\nconst three = 3;";
+    const grown = "const two = 2;\n\nconst three = 3;";
+
+    await userEvent.keyboard("{End}{Enter}");
+    await vi.waitFor(() =>
+      expect(savedComment()).toMatchObject({ rangeLabel: "L2 to L4", diff: grown }),
+    );
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await vi.waitFor(() =>
+      expect(savedComment()).toMatchObject({ rangeLabel: "L2 to L3", diff: quoted }),
+    );
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+    await vi.waitFor(() =>
+      expect(savedComment()).toMatchObject({ rangeLabel: "L2 to L4", diff: grown }),
+    );
   });
 
   it.each([

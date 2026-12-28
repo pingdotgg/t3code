@@ -61,171 +61,48 @@ describe("file comment annotations", () => {
     ]);
   });
 
-  it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
-    expect(
-      remapFileCommentAnnotations([
-        {
-          lineNumber: 20,
-          metadata: {
-            entries: [
-              {
-                id: "comment-1",
-                kind: "comment",
-                startLine: 7,
-                endLine: 16,
-                text: "Keep this guarded.",
-              },
-            ],
-          },
-        },
-      ]),
-    ).toEqual([
-      {
-        lineNumber: 20,
-        metadata: {
-          entries: [
-            {
-              id: "comment-1",
-              kind: "comment",
-              startLine: 11,
-              endLine: 20,
-              text: "Keep this guarded.",
-            },
-          ],
-        },
+  const annotated = (startLine: number, endLine: number, lineNumber = endLine) => [
+    {
+      lineNumber,
+      metadata: {
+        entries: [{ id: "comment", kind: "comment" as const, startLine, endLine, text: "Check" }],
       },
-    ]);
-  });
+    },
+  ];
+  // Every line of the file is "line N"; the comment covers lines 3 to 5.
+  const contents = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`).join("\n");
 
   it.each([
-    ["above", 1, 0, 4, 6],
-    ["inside", 3, 0, 3, 6],
-    ["below", 6, 0, 3, 5],
-  ])(
-    "keeps the comment range when a line is inserted %s it",
-    (_label, changeLine, changeCharacter, expectedStart, expectedEnd) => {
-      expect(
-        remapFileCommentAnnotations(
-          [
-            {
-              lineNumber: expectedEnd,
-              metadata: {
-                entries: [
-                  {
-                    id: "comment-1",
-                    kind: "comment",
-                    startLine: 3,
-                    endLine: 5,
-                    text: "Keep this guarded.",
-                  },
-                ],
-              },
-            },
-          ],
-          [
-            {
-              range: {
-                start: { line: changeLine, character: changeCharacter },
-                end: { line: changeLine, character: changeCharacter },
-              },
-              text: "inserted\n",
-            },
-          ],
-        )[0]?.metadata.entries[0],
-      ).toMatchObject({ startLine: expectedStart, endLine: expectedEnd });
-    },
-  );
-
-  it("shortens a comment range when a line inside it is deleted", () => {
-    expect(
-      remapFileCommentAnnotations(
-        [
-          {
-            lineNumber: 4,
-            metadata: {
-              entries: [
-                {
-                  id: "comment-1",
-                  kind: "comment",
-                  startLine: 3,
-                  endLine: 5,
-                  text: "Keep this guarded.",
-                },
-              ],
-            },
-          },
-        ],
-        [
-          {
-            range: { start: { line: 3, character: 0 }, end: { line: 4, character: 0 } },
-            text: "",
-          },
-        ],
-      )[0]?.metadata.entries[0],
-    ).toMatchObject({ startLine: 3, endLine: 4 });
-  });
-
-  it("adds shifts from multiple old-position changes", () => {
-    const annotation = [
-      {
-        lineNumber: 8,
-        metadata: {
-          entries: [
-            {
-              id: "comment-1",
-              kind: "comment" as const,
-              startLine: 3,
-              endLine: 6,
-              text: "Keep this.",
-            },
-          ],
-        },
+    ["a line inserted above", [[1, 0, 1, 0, "new\n"]], [4, 6]],
+    ["Enter at the start of the first line", [[2, 0, 2, 0, "\n"]], [4, 6]],
+    ["Enter inside the last line", [[4, 2, 4, 2, "\n"]], [3, 6]],
+    ["Enter after the last line", [[4, 6, 4, 6, "\n"]], [3, 5]],
+    ["a line deleted inside", [[3, 0, 4, 0, ""]], [3, 4]],
+    ["whole lines replaced by more", [[3, 0, 5, 0, "a\nb\nc\n"]], [3, 6]],
+    ["a replacement that ends inside the first line", [[0, 0, 2, 2, "a\nb\nc\n"]], [4, 6]],
+    ["the end deleted with the line below", [[4, 2, 5, 2, ""]], [3, 5]],
+    [
+      "edits above, inside and below",
+      [
+        [0, 0, 0, 0, "a\n"],
+        [3, 0, 3, 0, "b\n"],
+        [7, 0, 7, 0, "c\n"],
+      ],
+      [4, 7],
+    ],
+    ["the commented lines deleted from the line above", [[1, 6, 4, 6, ""]], null],
+  ] as const)("maps a comment range through %s", (_label, edits, expected) => {
+    const current = annotated(3, 5);
+    const changes = edits.map(([startLine, startCharacter, endLine, endCharacter, text]) => ({
+      range: {
+        start: { line: startLine, character: startCharacter },
+        end: { line: endLine, character: endCharacter },
       },
-    ];
-    expect(
-      remapFileCommentAnnotations(annotation, [
-        {
-          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
-          text: "a\n",
-        },
-        {
-          range: { start: { line: 7, character: 0 }, end: { line: 7, character: 0 } },
-          text: "b\n",
-        },
-      ])[0]?.metadata.entries[0],
-    ).toMatchObject({ startLine: 4, endLine: 7 });
-  });
-
-  it("moves the untouched line after a whole-line replacement and keeps an Enter in the range", () => {
-    const annotation = [
-      {
-        lineNumber: 6,
-        metadata: {
-          entries: [
-            {
-              id: "comment-1",
-              kind: "comment" as const,
-              startLine: 4,
-              endLine: 6,
-              text: "Keep this.",
-            },
-          ],
-        },
-      },
-    ];
-    expect(
-      remapFileCommentAnnotations(annotation, [
-        {
-          range: { start: { line: 3, character: 0 }, end: { line: 5, character: 0 } },
-          text: "a\nb\nc\n",
-        },
-      ])[0]?.metadata.entries[0],
-    ).toMatchObject({ startLine: 4, endLine: 7 });
-    expect(
-      remapFileCommentAnnotations(annotation, [
-        { range: { start: { line: 5, character: 2 }, end: { line: 5, character: 2 } }, text: "\n" },
-      ])[0]?.metadata.entries[0],
-    ).toMatchObject({ startLine: 4, endLine: 7 });
+      text,
+    }));
+    expect(remapFileCommentAnnotations(current, current, changes, contents)).toEqual(
+      expected ? annotated(expected[0], expected[1]) : [],
+    );
   });
 });
 
