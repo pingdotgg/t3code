@@ -350,21 +350,26 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
     }
     return { start: line.start, end, replacement, cursorAfter };
   }
-  const insertion = `\n${nextMarkerText(parsed.marker)}`;
-  const cursorAfter = cursor + insertion.length;
   const { marker } = parsed;
+  const tick = cursor === markerEnd ? /\[[xX]\]\s*$/.exec(value.slice(line.start, cursor)) : null;
+  const start = tick ? line.start + tick.index : cursor;
+  // Splitting before a ticked task's text adds the new item above it, so the tick moves down.
+  const insertion = tick
+    ? `${tick[0].replace(/x/i, " ")}\n${nextMarkerText(marker).replace("[ ]", tick[0].trimEnd())}`
+    : `\n${nextMarkerText(marker)}`;
+  const cursorAfter = start + insertion.length;
   if (marker.kind === "ordered") {
     const renumbered = renumberFollowingItems(value, line.end, marker, tokens);
     if (renumbered) {
       return {
-        start: cursor,
+        start,
         end: renumbered.end,
         replacement: insertion + value.slice(cursor, line.end) + renumbered.text,
         cursorAfter,
       };
     }
   }
-  return { start: cursor, end: cursor, replacement: insertion, cursorAfter };
+  return { start, end: cursor, replacement: insertion, cursorAfter };
 }
 
 function isValidRange(value: string, start: number, end: number): boolean {
