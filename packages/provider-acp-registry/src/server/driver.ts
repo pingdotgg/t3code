@@ -70,10 +70,9 @@ import {
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
-// Cache only successful authenticated probes so sign-in changes remain visible.
-const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
+const REGISTRY_INDEX_MAX_AGE_MS = 15 * 60 * 1_000;
 const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
-// An agent that always reports one model should stop costing a startup every 30 seconds.
+// An agent that still reports one model after backing off this far is taken to have only one.
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
 
@@ -95,13 +94,14 @@ function hasProvisionalCatalog(provider: ServerProvider): boolean {
   return provider.models.filter((model) => !model.isCustom).length <= 1;
 }
 
+/**
+ * A settled catalog never expires by age: a probe starts and stops an agent process, which can cut
+ * off the agent's own sign-in refresh. A new version, sign-in or explicit refresh probes again.
+ */
 export function acpRegistryProbeTtlMs(provider: ServerProvider, provisionalProbes = 0): number {
-  if (!hasProvisionalCatalog(provider)) return PROBE_SUCCESS_TTL_MS;
-  const streak = Math.max(1, provisionalProbes);
-  return Math.min(
-    PROBE_PROVISIONAL_TTL_MS * 2 ** Math.min(streak - 1, 10),
-    PROBE_PROVISIONAL_MAX_TTL_MS,
-  );
+  if (!hasProvisionalCatalog(provider)) return Number.POSITIVE_INFINITY;
+  const ttl = PROBE_PROVISIONAL_TTL_MS * 2 ** (Math.max(1, provisionalProbes) - 1);
+  return ttl <= PROBE_PROVISIONAL_MAX_TTL_MS ? ttl : Number.POSITIVE_INFINITY;
 }
 
 interface AcpRegistryEnrichmentCache {
@@ -950,7 +950,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       if (hasRegistryAgent) {
         yield* catalog
           .refreshIndex({
-            maxAgeMs: PROBE_SUCCESS_TTL_MS,
+            maxAgeMs: REGISTRY_INDEX_MAX_AGE_MS,
             failureBackoffMs: REGISTRY_REFRESH_FAILURE_BACKOFF_MS,
           })
           .pipe(Effect.ignore);
@@ -1005,6 +1005,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
         }
+        // Failed probes are not cached, so signing in outside T3 Code still shows up.
         if (enriched.status === "ready") {
           const completedAt = yield* Clock.currentTimeMillis;
           // A new version or launch identity starts its own backoff. A local agent's new version
@@ -1077,7 +1078,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           if (!hasRegistryAgent) return;
           const refresh = catalog
             .refreshIndex({
-              maxAgeMs: PROBE_SUCCESS_TTL_MS,
+              maxAgeMs: REGISTRY_INDEX_MAX_AGE_MS,
               failureBackoffMs: REGISTRY_REFRESH_FAILURE_BACKOFF_MS,
             })
             .pipe(Effect.orElseSucceed(() => false));

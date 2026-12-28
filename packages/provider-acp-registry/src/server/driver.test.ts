@@ -526,13 +526,13 @@ describe("acpRegistryProbeTtlMs", () => {
       })),
     }) as unknown as ServerProvider;
 
-  it("backs off while an agent reports one model", () => {
+  it("backs off, then stops, while an agent reports one model", () => {
     const one = providerWith(1);
     expect(acpRegistryProbeTtlMs(one, 1)).toBe(30_000);
     expect(acpRegistryProbeTtlMs(one, 2)).toBe(60_000);
     expect(acpRegistryProbeTtlMs(one, 4)).toBe(240_000);
-    expect(acpRegistryProbeTtlMs(one, 10)).toBe(300_000);
-    expect(acpRegistryProbeTtlMs(providerWith(2), 5)).toBe(15 * 60_000);
+    expect(acpRegistryProbeTtlMs(one, 5)).toBe(Infinity);
+    expect(acpRegistryProbeTtlMs(providerWith(2), 5)).toBe(Infinity);
   });
 });
 
@@ -570,7 +570,7 @@ describe("acpRegistryEnrichmentCache", () => {
     });
 
     expect(updated.entry?.provider.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
-    expect((updated.entry?.expiresAt ?? 0) - 5_000).toBe(15 * 60 * 1_000);
+    expect(updated.entry?.expiresAt).toBe(Infinity);
     expect(updated.generation).toBe(2);
   });
 });
@@ -857,7 +857,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("keeps the session's model as default when the probe cache expires", () =>
+  it.effect("probes a settled agent again only when asked, keeping its live model", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -935,18 +935,24 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         yield* Fiber.join(live);
 
-        // The probe cache expires and the next refresh probes again.
-        offsetMs = 16 * 60 * 1_000;
-        const probedAgain = yield* instance.snapshot.streamChanges.pipe(
+        // A later periodic check must not start the agent, so it cannot see the new catalog.
+        yield* fileSystem.writeFileString(
+          modelsPath,
+          JSON.stringify(["probe-default", "project-model", "new-model"]),
+        );
+        offsetMs = 24 * 60 * 60 * 1_000;
+        const checkedAgain = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
           Stream.take(2),
           Stream.runCollect,
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* instance.snapshot.refresh;
-        yield* Fiber.join(probedAgain);
+        yield* Fiber.join(checkedAgain);
 
-        expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
+        const afterCheck = yield* instance.snapshot.getSnapshot;
+        expect(defaultModel(afterCheck)).toBe("project-model");
+        expect(afterCheck.models.map((model) => model.slug)).not.toContain("new-model");
 
         // The session switches back, then an explicit rediscovery must not revive the older model.
         const switched = yield* waitForDefault("probe-default");
@@ -971,9 +977,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.snapshot.refresh;
         yield* Fiber.join(rediscovered);
 
-        expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
+        const afterRediscovery = yield* instance.snapshot.getSnapshot;
+        expect(defaultModel(afterRediscovery)).toBe("probe-default");
+        expect(afterRediscovery.models.map((model) => model.slug)).toContain("new-model");
 
-        // Remember project-model through another expiry, then switch and reconfigure a provider.
+        // Remember project-model through another check, then switch and reconfigure a provider.
         const liveAgain = yield* waitForDefault("project-model");
         yield* coordinator.publishLiveConfiguration(
           identity.instanceId,
@@ -986,15 +994,15 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           }),
         );
         yield* Fiber.join(liveAgain);
-        offsetMs = 32 * 60 * 1_000;
-        const expiredAgain = yield* instance.snapshot.streamChanges.pipe(
+        offsetMs = 48 * 60 * 60 * 1_000;
+        const checkedOnceMore = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
           Stream.take(2),
           Stream.runCollect,
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* instance.snapshot.refresh;
-        yield* Fiber.join(expiredAgain);
+        yield* Fiber.join(checkedOnceMore);
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
 
         const switchedAgain = yield* waitForDefault("probe-default");
