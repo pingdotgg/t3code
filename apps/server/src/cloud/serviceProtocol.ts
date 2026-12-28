@@ -33,6 +33,9 @@ const unquoteSystemdValue = (raw: string) =>
     : raw
   ).replaceAll("%%", "%");
 
+export const escapeXmlText = (value: string): string =>
+  value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
 const unescapeXmlText = (value: string) =>
   value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
@@ -58,6 +61,40 @@ export const disabledServiceTask = (taskXml: string): string =>
   serviceTaskIsDisabled(taskXml)
     ? taskXml
     : taskXml.replace("  </Settings>", "    <Enabled>false</Enabled>\n  </Settings>");
+
+/** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
+export const serviceTaskName = (userId: string) => `t3code-${userId.replace("\\", "-")}`;
+
+/** The name a task file was registered under. It differs from the account's after a PC rename. */
+export function serviceTaskNameOf(taskXml: string): string | undefined {
+  const uri = /<URI>\\([^<]*)<\/URI>/.exec(taskXml)?.[1];
+  if (uri !== undefined) return unescapeXmlText(uri);
+  const userId = /<UserId>([^<]*)<\/UserId>/.exec(taskXml)?.[1];
+  return userId === undefined ? undefined : serviceTaskName(unescapeXmlText(userId));
+}
+
+/** The names the service's task can have, the installed one first. */
+export const serviceTaskNames = (
+  taskXml: string | undefined,
+  userId: string,
+): ReadonlyArray<string> => {
+  const current = serviceTaskName(userId);
+  const installed = taskXml === undefined ? undefined : serviceTaskNameOf(taskXml);
+  return installed === undefined || installed === current ? [current] : [installed, current];
+};
+
+/** A task file for `userId`, registered under `taskName`. */
+export function serviceTaskForAccount(taskXml: string, userId: string, taskName: string): string {
+  const renamed = taskXml
+    .replace(/ *<URI>[^<]*<\/URI>\n/, "")
+    .replace(/<UserId>[^<]*<\/UserId>/g, () => `<UserId>${escapeXmlText(userId)}</UserId>`);
+  return taskName === serviceTaskName(userId)
+    ? renamed
+    : renamed.replace(
+        "  </RegistrationInfo>",
+        () => `    <URI>\\${escapeXmlText(taskName)}</URI>\n  </RegistrationInfo>`,
+      );
+}
 
 export function serviceUnitEnvironmentValueOf(
   contents: string,

@@ -30,7 +30,9 @@ import {
   disabledServiceTask,
   encodeServiceTask,
   parseServiceState,
+  serviceTaskForAccount,
   serviceTaskIsDisabled,
+  serviceTaskNames,
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
   SERVICE_ENV_FILE,
@@ -152,28 +154,48 @@ const runSchtasks = (...args: ReadonlyArray<string>) =>
     timeout: 30_000,
   });
 
+const windowsUserId = (env: NodeJS.ProcessEnv) => `${env.USERDOMAIN ?? ""}\\${env.USERNAME ?? ""}`;
+
 /**
  * Registering replaces the task, so one the CLI disabled to keep the service stopped is
  * registered disabled. The caller holds the unit lease, as the CLI does to disable it.
  */
 export async function registerServiceTask(
   unitPath: string,
-  taskName: string,
+  userId: string,
   schtasks: (...args: ReadonlyArray<string>) => Promise<{ readonly stdout: string }> = runSchtasks,
 ): Promise<void> {
-  const register = (xmlPath: string) => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
-  const registered = await schtasks("/Query", "/TN", taskName, "/XML");
-  if (!serviceTaskIsDisabled(registered.stdout)) {
-    await register(unitPath);
-    return;
-  }
-  const disabledPath = `${unitPath}.${process.pid}.disabled`;
+  const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
+  const query = async (name: string) => ({
+    taskName: name,
+    disabled: serviceTaskIsDisabled((await schtasks("/Query", "/TN", name, "/XML")).stdout),
+  });
+  const [installed = "", current] = serviceTaskNames(unit, userId);
+  const { taskName, disabled } = await query(installed).catch((error) => {
+    if (current === undefined) throw error;
+    return query(current);
+  });
+  const register = async (taskXml: string) => {
+    const xmlPath = `${unitPath}.${process.pid}.register`;
+    try {
+      await NodeFSP.writeFile(
+        xmlPath,
+        encodeServiceTask(disabled ? disabledServiceTask(taskXml) : taskXml),
+      );
+      await schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
+    } finally {
+      // A failed cleanup must not read as Task Scheduler rejecting the file.
+      await NodeFSP.rm(xmlPath, { force: true }).catch(() => undefined);
+    }
+  };
   try {
-    const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
-    await NodeFSP.writeFile(disabledPath, encodeServiceTask(disabledServiceTask(unit)));
-    await register(disabledPath);
-  } finally {
-    await NodeFSP.rm(disabledPath, { force: true });
+    await register(unit);
+  } catch (error) {
+    // Task Scheduler rejects a file that names the PC as it was called before a rename.
+    const renamed = serviceTaskForAccount(unit, userId, taskName);
+    if (renamed === unit) throw error;
+    await register(renamed);
+    await replaceFileDurably(unitPath, encodeServiceTask(renamed));
   }
 }
 
@@ -211,8 +233,7 @@ async function serviceUnitFromEnvironment(
     const localAppData = env.LOCALAPPDATA?.trim();
     if (!localAppData) return undefined;
     const path = NodePath.win32.join(localAppData, "t3code", unitName);
-    const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
-    return { path, reload: () => registerServiceTask(path, taskName) };
+    return { path, reload: () => registerServiceTask(path, windowsUserId(env)) };
   }
   const home = env.HOME?.trim();
   if (!home) return undefined;
@@ -1406,9 +1427,6 @@ async function terminateChild(
   }
 }
 
-/** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) => `t3code-${domain}-${userName}`;
-
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
 
@@ -2424,11 +2442,22 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     // Agents the server left behind keep the console host, and so the task, running; ending it
     // lets the next repeating trigger start the service again.
     if (windows && options.serviceUnit !== undefined) {
-      const taskName = serviceTaskName(process.env.USERDOMAIN ?? "", process.env.USERNAME ?? "");
-      NodeChildProcess.spawnSync(SCHTASKS(), ["/End", "/TN", taskName], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
+      const unit = await serviceUnitFromEnvironment({
+        ...process.env,
+        [SERVICE_UNIT_ENV]: options.serviceUnit,
+      })
+        .then((installed) => installed && NodeFSP.readFile(installed.path))
+        .catch(() => undefined);
+      const taskNames = serviceTaskNames(
+        unit && decodeServiceUnit(unit),
+        windowsUserId(process.env),
+      );
+      for (const taskName of taskNames) {
+        NodeChildProcess.spawnSync(SCHTASKS(), ["/End", "/TN", taskName], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+      }
     }
     throw cause;
   } finally {

@@ -24,6 +24,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
   disabledServiceTask,
+  encodeServiceTask,
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
@@ -110,7 +111,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     /** A Windows launcher: it holds its lock until its task ends. */
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
-    task?: { xml: string; enabled: boolean };
+    task?: { xml: string; enabled: boolean; name?: string | undefined };
+    /** The only account Task Scheduler can resolve; it rejects tasks for others. */
+    account?: string;
     /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
     taskUnloadable?: boolean;
     /** What Win32_Process lists for the launcher query. */
@@ -148,8 +151,16 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
+      const accountRejected =
+        input.command === SCHTASKS &&
+        input.args[0] === "/Create" &&
+        control.account !== undefined &&
+        !decodeServiceUnit(yield* fs.readFile(input.args[2] ?? "")).includes(
+          `<UserId>${control.account}</UserId>`,
+        );
       const failed =
         command === control.failCommand ||
+        accountRejected ||
         (control.taskUnloadable === true &&
           input.command === SCHTASKS &&
           input.args[0] === "/Create");
@@ -164,20 +175,22 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       ) {
         control.enabled = true;
       }
+      const taskName = input.args[input.args.indexOf("/TN") + 1];
       const taskMissing =
         input.command === SCHTASKS &&
         input.args[0] !== "/Create" &&
-        control.task === undefined &&
+        (control.task === undefined ||
+          (control.task.name !== undefined && control.task.name !== taskName)) &&
         !(input.args[0] === "/Delete" && control.taskUnloadable === true);
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
           const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
-          control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
+          control.task = { xml, enabled: !serviceTaskIsDisabled(xml), name: taskName };
         }
-        if (control.task !== undefined && input.args[0] === "/Change") {
+        if (control.task !== undefined && !taskMissing && input.args[0] === "/Change") {
           control.task.enabled = input.args.includes("/ENABLE");
         }
-        if (input.args[0] === "/Delete") {
+        if (input.args[0] === "/Delete" && !taskMissing) {
           delete control.task;
           control.taskUnloadable = false;
         }
@@ -1322,6 +1335,56 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
       expect(control.task).toMatchObject({ enabled: true });
       expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+    }),
+  );
+
+  // regression: #67843
+  it.effect("keeps controlling the service after the Windows PC is renamed", () =>
+    Effect.gen(function* () {
+      const { service, fs, control, commands, makeService } = yield* makeHarness("win32");
+      const { unitPath } = yield* service.install();
+      const readUnit = fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit));
+      const oldName = "t3code-OLD-PC-theo";
+      const rename = Effect.gen(function* () {
+        const xml = (yield* readUnit)
+          .replaceAll("PC\\theo", "OLD-PC\\theo")
+          .replace(/ *<URI>.*<\/URI>\n/, "");
+        yield* fs.writeFile(unitPath, encodeServiceTask(xml));
+        control.task = { xml, enabled: true, name: oldName };
+        control.account = "PC\\theo";
+        commands.length = 0;
+        return yield* makeService();
+      });
+
+      const renamed = yield* rename;
+      expect((yield* renamed.status).problems).toEqual(["service-stopped"]);
+      expect(yield* renamed.restart).toBe("restarted");
+      expect(control.task).toMatchObject({ enabled: true, name: oldName });
+      expect(yield* readUnit).toBe(control.task?.xml);
+      expect(yield* readUnit).toContain("<UserId>PC\\theo</UserId>");
+      expect(yield* readUnit).not.toContain("OLD-PC\\theo");
+
+      // The task keeps its name, and its file is not rejected again.
+      commands.length = 0;
+      expect(yield* (yield* makeService()).restart).toBe("restarted");
+      expect(commands.filter((command) => command.includes("/Create"))).toEqual([
+        `${SCHTASKS} /Create /XML ${unitPath} /TN ${oldName} /F`,
+      ]);
+
+      yield* (yield* rename).install();
+      expect(control.task).toMatchObject({ enabled: true, name: oldName });
+      expect(yield* (yield* makeService()).uninstall).toBe(true);
+      expect(control.task).toBeUndefined();
+
+      // With the old task deleted by hand, the new one gets the PC's current name.
+      yield* service.install();
+      const orphaned = yield* rename.pipe(
+        Effect.tap(() => Effect.sync(() => delete control.task)),
+        Effect.andThen(makeService()),
+      );
+      expect(yield* orphaned.restart).toBe("restarted");
+      expect(control.task).toMatchObject({ enabled: true, name: "t3code-PC-theo" });
+      expect(yield* readUnit).not.toContain("<URI>");
     }),
   );
 

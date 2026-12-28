@@ -392,13 +392,51 @@ setInterval(() => {}, 1_000);
         return { stdout: task };
       };
 
-      yield* Effect.promise(() => registerServiceTask(unitPath, "t3code-PC-theo", schtasks));
+      yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
       assert.equal(task, disabledServiceTask(unit));
       assert.deepEqual(yield* fs.readDirectory(root), ["t3code-task.xml"]);
 
       task = unit.replace("1.1.0", "1.0.0");
-      yield* Effect.promise(() => registerServiceTask(unitPath, "t3code-PC-theo", schtasks));
+      yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
       assert.equal(task, unit);
+    }),
+  );
+
+  // regression: #67843
+  it.effect("registers its task again after the PC was renamed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-task-" });
+      const unitPath = path.join(root, "t3code-task.xml");
+      yield* fs.writeFileString(
+        unitPath,
+        renderBootServiceTask(unitPlan(root, "1.1.0"), {
+          userId: "OLD-PC\\theo",
+          homeDir: "C:\\Users\\theo",
+          conhostPath: "conhost.exe",
+        }),
+      );
+      const created: string[] = [];
+      let task = "";
+      const schtasks = async (...args: ReadonlyArray<string>) => {
+        if (args[args.indexOf("/TN") + 1] !== "t3code-OLD-PC-theo") throw new Error("no such task");
+        if (args[0] === "/Create") {
+          const xml = decodeServiceUnit(await NodeFSP.readFile(args[2] ?? ""));
+          created.push(xml);
+          if (xml.includes("<UserId>OLD-PC")) throw new Error("No mapping between account names");
+          task = xml;
+        }
+        return { stdout: task };
+      };
+
+      yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
+      assert.equal(created.length, 2);
+      assert.include(task, "<UserId>PC\\theo</UserId>");
+      assert.equal(decodeServiceUnit(yield* fs.readFile(unitPath)), task);
+
+      yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
+      assert.equal(created.length, 3);
     }),
   );
 
