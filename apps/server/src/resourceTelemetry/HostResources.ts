@@ -1147,10 +1147,13 @@ const make = Effect.fn("makeHostResources")(function* () {
     (dir) => platform !== "darwin" || !isMacTccProtectedPath(dir, homeDir),
   );
 
+  // statfs follows symlinks. Even a harmless-looking worktree directory can lead into iCloud.
+  const backgroundDiskDirs = platform === "darwin" ? ["/"] : t3DiskDirs;
+
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
   const diskSpace = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+    const volumes = yield* Effect.forEach(backgroundDiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     return pickWorstDiskSpace(previous, volumes);
@@ -1253,13 +1256,16 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const sampleDisks = Effect.fnUntraced(function* (fullDiskAccess: boolean) {
     const previous = (yield* Ref.get(levels)).disk;
-    const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+    const primaryDirs = fullDiskAccess ? t3DiskDirs : backgroundDiskDirs;
+    const primaryStats = yield* Effect.forEach(primaryDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const disk = pickWorstDiskSpace(previous, primaryStats);
-    const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    const statsByPath = new Map(
+      primaryDirs.map((dir, index) => [dir, primaryStats[index] ?? null]),
+    );
     let mounts: ReadonlyArray<DiscoveredMount> = [];
-    // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
+    // Reserve primary slots for the pressure sample. Run optional discovery and mount probes
     // (T3-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
       const discovered: ReadonlyArray<DiscoveredMount> =

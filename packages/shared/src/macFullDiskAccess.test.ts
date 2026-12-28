@@ -12,6 +12,14 @@ describe("macFullDiskAccess", () => {
     expect(isMacTccProtectedPath("/Users/alex/Desktop", home)).toBe(true);
     expect(isMacTccProtectedPath("/Users/alex/dEsKtOp/project", home)).toBe(true);
     expect(isMacTccProtectedPath("/Users/alex/Documents/project", home)).toBe(true);
+    expect(isMacTccProtectedPath("/Users/alex/Music/Library", home)).toBe(true);
+    expect(
+      isMacTccProtectedPath(
+        "/Users/alex/Library/Mobile Documents/com~apple~CloudDocs/project",
+        home,
+      ),
+    ).toBe(true);
+    expect(isMacTccProtectedPath("/Users/alex/Library/CloudStorage/Drive", home)).toBe(true);
     expect(isMacTccProtectedPath("/Users/alex/Downloads/archive.zip", home)).toBe(true);
     expect(
       isMacTccProtectedPath("/Users/alex/Library/Application Support/MobileSync/Backup", home),

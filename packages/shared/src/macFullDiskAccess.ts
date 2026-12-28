@@ -9,6 +9,8 @@ export const MAC_TCC_USER_RELATIVE_PATHS = [
   "Pictures",
   "Movies",
   "Music",
+  "Library/Mobile Documents",
+  "Library/CloudStorage",
   "Library/Application Support/MobileSync",
   "Library/Containers",
   "Library/Group Containers",

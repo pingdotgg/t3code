@@ -1353,7 +1353,9 @@ const layerDarwin = (
 describe("HostResources pressure on macOS", () => {
   it.effect("checks Full Disk Access only for explicit storage reads", () => {
     let checks = 0;
+    const sampled = new Set<string>();
     const probes = makeHostProbes({
+      onStatfsStart: (path) => sampled.add(path),
       fullDiskAccess: () => {
         checks++;
         return Promise.resolve(checks > 1);
@@ -1368,10 +1370,13 @@ describe("HostResources pressure on macOS", () => {
       expect(checks).toBe(0);
       expect((yield* host.readStorage).macFullDiskAccess).toBe(false);
       expect(checks).toBe(1);
+      expect([...sampled]).toEqual(["/"]);
+      expect(probes.realpathCalls()).toBe(0);
       yield* TestClock.adjust("2 seconds");
       const storage = yield* host.readStorage;
       expect(storage.macFullDiskAccess).toBe(true);
       expect(storage.disks?.map((disk) => disk.mount)).toContain("/Volumes/SSD");
+      expect(sampled.has("/Volumes/SSD")).toBe(true);
       expect(yield* host.read).toEqual(snapshot);
       expect(checks).toBe(2);
     }).pipe(Effect.provide(layerDarwin({}, probes)));
