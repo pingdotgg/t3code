@@ -6144,6 +6144,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("stops counting a finished wake as work once its offer is cleared", () =>
+    Effect.gen(function* () {
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const { harness, thread, session } = yield* openResumed([
+        ...bgLaunch(CHILD),
+        execOk(),
+        ...bgWake("msg_report_a", "A_OK", CHILD),
+        textEnded("msg_reply_a", "REPLY_A"),
+        execOk(),
+        modelSel(SESSION, "buffered"),
+      ]).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+      yield* thread.startTurn("hi");
+      const { providerThread } = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/buffered",
+      );
+      assert.lengthOf(offers, 1);
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+
+      yield* offers[0]!.clearIfCurrent!();
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+    }),
+  );
+
   it.effect("shows external prompts sent while a continuation was pending", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];

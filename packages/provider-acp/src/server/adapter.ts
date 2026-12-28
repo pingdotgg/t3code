@@ -7757,7 +7757,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* refreshSettledGoal(sessionId, { allowBufferedWake: true });
             }
           });
-          const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
+          // After a failed dispatch the wake is no longer requested, and its output waits for the next one.
+          const dropBufferedWake = Effect.gen(function* () {
+            if ((yield* Ref.get(continuationGeneration)) !== generation) return false;
+            if (!(yield* Ref.get(continuationRequested))) return false;
+            yield* Ref.set(wakeBuffer, []);
+            return true;
+          });
+          const clearIfCurrent = () =>
+            continuationPermit.withPermit(
+              Effect.gen(function* () {
+                if (yield* dropBufferedWake) {
+                  // A pending reply would offer this wake again on every poll; the next turn reads it.
+                  for (const subagent of idleOutlivingSubagents.get(sessionId)?.values() ?? []) {
+                    if (subagent.wakeTranscript === "pending") subagent.wakeTranscript = "retry";
+                  }
+                }
+                yield* clearOwner;
+              }),
+            );
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
@@ -7765,7 +7783,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,
-            onRunEndedWithoutStarting: clearIfCurrent,
+            onRunEndedWithoutStarting: () =>
+              continuationPermit.withPermit(Effect.andThen(dropBufferedWake, clearOwner)),
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
                 Effect.gen(function* () {

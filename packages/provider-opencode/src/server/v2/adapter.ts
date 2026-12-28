@@ -2920,6 +2920,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+        clearIfCurrent: () =>
+          lock
+            .withPermit(
+              Effect.suspend(() => {
+                const index = state.wakes.indexOf(wake);
+                return index < 0 ? Effect.void : dropWakes(state, state.wakes.splice(index, 1));
+              }),
+            )
+            .pipe(Effect.andThen(stopStrays(state))),
       });
     });
 
@@ -6250,6 +6259,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     };
 
+    // Ends the turn OpenCode started by itself when it still runs, since nothing will show it.
+    const dropWakes = Effect.fnUntraced(function* (state: ThreadState, wakes: ReadonlyArray<Wake>) {
+      discardWakes(state, wakes);
+      yield* syncRosterAncestors(state);
+      if (!wakes.some((wake) => wake.running)) return;
+      markUnsettled(state);
+      yield* client.session
+        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+        .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+    });
+
     // Stop strays serially outside lock; an unresponsive child must not block all events.
     const stopStrays = (thread: ThreadState) =>
       Effect.forEach(
@@ -6361,15 +6381,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               caller.stoppedChildren.add(report.childId);
             }
           }
-          const running = state.wakes.some((wake) => wake.running);
-          discardWakes(state, state.wakes.splice(0));
-          yield* syncRosterAncestors(state);
-          if (running) {
-            markUnsettled(state);
-            yield* client.session
-              .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-              .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
-          }
+          yield* dropWakes(state, state.wakes.splice(0));
         }),
       );
       yield* stopStrays(state);

@@ -3795,12 +3795,13 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     () =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-abandoned-wake-roster-");
+        const endPrompt = yield* Deferred.make<void>();
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           {
             profileDirectory: profile.dir,
             agentVersion: "1.5.29",
-            holdsFirstPrompt: true,
+            beforeFirstPromptEnds: Deferred.await(endPrompt),
             skipInitialUsage: true,
           },
         );
@@ -3834,6 +3835,10 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           1,
         );
 
+        yield* Deferred.succeed(endPrompt, undefined);
+        yield* agy.send(u.msg("The command finished."));
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
         // The queued continuation ends before starting, so no wake turn will clear the roster.
         const updatesBeforeAbandon = new Set(agy.harness.eventsOf("provider_thread.updated"));
         yield* agy.offers[0]!.onRunEndedWithoutStarting!();
@@ -3843,6 +3848,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         );
         assert.equal(abandonedUpdate.providerThread.status, "idle");
         assert.deepEqual(abandonedUpdate.providerThread.pendingBackgroundTasks ?? [], []);
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
 

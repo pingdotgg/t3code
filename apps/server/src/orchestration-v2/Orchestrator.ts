@@ -10154,6 +10154,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       askingProviderThreadId === undefined
         ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
+    if (
+      activeProviderThread !== undefined &&
+      projection.providerThreads.some(({ id }) => id === command.wakeProviderThreadId)
+    ) {
+      // A session the thread left can still become active again when its background work ends.
+      const target =
+        activeProviderThread.providerInstanceId === modelSelection.instanceId
+          ? activeProviderThread
+          : rootProviderThreadsForProvider(
+              projection,
+              modelSelection.instanceId,
+              yield* readProviderThreadsRetiredByCompaction(projection),
+            )[0];
+      if (target?.id !== command.wakeProviderThreadId) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
+      }
+    }
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.

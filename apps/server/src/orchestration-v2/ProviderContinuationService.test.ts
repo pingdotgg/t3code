@@ -92,6 +92,42 @@ const awaitEvent = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =
     );
   });
 
+const writeProviderThread = Effect.fnUntraced(function* (
+  id: ProviderThreadId,
+  runOrdinal: number,
+  providerInstanceId = instanceId,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`evt:${id}`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: runOrdinal,
+          lastRunOrdinal: runOrdinal,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
+});
+
 const makeGuard = Effect.fnUntraced(function* () {
   const generation = yield* Ref.make(0);
   const permit = yield* Semaphore.make(1);
@@ -143,40 +179,8 @@ describe("ProviderContinuationService", () => {
   it.effect("releases a wake whose provider session the thread has moved on from", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);
-      const sink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      for (const [ordinal, id] of [
-        providerThreadId,
-        ProviderThreadId.make("provider-thread:replacement"),
-      ].entries()) {
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make(`evt:${id}`),
-              type: "provider-thread.updated",
-              threadId,
-              occurredAt: now,
-              payload: {
-                id,
-                driver,
-                providerInstanceId: instanceId,
-                providerSessionId: null,
-                appThreadId: threadId,
-                ownerNodeId: null,
-                nativeThreadRef: null,
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: ordinal + 1,
-                lastRunOrdinal: ordinal + 1,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-      }
+      yield* writeProviderThread(providerThreadId, 1);
+      yield* writeProviderThread(ProviderThreadId.make("provider-thread:replacement"), 2);
       const wakeReleased = yield* Deferred.make<void>();
       const runCreated = yield* awaitEvent(
         (event) => event.type === "run.created" && event.threadId === threadId,
@@ -196,6 +200,49 @@ describe("ProviderContinuationService", () => {
 
       assert.equal(outcome, "released");
     }).pipe(Effect.provide(harnessLayer("continuation-replaced-session")), Effect.scoped),
+  );
+
+  it.effect(
+    "runs the current session's wake after a session the thread left was updated last",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        yield* writeProviderThread(providerThreadId, 2);
+        yield* writeProviderThread(
+          ProviderThreadId.make("provider-thread:left"),
+          1,
+          ProviderInstanceId.make("codex-left"),
+        );
+        const outcome = yield* Deferred.make<string>();
+        const runCreated = yield* awaitEvent(
+          (event) => event.type === "run.created" && event.threadId === threadId,
+        );
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "Background subagent completed.",
+          clearIfCurrent: () => Effect.asVoid(Deferred.succeed(outcome, "released")),
+        });
+        const ran = yield* Effect.raceFirst(Fiber.join(runCreated), Deferred.await(outcome));
+        assert.isTrue(Option.isOption(ran) && Option.isSome(ran), "the wake was released");
+        if (Option.isOption(ran) && Option.isSome(ran) && ran.value.type === "run.created") {
+          assert.equal(ran.value.payload.providerThreadId, providerThreadId);
+        }
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "continuation-left-session-updated" },
+            ProviderAdapterRegistry.layerFromAdapters([
+              idleAdapter,
+              { ...idleAdapter, instanceId: ProviderInstanceId.make("codex-left") },
+            ]),
+            { runEffectWorker: false },
+          ),
+        ),
+        Effect.scoped,
+      ),
   );
 
   it.effect("shortens an over-limit buffered wake and still refuses an over-limit prompt", () =>
