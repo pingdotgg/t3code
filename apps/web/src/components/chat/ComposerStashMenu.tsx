@@ -172,6 +172,16 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     onClose();
   });
 
+  const handleDelete = useEffectEvent((entry: PromptStashEntry) => {
+    const deletedIndex = entries.findIndex(({ id }) => id === entry.id);
+    const nextEntry =
+      deletedIndex >= 0
+        ? (entries[deletedIndex + 1] ?? entries[deletedIndex - 1] ?? undefined)
+        : undefined;
+    setHighlightedId(nextEntry?.id ?? null);
+    onDelete(entry);
+  });
+
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
@@ -249,10 +259,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       event.stopPropagation();
       if (event.repeat) return;
       suppressHeldKey("Backspace", composerFormRef.current);
-      const highlightedIndex = entries.findIndex((entry) => entry.id === highlightedEntry.id);
-      const nextEntry = entries[highlightedIndex + 1] ?? entries[highlightedIndex - 1] ?? undefined;
-      setHighlightedId(nextEntry?.id ?? null);
-      onDelete(highlightedEntry);
+      handleDelete(highlightedEntry);
     }
   });
 
@@ -419,7 +426,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                       className="z-10"
                       aria-label={gt`Delete stashed prompt`}
                       onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => onDelete(entry)}
+                      onClick={() => handleDelete(entry)}
                     />
                   </ComposerBanner.Actions>
                 </ComposerBanner.Row>
