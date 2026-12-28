@@ -125,14 +125,14 @@ it.effect(
         incidents: [{ title: "T3 Connect is having problems" }],
       });
 
-      const update = { incidentId: "3", level: "down", body: "<b>Found</b> the cause." };
+      const update = { incidentId: "5", level: "down", body: "<b>Found</b> the cause." };
       yield* admin(submit("/post", update));
       const page = yield* visit("/");
       expect(page).toContain("T3 Connect is down");
       expect(page).toContain("&lt;b&gt;Found&lt;/b&gt; the cause.");
       expect(page).not.toContain(AUTHOR);
 
-      yield* admin(submit("/resolve", { incidentId: "3", body: "" }));
+      yield* admin(submit("/resolve", { incidentId: "5", body: "" }));
       expect((yield* admin(submit("/post", update))).status).toBe(409);
       expect(yield* status).toMatchObject({ connect: { state: "unknown" }, incidents: [] });
       expect(yield* visit("/")).toMatch(
@@ -186,7 +186,7 @@ it.effect("a check needs several bad minutes in a row, and a gap never clears tr
     // Nobody has reported it, so the page doesn't call it an outage, but it can't look fine either.
     const page = yield* visit("/");
     expect(page).toContain("No problems reported");
-    expect(page).toContain("Checked since 1 Dec");
+    expect(page).toContain("Since 4 Oct");
     expect(yield* status).toMatchObject({ connect: { state: "unknown" }, incidents: [] });
 
     expect(yield* check(0.2, 4, 5, 6, 7, 20)).toEqual(["down", 9, 1, 6]);
@@ -194,11 +194,11 @@ it.effect("a check needs several bad minutes in a row, and a gap never clears tr
     yield* TestClock.adjust("4 minutes");
     expect(yield* status).toMatchObject({ connect: { state: "unknown" } });
 
-    // The percentage waits for the first full 90 days, which start on 1 December.
-    yield* TestClock.setTime(Date.UTC(2027, 1, 27, 12));
+    // The percentage waits for the first full 90 days, which start on 4 October.
+    yield* TestClock.setTime(Date.UTC(2026, 11, 31, 12));
     expect(yield* visit("/")).not.toContain("% uptime");
-    yield* TestClock.setTime(Date.UTC(2027, 1, 28, 12));
-    expect(yield* visit("/")).toContain("99.61% uptime over 90 days");
+    yield* TestClock.setTime(Date.UTC(2027, 0, 1, 12));
+    expect(yield* visit("/")).toContain("99.87% uptime over 90 days");
   }).pipe(Effect.provide(layerWith(database()))),
 );
 
