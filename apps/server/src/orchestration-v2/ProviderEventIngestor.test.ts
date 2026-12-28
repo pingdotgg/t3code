@@ -317,7 +317,7 @@ describe("ProviderEventIngestor hub usage limits", () => {
           UsageLimitSources.UsageLimitSources.of({
             current: Effect.succeed(hubs),
             refresh: Effect.void,
-            readOrigin: () => Effect.succeed(unread ? undefined : hubs),
+            readOrigin: () => Effect.succeed(unread ? [] : hubs),
             streamChanges: Stream.empty,
             consumeResetCredit: () => Effect.die("unused"),
           }),
