@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   pullRequestFilterChoices,
   pullRequestLabelColors,
@@ -25,6 +25,11 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import {
+  pullRequestListQueryAtom,
+  pullRequestSearchAuthor,
+  selectPullRequestSearchAuthor,
+} from "./pullRequestList.ts";
 import { usePullRequestListControls } from "./usePullRequestListControls.ts";
 
 const optionsFamily = Atom.family((key: string) => {
@@ -106,6 +111,7 @@ export function PullRequestFilterSearchScreen() {
   const { kind, environmentId, environmentIds, suggestions, labelColors } = params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
+  const [typedQuery, setTypedQuery] = useAtom(pullRequestListQueryAtom);
   const [query, setQuery] = useState("");
   const sent = query.trim().slice(0, 100);
   const key = JSON.stringify(
@@ -120,7 +126,7 @@ export function PullRequestFilterSearchScreen() {
   );
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
-  const author = controls.filters.author;
+  const author = pullRequestSearchAuthor(typedQuery, controls.filters);
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
   const rows = pullRequestFilterChoices({
     selected,
@@ -143,10 +149,9 @@ export function PullRequestFilterSearchScreen() {
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
   const choose = (value: string) => {
     if (kind === "authors") {
-      void listControls.setControls(environmentId, {
-        ...controls,
-        filters: { ...controls.filters, author: isSelected(value) ? undefined : value },
-      });
+      const update = selectPullRequestSearchAuthor(typedQuery, controls.filters, value);
+      void listControls.setControls(environmentId, { ...controls, filters: update.filters });
+      if (update.query !== typedQuery) setTypedQuery(update.query);
       navigation.goBack();
       return;
     }

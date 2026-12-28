@@ -22,8 +22,10 @@ import {
   pullRequestListHead,
   pullRequestListInput,
   pullRequestListNotices,
+  pullRequestSearchAuthor,
   pullRequestStatKey,
   readPullRequestStat,
+  selectPullRequestSearchAuthor,
   withAnsweredPullRequestStats,
   withListedPullRequests,
   withShownPullRequestStats,
@@ -104,6 +106,53 @@ describe("pullRequestListInput", () => {
       labels: [["docs"], ["bug"]],
       excludedLabels: ["wip", "stale"],
     });
+  });
+
+  it("replaces or clears a typed author qualifier when picking from the author search sheet", () => {
+    const baseFilters = { labels: [["release-blocker"]], author: "carol" };
+    expect(pullRequestSearchAuthor("author:alice fix", baseFilters)).toBe("alice");
+
+    const replaced = selectPullRequestSearchAuthor(
+      "author:alice draft:true fix",
+      baseFilters,
+      "bob",
+    );
+    expect(replaced.query).toBe("draft:true fix");
+    expect(
+      pullRequestListInput(
+        { ...DEFAULT_PR_LIST_CONTROLS, filters: replaced.filters },
+        replaced.query,
+      ),
+    ).toEqual({
+      state: "open",
+      involvement: "all",
+      filters: { labels: [["release-blocker"]], author: "bob", draft: "only" },
+      limit: 30,
+      query: "fix",
+    });
+
+    const cleared = selectPullRequestSearchAuthor("author:alice fix", baseFilters, "ALICE");
+    expect(cleared.query).toBe("fix");
+    expect(
+      pullRequestListInput(
+        { ...DEFAULT_PR_LIST_CONTROLS, filters: cleared.filters },
+        cleared.query,
+      ),
+    ).toEqual({
+      state: "open",
+      involvement: "all",
+      filters: { labels: [["release-blocker"]] },
+      limit: 30,
+      query: "fix",
+    });
+
+    const resolvedConflict = selectPullRequestSearchAuthor(
+      "author:alice author:bob fix",
+      baseFilters,
+      "dave",
+    );
+    expect(resolvedConflict.query).toBe("fix");
+    expect(resolvedConflict.filters.author).toBe("dave");
   });
 });
 
