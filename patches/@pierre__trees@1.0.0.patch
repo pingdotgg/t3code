@@ -60,33 +60,61 @@ index b986a3c8568d68901f134d391d532fdb2a7b209e..f91b7438bf5291e0471907416a271f0a
  		const firstIsLarger = firstHalfMessage.length >= secondHalfMessage.length;
  		const firstCanBeSimple = priority === "equal" && !firstIsLarger;
  		const secondCanBeSimple = priority === "equal" && firstIsLarger;
-diff --git a/dist/model/pathHelpers.js b/dist/model/pathHelpers.js
-index b1dc7414799e176878b59414aa440b57c66cf0cf..08ce7d4a6ae367412e5e6fc8aed4c02cffd0e173 100644
---- a/dist/model/pathHelpers.js
-+++ b/dist/model/pathHelpers.js
-@@ -20,7 +20,8 @@ function getSiblingComparisonKey(path, parentPath) {
- function isCanonicalDirectoryPath(path) {
- 	return path.endsWith("/");
- }
--const toLowerCaseSearchPath = (path) => path.toLowerCase();
-+// macOS saves many names decomposed (NFD), while keyboards type them composed.
-+const toLowerCaseSearchPath = (path) => path.toLowerCase().normalize("NFC");
- //#endregion
- export { arePathSetsEqual, getAncestorDirectoryPaths, getImmediateParentPath, getSiblingComparisonKey, isCanonicalDirectoryPath, toLowerCaseSearchPath };
- 
+diff --git a/dist/model/FileTreeController.js b/dist/model/FileTreeController.js
+index 28da4587a441327b99815d25bccd6d899b4dcad4..39fed619648b71d8c83b9acc7b267fc4c2cf81e3 100644
+--- a/dist/model/FileTreeController.js
++++ b/dist/model/FileTreeController.js
+@@ -5,7 +5,7 @@ import { resolveFileTreeInput } from "./inputResolution.js";
+ import { isPathMutationEvent, remapPathThroughMutation, toTreesMutationEvent } from "./mutationEvents.js";
+ import { arePathSetsEqual, getAncestorDirectoryPaths, getImmediateParentPath, getSiblingComparisonKey, isCanonicalDirectoryPath, toLowerCaseSearchPath } from "./pathHelpers.js";
+ import { getRenameLeafName, toCanonicalRenamePath, toRenameHelperPath } from "./renameHelpers.js";
+-import { normalizeSearchQuery } from "./searchHelpers.js";
++import { getSearchSpellings, normalizeSearchQuery } from "./searchHelpers.js";
+ //#region src/model/FileTreeController.ts
+ const FILE_TREE_RENAME_VIEW = Symbol("FILE_TREE_RENAME_VIEW");
+ const INITIAL_PROJECTION_ROW_LIMIT = 512;
+@@ -1027,14 +1027,14 @@ var FileTreeController = class FileTreeController {
+ 			return this.#focusedPath;
+ 		}
+ 		this.#pruneStaleSearchCollapsedOverrides();
+-		const searchValue = this.#searchValue;
++		const searchSpellings = getSearchSpellings(this.#searchValue);
+ 		const listedPaths = this.#getListedPaths();
+ 		const listedPathsLowerCase = this.#getListedPathsLowerCase();
+ 		const matchingPaths = [];
+ 		const matchingPathSet = /* @__PURE__ */ new Set();
+ 		let focusCandidate = null;
+ 		for (let index = 0; index < listedPaths.length; index += 1) {
+-			if (!listedPathsLowerCase[index].includes(searchValue)) continue;
++			if (!searchSpellings.some((spelling) => listedPathsLowerCase[index].includes(spelling))) continue;
+ 			const path = listedPaths[index];
+ 			matchingPaths.push(path);
+ 			matchingPathSet.add(path);
+@@ -1043,7 +1043,7 @@ var FileTreeController = class FileTreeController {
+ 		const knownDirectoryPaths = this.#getAllKnownDirectoryPaths();
+ 		const knownDirectoryPathsLowerCase = this.#getAllKnownDirectoryPathsLowerCase();
+ 		for (let index = 0; index < knownDirectoryPaths.length; index += 1) {
+-			if (!knownDirectoryPathsLowerCase[index].includes(searchValue)) continue;
++			if (!searchSpellings.some((spelling) => knownDirectoryPathsLowerCase[index].includes(spelling))) continue;
+ 			const path = knownDirectoryPaths[index];
+ 			if (matchingPathSet.has(path)) continue;
+ 			matchingPaths.push(path);
 diff --git a/dist/model/searchHelpers.js b/dist/model/searchHelpers.js
-index 9ef6fbb3fe0aed452f930ee852a98ff3848ea118..fa18ecd96daa48072b8d67dd5e7144d70c940a7a 100644
+index 9ef6fbb3fe0aed452f930ee852a98ff3848ea118..18596d3040dd8806b110c72fbd28c696c715327e 100644
 --- a/dist/model/searchHelpers.js
 +++ b/dist/model/searchHelpers.js
-@@ -2,7 +2,7 @@
- const normalizeSearchQuery = (value) => {
- 	const trimmedValue = value.trim();
+@@ -4,7 +4,9 @@ const normalizeSearchQuery = (value) => {
  	if (trimmedValue.length === 0) return "";
--	return (trimmedValue.includes("\\") ? trimmedValue.replaceAll("\\", "/") : trimmedValue).toLowerCase();
-+	return (trimmedValue.includes("\\") ? trimmedValue.replaceAll("\\", "/") : trimmedValue).toLowerCase().normalize("NFC");
+ 	return (trimmedValue.includes("\\") ? trimmedValue.replaceAll("\\", "/") : trimmedValue).toLowerCase();
  };
++// macOS saves many names decomposed (NFD), while keyboards type them composed (NFC).
++const getSearchSpellings = (query) => [...new Set([query, query.normalize("NFC"), query.normalize("NFD")])];
  //#endregion
- export { normalizeSearchQuery };
+-export { normalizeSearchQuery };
++export { getSearchSpellings, normalizeSearchQuery };
+ 
+ //# sourceMappingURL=searchHelpers.js.map
+\ No newline at end of file
 diff --git a/dist/path-store/src/canonical.js b/dist/path-store/src/canonical.js
 index 1299bb259f0884e1d879ed2b479b1829f956e005..6251b9895d1fca5fad99176479c60e2198d78f8d 100644
 --- a/dist/path-store/src/canonical.js

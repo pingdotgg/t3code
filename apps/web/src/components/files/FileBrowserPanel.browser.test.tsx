@@ -254,6 +254,7 @@ describe("FileBrowserPanel", () => {
       ...entries,
       { path: "my notes.md", kind: "file" },
       { path: "보고서.md".normalize("NFD"), kind: "file" },
+      { path: "café.md".normalize("NFD"), kind: "file" },
     ]);
     await using _screen = await render(
       <FileBrowserPanel
@@ -276,11 +277,17 @@ describe("FileBrowserPanel", () => {
     });
 
     // A Mac can save a name decomposed, while keyboards type it composed.
-    await userEvent.fill(search, "보고서");
-    await vi.waitFor(() => {
-      expect(findTreeRow("보고서.md".normalize("NFD"))).not.toBeNull();
-      expect(findTreeRow("my notes.md")).toBeNull();
-    });
+    for (const [typed, name] of [
+      ["보고서", "보고서.md"],
+      ["cafe", "café.md"],
+      ["café", "café.md"],
+    ] as const) {
+      await userEvent.fill(search, typed);
+      await vi.waitFor(() => {
+        expect(findTreeRow(name.normalize("NFD"))).not.toBeNull();
+        expect(findTreeRow("my notes.md")).toBeNull();
+      });
+    }
   });
 
   it("lists a folder opened during search, with its unlisted ancestors and only child", async () => {
