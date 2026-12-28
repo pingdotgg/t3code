@@ -541,6 +541,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozeMenuLocale,
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
+    openThreadKey: props.selectedThreadKey,
     selectionMode,
     selectedThreadKeys,
     preferredFolderProjectKey,
@@ -644,6 +645,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
           <ThreadListRow
+            openThreadKey={
+              !activeNewTask && threadKey === selectedThreadKey ? props.selectedThreadKey : null
+            }
             threadSwipes={threadSwipes}
             rowLayout={rowLayout}
             selectionMode={selectionMode}

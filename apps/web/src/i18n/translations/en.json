@@ -1169,6 +1169,9 @@
   "8d962e28492f3fd6": [["minutes"], "m"],
   "410d2dafa1c24692": [["hours"], "h"],
   "82e06f1c9780e8ed": [["days"], "d"],
+  "33b3a991b631fde5": ["Open side chat ", ["title"]],
+  "fb66d39aaa1fec32": ["Open side chat ", ["title"], ", needs approval"],
+  "3ed6c4abd72e6b31": ["Open side chat ", ["title"], ", needs input"],
   "758efd84eae21704": [
     ["kind", "select", { "other": [["need", "select", { "approval": "Subagent needs approval", "input": "Subagent needs input", "other": "Subagent needs you" }]], "sideChat": [["need", "select", { "approval": "Side chat needs approval", "input": "Side chat needs input", "other": "Side chat needs you" }]] }]
   ],

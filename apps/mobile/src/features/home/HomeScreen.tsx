@@ -840,6 +840,9 @@ export function HomeScreen(props: HomeScreenProps) {
         rowLayout={rowLayout}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={threadKey === selectedThreadKey}
+        openThreadKey={
+          threadKey === selectedThreadKey ? (primaryColumn?.selectedThreadKey ?? null) : null
+        }
         selectionMode={selectionMode}
         multiSelected={selectedThreadKeys.has(threadKey)}
         onStartMultiSelect={startSelection}
@@ -938,6 +941,7 @@ export function HomeScreen(props: HomeScreenProps) {
     environmentLabelsById,
     searchQuery: props.searchQuery,
     selectedThreadKey,
+    openThreadKey: primaryColumn?.selectedThreadKey,
     selectionMode,
     selectedThreadKeys,
     preferredFolderProjectKey,
