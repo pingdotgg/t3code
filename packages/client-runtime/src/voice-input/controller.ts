@@ -236,11 +236,7 @@ export function resolveTranscriptCommit(
     const caret = pasteSpansStart ? selection.end : start;
     let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const leftStart = Math.max(0, leftBase - 4);
-    const left = text.slice(
-      leftStart > 0 && isLowSurrogate(text.charCodeAt(leftStart)) ? leftStart - 1 : leftStart,
-      caret,
-    );
+    const left = text.slice(Math.max(0, leftBase - 3), caret);
     const right = text.slice(caret, caret + 3);
     const leftEdge = auto
       ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
@@ -259,10 +255,10 @@ export function resolveTranscriptCommit(
     const opensQuote = french
       ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
       : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
-    // Percent and currency symbols only close a value after a digit (keeping `$HOME`, `€50`, `%s`
-    // intact); degree symbols and emoji always end a token before a dictated word.
+    // Percent and currency symbols only close a value after a digit (keeping `$HOME`, `echo 5 $PATH`,
+    // `€50`, `%s` intact); degree symbols and emoji always end a token before a dictated word.
     const leftSymbol =
-      /(?:\p{N}[\u00A0\u202F]?(?:[%‰‱٪]|\p{Sc})|[°℃℉]|[\p{Emoji_Presentation}\p{Extended_Pictographic}]\uFE0F?|[#*0-9]\uFE0F?\u20E3|\u{E007F})$/u;
+      /(?:\p{N}(?:\p{Zs}?(?:[%‰‱٪]|(?!\$)\p{Sc})|[\u00A0\u202F]?\$)|[°℃℉]|[\p{Emoji_Presentation}\p{Extended_Pictographic}]\uFE0F?)$/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
