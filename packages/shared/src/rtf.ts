@@ -105,6 +105,7 @@ const RTF_CODE_PAGES = new Map([
   [10002, "big5"],
   [10003, "euc-kr"],
   [10007, MAC_CYRILLIC],
+  [10008, "gbk"],
   [20866, "koi8-r"],
   [21866, "koi8-u"],
   [28591, "iso-8859-1"],
