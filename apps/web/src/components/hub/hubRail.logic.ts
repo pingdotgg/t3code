@@ -1,7 +1,9 @@
 import { create } from "zustand";
 
-/** Keep in step with the `--hub-rail-width` class on the app shell. */
-export const HUB_RAIL_WIDTH = 72;
+/** Scale the rail with its labels, leaving room for the macOS window controls at small sizes. */
+export function hubRailWidth(interfaceFontSize: number) {
+  return Math.max(72, 5 * interfaceFontSize);
+}
 
 interface HubRailSlotState {
   readonly slot: HTMLElement | null;

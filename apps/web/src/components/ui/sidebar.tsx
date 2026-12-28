@@ -927,6 +927,8 @@ const sidebarMenuButtonVariants = cva(
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
+        action:
+          "bg-primary text-primary-foreground shadow-xs inset-shadow-control-highlight hover:bg-message-action-hover hover:text-primary-foreground active:bg-primary active:inset-shadow-control-pressed [&>svg]:text-primary-foreground hover:[&>svg]:text-primary-foreground active:[&>svg]:text-primary-foreground",
         // Secondary destinations (Manage trays, "Browse channels" placeholders): never heavier
         // than a read row in the list above them.
         utility: "font-normal text-sidebar-muted-foreground",

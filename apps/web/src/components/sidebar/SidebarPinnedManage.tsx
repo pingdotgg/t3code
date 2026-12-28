@@ -105,9 +105,7 @@ function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void
     });
   }
 
-  return (
-    <PinnedManageTray ariaLabel={gt`Manage Messaging`} entries={entries} onNavigate={onNavigate} />
-  );
+  return <PinnedManageTray ariaLabel={gt`Manage Ping`} entries={entries} onNavigate={onNavigate} />;
 }
 
 function BotsPinnedManage({ onNavigate }: { readonly onNavigate: () => void }) {

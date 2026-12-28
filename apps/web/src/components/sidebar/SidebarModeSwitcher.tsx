@@ -339,7 +339,7 @@ export function SidebarModeSwitcher({
                 data-open-in-workspace={openWorkspaceSections.has("messaging") ? "true" : undefined}
               >
                 <span className="truncate">
-                  <T>Messaging</T>
+                  <T>Ping</T>
                 </span>
                 <MessagingSwitcherBadge hidden={mode === "messaging"} />
                 {showMessagingBar ? <ActiveWorkspaceBar /> : null}

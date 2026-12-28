@@ -55,7 +55,7 @@ export function MessagingSignInCard({
         {prompt.kind === "sign-in" ? (
           <T>Sign in to see your conversations.</T>
         ) : (
-          <T>Messaging isn't connected.</T>
+          <T>Ping isn't connected.</T>
         )}
       </p>
     );
@@ -76,7 +76,7 @@ export function MessagingSignInCard({
 
   return (
     <section
-      aria-label={gt`Messaging sign-in`}
+      aria-label={gt`Ping sign-in`}
       className={cn(
         "relative flex flex-col gap-2",
         card
@@ -110,7 +110,7 @@ export function MessagingSignInCard({
           card ? "text-xs" : page ? "font-semibold text-xl" : "text-sm",
         )}
       >
-        {prompt.kind === "sign-in" ? <T>Sign in to Messaging</T> : <T>Messaging isn't connected</T>}
+        {prompt.kind === "sign-in" ? <T>Sign in to Ping</T> : <T>Ping isn't connected</T>}
       </p>
       {prompt.kind === "sign-in" ? (
         <>
@@ -133,8 +133,8 @@ export function MessagingSignInCard({
         <>
           <p>
             <T>
-              This server has no Messaging address set up, which is normal for a dev or custom
-              server. Add one to sign in to your org.
+              This server has no Ping address set up, which is normal for a dev or custom server.
+              Add one to sign in to your org.
             </T>
           </p>
           {settingsLink}

@@ -1,13 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import {
-  BotIcon,
-  LayoutGridIcon,
-  MessagesSquareIcon,
-  SettingsIcon,
-  createLucideIcon,
-} from "lucide-react";
+import { SettingsIcon, createLucideIcon, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -15,7 +9,7 @@ import { isElectron } from "../../env";
 import { useExtensionModeLabel } from "../../extensions/ExtensionSidebar";
 import { cn } from "../../lib/utils";
 import { hasMcpFailuresAtom } from "../../state/presentation";
-import { appSectionHref, type AppSection } from "../sidebar/mainAppLocation";
+import { APP_SECTIONS, appSectionHref, type AppSection } from "../sidebar/mainAppLocation";
 import {
   BotsSwitcherBadge,
   CodeSwitcherBadge,
@@ -35,12 +29,34 @@ import { T3Wordmark } from "../T3Wordmark";
 import { useSidebarMobile } from "../ui/sidebar";
 import { useHubRailSlot } from "./hubRail.logic";
 
-// Lucide's square-terminal. Imported from there, it is shared with a lazy page and becomes one more
-// file every page downloads at startup.
-const AgentsIcon = createLucideIcon("square-terminal", [
-  ["path", { d: "m7 11 2-2-2-2", key: "prompt" }],
-  ["path", { d: "M11 13h4", key: "input" }],
-  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2", key: "frame" }],
+// The selected glyphs fill in, with the details cut back out. Keep these local:
+// importing square-terminal would pull a shared lazy chunk into every page's startup.
+const detail = "var(--hub-icon-detail, currentColor)";
+const AgentsIcon = createLucideIcon("hub-agents", [
+  ["rect", { x: "2", y: "3", width: "20", height: "18", rx: "4.5", key: "frame" }],
+  ["path", { d: "m7 9 3 3-3 3m5.5 0H17", stroke: detail, key: "prompt" }],
+]);
+const MessagingIcon = createLucideIcon("hub-messaging", [
+  ["path", { d: "M9 17a4 4 0 0 0 4 2.5h4l4.5 2V13a4 4 0 0 0-2-3.5", fill: "none", key: "reply" }],
+  [
+    "path",
+    {
+      d: "M2.5 17V7a4.5 4.5 0 0 1 4.5-4.5h5.5A4.5 4.5 0 0 1 17 7v3a4.5 4.5 0 0 1-4.5 4.5H7z",
+      key: "bubble",
+    },
+  ],
+  ["path", { d: "M7 8.5h.01m2.74 0h.01m2.74 0h.01", stroke: detail, key: "typing" }],
+]);
+const BotsIcon = createLucideIcon("hub-bots", [
+  ["path", { d: "M12 6V3H9M2 13h1.5m17 0H22", fill: "none", key: "antenna" }],
+  ["rect", { x: "3.5", y: "6", width: "17", height: "14", rx: "5", key: "head" }],
+  ["path", { d: "M9 12v2.5m6-2.5v2.5", stroke: detail, strokeWidth: "2.25", key: "eyes" }],
+]);
+const WorkIcon = createLucideIcon("hub-work", [
+  ["rect", { x: "3", y: "3", width: "7.5", height: "7.5", rx: "2.25", key: "tl" }],
+  ["rect", { x: "13.5", y: "3", width: "7.5", height: "7.5", rx: "2.25", key: "tr" }],
+  ["rect", { x: "3", y: "13.5", width: "7.5", height: "7.5", rx: "2.25", key: "bl" }],
+  ["rect", { x: "13.5", y: "13.5", width: "7.5", height: "7.5", rx: "2.25", key: "br" }],
 ]);
 
 const SETTINGS_TARGET: PaneTarget = { kind: "settings", section: "general" };
@@ -48,55 +64,90 @@ const SETTINGS_TARGET: PaneTarget = { kind: "settings", section: "general" };
 function HubRailButton({
   active,
   open = false,
-  icon,
+  icon: Icon,
   label,
   badge,
-  className,
+  utility = false,
   ...props
 }: {
   readonly active: boolean;
   /** Showing in the workspace while the sidebar lists another section. */
   readonly open?: boolean;
-  readonly icon: ReactNode;
+  readonly icon: LucideIcon;
   readonly label: string;
   readonly badge?: ReactNode;
-} & Omit<ComponentProps<"button">, "children">) {
+  readonly utility?: boolean;
+} & Omit<ComponentProps<"button">, "children" | "className">) {
+  const gt = useGT();
   return (
     <button
       type="button"
       aria-current={active ? "page" : undefined}
+      aria-description={open && !active ? gt`Open in a pane` : undefined}
       data-open-in-workspace={open ? "true" : undefined}
       className={cn(
-        "relative flex h-13 w-full shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-sidebar-muted-foreground outline-hidden [-webkit-app-region:no-drag] hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/destination relative isolate flex w-full shrink-0 cursor-pointer flex-col items-center justify-center rounded-2xl px-2 outline-hidden select-none [-webkit-app-region:no-drag]",
+        "before:absolute before:inset-x-1.5 before:inset-y-1 before:-z-10 before:rounded-xl focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring motion-safe:transition-colors motion-safe:duration-150 motion-safe:before:transition-colors",
+        utility ? "h-14 gap-1" : "h-(--hub-rail-step) gap-1.5",
         active
-          ? "bg-sidebar-row-selected text-sidebar-foreground"
-          : "hover:bg-sidebar-foreground/8",
-        className,
+          ? "font-semibold text-sidebar-foreground [--hub-icon-detail:var(--sidebar)] forced-colors:before:outline-2 forced-colors:before:-outline-offset-2"
+          : "font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground hover:before:bg-sidebar-foreground/6 active:before:bg-sidebar-foreground/10",
+        open && !active && "text-sidebar-foreground",
+        utility && active && "before:bg-sidebar",
       )}
       {...props}
     >
-      {active || open ? (
-        <span
-          aria-hidden
-          data-active-workspace-indicator={open ? "" : undefined}
-          className={cn(
-            "absolute top-1/2 -left-1.5 w-[3px] -translate-y-1/2 rounded-r-full",
-            active ? "h-7 bg-primary" : "h-2.5 bg-foreground/45",
-          )}
-        />
-      ) : null}
-      <span className="relative [&_svg]:size-5" aria-hidden>
-        {icon}
-      </span>
-      <span className="max-w-full truncate text-3xs leading-tight font-medium tracking-tight">
-        {label}
-      </span>
+      <span
+        aria-hidden
+        data-active-workspace-indicator={open ? "" : undefined}
+        className={cn(
+          "pointer-events-none absolute top-1/2 left-0.5 h-6 w-[3px] -translate-y-1/2 rounded-full motion-safe:transition-[scale,background-color] motion-safe:duration-150 motion-safe:ease-drawer",
+          active ? "bg-hub-rail-accent" : "bg-sidebar-foreground/55",
+          !active && (open ? "scale-y-40" : "scale-y-0"),
+        )}
+      />
+      <Icon
+        aria-hidden
+        strokeWidth={1.75}
+        fill={active && !utility ? "currentColor" : "none"}
+        className={cn(
+          "motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-drawer motion-safe:group-hover/destination:-translate-y-px motion-safe:group-active/destination:translate-y-0 motion-safe:group-active/destination:scale-90",
+          utility ? "size-5" : "size-6",
+          active && "text-hub-rail-accent",
+        )}
+      />
+      <span className="max-w-full truncate text-2xs leading-tight tracking-tight">{label}</span>
       {badge ? (
-        <span className="pointer-events-none absolute top-1.5 left-[calc(50%+0.5rem)] flex items-center justify-center [&>[data-switcher-badge]]:static">
+        <span
+          className={cn(
+            "pointer-events-none absolute top-[calc(50%-1.5rem)] left-[calc(50%+0.5rem)] flex h-4 items-center justify-center [&>span]:static [&>span]:ring-2",
+            active ? "[&>span]:ring-sidebar" : "[&>span]:ring-hub-rail",
+          )}
+        >
           {badge}
         </span>
       ) : null}
     </button>
+  );
+}
+
+function HubRailSelection({ mode }: { mode: AppSection }) {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 top-3 h-(--hub-rail-step) motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-drawer"
+      style={{ translate: `0 ${APP_SECTIONS.indexOf(mode) * 100}%` }}
+    >
+      <span className="absolute inset-x-1.5 inset-y-0.5 rounded-2xl bg-sidebar" />
+      {/* Extend the right edge of the selection into the open sidebar. */}
+      <svg
+        viewBox="0 0 24 92"
+        preserveAspectRatio="none"
+        className="absolute -top-3 right-0 h-[calc(100%+1.5rem)] w-6 fill-sidebar in-[[data-sidebar-state=collapsed]:not([data-sidebar-drag-state=expanded])]:hidden in-[[data-sidebar-drag-state=collapsed]]:hidden"
+      >
+        <path d="M24 0Q24 14 10 14H0V78H10Q24 78 24 92Z" />
+      </svg>
+    </div>
   );
 }
 
@@ -124,10 +175,11 @@ function HubRailSections({
   });
 
   return (
-    <>
+    <div className="relative flex flex-col py-3">
+      {mode !== "extension" || extensionLabel !== null ? <HubRailSelection mode={mode} /> : null}
       <HubRailButton
         {...sectionProps("code")}
-        icon={<AgentsIcon />}
+        icon={AgentsIcon}
         label={gt`Agents`}
         badge={
           <CodeSwitcherBadge
@@ -139,24 +191,25 @@ function HubRailSections({
       />
       <HubRailButton
         {...sectionProps("messaging")}
-        icon={<MessagesSquareIcon />}
-        label={gt`Messaging`}
+        icon={MessagingIcon}
+        label={gt`Ping`}
         badge={<MessagingSwitcherBadge hidden={mode === "messaging"} />}
       />
       <HubRailButton
         {...sectionProps("bots")}
-        icon={<BotIcon />}
+        icon={BotsIcon}
         label={gt`Bots`}
         badge={<BotsSwitcherBadge botThreads={botThreads} activeThreadKey={activeThreadKey} />}
       />
       {extensionLabel === null ? null : (
         <HubRailButton
           {...sectionProps("extension")}
-          icon={<LayoutGridIcon />}
+          icon={WorkIcon}
           label={extensionLabel}
+          title={extensionLabel}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -177,7 +230,8 @@ function HubRailSettings() {
   return (
     <HubRailButton
       active={active}
-      icon={<SettingsIcon />}
+      utility
+      icon={SettingsIcon}
       label={label}
       badge={hasMcpFailures ? <span className="size-1.5 rounded-full bg-warning" /> : null}
       {...splitDragSourceProps({ kind: "target", target: SETTINGS_TARGET, title: label })}
@@ -207,24 +261,26 @@ export function HubRail() {
       aria-label={gt`The Hub`}
       data-hub-rail=""
       className={cn(
-        "relative z-20 hidden h-full w-(--hub-rail-width) shrink-0 flex-col items-center border-r border-sidebar-border bg-hub-rail px-1.5 pb-2 text-sidebar-foreground md:flex",
+        "relative z-20 hidden h-full w-(--hub-rail-width) shrink-0 flex-col items-center bg-hub-rail text-sidebar-foreground [--hub-rail-step:4.25rem] md:flex",
         isElectron && "drag-region",
       )}
     >
       {/* macOS draws the window buttons over the top of the rail. */}
       <div
         aria-hidden
-        className="mt-3 mb-2 grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground in-[[data-hub-window-buttons]]:mt-10"
+        className="grid h-(--workspace-topbar-height) w-full shrink-0 place-items-center text-hub-rail-accent in-[[data-hub-window-buttons]]:mt-8"
       >
-        <T3Wordmark className="w-[60%]" />
+        <T3Wordmark className="mt-1 w-9" />
       </div>
       <div
         ref={setSlot}
         role="group"
         aria-label={gt`Workspace section`}
-        className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-1 self-stretch overflow-y-auto px-1.5 pt-1 [scrollbar-width:none]"
+        className="min-h-0 flex-1 self-stretch overflow-y-auto overscroll-contain [scrollbar-width:none]"
       />
-      <HubRailSettings />
+      <div className="relative grid h-16 w-full shrink-0 place-items-center before:absolute before:inset-x-4 before:top-0 before:h-px before:bg-sidebar-foreground/12">
+        <HubRailSettings />
+      </div>
     </nav>
   );
 }

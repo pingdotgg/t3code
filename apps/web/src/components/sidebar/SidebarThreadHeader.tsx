@@ -95,6 +95,7 @@ export function SidebarThreadHeader({
           </SidebarHeaderIconButton>
           {hasProjects ? projectScope : null}
           <SidebarHeaderIconButton
+            variant="action"
             label={gt`New thread`}
             tooltip={
               showNewThreadInProjectHint ? (

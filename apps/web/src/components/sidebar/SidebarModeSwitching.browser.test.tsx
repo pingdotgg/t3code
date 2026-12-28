@@ -112,7 +112,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     const agents = screen.getByRole("button", { name: /^Agents/ }).element();
     expect(agents.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
     // Like Agents', the Messaging unread badge hides while its own list is showing.
-    const messaging = screen.getByRole("button", { name: /^Messaging/ }).element();
+    const messaging = screen.getByRole("button", { name: /^Ping/ }).element();
     expect(messaging.querySelector("[data-switcher-badge]")).toBeNull();
 
     await userEvent.keyboard("{Control>}{Alt>}3{/Alt}{/Control}");
@@ -149,7 +149,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     using tracking = new DisposableStack();
     tracking.defer(startMainAppLocationTracking(router));
 
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     await expect.poll(() => router.state.location.pathname).toBe("/messaging/chat");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
 
@@ -184,8 +184,8 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     scrollViewport().scrollTop = 140;
 
     // Switch to Messaging: independent search query + scroll
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
-    const msgSearch = screen.getByRole("searchbox", { name: "Search messaging" });
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
+    const msgSearch = screen.getByRole("searchbox", { name: "Search Ping" });
     await expect.element(msgSearch).toHaveValue("");
     await userEvent.fill(msgSearch, "channel");
     scrollViewport().scrollTop = 110;
@@ -205,9 +205,9 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(scrollViewport().scrollTop).toBe(140);
 
     // Return to Messaging: both search query and scrollTop restore
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     await expect
-      .element(screen.getByRole("searchbox", { name: "Search messaging" }))
+      .element(screen.getByRole("searchbox", { name: "Search Ping" }))
       .toHaveValue("channel");
     expect(scrollViewport().scrollTop).toBe(110);
 
