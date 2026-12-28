@@ -11580,7 +11580,7 @@
   "c29302a15d3678f6": "Cost by speed",
   "aba7794d3615402e": [["n", "plural", { "one": [["tokens"], " token has no known price"], "other": [["tokens"], " tokens have no known price"] }]],
   "bdd13272e8285146": "Set price",
-  "0d636809b805bdd5": ["Premium", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }],
+  "5cd1f997550f8a6e": ["Includes", " ", { "t": "span", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "speed surcharge"],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], " to ", ["end"]],
   "40093c0b46900f0d": "Usage breadcrumb",

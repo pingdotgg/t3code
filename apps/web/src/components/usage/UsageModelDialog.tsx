@@ -169,12 +169,13 @@ export function UsageModelDialog({
 export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
   const locale = useLocale();
   return (
-    <span className="text-xs text-muted-foreground">
+    <span className="text-right text-xs text-muted-foreground">
       <T>
-        Premium{" "}
+        Includes{" "}
         <span className="text-foreground tabular-nums">
           <Var>{formatUsd(premiumUsd, locale)}</Var>
-        </span>
+        </span>{" "}
+        speed surcharge
       </T>
     </span>
   );

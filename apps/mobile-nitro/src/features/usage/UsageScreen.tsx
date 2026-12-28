@@ -904,7 +904,7 @@ function UsageShareBar(props: {
           {props.label}
         </Text>
         {props.aside === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary}>
+          <Text fontSize={14} color={theme.secondary} textAlign="end" layout={{ flexShrink: 1 }}>
             {props.aside}
           </Text>
         )}
@@ -997,7 +997,9 @@ function BreakdownSection(props: {
             format={formatUsd}
             label={m(msg("By speed"))}
             locale={locale}
-            aside={m(msg`${{ cost: formatUsd(speedCost.premium, locale) }} premium`)}
+            aside={m(
+              msg`Includes ${{ cost: formatUsd(speedCost.premium, locale) }} speed surcharge`,
+            )}
             segments={[
               {
                 label: m(msg({ context: "model speed tier" })`Standard`),
