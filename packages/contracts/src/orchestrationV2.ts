@@ -1439,6 +1439,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
     Schema.Struct({
       nativeThreadId: TrimmedNonEmptyString,
       notes: Schema.Record(Schema.String, Schema.String),
+      /** Prompts still queued when this was saved; one cancelled since never delivered its notes. */
+      unreadPromptIds: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
   /** Digests of the T3 instructions already in this native conversation's history. */

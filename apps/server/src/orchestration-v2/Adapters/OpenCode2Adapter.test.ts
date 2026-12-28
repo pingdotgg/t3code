@@ -77,7 +77,7 @@ const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
-const turnNativeId = (n: number, sentAt: DateTime.Utc) =>
+const turnNativeId = (n: number | string, sentAt: DateTime.Utc) =>
   `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}:${DateTime.toEpochMillis(sentAt)}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
@@ -2087,10 +2087,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("sends MCP app notes once, across an idle unload, and again after a compaction", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
+      const now = yield* DateTime.now;
+      const reload = [
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+        ...openRequests(),
+        ...activeSeq(),
+        ...reqData("session.inbox.list", { sessionID: SESSION }, []),
+      ];
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
           execStart(),
+          delivered(turnNativeId(1, now)),
           ...steerSeq(STEER_ID, "follow up"),
           delivered(STEER_ID),
           execOk(),
@@ -2106,9 +2114,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...promptSeq(),
           execStart(),
           execOk(),
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...openRequests(),
-          ...activeSeq(),
+          ...reload,
+          ...messageGet(turnNativeId(3, now)),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...reload,
+          ...messageGet(turnNativeId("2:5", now), "missing"),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
@@ -2130,10 +2146,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const next = yield* thread.startTurn(text, { appContext });
         assert.equal((yield* next.awaitTerminal()).status, "completed");
       }
-      const existingProviderThread = thread.currentProviderThread();
-      yield* harness.session.unloadThread!({ providerThread: existingProviderThread });
-      const reloaded = yield* harness.ensureThread({ existingProviderThread });
+      const reloadThread = Effect.gen(function* () {
+        const existingProviderThread = thread.currentProviderThread();
+        yield* harness.session.unloadThread!({ providerThread: existingProviderThread });
+        return yield* harness.ensureThread({ existingProviderThread });
+      });
+      const reloaded = yield* reloadThread;
       yield* reloaded.turn("reloaded", { appContext, runOrdinal: 4 });
+      const changed = [
+        appContext[0]!,
+        { key: "mcp_app_item-2", text: "The user picked RED twice" },
+      ];
+      yield* reloaded.turn("changed", { appContext: changed, runOrdinal: 5 });
+      // Another client cancelled that prompt while the thread was unloaded.
+      const cancelled = yield* reloadThread;
+      yield* cancelled.turn("cancelled", { appContext: changed, runOrdinal: 6 });
       const sent = prompts.map((prompt) => JSON.stringify(prompt));
       assert.deepEqual(
         sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
@@ -2143,6 +2170,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [false, false],
           [true, true],
           [false, false],
+          [false, true],
+          [true, true],
         ],
       );
     }),

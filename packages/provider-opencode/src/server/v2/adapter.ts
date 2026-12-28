@@ -398,6 +398,8 @@ interface ThreadState {
   /** What this thread's native subagents are told, and the sessions that have it. */
   subagentInstructions: { readonly value: string; readonly sessions: Set<string> } | undefined;
   readonly deliveredAppNotes: DeliveredAppNotes;
+  /** Prompts carrying recorded notes that OpenCode has not yet read from its inbox. */
+  readonly unreadNotePrompts: Set<string>;
 }
 
 type AskedRequest =
@@ -1178,6 +1180,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       instructions: undefined,
       subagentInstructions: undefined,
       deliveredAppNotes: new Map(),
+      unreadNotePrompts: new Set(),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -1306,11 +1309,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
 
-    // Stored only between turns: a turn that outlives T3 Code can compact the session unseen.
+    // Stored only while nothing runs: a run that outlives T3 Code can compact the session unseen.
     const withDeliveredAppNotes = (state: ThreadState): OrchestrationV2ProviderThread => {
       const { openCodeDeliveredAppContext: recorded, ...nativeMetadata } =
         state.providerThread.nativeMetadata ?? {};
-      const stored = state.active === undefined && state.deliveredAppNotes.size > 0;
+      const stored =
+        state.active === undefined &&
+        !state.wakes.some((wake) => wake.running) &&
+        state.deliveredAppNotes.size > 0;
       if (!stored && recorded === undefined) return state.providerThread;
       return {
         ...state.providerThread,
@@ -1321,6 +1327,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 openCodeDeliveredAppContext: {
                   nativeThreadId: state.sessionId,
                   notes: Object.fromEntries(state.deliveredAppNotes),
+                  ...(state.unreadNotePrompts.size === 0
+                    ? {}
+                    : { unreadPromptIds: [...state.unreadNotePrompts] }),
                 },
               }
             : {}),
@@ -1328,7 +1337,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     };
 
-    const emitProviderThread = Effect.fnUntraced(function* (state: ThreadState) {
+    const emitProviderThread = Effect.fnUntraced(function* (
+      state: ThreadState,
+      sessionScoped = state.sessionScopedBackground === true,
+    ) {
       const pendingBackgroundWork = hasBackground(state);
       state.publishedBackgroundWork = pendingBackgroundWork;
       yield* emit({
@@ -1336,15 +1348,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         driver,
         providerThread: withDeliveredAppNotes(state),
         pendingBackgroundWork,
-        ...(state.sessionScopedBackground === true ? { sessionScoped: true } : {}),
+        ...(sessionScoped ? { sessionScoped: true } : {}),
       });
     });
 
     // Between turns the stored record goes too, since the thread can be unloaded before the next one.
+    // No run listens then, so only a session-scoped update is saved.
     const forgetAppNotes = Effect.fnUntraced(function* (state: ThreadState) {
+      state.unreadNotePrompts.clear();
       if (state.deliveredAppNotes.size === 0) return;
       state.deliveredAppNotes.clear();
-      if (state.active === undefined) yield* emitProviderThread(state);
+      if (state.active === undefined) yield* emitProviderThread(state, true);
     });
 
     // Goal changes share the event stream, so do not create a span per notification.
@@ -4019,6 +4033,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ended: new Map(),
       };
       state.wakes.push(wake);
+      if (state.deliveredAppNotes.size > 0) yield* emitProviderThread(state, true);
       yield* Effect.logInfo("OpenCode started a turn on its own; asking for a continuation.", {
         providerThreadId: state.providerThread.id,
       });
@@ -4718,6 +4733,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           yield* forgetAppNotes(state);
         }
+        state.unreadNotePrompts.delete(event.data.inboxID);
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
@@ -5548,6 +5564,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const [key, digest] of Object.entries(recorded.notes)) {
           state.deliveredAppNotes.set(key, digest);
         }
+        for (const id of recorded.unreadPromptIds ?? []) state.unreadNotePrompts.add(id);
       }
       state.model = native.model;
       state.agent = native.agent ?? state.agent;
@@ -5644,7 +5661,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       boundary: SessionMessage.ID,
     ) {
       const sessionID = Session.ID.make(sessionId);
-      threads.get(sessionId)?.deliveredAppNotes.clear();
+      const state = threads.get(sessionId);
+      state?.deliveredAppNotes.clear();
+      state?.unreadNotePrompts.clear();
       // Bound each step so unresponsive servers cannot hold the gate and block the next turn.
       yield* client.session.revert.stage({ sessionID, messageID: boundary, files: false }).pipe(
         Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -5672,6 +5691,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.catchTags({ MessageNotFoundError: () => Effect.succeed(false) }),
           Effect.timeout(REQUEST_REPLY_TIMEOUT),
         );
+
+    // Another client can cancel a queued prompt while the thread is unloaded, and its notes with it.
+    const confirmAppNotes = Effect.fnUntraced(
+      function* (state: ThreadState) {
+        if (state.unreadNotePrompts.size === 0) return;
+        const inbox = yield* client.session.inbox
+          .list({ sessionID: Session.ID.make(state.sessionId) })
+          .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
+        for (const id of state.unreadNotePrompts) {
+          if (inbox.some((item) => item.id === id)) continue;
+          if (!(yield* isPrompt(state.sessionId, id))) return yield* forgetAppNotes(state);
+          state.unreadNotePrompts.delete(id);
+        }
+      },
+      (effect, state) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not confirm OpenCode read its app notes.", cause).pipe(
+              Effect.andThen(forgetAppNotes(state)),
+            ),
+          ),
+        ),
+    );
 
     const boundaryAfter = Effect.fnUntraced(function* (
       sessionId: string,
@@ -6629,6 +6671,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const appNotes = turnInput.resume
             ? []
             : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
+          if (appNotes.length > 0) state.unreadNotePrompts.add(id);
           yield* client.session.prompt({
             sessionID,
             id,
@@ -6790,6 +6833,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             latestLoads.set(sessionId, state.loadedAt);
             yield* stopLeftoverRequests(state);
             yield* releaseLeftoverChildren(state);
+            yield* confirmAppNotes(state);
           }
           if (!loaded && supportsNativeGoals()) {
             yield* readGoal(state).pipe(
