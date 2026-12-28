@@ -46,6 +46,7 @@ import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueu
 import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../../src/Config.ts";
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
+import * as EnvironmentConnector from "../../src/environments/EnvironmentConnector.ts";
 import * as EnvironmentCredentials from "../../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../../src/environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
@@ -941,6 +942,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     allowHook: (_key: string) => true,
     allowEndpoint: (_key: string) => true,
     allowHostRequestCreate: (_key: string) => true,
+    allowConnectProof: (_key: string) => true,
     allowAgentActivityPublish: (_key: string) => true,
     allowMobileTelemetry: (_key: string) => true,
   };
@@ -1051,6 +1053,9 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const layerRateLimiters = Layer.mergeAll(
     Layer.succeed(HostRequests.HostRequestRateLimiter, {
       allowCreate: (key) => Effect.sync(() => rateLimits.allowHostRequestCreate(key)),
+    }),
+    Layer.succeed(EnvironmentConnector.ConnectProofRateLimiter, {
+      allow: (key) => Effect.sync(() => rateLimits.allowConnectProof(key)),
     }),
     Layer.succeed(AgentActivityPublisher.AgentActivityPublishRateLimiter, {
       allow: (key) => Effect.sync(() => rateLimits.allowAgentActivityPublish(key)),
