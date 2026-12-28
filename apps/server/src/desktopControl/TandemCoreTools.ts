@@ -95,7 +95,7 @@ const isScreenshot = Schema.is(
   }),
 );
 
-export const make = Effect.fn("TandemCoreTools.make")(function* () {
+const make = Effect.fn("TandemCoreTools.make")(function* () {
   const desktop = yield* DesktopControl.DesktopControl;
   const settings = yield* ServerSettingsService;
   // One write at a time, so a retry that races its first try waits for its result.
