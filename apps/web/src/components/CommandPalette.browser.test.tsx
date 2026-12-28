@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
@@ -29,14 +30,24 @@ const entities = vi.hoisted(() => ({
   noopCommand: vi.fn(async () => ({ _tag: "Success", value: undefined })),
 }));
 vi.mock("./CommandPalette.logic", { spy: true });
-vi.mock("../localApi", () => ({
-  readLocalApi: () => ({
-    dialogs: {
-      confirm: entities.confirm,
-      pickFolder: async () => null,
+vi.mock("../localApi", async (original) => {
+  const actual = await original<typeof import("../localApi")>();
+  return {
+    ...actual,
+    readLocalApi: () => {
+      const api = actual.readLocalApi();
+      if (!api) return undefined;
+      return {
+        ...api,
+        dialogs: {
+          ...api.dialogs,
+          confirm: entities.confirm,
+          pickFolder: async () => null,
+        },
+      };
     },
-  }),
-}));
+  };
+});
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: { readonly label: string }) => {
     if (command.label.endsWith(":stop-session")) return entities.stopSession;
@@ -356,7 +367,7 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
   });
 
-  it("stops a turn that starts while restart confirmation is open", async () => {
+  it("interrupts a turn that starts while restart confirmation is open before stopping the session", async () => {
     const thread = makeThreadFixture({
       id: ThreadId.make("restart-thread"),
       environmentId: EnvironmentId.make("local"),
@@ -387,10 +398,18 @@ describe("CommandPalette open intents", () => {
     confirmRestart(true);
 
     await vi.waitFor(() => expect(entities.stopSession).toHaveBeenCalledOnce());
+    expect(entities.interruptTurn).toHaveBeenCalledOnce();
+    expect(entities.interruptTurn).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
     expect(entities.stopSession).toHaveBeenCalledWith({
       environmentId: thread.environmentId,
       input: { threadId: thread.id },
     });
+    expect(entities.interruptTurn.mock.invocationCallOrder[0]!).toBeLessThan(
+      entities.stopSession.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("does not stop a thread that disappears while restart confirmation is open", async () => {
@@ -412,6 +431,7 @@ describe("CommandPalette open intents", () => {
         }),
     );
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    using toast = vi.spyOn(toastManager, "add");
 
     openCommandPalette({});
     await page.getByRole("option", { name: "Restart agent session" }).click();
@@ -424,6 +444,8 @@ describe("CommandPalette open intents", () => {
 
     expect(entities.stopSession).not.toHaveBeenCalled();
     expect(entities.interruptTurn).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(entities.refreshProviders).not.toHaveBeenCalled();
   });
 
   it.each([

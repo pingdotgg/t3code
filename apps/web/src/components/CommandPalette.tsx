@@ -1847,6 +1847,7 @@ function OpenCommandPaletteDialog(props: {
             { variant: "destructive" },
           );
           if (!confirmed) return;
+          if (readThreadShell(threadRef) === null) return;
           // The turn can end by itself while the question is open.
           if (isWorking()) {
             const interrupted = await interruptThreadTurn({
@@ -1856,7 +1857,9 @@ function OpenCommandPaletteDialog(props: {
             if (interrupted._tag === "Failure") throw squashAtomCommandFailure(interrupted);
           }
         }
-        if (readThreadShell(threadRef)?.runtime != null) {
+        const liveThread = readThreadShell(threadRef);
+        if (liveThread === null) return;
+        if (liveThread.runtime !== null) {
           const stopped = await stopThreadSession({
             environmentId,
             input: { threadId: thread.id },
@@ -1873,7 +1876,7 @@ function OpenCommandPaletteDialog(props: {
         const refreshed = await refreshProviders({
           environmentId,
           input: {
-            instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+            instanceId: liveThread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
             cwd: thread.worktreePath ?? project.workspaceRoot,
             fresh: true,
           },
