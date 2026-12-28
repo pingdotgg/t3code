@@ -203,7 +203,7 @@ it("warms startup chunks without lucideIconByName, clears stale output, and hono
       expect(message).toContain("pre-bundled 2 startup chunks");
       expect(defaultRun.server.watcher.listenerCount("change")).toBe(watcherChangesBefore);
       expect(
-        await defaultRun.server.environments.client.bundledDev?.triggerBundleRegenerationIfStale(),
+        await defaultRun.server.environments.client.bundledDev?.prepareOutputForPageLoad(),
       ).toBe(false);
       const address = defaultRun.server.httpServer?.address();
       const port = address && typeof address === "object" ? address.port : 0;
@@ -221,9 +221,9 @@ it("warms startup chunks without lucideIconByName, clears stale output, and hono
       await mainRun.server.listen();
       const message = await mainRun.warmed.promise;
       expect(message).toContain("pre-bundled 1 startup chunks");
-      expect(
-        await mainRun.server.environments.client.bundledDev?.triggerBundleRegenerationIfStale(),
-      ).toBe(false);
+      expect(await mainRun.server.environments.client.bundledDev?.prepareOutputForPageLoad()).toBe(
+        false,
+      );
     } finally {
       await mainRun.server.close();
     }
@@ -313,7 +313,9 @@ it("reuses cached Tailwind CSS on non-utility edits in bundled dev and invalidat
       },
     };
     const runTransform = (code: string) =>
-      transform!.call(ctx as never, code, cssPath) as Promise<{ readonly code: string }>;
+      transform!.call(ctx as never, code, cssPath, {} as never) as Promise<{
+        readonly code: string;
+      }>;
 
     // Construct dynamically so Tailwind scanning this test file does not seed apps/web CSS.
     const novelUtility = ["bg", "fuchsia", "950"].join("-");
