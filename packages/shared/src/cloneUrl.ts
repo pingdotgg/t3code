@@ -170,12 +170,12 @@ export function cloneUrlRepositoryPath(url: string): string | null {
     return null;
   }
   const segments = [parsed.host, ...repositoryPath.split("/").filter(Boolean)];
-  if (segments.length > 1 && segments.at(-1) === ".git") segments.pop();
+  // `~/.git` is the home folder itself, so it keeps the `.git` that is rejected below.
+  if (segments.length > 1 && segments.at(-1) === ".git" && segments.at(-2) !== "~") segments.pop();
   const last = segments.at(-1)!;
   if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
   if (
     segments.length < 2 ||
-    last === "~" ||
     segments.some((s) => s === "" || UNSAFE_SEGMENT.test(s) || WINDOWS_DEVICE_NAME.test(s))
   )
     return null;
