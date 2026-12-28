@@ -75,6 +75,7 @@ import {
   Menu,
   Popover,
   Tooltip,
+  VirtualList,
 } from "../../ui/index.ts";
 import { ACTIVE_ITEM_FORCED_COLORS, PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import {
@@ -381,56 +382,85 @@ export const SuggestionDrawer = (
       "absolute inset-x-[22px] bottom-[calc(100%-1rem-1px)] z-0 flex max-h-72 flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-raised/65 pb-[calc(1rem+1px)] shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] backdrop-blur-xl",
     )
     .children(
-      h.div
-        .attr("role", "listbox")
-        .attr("aria-label", options.label)
-        .class("min-h-0 overflow-y-auto overscroll-contain p-2")
-        .children(
-          options.items.length === 0
-            ? h.p.class("px-3 pt-1.5 pb-5 text-xs text-secondary-label").children(options.empty)
-            : options.items.map((item, idx) =>
-                h.div
-                  .key(item.id)
-                  .attr("role", "option")
-                  .attr("aria-selected", idx === options.index ? "true" : "false")
-                  .attr("aria-label", `${item.label} ${item.description}`.trim())
-                  .attr("data-composer-item-id", item.id)
-                  .class(
-                    "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-sm outline-none",
-                    idx === options.index
-                      ? `bg-accent text-accent-foreground ${ACTIVE_ITEM_FORCED_COLORS}`
-                      : "",
-                  )
-                  .on("pointerenter", ComposerMessage.HoveredMenuItem({ index: idx }))
-                  .on("click", ComposerMessage.PickedMenuItem({ id: item.id }))
-                  .children(
-                    menuItemIcon(h, options.m, item, options.providers),
-                    h.span.class("flex min-w-0 flex-1 items-center gap-2").children(
-                      h.span
-                        .class(
-                          "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
-                        )
-                        .children(
-                          // apps/web mutes the `/skill:` prefix before the skill's name.
-                          item.kind === "skill" && item.label.startsWith(SKILL_PREFIX)
-                            ? [
-                                h.span
-                                  .key("prefix")
-                                  .class("text-secondary-label")
-                                  .children(SKILL_PREFIX),
-                                item.label.slice(SKILL_PREFIX.length),
-                              ]
-                            : item.label,
-                        ),
-                      idx === options.index && item.description !== ""
-                        ? HighlightedDescription(h, item.id, item.description, options.hovered)
-                        : h.span.class(DESCRIPTION_CLASS).children(item.description),
-                      item.kind === "skill" &&
-                        SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
+      options.items.length === 0
+        ? h.div
+            .attr("role", "listbox")
+            .attr("aria-label", options.label)
+            .class("min-h-0 p-2")
+            .children(
+              h.p.class("px-3 pt-1.5 pb-5 text-xs text-secondary-label").children(options.empty),
+            )
+        : // apps/web virtualizes the rows: hundreds of skills would otherwise lag every key press.
+          VirtualList.Root(h, {
+            key: "suggestion-rows",
+            props: {
+              keys: options.items.map((item) => item.id),
+              itemSize: 28,
+              initialCount: 12,
+              overscan: 6,
+              sticky: [options.index],
+              scrollTo: {
+                target: VirtualList.ScrollTarget.Index({ index: options.index }),
+                align: "nearest",
+                id: options.items[options.index]?.id ?? "",
+              },
+            },
+            view: (list) =>
+              VirtualList.Viewport(h, list)
+                .class("p-2")
+                .children(
+                  VirtualList.List(h, list)
+                    .attr("role", "listbox")
+                    .attr("aria-label", options.label)
+                    .children(
+                      list.items.map((idx) =>
+                        list.item({
+                          element: SuggestionRow(h, options, options.items[idx]!, idx),
+                          index: idx,
+                        }),
+                      ),
                     ),
-                  ),
-              ),
-        ),
+                ),
+          }),
+    );
+
+const SuggestionRow = (
+  h: H,
+  options: Parameters<typeof SuggestionDrawer>[1],
+  item: ComposerMenuItem,
+  idx: number,
+) =>
+  h.div
+    .key(item.id)
+    .attr("role", "option")
+    .attr("aria-selected", idx === options.index ? "true" : "false")
+    .attr("aria-label", `${item.label} ${item.description}`.trim())
+    .attr("data-composer-item-id", item.id)
+    .class(
+      "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-sm outline-none",
+      idx === options.index ? `bg-accent text-accent-foreground ${ACTIVE_ITEM_FORCED_COLORS}` : "",
+    )
+    .on("pointerenter", ComposerMessage.HoveredMenuItem({ index: idx }))
+    .on("click", ComposerMessage.PickedMenuItem({ id: item.id }))
+    .children(
+      menuItemIcon(h, options.m, item, options.providers),
+      h.span.class("flex min-w-0 flex-1 items-center gap-2").children(
+        h.span
+          .class("min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium")
+          .children(
+            // apps/web mutes the `/skill:` prefix before the skill's name.
+            item.kind === "skill" && item.label.startsWith(SKILL_PREFIX)
+              ? [
+                  h.span.key("prefix").class("text-secondary-label").children(SKILL_PREFIX),
+                  item.label.slice(SKILL_PREFIX.length),
+                ]
+              : item.label,
+          ),
+        idx === options.index && item.description !== ""
+          ? HighlightedDescription(h, item.id, item.description, options.hovered)
+          : h.span.class(DESCRIPTION_CLASS).children(item.description),
+        item.kind === "skill" && SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
+      ),
     );
 
 const SKILL_SOURCE_ICON: Record<ProviderSkillSourceKind, LucideIconNode> = {
