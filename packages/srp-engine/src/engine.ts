@@ -334,7 +334,12 @@ export const readSrp = (root: string): SrpReadResult => {
   for (const record of knowledge) {
     if (record["type"] === "formal-unknown") {
       unknowns.push({
-        id: typeof record["id"] === "string" ? record["id"] : "unknown",
+        id:
+          typeof record["unknown_id"] === "string"
+            ? record["unknown_id"]
+            : typeof record["id"] === "string"
+              ? record["id"]
+              : "unknown",
         question: typeof record["question"] === "string" ? record["question"] : "",
         owner: typeof record["owner"] === "string" ? record["owner"] : "repository owner",
         resolutionCondition:
@@ -354,7 +359,7 @@ export const readSrp = (root: string): SrpReadResult => {
     contracts,
     knowledge,
     changes,
-    unknowns,
+    unknowns: [...new Map(unknowns.map((u) => [u.id, u] as const)).values()],
     limits: [
       "Declared knowledge only: discovering a contract is not authorization to change it.",
       "Compatibility marked unknown must not be treated as compatible.",
@@ -827,6 +832,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
     files[`.srp/knowledge/unknown-${slug(unknown.id)}.json`] = stableJson({
       id: `urn:srp:${authority}:knowledge:${repoSlug}/unknown-${slug(unknown.id)}`,
       type: "formal-unknown",
+      unknown_id: unknown.id,
       question: unknown.question,
       owner: unknown.owner,
       resolution_condition: unknown.resolutionCondition,
