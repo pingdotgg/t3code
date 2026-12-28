@@ -11,6 +11,7 @@ import * as AutomaticPort from "./automaticPort.ts";
 
 const WSL_KERNEL = "6.6.87.2-microsoft-standard-WSL2\n";
 const NETSTAT_PATH = "/windows/c/Windows/System32/netstat.exe";
+const TASKLIST_PATH = "/windows/c/Windows/System32/tasklist.exe";
 
 const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
   stdout,
@@ -23,12 +24,28 @@ const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
   stderrInvalidUtf8: false,
 });
 
-const listening = (ports: ReadonlyArray<number>) =>
-  ports.map((port) => `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    4242`).join("\r\n");
+interface WindowsListenerEntry {
+  readonly port: number;
+  readonly pid?: number;
+}
+
+const listening = (entries: ReadonlyArray<number | WindowsListenerEntry>) =>
+  entries
+    .map((entry) => {
+      const { port, pid } = typeof entry === "number" ? { port: entry, pid: 4242 } : entry;
+      return `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    ${pid ?? 4242}`;
+    })
+    .join("\r\n");
+
+const wslRelayTasklist = (pids: ReadonlyArray<number>) =>
+  pids.length === 0
+    ? "INFO: No tasks are running which match the specified criteria.\r\n"
+    : pids.map((pid) => `"wslrelay.exe","${pid}","Console","2","11,000 K"`).join("\r\n");
 
 interface Scenario {
   readonly kernelRelease?: string;
-  readonly windowsPorts?: ReadonlyArray<number>;
+  readonly windowsPorts?: ReadonlyArray<number | WindowsListenerEntry>;
+  readonly wslRelayPids?: ReadonlyArray<number>;
   readonly host?: string;
 }
 
@@ -45,6 +62,9 @@ const select = (scenario: Scenario) => {
   const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
     commands.push(input.command);
     if (input.command === "wslpath") return Effect.succeed(output(`${NETSTAT_PATH}\n`));
+    if (input.command === TASKLIST_PATH) {
+      return Effect.succeed(output(wslRelayTasklist(scenario.wslRelayPids ?? [])));
+    }
     if (input.args.includes("tcpv6")) return Effect.succeed(output(""));
     return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
   };
@@ -81,6 +101,28 @@ describe("automatic port selection", () => {
 
       const owned = yield* select({ kernelRelease: WSL_KERNEL, windowsPorts: [3773] });
       expect(owned.port).toBe(50_001);
+    }),
+  );
+
+  it.effect("ignores stale wslrelay.exe listeners but still avoids other Windows listeners", () =>
+    Effect.gen(function* () {
+      const staleRelay = yield* select({
+        kernelRelease: WSL_KERNEL,
+        windowsPorts: [{ port: 3773, pid: 11_608 }],
+        wslRelayPids: [11_608],
+      });
+      expect(staleRelay.port).toBe(3773);
+      expect(staleRelay.commands).toEqual(["wslpath", NETSTAT_PATH, NETSTAT_PATH, TASKLIST_PATH]);
+
+      const relayAndWindows = yield* select({
+        kernelRelease: WSL_KERNEL,
+        windowsPorts: [
+          { port: 3773, pid: 11_608 },
+          { port: 3773, pid: 4242 },
+        ],
+        wslRelayPids: [11_608],
+      });
+      expect(relayAndWindows.port).toBe(50_001);
     }),
   );
 
