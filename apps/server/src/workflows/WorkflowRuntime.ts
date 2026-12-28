@@ -114,8 +114,9 @@ const required = NodeModule.createRequire(import.meta.url);
 // A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
 // Packages keep theirs: they do not change while the server runs.
 let reloadingImports: NodeModule.ModuleHooks | undefined;
-/** `null` means missing at import time; `undefined` means resolved without source. */
+/** What an import got: the text Node loaded, `null` for no such file, `undefined` when Node gave no text. */
 type HelperSource = string | null | undefined;
+/** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
 const importsOf = new Map<string, Map<string, HelperSource>>();
 const reloadImports = () => {
   reloadingImports ??= NodeModule.registerHooks({
@@ -154,7 +155,7 @@ const reloadImports = () => {
       const imports = key === undefined ? undefined : importsOf.get(key);
       if (!imports) return loaded;
       const file = NodeURL.fileURLToPath(url);
-      // A helper can change on disk while the importing workflow awaits top-level work.
+      // Kept from here, not read after the load: the file can change while the workflow still loads.
       const source = loaded.source;
       if (source != null && imports.has(file) && imports.get(file) === undefined) {
         imports.set(file, typeof source === "string" ? source : new TextDecoder().decode(source));
@@ -241,7 +242,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
  * The workflows a file defines: every `T3.workflow(…)` it calls, and any list it exports.
  * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
  * same address would give back the file as it was the first time. `imports` collects the local
- * files it imported, including ones it could not find.
+ * files it imported with the text it got, including ones it could not find.
  */
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
@@ -377,10 +378,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let imported = false;
   /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
   const seen = new Map<string, { source: string; helpers: ReadonlyMap<string, HelperSource> }>();
-  const unchanged = Effect.fnUntraced(function* (files: ReadonlyMap<string, HelperSource>) {
-    for (const [file, imported] of files) {
-      const current = yield* fileSystem.readFileString(file).pipe(Effect.option);
-      if (Option.getOrNull(current) !== imported) return false;
+  const readHelper = (file: string) =>
+    fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull));
+  // Untraced: it runs for every file on each rescan, inside the span of `reload`.
+  const unchanged = Effect.fnUntraced(function* (helpers: ReadonlyMap<string, HelperSource>) {
+    for (const [helper, source] of helpers) {
+      if ((yield* readHelper(helper)) !== source) return false;
     }
     return true;
   });
@@ -557,10 +560,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       changed = true;
       const loaded = yield* load(file, name);
       // A failed load or a circular import may resolve a file without returning its source.
-      for (const [helper, imported] of loaded.helpers) {
-        if (imported !== undefined) continue;
-        const current = yield* fileSystem.readFileString(helper).pipe(Effect.option);
-        loaded.helpers.set(helper, Option.getOrNull(current));
+      for (const [helper, got] of loaded.helpers) {
+        if (got === undefined) loaded.helpers.set(helper, yield* readHelper(helper));
       }
       seen.set(name, { source: source.value, helpers: loaded.helpers });
       if (loaded.definitions === undefined) {

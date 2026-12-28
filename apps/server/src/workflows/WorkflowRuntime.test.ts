@@ -500,7 +500,8 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 );
 
 // A rescan loads a file again only when it or a helper it imports changed, so a load that fails
-// on a missing helper must count that helper as imported for its creation to be seen.
+// on a missing helper must count that helper as imported for its creation to be seen. The text it
+// got must be the file's own, types included, or every rescan would load the file again.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* makeFolder();
@@ -521,7 +522,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
         const missing = new Map();
         const failed = yield* loadDefinitions(file, 1, missing).pipe(Effect.flip);
         NodeFS.mkdirSync(helpers);
-        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value = "ready";\\n');
+        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value: string = "ready";\\n');
         const found = new Map();
         const loaded = yield* loadDefinitions(file, 2, found);
         const root = NodePath.dirname(NodeFS.realpathSync(file));
@@ -552,7 +553,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       JSON.stringify([
         "WorkflowDefinitionsLoadError",
         [["helpers/value.ts", null]],
-        [["helpers/value.ts", 'export const value = "ready";\n']],
+        [["helpers/value.ts", 'export const value: string = "ready";\n']],
         1,
       ]),
       stderr,
