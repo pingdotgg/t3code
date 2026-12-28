@@ -29,6 +29,7 @@ describe("detectComposerTrigger", () => {
       ["@src", "path", "src"],
       ["#123", "pull-request", "123"],
       ["$review", "skill", "review"],
+      [":review", "skill", "review"],
       ["/model", "slash-command", "model"],
     ]) {
       const prefix = `日本語${space}`;
@@ -40,6 +41,20 @@ describe("detectComposerTrigger", () => {
         rangeEnd: text.length,
       });
     }
+  });
+
+  // regression: #936 @file autocomplete used the wrong cursor when typing mid-text
+  it("detects @path trigger in the middle of existing text", () => {
+    const text = "Please inspect @in this sentence";
+    const cursorAfterAt = "Please inspect @".length;
+
+    const trigger = detectComposerTrigger(text, cursorAfterAt);
+    expect(trigger).toEqual({
+      kind: "path",
+      query: "",
+      rangeStart: "Please inspect ".length,
+      rangeEnd: cursorAfterAt,
+    });
   });
 
   it("finds the last space before a mention in long unbroken text", () => {
@@ -78,8 +93,21 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("ends an inline slash skill at the cursor", () => {
+    const prefix = "Use ";
+    const text = `${prefix}/skill:review later`;
+    const cursor = `${prefix}/skill:review`.length;
+    expect(detectComposerTrigger(text, cursor)).toEqual({
+      kind: "slash-command",
+      query: "skill:review",
+      rangeStart: prefix.length,
+      rangeEnd: cursor,
+    });
+  });
+
   it.each([
     "https://example.com/review",
+    "Use /review ",
     "@app/_components/table.tsx:266-271???",
     "Check @terminal-1:12",
     "See @app.ts:42.",
@@ -162,6 +190,13 @@ describe("detectComposerTrigger", () => {
       rangeStart: "请看，".length,
       rangeEnd: text.length,
     });
+    expect(detectComposerTrigger("请看，@a.ts:12", "请看，@a.ts:12".length)).toBeNull();
+    expect(detectComposerTrigger("user@host", "user@host".length)).toBeNull();
+    expect(detectComposerTrigger("@报告（最终）.md", "@报告（最终）.md".length)).toMatchObject({
+      kind: "path",
+      query: "报告（最终）.md",
+      rangeStart: 0,
+    });
   });
 
   it("starts a new path query at a second mention after full-width punctuation", () => {
@@ -194,6 +229,17 @@ describe("detectComposerTrigger", () => {
   });
 
   it.each([
+    "It costs $5",
+    "raise $10k",
+    "$20/month",
+    "$20/",
+    "$5-10",
+    "$5-",
+    "$5–$10",
+    "$1,000+",
+    "$5-$10).",
+    "$3/1M",
+    "$8/user/month",
     "budget $9.99",
     "予算 ￥１００",
     "₹२०/माह",
@@ -213,6 +259,9 @@ describe("detectComposerTrigger", () => {
     "only $5+tax",
     "¥5+税",
     "£20+VAT/month",
+    "costs $3/$15",
+    "costs $3/$",
+    "£1,200/$1,500",
     "at 12:30",
     "smile :)",
     "pause :...",

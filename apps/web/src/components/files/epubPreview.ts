@@ -122,7 +122,7 @@ const formAttrs = [
 const svgAttrs = (
   "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio transform d points " +
   "fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
-  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility color font-size " +
+  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility overflow color font-size " +
   "font-family font-weight font-style text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
   "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity clip-path " +
   "clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform startOffset " +
@@ -522,6 +522,10 @@ async function readChapter(archive: JSZip, path: string, mime: string): Promise<
     text: "",
   };
 }
+
+const commentRest = /[\s\S]*?\*\//y;
+const doubleQuotedRest = /(?:\\[\s\S]|[^"\\])*"/y;
+const singleQuotedRest = /(?:\\[\s\S]|[^'\\])*'/y;
 
 function cssUnescape(value: string) {
   return value.replace(
@@ -1012,10 +1016,23 @@ export async function openEpub(archive: JSZip) {
     async function cssUrls(css: string, base: string) {
       let result = "";
       let end = 0;
-      for (const match of css.matchAll(
-        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi,
-      )) {
-        const raw = match[1] ?? match[2] ?? match[3];
+      // Once a comment or string has no end, no later one of its kind has one either. Searching again
+      // from each opener is quadratic.
+      const unclosed = new Set<string>();
+      const tokens =
+        /(\/\*|["'])|\burl\(\s*(?!\s)(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi;
+      for (let match = tokens.exec(css); match; match = tokens.exec(css)) {
+        const opener = match[1];
+        if (opener) {
+          if (unclosed.has(opener)) continue;
+          const rest =
+            opener === "/*" ? commentRest : opener === '"' ? doubleQuotedRest : singleQuotedRest;
+          rest.lastIndex = tokens.lastIndex;
+          if (rest.test(css)) tokens.lastIndex = rest.lastIndex;
+          else unclosed.add(opener);
+          continue;
+        }
+        const raw = match[2] ?? match[3] ?? match[4];
         if (raw === undefined) continue;
         const href = /^data:/i.test(raw) ? raw : cssUnescape(raw);
         if (href.startsWith("#")) continue;
