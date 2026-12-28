@@ -480,7 +480,12 @@ const make = Effect.gen(function* () {
         continue;
       }
       const stats = yield* optionOnMissing(
-        WorkspacePaths.projectFileProbe(fileSystem.stat(candidate.value.absolutePath)),
+        WorkspacePaths.projectFileProbe(
+          candidateScope === "filesystem" && path.isAbsolute(relativePath)
+            ? relativePath
+            : projectCwd,
+          fileSystem.stat(candidate.value.absolutePath),
+        ),
       ).pipe(
         Effect.mapError(
           (cause) =>
@@ -521,7 +526,7 @@ const make = Effect.gen(function* () {
         ),
       );
     const stats = yield* optionOnMissing(
-      WorkspacePaths.projectFileProbe(fileSystem.stat(sourcePath.absolutePath)),
+      WorkspacePaths.projectFileProbe(projectCwd, fileSystem.stat(sourcePath.absolutePath)),
     ).pipe(
       Effect.mapError(
         (cause) =>
@@ -539,6 +544,7 @@ const make = Effect.gen(function* () {
     }
     const source = yield* optionOnMissing(
       WorkspacePaths.projectFileProbe(
+        projectCwd,
         fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
           Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
           Effect.scoped,
@@ -571,6 +577,7 @@ const make = Effect.gen(function* () {
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
     const projectCwd = yield* WorkspacePaths.projectFileProbe(
+      cwd,
       workspacePaths.normalizeWorkspaceRoot(cwd),
     ).pipe(
       Effect.mapError(
@@ -611,8 +618,9 @@ const make = Effect.gen(function* () {
       }
     }
 
-    // Probes run one at a time, so list each folder once instead of checking every name in it.
-    // Names compare without case because some disks ignore it. An unreadable folder rules nothing out.
+    // A project's probes run one at a time, so list each folder once instead of checking every name
+    // in it. Names compare without case because some disks ignore it. An unreadable folder rules
+    // nothing out.
     // Untraced: the enclosing span covers these, and each check that reaches the disk has its own.
     const listings = new Map<string, ReadonlySet<string> | null>();
     const mayExist: (relativePath: string) => Effect.Effect<boolean> = Effect.fnUntraced(
@@ -622,6 +630,7 @@ const make = Effect.gen(function* () {
         let names = listings.get(folder);
         if (names === undefined) {
           names = yield* WorkspacePaths.projectFileProbe(
+            projectCwd,
             fileSystem.readDirectory(path.join(projectCwd, folder)),
           ).pipe(
             Effect.map((entries) => new Set(entries.map((entry) => entry.toLowerCase()))),
@@ -687,7 +696,10 @@ const make = Effect.gen(function* () {
     }
 
     const stats = yield* optionOnMissing(
-      WorkspacePaths.projectFileProbe(fileSystem.stat(cached)),
+      WorkspacePaths.projectFileProbe(
+        cached === faviconPath ? cached : cwd,
+        fileSystem.stat(cached),
+      ),
     ).pipe(
       Effect.mapError(
         (cause) =>

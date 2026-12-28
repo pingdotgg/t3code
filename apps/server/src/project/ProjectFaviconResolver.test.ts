@@ -402,7 +402,7 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 
     // A file call in a stalled folder holds one of libuv's 4 threads until the OS answers, so
     // four at once freeze every other file read in the server.
-    it.effect("makes one file call at a time across projects", () =>
+    it.effect("leaves a file thread free while many projects look up icons", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -437,11 +437,11 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
           });
           const icons = projects.map((cwd) => path.join(cwd, "web", "public", "brand.svg"));
           expect(yield* resolveAll).toEqual(icons);
-          expect(peak).toBe(1);
+          expect(peak).toBeLessThan(4);
           // The second round is cached and only checks that the icon still exists.
           peak = 0;
           expect(yield* resolveAll).toEqual(icons);
-          expect(peak).toBe(1);
+          expect(peak).toBeLessThan(4);
         }).pipe(
           Effect.provide(
             ProjectFaviconResolver.layer.pipe(

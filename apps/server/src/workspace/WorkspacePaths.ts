@@ -125,13 +125,22 @@ export class WorkspacePaths extends Context.Service<
 >()("t3/workspace/WorkspacePaths") {}
 
 const PROJECT_FILE_TIMEOUT_MS = 10_000;
-// A started file call can't be cancelled: in a folder macOS blocks it holds one of libuv's 4 threads.
-// So one runs at a time and keeps the permit until it returns, also after its caller gave up. The
-// limit counts from when a call gets the permit: slow calls queue, all fail while one is overdue.
+// A started file call can't be cancelled: in a folder that stopped answering it holds one of libuv's
+// 4 threads until the OS returns. So a project runs one at a time, failing only its own calls while
+// one is overdue, and all projects together leave a thread free. The limit counts from a call's start.
 // WorkspaceFolders limits its scans apart from this, because turns wait for those.
-const projectFilePermit = Semaphore.makeUnsafe(1);
-let projectFileCallStartedAt: number | undefined;
+const PROJECT_FILE_CALLS = 3;
+const projectFilePermits = Semaphore.makeUnsafe(PROJECT_FILE_CALLS);
+interface ProjectFileLane {
+  readonly permit: Semaphore.Semaphore;
+  users: number;
+  startedAt: number | undefined;
+}
+const projectFileLanes = new Map<string, ProjectFileLane>();
+
+/** `owner` is the project root, or the file itself when it lies outside the project. */
 export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
+  owner: string,
   call: Effect.Effect<A, E, R>,
 ) {
   const timedOut = PlatformError.systemError({
@@ -139,30 +148,58 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
     module: "FileSystem",
     method: "projectFileProbe",
   });
-  const overdue = Effect.gen(function* () {
+  const blockedSince = (lane: ProjectFileLane, now: number) => {
+    if (lane.startedAt !== undefined) return lane.startedAt;
+    const running = Array.from(projectFileLanes.values()).flatMap((other) => other.startedAt ?? []);
+    return running.length < PROJECT_FILE_CALLS ? now : Math.max(...running);
+  };
+  const overdue = Effect.fnUntraced(function* (lane: ProjectFileLane) {
     while (true) {
       const now = yield* Clock.currentTimeMillis;
-      const remaining = (projectFileCallStartedAt ?? now) + PROJECT_FILE_TIMEOUT_MS - now;
+      const remaining = blockedSince(lane, now) + PROJECT_FILE_TIMEOUT_MS - now;
       if (remaining <= 0) return yield* timedOut;
       yield* Effect.sleep(remaining);
     }
   });
-  const held = Effect.gen(function* () {
-    projectFileCallStartedAt = yield* Clock.currentTimeMillis;
-    return yield* call;
-  }).pipe(
-    Effect.ensuring(
-      Effect.sync(() => {
-        projectFileCallStartedAt = undefined;
-      }),
-    ),
-    Effect.uninterruptible,
-    projectFilePermit.withPermit,
+  const held = Effect.fnUntraced(
+    function* (lane: ProjectFileLane) {
+      lane.startedAt = yield* Clock.currentTimeMillis;
+      return yield* call;
+    },
+    (effect, lane) =>
+      effect.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            lane.startedAt = undefined;
+          }),
+        ),
+        Effect.uninterruptible,
+        projectFilePermits.withPermit,
+        lane.permit.withPermit,
+      ),
   );
+  const start = Effect.suspend(() => {
+    const lane: ProjectFileLane = projectFileLanes.get(owner) ?? {
+      permit: Semaphore.makeUnsafe(1),
+      users: 0,
+      startedAt: undefined,
+    };
+    lane.users += 1;
+    projectFileLanes.set(owner, lane);
+    return Effect.forkDetach(held(lane)).pipe(
+      Effect.map((fiber) => {
+        fiber.addObserver(() => {
+          lane.users -= 1;
+          if (lane.users === 0) projectFileLanes.delete(owner);
+        });
+        return { fiber, lane };
+      }),
+    );
+  });
   return yield* Effect.acquireUseRelease(
-    Effect.forkDetach(held),
-    (fiber) => Effect.raceFirst(Fiber.join(fiber), overdue),
-    (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+    start,
+    ({ fiber, lane }) => Effect.raceFirst(Fiber.join(fiber), overdue(lane)),
+    ({ fiber }) => Effect.sync(() => fiber.interruptUnsafe()),
   );
 });
 

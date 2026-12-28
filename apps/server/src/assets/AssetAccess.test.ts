@@ -21,7 +21,9 @@ import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon"
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1575,6 +1577,58 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           fallbackSuffix.slice(fallbackSeparatorIndex + 1),
         ),
       ).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps serving other projects' icons while one project's folder is stalled", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+      const stalled = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-stalled-" });
+      const healthy = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-healthy-" });
+      const favicon = path.join(healthy, "favicon.svg");
+      yield* fileSystem.writeFileString(favicon, "<svg/>");
+      const canonicalFavicon = yield* fileSystem.realPath(favicon);
+      const issue = (cwd: string) => issueAssetUrl({ resource: { _tag: "project-favicon", cwd } });
+      const issued = yield* issue(healthy);
+      const [token, fileName] = issued.relativeUrl
+        .slice(`${ASSET_ROUTE_PREFIX}/`.length)
+        .split("/");
+
+      const started = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<void>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(answered, undefined));
+      let stalledCalls = 0;
+      yield* Effect.gen(function* () {
+        const clients = yield* Effect.forEach([1, 2, 3, 4], () =>
+          issue(stalled).pipe(Effect.flip, Effect.forkChild),
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("10 seconds");
+        for (const client of clients) {
+          expect((yield* Fiber.join(client))._tag).toBe("AssetWorkspaceRootNormalizationError");
+        }
+
+        expect(yield* resolveAsset(token!, fileName!)).toEqual({
+          kind: "file",
+          path: canonicalFavicon,
+        });
+        expect((yield* issue(healthy)).sourcePath).toBe("favicon.svg");
+        expect(stalledCalls).toBe(1);
+      }).pipe(
+        Effect.provideService(WorkspacePaths.WorkspacePaths, {
+          ...workspacePaths,
+          normalizeWorkspaceRoot: (root, options) =>
+            root === stalled
+              ? Effect.sync(() => (stalledCalls += 1)).pipe(
+                  Effect.andThen(Deferred.succeed(started, undefined)),
+                  Effect.andThen(Deferred.await(answered)),
+                  Effect.as(root),
+                )
+              : workspacePaths.normalizeWorkspaceRoot(root, options),
+        }),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
