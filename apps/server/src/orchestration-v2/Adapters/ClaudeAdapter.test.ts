@@ -9225,6 +9225,69 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("forks a session file of 2 GiB, or says it is too large to fork", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-fork-2gib-",
+      });
+      const projectDir = NodePath.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      const sourcePath = NodePath.join(projectDir, `${NATIVE_SESSION}.jsonl`);
+      const transcript = `${encodeJsonString({
+        type: "user",
+        uuid: "aaaaaaaa-0000-4000-8000-000000000001",
+        parentUuid: null,
+        sessionId: NATIVE_SESSION,
+        cwd: "/workspace",
+        isSidechain: false,
+        timestamp: "2026-12-10T00:00:00.000Z",
+        message: { role: "user", content: "hello" },
+      })}\n`;
+      yield* fileSystem.writeFileString(sourcePath, transcript);
+      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
+          ClaudeAdapter.layerQueryRunner.pipe(
+            Layer.provide(PortScanner.layerTest),
+            Layer.provide(
+              Layer.succeed(
+                ProviderEventLoggers.ProviderEventLoggers,
+                ProviderEventLoggers.NoOpProviderEventLoggers,
+              ),
+            ),
+          ),
+        ),
+      );
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        query: { onForkSession: realRunner.forkSession },
+      }).pipe(
+        // The padding is a sparse hole; streaming it would only cost time.
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          stream: (path, options) =>
+            fileSystem.stream(
+              path,
+              path === sourcePath ? { bytesToRead: Buffer.byteLength(transcript) } : options,
+            ),
+        }),
+      );
+      const fork = h.runtime.forkThread({
+        sourceProviderThread: h.providerThread,
+        targetThreadId: ThreadId.make("thread-claude-fork-2gib"),
+      });
+      assert.notEqual((yield* fork).nativeThreadRef?.nativeId, NATIVE_SESSION);
+
+      yield* fileSystem.truncate(sourcePath, 2 ** 31);
+      const large = yield* Effect.result(fork);
+      if (large._tag === "Success") return;
+      // The fork notice shows the message of the error's direct cause.
+      assert.instanceOf(large.failure, ProviderAdapter.ProviderAdapterForkThreadError);
+      const { cause } = large.failure;
+      assert.match(cause instanceof Error ? cause.message : String(cause), /large|size|GiB/i);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("rollback and fork to a finished /compact keep the compaction", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
