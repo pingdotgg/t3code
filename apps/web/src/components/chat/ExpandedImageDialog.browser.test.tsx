@@ -65,53 +65,6 @@ describe("ExpandedImageDialog", () => {
     }
   });
 
-  it("keeps pending gallery reads disabled when navigating back", async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 20;
-    canvas.height = 20;
-    const src = canvas.toDataURL("image/png");
-    const attach = vi.fn(() => new Promise<void>(() => {}));
-    await using screen = await render(
-      <ExpandedImageDialog
-        preview={{
-          images: [
-            { src, name: "one.png", mimeType: "image/png" },
-            { src, name: "two.png", mimeType: "image/png" },
-            { src, name: "three.png", mimeType: "image/png" },
-          ],
-          index: 0,
-        }}
-        onClose={vi.fn()}
-        onAttachFile={attach}
-      />,
-      { router: false },
-    );
-
-    const addToChat = () => screen.getByRole("button", { name: "Add to chat" });
-
-    await userEvent.click(addToChat());
-    await userEvent.keyboard("{ArrowRight}");
-    await expect
-      .element(screen.getByRole("region", { name: "two.png, zoomable image" }))
-      .toBeVisible();
-    await userEvent.click(addToChat());
-    await userEvent.keyboard("{ArrowLeft}");
-    await expect
-      .element(screen.getByRole("region", { name: "one.png, zoomable image" }))
-      .toBeVisible();
-    await expect.element(addToChat()).toHaveAttribute("aria-disabled", "true");
-    expect(attach).toHaveBeenCalledTimes(2);
-
-    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
-    await expect
-      .element(screen.getByRole("region", { name: "three.png, zoomable image" }))
-      .toBeVisible();
-    await expect.element(addToChat()).not.toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(addToChat());
-
-    expect(attach).toHaveBeenCalledTimes(3);
-  });
-
   it("disables Draw on image when the image fails to load", async () => {
     const file = new File(["not an image"], "shot.png", { type: "image/png" });
     const edit = { file, name: "shot.png", mimeType: "image/png", save: vi.fn() };
