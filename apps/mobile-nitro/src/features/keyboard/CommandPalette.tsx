@@ -892,19 +892,44 @@ function OpenCommandPaletteContent() {
         style={{ background: theme.variables["--color-sheet-solid"] }}
       >
         <View
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
-            marginTop: 18,
-            marginBottom: 10,
-            paddingLeft: 23,
-            paddingRight: 22,
-            minHeight: 38,
-          }}
+          layout={
+            Platform.OS === "android"
+              ? // The model picker's native search field.
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  marginTop: 4,
+                  marginBottom: 12,
+                  marginLeft: 16,
+                  marginRight: 16,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  height: 48,
+                }
+              : {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
+                  marginTop: 18,
+                  marginBottom: 10,
+                  paddingLeft: 23,
+                  paddingRight: 22,
+                  minHeight: 38,
+                }
+          }
+          style={
+            Platform.OS === "android"
+              ? { background: theme.variables["--color-subtle"], cornerRadius: 24 }
+              : {}
+          }
         >
-          <Icon name="magnifyingglass" size={15} color={theme.muted} />
+          <Icon
+            name="magnifyingglass"
+            size={Platform.OS === "android" ? 20 : 15}
+            color={theme.muted}
+          />
           <TextInput
             ref={inputRef}
             defaultValue={query}
@@ -913,7 +938,7 @@ function OpenCommandPaletteContent() {
               appAtomRegistry.set(queryAtom, change.text);
               appAtomRegistry.set(selectionAtom, null);
             }}
-            layout={{ flex: 1, height: 34 }}
+            layout={{ flex: 1, height: Platform.OS === "android" ? 48 : 34 }}
           />
         </View>
         <List
