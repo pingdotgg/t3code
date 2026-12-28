@@ -122,7 +122,7 @@ function Chat(props: {
     // The stand-in composer implements only the methods these shortcut tests invoke.
     composerRef: {
       current: {
-        insertTextAtEnd: (key: string) => {
+        insertTypedTextAtEnd: (key: string) => {
           props.composerKeys.push(key);
           return true;
         },
@@ -392,7 +392,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     threadFindActive: false,
     composerRef: {
       current: {
-        insertTextAtEnd: (key: string) => {
+        insertTypedTextAtEnd: (key: string) => {
           props.ran.push(`typed ${key}`);
           return true;
         },

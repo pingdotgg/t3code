@@ -71,7 +71,7 @@ function ChatBeside({
     threadFindActive: false,
     composerRef: {
       current: {
-        insertTextAtEnd: (key: string) => {
+        insertTypedTextAtEnd: (key: string) => {
           composerKeys.push(key);
           return true;
         },

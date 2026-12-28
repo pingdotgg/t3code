@@ -203,7 +203,7 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
-  pasteAtCodeBlockEnd: (text: string) => boolean;
+  pasteAtCodeBlockEnd: (text: string, event?: "paste" | "typing") => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
@@ -2656,17 +2656,18 @@ function ComposerPromptEditorTiptapInner(
               ),
         );
       },
-      pasteAtCodeBlockEnd: (text) => {
+      pasteAtCodeBlockEnd: (text, event = "paste") => {
         if (!editor?.isEditable) return false;
         const { view } = editor;
         const end = Selection.atEnd(view.state.doc);
         if (!end.$from.parent.type.spec.code) return false;
         if (!text) return false;
         view.focus();
+        const transaction = view.state.tr.setSelection(end).insertText(text);
         view.dispatch(
-          markAsClipboardEdit(
-            view.state.tr.setSelection(end).insertText(text),
-            "paste",
+          (event === "paste"
+            ? markAsClipboardEdit(transaction, "paste")
+            : transaction
           ).scrollIntoView(),
         );
         return true;

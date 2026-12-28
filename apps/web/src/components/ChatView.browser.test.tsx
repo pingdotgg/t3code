@@ -620,6 +620,24 @@ it("a file picked after the phone composer collapses still attaches", async () =
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
 });
 
+it("types inside a code block when the composer is unfocused", async () => {
+  const thread = threadWithHistory("unfocused-code-block-typing", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  useComposerDraftStore.getState().setPrompt(threadRef, "```js\nfoo()\n```");
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await userEvent.click(page.getByText(`Answer 0 for ${thread.id}.`));
+  await userEvent.keyboard("please");
+
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toBe("```js\nfoo()please\n```"),
+  );
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("```js\nfoo()\n```"));
+});
+
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
   using _environment = installFakeEnvironment([]);
   const draftId = DraftId.make("draft-28338");
