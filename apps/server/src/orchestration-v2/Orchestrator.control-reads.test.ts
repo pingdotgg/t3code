@@ -3861,6 +3861,41 @@ it.effect(
         "a session stop must refuse to detach after another run takes over",
       );
       assert.deepEqual(yield* outbox.listByCommandId(guardedDetach), []);
+      const acceptedGuardedDetach = CommandId.make("bind-active:guarded-detach-current-run");
+      const acceptedDetach = yield* orchestrator.dispatch({
+        type: "provider-session.detach",
+        commandId: acceptedGuardedDetach,
+        threadId,
+        providerSessionId: sessionId,
+        expectedRunId: runId,
+        reason: "client-requested",
+      });
+      assert.deepEqual(
+        acceptedDetach.storedEvents,
+        [],
+        "a guarded detach is an effect-only command until the worker confirms the run",
+      );
+      const acceptedEffects = yield* outbox.listByCommandId(acceptedGuardedDetach);
+      assert.lengthOf(acceptedEffects, 1);
+      const acceptedRequest = acceptedEffects[0]?.request;
+      assert.equal(acceptedRequest?.type, "provider-session.detach");
+      if (acceptedRequest?.type !== "provider-session.detach") {
+        return assert.fail("Expected a guarded provider-session.detach effect");
+      }
+      assert.equal(acceptedRequest.expectedRunId, runId);
+      assert.equal(acceptedRequest.sessionToDetach?.id, sessionId);
+      assert.equal(
+        acceptedRequest.sessionToDetach === undefined
+          ? undefined
+          : DateTime.toEpochMillis(acceptedRequest.sessionToDetach.createdAt),
+        DateTime.toEpochMillis(now),
+      );
+      assert.equal(
+        acceptedRequest.sessionToDetach === undefined
+          ? undefined
+          : DateTime.toEpochMillis(acceptedRequest.sessionToDetach.updatedAt),
+        DateTime.toEpochMillis(now),
+      );
       const run = (yield* projections.getThreadProjection(threadId)).runs.find(
         (candidate) => candidate.id === runId,
       );

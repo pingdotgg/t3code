@@ -53,7 +53,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     expectedRunId: Schema.optional(RunId),
     /** Write the detach event only after a guarded provider detach actually runs. */
-    sessionToDetach: Schema.optional(OrchestrationV2ProviderSession),
+    sessionToDetach: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderSession)),
     detail: Schema.optional(Schema.String),
     revokeMcpCredential: Schema.optional(Schema.Boolean),
     handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),

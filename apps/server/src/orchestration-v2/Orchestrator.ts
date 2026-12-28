@@ -20698,7 +20698,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
+          (command.type === "thread.delete" && command.onlyIfUnused === true) ||
+          // Guarded provider-session detaches commit only their effect so the worker can recheck
+          // the run immediately before touching the provider session.
+          (command.type === "provider-session.detach" && command.expectedRunId !== undefined),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,
