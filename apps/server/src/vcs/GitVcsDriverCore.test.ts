@@ -6185,6 +6185,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.strictEqual(status.workingTree.insertions, 2);
         const context = yield* driver.prepareCommitContext(cwd);
         assert.include(context?.stagedPatch, "Binary files a/example.txt and b/example.txt differ");
+
+        yield* write("O ne\nTwo words\n");
+        const ignored = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          ignoreWhitespace: true,
+        });
+        const filtered = ignored.sources[0]!;
+        assert.deepInclude(filtered.files![0]!, { additions: 1, deletions: 0 });
+        assert.include(filtered.diff, "+Two words\n");
       }),
     );
 

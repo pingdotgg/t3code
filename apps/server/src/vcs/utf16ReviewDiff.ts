@@ -14,12 +14,23 @@ export function decodeUtf16(bytes: Uint8Array) {
   }
 }
 
+// structuredPatch forwards the comparator to diffLines. Its ignoreWhitespace option
+// only trims line ends, while Git's -w also ignores spaces and tabs inside a line.
+function equalIgnoringGitWhitespace(left: string, right: string) {
+  return left === right || left.replace(/[ \t\r\n]/g, "") === right.replace(/[ \t\r\n]/g, "");
+}
+
 export function utf16ReviewDiff(
   file: ReviewDiffFileStat,
   before: string,
   after: string,
   options: { ignoreWhitespace?: boolean; includePatch?: boolean },
 ) {
+  const patchOptions = {
+    context: 3,
+    timeout: 20,
+    comparator: options.ignoreWhitespace ? equalIgnoringGitWhitespace : undefined,
+  };
   const patch = structuredPatch(
     file.changeType === "new"
       ? "/dev/null"
@@ -29,7 +40,7 @@ export function utf16ReviewDiff(
     after,
     undefined,
     undefined,
-    { context: 3, ignoreWhitespace: options.ignoreWhitespace === true, timeout: 20 },
+    patchOptions,
   );
   if (!patch) return null;
   let additions = 0;
