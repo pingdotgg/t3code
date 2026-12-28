@@ -22,8 +22,10 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as RelayClient from "@t3tools/shared/relayClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -188,6 +190,17 @@ describe("CloudManagedEndpointRuntime", () => {
     expect(
       ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
         '2026-06-17T02:00:00Z ERR Failed to serve tunnel connection error="Unauthorized: Tunnel not found" connIndex=0',
+      ),
+    ).toBe(false);
+    // cloudflared 2026.12 fetches tunnel metadata first, so a deleted tunnel never reaches registration.
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"',
+      ),
+    ).toBe(true);
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 503"',
       ),
     ).toBe(false);
   });
@@ -970,7 +983,13 @@ describe("CloudManagedEndpointRuntime", () => {
           return handle;
         }),
       );
-      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        spawner,
+        layerRelayClientAvailable,
+        unusedHttpClient,
+        emptySecretStoreLayer,
+        { GODEBUG: "tlskyber=0" },
+      );
 
       yield* runtime.applyConfig({
         providerKind: "cloudflare_tunnel",
@@ -1028,6 +1047,8 @@ describe("CloudManagedEndpointRuntime", () => {
         "token-1",
         "token-2",
       ]);
+      // regression: #28453 a GODEBUG setting Go has removed stops cloudflared at startup
+      expect(spawned.map((command) => command.options.env?.GODEBUG)).toEqual(["", ""]);
       expect(spawned.map((command) => command.options.stdout)).toEqual(["pipe", "pipe"]);
       expect(spawned.map((command) => command.options.stderr)).toEqual(["pipe", "pipe"]);
       expect(spawned.map((command) => command.options.detached)).toEqual([false, false]);

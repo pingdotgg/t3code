@@ -84,7 +84,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Connect sessions never renew on the host.** They last an hour and every new one is minted
+- **Connect sessions never renew on the host.** They last at most an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
@@ -94,7 +94,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
   HTTP surface, so while T3 Connect is on,
   [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
-  same port on this machine's LAN and tailnet addresses and nowhere else. The server's own host
+  same port on this machine's LAN and tailnet addresses and nowhere else. On a Linux VM it serves
+  only the tailnet: a provider can put other customers on the VM's private network, and not every
+  provider answers the metadata check that recognizes a cloud. The server's own host
   stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
   it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
   does not, because every new service is installed with it.
@@ -129,8 +131,16 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-Postgres caches verified address digests across Worker isolates for listing requests. A removed
-address can briefly show a request, so approve and reject always check Clerk again.
+Once approved, a request belongs to the approving account, even if its address moves to another one:
+only that account can see it or take the approval back.
+
+Every open desktop window polls for requests, so an empty poll avoids Postgres. Cloudflare's cache
+holds verified address digests in front of Postgres and Clerk, and each Worker isolate briefly
+remembers which addresses and approvers have live requests. Until that memory expires, every poll on
+the isolate can miss a request made or approved through another one. Cloudflare's copy only decides
+whether to look further: before a list shows a pending request, the digests are read from Postgres,
+which account deletion clears. A removed address can still briefly show a pending request, so
+approve and reject always check Clerk again before deciding one.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests

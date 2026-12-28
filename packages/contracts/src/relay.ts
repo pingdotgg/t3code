@@ -268,6 +268,9 @@ export const RelayManagedEndpointRecoveryProofPayload = Schema.Union([
     environmentId: EnvironmentId,
     cloudUserId: TrimmedNonEmptyString,
     origin: RelayManagedEndpointOrigin,
+    dnsMissing: Schema.optionalKey(Schema.Boolean).annotate({
+      description: "Public DNS no longer has the hostname, so its stored record cannot be trusted.",
+    }),
   }),
 ]);
 export type RelayManagedEndpointRecoveryProofPayload =

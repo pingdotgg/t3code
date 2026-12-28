@@ -51,6 +51,14 @@ describe("summarizeT3ToolCalls", () => {
         { threadId: "thread-2", number: 7 },
       ]),
     ).toBe("Watching 2 pull requests");
+    // One watched, then merged, is no longer watched.
+    expect(
+      summarizeT3ToolCalls("watch-pr", [
+        completed({ number: 7 }, { watching: true }),
+        completed({ number: 7 }, { watching: false, state: "merged" }),
+        completed({ number: 8 }, { watching: true }),
+      ]).label,
+    ).toBe("Watching 1 pull request, 1 not watched");
     expect(
       label("comment-issue", [
         { key: "ENG-7", body: "a" },
