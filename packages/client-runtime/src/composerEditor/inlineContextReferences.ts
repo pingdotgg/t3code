@@ -44,7 +44,7 @@ export function stripInlineContextReferences(prompt: string): string {
 /** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
 export function draftPromptPreview(
   prompt: string,
-  labelFor: Parameters<typeof replaceComposerContextReferences>[1] = (reference) => reference.label,
+  labelFor: Parameters<typeof replaceComposerContextReferences>[1],
 ): string {
   return (
     assistantCitationsToPlainText(

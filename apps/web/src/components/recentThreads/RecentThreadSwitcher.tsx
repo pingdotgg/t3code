@@ -1,5 +1,4 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { draftPromptPreview } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -15,7 +14,7 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -27,6 +26,7 @@ import {
 } from "../../composerDraftStore";
 import { resolveShortcutCommand } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
+import { composerDraftPreview } from "../../lib/terminalContext";
 import { readPagePanelRef } from "../../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -396,9 +396,11 @@ function RecentThreadRow(props: {
   const draft = useComposerDraftStore((store) =>
     draftId === null ? undefined : store.draftThreadsByThreadKey[draftId],
   );
-  const draftText = useComposerDraftStore((store) =>
-    draftId === null ? "" : draftPromptPreview(store.draftsByThreadKey[draftId]?.prompt ?? ""),
-  );
+  const resolve = useMessages();
+  const draftText = useComposerDraftStore((store) => {
+    const composer = draftId === null ? undefined : store.draftsByThreadKey[draftId];
+    return composer ? composerDraftPreview(composer, resolve) : "";
+  });
   const gt = useGT();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const target = thread ?? draft;
