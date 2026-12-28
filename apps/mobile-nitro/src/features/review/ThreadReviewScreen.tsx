@@ -70,6 +70,7 @@ import {
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
 } from "./reviewModel.ts";
+import { useReviewFilePatches } from "./useReviewFilePatches.ts";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -211,8 +212,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const files = section?.files;
   const truncated = section?.truncated;
   const source = section?.source;
+  const filePatches = useReviewFilePatches({ environmentId, cwd: gitCwd, source });
   const parsed = useMemo(
     () =>
+      filePatches.parsed ??
       applyReviewDiffMetadata(
         getCachedReviewParsedDiff(diffText, sectionKey, m, locale),
         {
@@ -222,7 +225,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         },
         m,
       ),
-    [diffText, files, truncated, source, sectionKey, m, locale],
+    [filePatches.parsed, diffText, files, truncated, source, sectionKey, m, locale],
   );
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
   const sectionId = section?.id;
@@ -381,6 +384,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
+    filePatches.loadFile(fileId, true);
     setSelectedFileId(fileId);
     setCollapsed((current) => {
       const next = new Set(current);
@@ -435,6 +439,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     if (section?.kind === "turn") {
       if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
       return;
+    }
+    if (section !== null && gitCwd !== null) {
+      reviewEnvironment.markDiffPreviewUserRefresh(appAtomRegistry, {
+        environmentId,
+        input: { cwd: gitCwd, sourceKind: section.kind },
+      });
     }
     const { atom } = section === null ? branch : previewFor(section.kind);
     if (atom !== null) appAtomRegistry.refresh(atom);
@@ -539,7 +549,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           onToggleComment={(commentId) =>
             setCollapsedComments((current) => toggled(current, commentId))
           }
-          onToggleFile={(fileId) => setCollapsed((current) => toggled(current, fileId))}
+          onVisibleFileChange={(fileId) => filePatches.loadFile(fileId)}
+          onToggleFile={(fileId) => {
+            filePatches.loadFile(fileId, true);
+            setCollapsed((current) => toggled(current, fileId));
+          }}
           onToggleViewedFile={(fileId) => {
             const marking = !viewed.has(fileId);
             setViewed((current) => toggled(current, fileId));

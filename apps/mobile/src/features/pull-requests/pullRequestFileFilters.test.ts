@@ -4,7 +4,6 @@ import { buildReviewParsedDiff } from "../review/reviewModel";
 import {
   filterPullRequestTestFiles,
   filterPullRequestViewedFiles,
-  shownPatchIndices,
   viewedFilePaths,
 } from "./pullRequestFileFilters";
 
@@ -59,16 +58,5 @@ describe("mobile PR test file filter", () => {
     ]);
     expect(visible.fileCount).toBe(3);
     expect(filterPullRequestViewedFiles(parsed, new Set())).toBe(parsed);
-  });
-
-  it("loads patches for the files the review will show, skipping hidden tests", () => {
-    const files = ["a.test.ts", "b.test.ts", "c.test.ts", "d.ts", "e.test.ts", "f.ts", "g.ts"].map(
-      (path) => ({ path }),
-    );
-    expect(shownPatchIndices(files, true, null)).toEqual([3, 5, 6]);
-    expect(shownPatchIndices(files, true, 5, 1)).toEqual([5]);
-    expect(shownPatchIndices(files, true, 5)).toEqual([5, 6]);
-    expect(shownPatchIndices(files, true, 4)).toEqual([4]);
-    expect(shownPatchIndices(files, false, null)).toEqual([0, 1, 2]);
   });
 });

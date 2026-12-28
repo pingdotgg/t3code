@@ -17,99 +17,23 @@ import {
 
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import {
-  REVIEW_FILE_GROUP_LIMIT,
-  type ReviewDiffFileStat,
-  type ReviewDiffPreviewSource,
-} from "@t3tools/contracts/review";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
+import {
+  createReviewFileRows,
+  requestReviewPatches,
+  shownPatchIndices,
+} from "@t3tools/client-runtime/review-file-rows";
+import { reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { reviewEnvironment } from "../../state/review";
-import type { MessageResolver } from "../../i18n/messages";
-import {
-  filterPullRequestTestFiles,
-  shownPatchIndices,
-} from "../pull-requests/pullRequestFileFilters";
+import { filterPullRequestTestFiles } from "../pull-requests/pullRequestFileFilters";
 import { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
 
 const EMPTY_INLINE_REVIEW_COMMENTS = Object.freeze([]);
 const NO_REVIEW_FILES: ReadonlyArray<ReviewRenderableFile> = Object.freeze([]);
-type ParsedFilePatch = AsyncResult.AsyncResult<
-  { source: ReviewDiffPreviewSource; parsed: ReviewParsedDiff },
-  unknown
->;
-interface CachedReviewFile {
-  stat: ReviewDiffFileStat;
-  diffHash: string;
-  locale: string;
-  file: ReviewRenderableFile;
-}
-const normalizedFiles = new WeakMap<ParsedFilePatch, CachedReviewFile>();
-// A file not requested yet has no patch to key on, so its placeholder is kept by stat.
-const unrequestedFiles = new WeakMap<ReviewDiffFileStat, CachedReviewFile>();
-
-function getCachedReviewFile(
-  stat: ReviewDiffFileStat,
-  diffHash: string,
-  patch: ParsedFilePatch | null | undefined,
-  resolve: MessageResolver,
-  locale: string,
-): ReviewRenderableFile {
-  const cached = patch ? normalizedFiles.get(patch) : unrequestedFiles.get(stat);
-  if (cached && cached.stat === stat && cached.diffHash === diffHash && cached.locale === locale)
-    return cached.file;
-  const parsed = patch?._tag === "Success" ? patch.value.parsed : null;
-  const sourceFiles = patch?._tag === "Success" ? patch.value.source.files : undefined;
-  const loaded =
-    parsed?.kind === "files"
-      ? (parsed.files.find((file) => file.path === stat.path) ??
-        (parsed.files.length === 1 &&
-        sourceFiles?.length === 1 &&
-        sourceFiles[0]?.path === stat.path
-          ? parsed.files[0]
-          : undefined))
-      : undefined;
-  const file: ReviewRenderableFile = {
-    ...(loaded ?? {
-      path: stat.path,
-      previousPath: stat.previousPath,
-      changeType: stat.changeType ?? ("change" as const),
-      languageHint: null,
-      additionLines: [],
-      deletionLines: [],
-      rows: [],
-      cacheKey: `${diffHash}:${stat.path}`,
-    }),
-    id: stat.path,
-    path: stat.path,
-    previousPath: stat.previousPath,
-    additions: stat.additions,
-    deletions: stat.deletions,
-    ...(patch?._tag === "Success"
-      ? patch.value.source.truncated
-        ? {
-            notice: resolve(
-              msg("File preview exceeds the size limit. Counts include all changes."),
-            ),
-          }
-        : loaded
-          ? {}
-          : { notice: resolve(msg("Could not display file preview.")) }
-      : {
-          notice:
-            patch?._tag === "Failure"
-              ? resolve(msg("Could not load diff. Select the file to retry."))
-              : resolve(msg("Loading diff…")),
-        }),
-  };
-  const entry = { stat, diffHash, locale, file };
-  if (patch) normalizedFiles.set(patch, entry);
-  else unrequestedFiles.set(stat, entry);
-  return file;
-}
+const reviewFileRow = createReviewFileRows<ReviewRenderableFile>();
 
 function isReviewDiffDebugLoggingEnabled(): boolean {
   return typeof __DEV__ !== "undefined" ? __DEV__ : false;
@@ -203,7 +127,7 @@ export function useReviewDiffData(input: {
     () => shownPatchIndices(lazyFiles ?? [], hideTestFiles, null),
     [lazyFiles, hideTestFiles],
   );
-  const [requested, setRequested] = useState<{ scope: string; indices: number[] }>({
+  const [requested, setRequested] = useState<{ scope: string; indices: ReadonlyArray<number> }>({
     scope,
     indices: [],
   });
@@ -266,20 +190,15 @@ export function useReviewDiffData(input: {
       if (index < 0) return;
       setRequested((current) => {
         const previous = current.scope === scope ? current.indices : [];
-        const files = lazyFiles ?? [];
-        const nearby = shownPatchIndices(files, hideTestFiles, index);
-        const missing = nearby.find(
-          (next) => !seedIndices.includes(next) && !previous.includes(next),
-        );
-        // One read of many files takes about the time of one, so the reader does not wait at each.
-        const upcoming =
-          readsGroups && missing !== undefined
-            ? shownPatchIndices(files, hideTestFiles, missing, REVIEW_FILE_GROUP_LIMIT)
-            : [];
-        const size = reviewFileGroupSize(upcoming.map((next) => files[next]!));
-        const wanted = new Set([...nearby, ...upcoming.slice(0, size)]);
-        const added = [...wanted].filter((next) => !previous.includes(next));
-        return added.length === 0 ? current : { scope, indices: [...previous, ...added] };
+        const indices = requestReviewPatches({
+          files: lazyFiles ?? [],
+          hideTestFiles,
+          seeded: seedIndices,
+          requested: previous,
+          index,
+          readsGroups,
+        });
+        return indices === previous ? current : { scope, indices };
       });
       if (retry && patches[index]?._tag === "Failure" && queries[index])
         registry.refresh(queries[index]);
@@ -299,7 +218,26 @@ export function useReviewDiffData(input: {
   const parsedDiff = useMemo<ReviewParsedDiff>(() => {
     if (!lazySource?.files) return applyReviewDiffMetadata(previewDiff, selectedSection, messages);
     const files = lazySource.files.map((stat, index) =>
-      getCachedReviewFile(stat, lazySource.diffHash, patches[index], messages, locale),
+      reviewFileRow({
+        stat,
+        diffHash: lazySource.diffHash,
+        patch: patches[index],
+        locale,
+        notice: (notice) => {
+          switch (notice) {
+            case "loading":
+              return messages(msg("Loading diff…"));
+            case "failed":
+              return messages(msg("Could not load diff. Select the file to retry."));
+            case "truncated":
+              return messages(
+                msg("File preview exceeds the size limit. Counts include all changes."),
+              );
+            case "unavailable":
+              return messages(msg("Could not display file preview."));
+          }
+        },
+      }),
     );
     return {
       kind: "files",

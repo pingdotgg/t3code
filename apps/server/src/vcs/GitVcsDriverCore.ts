@@ -9514,6 +9514,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...REVIEW_DIFF_ARGS,
       ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
     ];
+    let couldNotOpenFile = false;
     const readStats = Effect.fn("GitVcsDriver.getReviewDiffPreview.stat")(function* (
       ref: string,
       env?: NodeJS.ProcessEnv,
@@ -9553,6 +9554,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }),
         };
       }
+      couldNotOpenFile ||= /^error: open\("/m.test(result.stderr);
       return yield* new GitCommandError({
         operation: "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
@@ -9675,7 +9677,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // One new file that Git cannot open fails its whole diff. Read once more without such files
     // and list them without lines. The error stays if that gives no complete list or an empty one.
     const readWithoutUnreadable = Effect.fnUntraced(function* (error: GitCommandError) {
-      if (input.file || input.trackedOnly || error.exitCode === undefined) return yield* error;
+      if (!couldNotOpenFile || input.file || input.trackedOnly) return yield* error;
       const listed = yield* listUntrackedReviewPaths(cwd, [], false).pipe(
         Effect.catchTags({ GitCommandError: () => Effect.fail(error) }),
       );
