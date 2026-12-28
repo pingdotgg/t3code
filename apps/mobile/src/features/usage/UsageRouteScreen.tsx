@@ -937,7 +937,7 @@ function BreakdownSection(props: {
               label={gt`By speed`}
               segments={bySpeed}
               metric="cost"
-              aside={gt`Includes ${{ cost: formatUsd(speedCost.premium, locale) }} speed surcharge`}
+              aside={gt`Incl. ${{ cost: formatUsd(speedCost.premium, locale) }} premium`}
             />
           </View>
         ) : null}
@@ -962,9 +962,7 @@ function ShareBar(props: {
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="text-sm text-foreground-muted">{props.label}</Text>
         {props.aside ? (
-          <Text className="shrink text-right text-sm tabular-nums text-foreground-muted">
-            {props.aside}
-          </Text>
+          <Text className="text-sm tabular-nums text-foreground-muted">{props.aside}</Text>
         ) : null}
       </View>
       <View className="h-2 flex-row gap-0.5">
