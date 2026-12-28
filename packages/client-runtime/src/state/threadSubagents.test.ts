@@ -11,6 +11,7 @@ import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
+  resolveSubagentDeleteTarget,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
 } from "./threadSubagents.ts";
@@ -376,6 +377,43 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("resolveSubagentDeleteTarget", () => {
+  const childShell = {
+    id: ThreadId.make("child"),
+  } as unknown as OrchestrationV2ThreadShell;
+
+  it("only offers Delete for an inactive child when the connection can operate", () => {
+    expect(
+      resolveSubagentDeleteTarget({
+        canOperate: false,
+        childShell,
+        subtreeActive: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveSubagentDeleteTarget({
+        canOperate: true,
+        childShell,
+        subtreeActive: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveSubagentDeleteTarget({
+        canOperate: true,
+        childShell: null,
+        subtreeActive: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveSubagentDeleteTarget({
+        canOperate: true,
+        childShell,
+        subtreeActive: false,
+      }),
+    ).toBe(childShell);
   });
 });
 

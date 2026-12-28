@@ -1321,6 +1321,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
+            canOperate={canOperate}
             onClose={accessory === "side-chats" ? hideAccessory : null}
           />
         ) : null}

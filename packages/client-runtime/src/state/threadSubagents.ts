@@ -450,6 +450,15 @@ export interface ThreadSubagentOverviewRow {
   readonly sortTimeMs: number;
 }
 
+/** The finished child thread an agent row may delete, or null when the action is unavailable. */
+export function resolveSubagentDeleteTarget(input: {
+  readonly canOperate: boolean;
+  readonly childShell: OrchestrationV2ThreadShell | null;
+  readonly subtreeActive: boolean;
+}): OrchestrationV2ThreadShell | null {
+  return input.canOperate && !input.subtreeActive ? input.childShell : null;
+}
+
 export interface ThreadSubagentsOverview {
   readonly rows: ReadonlyArray<ThreadSubagentOverviewRow>;
   readonly workflowMemberDescendants: ReadonlyMap<

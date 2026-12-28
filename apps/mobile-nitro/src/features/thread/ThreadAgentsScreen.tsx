@@ -11,6 +11,7 @@ import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
+  resolveSubagentDeleteTarget,
   resolveSubagentPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
@@ -18,6 +19,7 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
@@ -39,7 +41,7 @@ import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -251,6 +253,7 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
 
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
+  readonly canDelete: boolean;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly providerLookup: SubagentProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
@@ -378,6 +381,11 @@ function AgentRowBody(props: {
         ? { environmentId, threadId: row.childThreadId }
         : null;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
+  const deleteTarget = resolveSubagentDeleteTarget({
+    canOperate: tree.canDelete,
+    childShell,
+    subtreeActive: row.subtreeActive,
+  });
 
   return (
     <TreeRow
@@ -432,11 +440,12 @@ function AgentRowBody(props: {
       onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
       stop={props.stop}
       onDelete={
-        childShell === null || row.subtreeActive
+        deleteTarget === null
           ? null
           : {
               label: m(msg({ context: "verb, thread action" })`Delete`),
-              onPress: () => void confirmDeleteThread(scopeThreadShell(environmentId, childShell)),
+              onPress: () =>
+                void confirmDeleteThread(scopeThreadShell(environmentId, deleteTarget)),
             }
       }
     />
@@ -463,6 +472,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     environmentId,
     threadId,
   }));
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
 
   useMountThreadFamily(threadRef, "sheet");
   const familyReadState = threadFamilyRead(
@@ -579,6 +589,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const tree: AgentTreeContext = {
     environmentId: threadRef.environmentId,
+    canDelete: canOperate,
     reach,
     providerLookup,
     parentShell,
