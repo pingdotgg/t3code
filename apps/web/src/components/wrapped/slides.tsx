@@ -306,20 +306,14 @@ function Count({
     return () => cancelAnimationFrame(raf);
   }, [to, ms, dur, ease, formatValue]);
 
-  // The final number holds the width, so the words around it stay put. A wider start is not
-  // reserved: "Top 100%" falling to "Top 3%" would leave a hole in the sentence for good.
+  // The final number holds the width, so the words around it stay put. A count that starts wider
+  // needs its room reserved by the sentence: here it would leave a hole beside the final number.
   return (
-    <span
-      style={{
-        display: "inline-grid",
-        whiteSpace: "nowrap",
-        fontVariantNumeric: "tabular-nums",
-      }}
-    >
-      <span aria-hidden="true" style={{ gridArea: "1 / 1", visibility: "hidden" }}>
+    <span className="inline-grid whitespace-nowrap tabular-nums">
+      <span aria-hidden="true" className="invisible [grid-area:1/1]">
         {endText}
       </span>
-      <span ref={spanRef} style={{ gridArea: "1 / 1", textAlign: align }}>
+      <span ref={spanRef} className="[grid-area:1/1]" style={{ textAlign: align }}>
         {initialText}
       </span>
     </span>
@@ -402,6 +396,35 @@ const headlineSize = ({ w, h, portrait }: Vp) =>
     ? clamp(36, Math.min(w * 0.122, h * 0.066), 84)
     : clamp(40, Math.min(w * 0.063, h * 0.112), 132);
 
+/** "Top 3%.", which can count down from 100%. */
+function Place({
+  rank,
+  countdown = false,
+}: {
+  readonly rank: number;
+  readonly countdown?: boolean;
+}) {
+  const locale = useLocale();
+  return (
+    <T>
+      Top{" "}
+      <Var>
+        {countdown ? (
+          <Count
+            to={100 - rank}
+            ms={OUT_DELAY}
+            dur={OUT_DURATION}
+            fmt={(out) => format.topPercent(100 - out, locale)}
+          />
+        ) : (
+          format.topPercent(rank, locale)
+        )}
+      </Var>
+      .
+    </T>
+  );
+}
+
 /** One sentence on top and one chart that takes all the room left above the controls. */
 function Slide({
   vp,
@@ -422,7 +445,6 @@ function Slide({
   readonly bleed?: boolean;
   readonly children: ReactNode;
 }) {
-  const locale = useLocale();
   const { h, m, portrait } = vp;
   return (
     <div
@@ -467,23 +489,19 @@ function Slide({
             <p className="hz-statement">
               {rank === undefined ? null : (
                 <>
-                  <b style={{ color: "var(--hg-accent)" }}>
-                    <T>
-                      Top{" "}
-                      <Var>
-                        {countdown ? (
-                          <Count
-                            to={100 - rank}
-                            ms={OUT_DELAY}
-                            dur={OUT_DURATION}
-                            fmt={(out) => format.topPercent(100 - out, locale)}
-                          />
-                        ) : (
-                          format.topPercent(rank, locale)
-                        )}
-                      </Var>
-                      .
-                    </T>
+                  <b
+                    className={countdown ? "inline-grid tabular-nums" : undefined}
+                    style={{ color: "var(--hg-accent)" }}
+                  >
+                    {/* "Top 100%." holds the room, so the next sentence stays put as digits go. */}
+                    {countdown && !prefersReducedMotion() ? (
+                      <span aria-hidden="true" className="invisible [grid-area:1/1]">
+                        <Place rank={100} />
+                      </span>
+                    ) : null}
+                    <span className="[grid-area:1/1]">
+                      <Place rank={rank} countdown={countdown} />
+                    </span>
                   </b>{" "}
                 </>
               )}
