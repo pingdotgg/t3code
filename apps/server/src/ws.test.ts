@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -97,7 +96,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
-import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -152,7 +150,6 @@ import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -2978,45 +2975,6 @@ it.effect("a git action that fails partway still refreshes the repository status
     assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, failure);
     assert.equal(yield* Deferred.await(refreshed), "/repo");
   }),
-);
-
-it.effect("a resent image keeps its read-only file, also when two resends overlap", () =>
-  Effect.gen(function* () {
-    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const persist = Ws.persistChatAttachments({
-      threadId: ThreadId.make("resend-thread"),
-      messageId: MessageId.make("resend-message"),
-      attachments: [
-        {
-          type: "image",
-          name: "a.png",
-          mimeType: "image/png",
-          sizeBytes: 3,
-          dataUrl: "data:image/png;base64,AQID",
-        },
-      ],
-    });
-    const [first] = yield* persist;
-    assert.deepEqual(yield* persist, [first]);
-    const file = `${attachmentsDir}/${first!.id}.png`;
-    const overlapping = Effect.all([persist, persist], { concurrency: 2 });
-    assert.deepEqual(yield* overlapping, [[first], [first]]);
-    assert.deepEqual(yield* fileSystem.readFile(file), Uint8Array.of(1, 2, 3));
-
-    // A write that was cut short leaves a read-only file with only some of the bytes.
-    yield* fileSystem.remove(file);
-    yield* fileSystem.writeFile(file, Uint8Array.of(1), { mode: 0o444 });
-    assert.deepEqual(yield* overlapping, [[first], [first]]);
-    assert.deepEqual(yield* fileSystem.readFile(file), Uint8Array.of(1, 2, 3));
-    assert.equal((yield* fileSystem.stat(file)).mode & 0o222, 0);
-  }).pipe(
-    Effect.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-ws-attachments-" }).pipe(
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    ),
-  ),
 );
 
 it.effect("stopping a Git stream interrupts the push and refreshes after cleanup", () =>

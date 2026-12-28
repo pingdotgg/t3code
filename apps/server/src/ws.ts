@@ -32,12 +32,12 @@ import {
   ClientWebDeployment,
   RpcClientId,
   ThreadId,
+  type MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   ChatAttachmentId,
   PersistChatAttachmentsError,
-  type PersistChatAttachmentsInput,
 } from "@t3tools/contracts/chatAttachment";
 import {
   OrchestrationGetFullThreadDiffError,
@@ -140,7 +140,6 @@ import {
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -296,9 +295,12 @@ import {
   chatAttachmentStableKey,
   createDeterministicAttachmentId,
 } from "./attachmentStore.ts";
-import { ATTACHMENT_FILE_MODE } from "./attachmentPaths.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
-import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
+import {
+  deletePendingAttachment,
+  issueAttachmentUploadUrl,
+  storeInlineAttachment,
+} from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
@@ -1081,14 +1083,18 @@ function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
 
-// Every connection has its own handlers, and a client can resend a message on a new one.
-const inlineImageLocks = Effect.runSync(KeyedLock.make<string>());
-
-export const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (
-  input: PersistChatAttachmentsInput,
-) {
+const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly attachments: ReadonlyArray<{
+    readonly type: "image";
+    readonly name: string;
+    readonly mimeType: string;
+    readonly sizeBytes: number;
+    readonly dataUrl: string;
+  }>;
+}) {
   const config = yield* ServerConfig.ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return yield* Effect.forEach(
     input.attachments.map((attachment, index) => ({ attachment, index })),
@@ -1129,19 +1135,10 @@ export const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachment
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
       };
-      const filePath = path.join(config.attachmentsDir, attachmentRelativePath(persisted)!);
-      const write = fileSystem.writeFile(filePath, bytes, { mode: ATTACHMENT_FILE_MODE });
-      yield* write.pipe(
-        // A retry keeps the id, so its read-only file is already there, cut short if a write failed.
-        Effect.catchIf(
-          (error) => error.reason._tag === "PermissionDenied",
-          Effect.fnUntraced(function* () {
-            if (Buffer.from(yield* fileSystem.readFile(filePath)).equals(bytes)) return;
-            yield* fileSystem.remove(filePath, { force: true });
-            yield* write;
-          }),
-        ),
-        (persist) => inlineImageLocks.withLock(filePath, persist),
+      yield* storeInlineAttachment(
+        path.join(config.attachmentsDir, attachmentRelativePath(persisted)!),
+        bytes,
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new PersistChatAttachmentsError({

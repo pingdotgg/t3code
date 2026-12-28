@@ -31,6 +31,7 @@ import {
   FreeDiskBytes,
   issueAttachmentUploadUrl,
   storeAttachmentUpload,
+  storeInlineAttachment,
   validateAttachmentUploadToken,
 } from "./AttachmentUpload.ts";
 
@@ -251,6 +252,35 @@ describe("AttachmentUpload", () => {
         upload: yield* writeBits(path.join(config.attachmentsDir, `${issued.attachmentId}.mp4`)),
         threadCopy: yield* writeBits(claimed.claimedPaths[0]!),
       }).toEqual({ upload: 0, threadCopy: 0 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a resent inline image read-only, also when resends overlap", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const file = path.join(config.attachmentsDir, "resent.png");
+      const bytes = Uint8Array.of(1, 2, 3);
+      const store = storeInlineAttachment(file, bytes);
+      const overlapping = Effect.all([store, store], { concurrency: 2 });
+      const stored = Effect.gen(function* () {
+        const { mode } = yield* fileSystem.stat(file);
+        return {
+          bytes: Uint8Array.from(yield* fileSystem.readFile(file)),
+          writeBits: mode & 0o222,
+        };
+      });
+
+      yield* store;
+      yield* overlapping;
+      expect(yield* stored).toEqual({ bytes, writeBits: 0 });
+
+      // A write that was cut short leaves a read-only file with only some of the bytes.
+      yield* fileSystem.remove(file);
+      yield* fileSystem.writeFile(file, Uint8Array.of(1), { mode: 0o444 });
+      yield* overlapping;
+      expect(yield* stored).toEqual({ bytes, writeBits: 0 });
     }).pipe(Effect.provide(layerTest)),
   );
 
