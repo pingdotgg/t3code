@@ -19,7 +19,8 @@ const YamlScalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).
     }),
   ),
 );
-const Names = Schema.Union([YamlScalar, Schema.Array(YamlScalar)]);
+// GitHub accepts a blank `-` item, which YAML reads as null, in names and dropdown options.
+const Names = Schema.Union([YamlScalar, Schema.Array(Schema.NullOr(YamlScalar))]);
 const FormOption = Schema.Union([
   YamlScalar,
   Schema.Struct({ label: YamlScalar, required: Schema.optional(Schema.Boolean) }),
@@ -33,10 +34,10 @@ const FormField = Schema.Struct({
       description: Schema.optional(Schema.String),
       value: Schema.optional(YamlScalar),
       placeholder: Schema.optional(YamlScalar),
-      render: Schema.optional(Schema.String),
+      render: Schema.optional(YamlScalar),
       multiple: Schema.optional(Schema.Boolean),
       default: Schema.optional(Schema.Union([Schema.Int, Schema.Array(Schema.Int)])),
-      options: Schema.optional(Schema.Array(FormOption)),
+      options: Schema.optional(Schema.Array(Schema.NullOr(FormOption))),
     }),
   ),
   validations: Schema.optional(
@@ -60,9 +61,9 @@ const decodeConfig = Schema.decodeUnknownSync(
   Schema.Struct({ blank_issues_enabled: Schema.optional(Schema.Boolean) }),
 );
 
-function names(value: string | ReadonlyArray<string> | undefined): ReadonlyArray<string> {
+function names(value: typeof Names.Type | undefined): ReadonlyArray<string> {
   return (typeof value === "string" ? value.split(",") : (value ?? []))
-    .map((name) => name.trim())
+    .map((name) => name?.trim() ?? "")
     .filter((name) => name.length > 0);
 }
 
@@ -82,7 +83,8 @@ function fieldMarkdown(field: typeof FormField.Type): string {
   if (field.type === "checkboxes") {
     sections.push(
       options
-        .map((option) => {
+        .flatMap((option) => {
+          if (option === null) return [];
           const label = typeof option === "string" ? option : option.label;
           const required = typeof option !== "string" && option.required;
           return `- [ ] ${label}${required ? " (required)" : ""}`;
@@ -95,7 +97,8 @@ function fieldMarkdown(field: typeof FormField.Type): string {
     sections.push(attributes?.multiple ? "Choose one or more:" : "Choose one:");
     sections.push(
       options
-        .map((option, index) => {
+        .flatMap((option, index) => {
+          if (option === null) return [];
           const label = typeof option === "string" ? option : option.label;
           return `- ${label}${defaultIndices.includes(index) ? " (default)" : ""}`;
         })
@@ -133,9 +136,14 @@ export const readIssueTemplates = Effect.fnUntraced(function* (
     const parsed = yield* Effect.try({
       try: () => {
         // Empty YAML keys parse as null; omit them on mappings so optional keys stay optional.
-        const document: unknown = parseYaml(text, function (this: unknown, _key, value) {
-          return !Array.isArray(this) && value === null ? undefined : value;
-        });
+        // GitHub also accepts a repeated key and uses its last value.
+        const document: unknown = parseYaml(
+          text,
+          function (this: unknown, _key, value) {
+            return !Array.isArray(this) && value === null ? undefined : value;
+          },
+          { uniqueKeys: false },
+        );
         if (isConfig) {
           return { config: decodeConfig(document ?? {}) };
         }

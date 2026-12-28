@@ -1,6 +1,9 @@
+import * as NodeUtil from "node:util";
+
 import {
   CommandId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -10,7 +13,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2Run,
-  type OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
@@ -35,6 +38,7 @@ import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
@@ -180,6 +184,10 @@ export interface EventSinkV2Shape {
     readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
+    /** Leaves out each provider-turn.updated whose stored turn has already ended. */
+    readonly keepEndedProviderTurns?: boolean;
+    /** Also refuse unless each of these turns is still stored as cancelled or interrupted. */
+    readonly whileProviderTurnsStopped?: ReadonlyArray<ProviderTurnId>;
   }) => Effect.Effect<
     {
       readonly committed: boolean;
@@ -207,7 +215,7 @@ export interface EventSinkV2Shape {
     },
     EventSinkV2Error
   >;
-  /** Commits only if the full provider row equals expected; some writers do not advance updatedAt. */
+  /** Compare the full row with missing defaults filled in. Some writers do not advance updatedAt. */
   readonly writeIfProviderThreadUnchanged: (input: {
     readonly expected: OrchestrationV2ProviderThread;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -330,6 +338,30 @@ const reactorBatch = (
 export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>()(
   "t3/orchestration-v2/EventSink/EventSinkV2",
 ) {}
+
+// Decode only the defaults. Decoding a stored row can discard unknown fields
+// or turn a newer task kind into "background_task".
+const providerThreadDefaults = Schema.decodeSync(
+  OrchestrationV2ProviderThread.mapFields(
+    Struct.pick(["pendingBackgroundTasks", "contextUsage", "nativeMetadata", "goal"]),
+  ),
+)({});
+
+const providerThreadWithDefaults = (json: string) => ({
+  ...providerThreadDefaults,
+  ...(JSON.parse(json) as Record<string, unknown>),
+});
+
+const matchesProviderThreadWithDefaults = (stored: string, expected: string) => {
+  try {
+    return NodeUtil.isDeepStrictEqual(
+      providerThreadWithDefaults(stored),
+      providerThreadWithDefaults(expected),
+    );
+  } catch {
+    return false;
+  }
+};
 
 const layerBase: Layer.Layer<
   EventSinkV2,
@@ -688,6 +720,17 @@ const layerBase: Layer.Layer<
           ],
         },
       };
+    });
+
+    const isStoredProviderTurnEnded = Effect.fnUntraced(function* (id: ProviderTurnId) {
+      const rows = yield* sql<{ readonly status: string }>`
+        SELECT status
+        FROM orchestration_v2_projection_provider_turns
+        WHERE provider_turn_id = ${id}
+          AND status NOT IN ('pending', 'running')
+        LIMIT 1
+      `;
+      return rows.length > 0;
     });
 
     const normalizeEvents = (
@@ -1058,12 +1101,36 @@ const layerBase: Layer.Layer<
               }
             }
 
-            const events =
-              input.expectedStatus === "starting"
-                ? yield* Effect.forEach(input.events, (event) =>
-                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+            if (input.whileProviderTurnsStopped !== undefined) {
+              const reported = yield* sql`
+                SELECT 1
+                FROM orchestration_v2_projection_provider_turns
+                WHERE provider_turn_id IN ${sql.in(input.whileProviderTurnsStopped)}
+                  AND status NOT IN ('cancelled', 'interrupted')
+                LIMIT 1
+              `;
+              if (reported.length > 0) {
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              }
+            }
+
+            const requested =
+              input.keepEndedProviderTurns === true
+                ? yield* Effect.filter(input.events, (event) =>
+                    event.type === "provider-turn.updated"
+                      ? Effect.map(isStoredProviderTurnEnded(event.payload.id), (ended) => !ended)
+                      : Effect.succeed(true),
                   )
                 : input.events;
+            const events =
+              input.expectedStatus === "starting"
+                ? yield* Effect.forEach(requested, (event) =>
+                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+                  )
+                : requested;
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(events)
@@ -1207,12 +1274,17 @@ const layerBase: Layer.Layer<
       readStoredPayload: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, E>,
       expectedJson: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      matchesWithDefaults?: (stored: string, expected: string) => boolean,
     ) =>
       commitThenPublish(
         projectedThreadIds(events),
         Effect.gen(function* () {
           const rows = yield* readStoredPayload;
-          if (rows[0]?.payload_json !== expectedJson) {
+          const stored = rows[0]?.payload_json;
+          if (
+            stored === undefined ||
+            (stored !== expectedJson && !matchesWithDefaults?.(stored, expectedJson))
+          ) {
             return {
               committed: false as const,
               storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -1247,6 +1319,7 @@ const layerBase: Layer.Layer<
         `,
         expectedJson,
         input.events,
+        matchesProviderThreadWithDefaults,
       );
     });
 
