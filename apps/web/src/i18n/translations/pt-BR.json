@@ -8475,7 +8475,7 @@
   "40864ced7f2450e1": ["O T3 Code em ", { "i": 1, "v": "v" }, " para, recria o banco de dados e inicia novamente. Ele ficará offline por cerca de ", { "i": 2, "v": "v" }, " min. Os agentes em execução param quando ele reiniciar."],
   "c56b618d212bf018": "Reiniciar e recuperar",
   "2f712bd044f73b7d": "Verificando ambientes…",
-  "3da1c6c4ef6f1238": [["failed"], " de ", ["total"], " falharam"],
+  "3708304792474780": [["failed", "plural", { "one": [["failed"], " de ", ["total"], " falhou"], "other": [["failed"], " de ", ["total"], " falharam"] }]],
   "9687446be04c134d": "Verificações de conexão aprovadas",
   "2c451ef753d87b29": "Verificar acesso antes de salvar",
   "64513ec98c90736a": "Adicionar host de dispositivos",

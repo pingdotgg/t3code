@@ -8566,7 +8566,7 @@
   "40864ced7f2450e1": ["T3 Code sur ", { "i": 1, "v": "v" }, " s’arrête, reconstruit sa base de données et redémarre. Il sera hors ligne pendant environ ", { "i": 2, "v": "v" }, " min. Les agents en cours s’arrêtent au redémarrage."],
   "c56b618d212bf018": "Redémarrer et récupérer",
   "2f712bd044f73b7d": "Vérification des environnements…",
-  "3da1c6c4ef6f1238": [["failed"], " sur ", ["total"], " en échec"],
+  "3708304792474780": [["failed", "plural", { "other": [["failed"], " sur ", ["total"], " en échec"] }]],
   "9687446be04c134d": "Vérifications de connexion réussies",
   "2c451ef753d87b29": "Vérifier l’accès avant d’enregistrer",
   "64513ec98c90736a": "Ajouter un hôte d’appareils",

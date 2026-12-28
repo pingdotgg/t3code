@@ -7983,7 +7983,7 @@
   "40864ced7f2450e1": ["T3 Code on ", { "i": 1, "v": "v" }, " stops, rebuilds its database, and starts again. It will be offline for about ", { "i": 2, "v": "v" }, " min. Running agents stop when it restarts."],
   "c56b618d212bf018": "Restart and reclaim",
   "2f712bd044f73b7d": "Checking environments…",
-  "3da1c6c4ef6f1238": [["failed"], " of ", ["total"], " failed"],
+  "3708304792474780": [["failed", "plural", { "other": [["failed"], " of ", ["total"], " failed"] }]],
   "9687446be04c134d": "Connection checks passed",
   "2c451ef753d87b29": "Check access before saving",
   "64513ec98c90736a": "Add device host",
