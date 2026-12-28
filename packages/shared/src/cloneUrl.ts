@@ -31,7 +31,9 @@ function parseCloneUrl(url: string): {
       protocol: "https",
       host: https[1]!,
       path: https[3]!,
-      customPort: !!https[2],
+      customPort:
+        https[2] !== undefined &&
+        Number(https[2].slice(1)) !== (trimmed.startsWith("https:") ? 443 : 80),
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);
