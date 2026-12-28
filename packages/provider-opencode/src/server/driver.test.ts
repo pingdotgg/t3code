@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lays out fake opencode binaries with chmod and symlinks synchronously
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -696,8 +695,9 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "updates npm-global OpenCode by generation and runs upgrade only for its own installer's path",
   () =>
     Effect.gen(function* () {
-      const root = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-opencode-update-")),
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-update-" }),
       );
       const v2Prefix = NodePath.join(root, "v2");
       const v1Prefix = NodePath.join(root, "v1");
@@ -739,7 +739,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         assert.deepStrictEqual(update?.args, ["upgrade", "--method", "curl"]);
         assert.strictEqual(update?.env?.HOME, root);
       }
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const versionOutput: { current: string | undefined } = { current: undefined };

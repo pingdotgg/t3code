@@ -303,26 +303,24 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
-  it.each(["success"] as const)(
-    "reports %s on checks that appear after a first read without any",
-    (status) => {
-      const empty = evaluatePullRequestWatch(
-        watch({ awaitingBaseline: "all" }),
-        detail({ checks: [] }),
+  it("reports success on checks that appear after a first read without any", () => {
+    const empty = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ checks: [] }),
+      noRemarks,
+    );
+    assert.deepEqual(empty.changes, []);
+    assert.isUndefined(empty.next.awaitingBaseline);
+    assert.isTrue(empty.next.checksPending);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        empty.next,
+        detail({ checks: [check("test", "success")] }),
         noRemarks,
-      );
-      assert.deepEqual(empty.changes, []);
-      assert.isUndefined(empty.next.awaitingBaseline);
-      assert.isTrue(empty.next.checksPending);
-      assert.deepEqual(
-        evaluatePullRequestWatch(empty.next, detail({ checks: [check("test", status)] }), noRemarks)
-          .changes,
-        status === "success"
-          ? [{ kind: "checks-passed", count: 1, required: false }]
-          : [{ kind: "checks-failed", failed: [check("test", "failure")] }],
-      );
-    },
-  );
+      ).changes,
+      [{ kind: "checks-passed", count: 1, required: false }],
+    );
+  });
 
   it("reports pending advisory checks finishing after a required-check baseline", () => {
     const initial = detail({
@@ -1232,6 +1230,17 @@ The guide gains a section called Failed checks.
     const withoutChecks = detail({ ...host, headSha: "bbbbbbbbbb", checks: [] });
     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+  });
+
+  it("tells an agent that holds its thread until merge that no checks reported on any host", () => {
+    const host = { capabilities: capabilities(false) };
+    assert.deepEqual(
+      anHourLater(
+        watch({ awaitingBaseline: "all", until: "merged" }),
+        detail({ ...host, checks: [] }),
+      ).flat(),
+      ["no-checks"],
+    );
   });
 });
 
