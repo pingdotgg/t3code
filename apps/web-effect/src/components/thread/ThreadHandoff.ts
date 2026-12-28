@@ -359,15 +359,15 @@ function handoffProject(input: {
     input.needsProject && choices
       ? [...choices, ...synced.filter((project) => !choices.some(({ id }) => id === project.id))]
       : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const sameRepository = key
+  const identity = source?.repositoryIdentity;
+  const sameRepository = identity
     ? projectsWithRepository(
         synced.map((project) => ({
           project,
           repositoryIdentity: project.repositoryIdentity,
           archivedAt: project.archived === true ? "archived" : null,
         })),
-        key,
+        identity,
       ).map(({ project }) => project)
     : [];
   const matches = choices ? [] : sameRepository;
