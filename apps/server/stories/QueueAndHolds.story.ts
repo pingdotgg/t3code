@@ -610,6 +610,10 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["running", "queued"]),
       Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHoldId)),
 
+      // Send now moved it to the first position, so a second one has no move to save with.
+      Story.when(Thread.holdQueued(t1, 0), Thread.promoteQueued(t1, 0)),
+      Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHoldId)),
+
       // A hold whose editor went away with the server does not survive the next start.
       Story.when(Thread.holdQueued(t1, 0)),
       Story.emit(Provider.turnCompleted(t1)),

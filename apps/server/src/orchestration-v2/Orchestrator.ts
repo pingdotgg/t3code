@@ -15061,7 +15061,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         queuedRun: yield* releaseHold,
-        releasesHold: queuedRun.queueHeld === true,
+        releasesHold: queuedRun.queueHeld === true || editHoldId !== undefined,
         targetRunId: stops ? target.id : undefined,
         reason: "Skipped compaction to send a queued message",
         now,
@@ -15147,7 +15147,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         queuedRun: yield* releaseHold,
-        releasesHold: queuedRun.queueHeld === true,
+        releasesHold: queuedRun.queueHeld === true || editHoldId !== undefined,
         targetRunId: stops ? target.id : undefined,
         reason: "Stopped to apply /goal",
         now,
@@ -21870,7 +21870,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: run.id,
           holdId: run.editHoldId,
           held: false,
-        });
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to release a stale edit hold", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
       }
     }
   }).pipe(
