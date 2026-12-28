@@ -392,6 +392,20 @@ const makeFakeCloudflare = (logBoundaryCall: (line: string) => void) => {
       createRecord: (request) =>
         Effect.gen(function* () {
           yield* checkDnsHook("dns.create", request.name, "create-record");
+          const existing = Array.from(state.dnsRecords.values()).find(
+            (record) => record.name === request.name,
+          );
+          if (existing !== undefined) {
+            return yield* new ManagedEndpointProvider.ManagedEndpointDnsClientError({
+              operation: "create-record",
+              hostname: request.name,
+              // The SDK knows the code for an identical record but not the one for another target.
+              cause:
+                existing.content === request.content
+                  ? { _tag: "DnsRecordAlreadyExists", code: 81058, message: "Identical record." }
+                  : { _tag: "BadRequest", message: "A record with that host already exists." },
+            });
+          }
           const id = `dns-${String(nextDnsNum++).padStart(4, "0")}`;
           state.dnsRecords.set(id, {
             id,

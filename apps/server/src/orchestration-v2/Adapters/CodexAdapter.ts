@@ -1595,6 +1595,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   closedCommandItemIds?: ReadonlySet<string>;
+  cancelledImageItemIds?: Set<string>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
@@ -3458,6 +3459,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
         ) {
           for (const [id, input] of imageTurns.get(context.nativeTurnId)?.running ?? []) {
+            (context.cancelledImageItemIds ??= new Set()).add(id);
             yield* emitImageGenerationItem(
               context,
               {
@@ -3470,6 +3472,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               true,
             );
           }
+          // Ingestion re-reads retained work on this event, so the images must be gone first.
+          imageTurns.get(context.nativeTurnId)?.running.clear();
           yield* emitImageWorkState(context, false);
           imageTurns.delete(context.nativeTurnId);
         });
@@ -7006,6 +7010,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     updated.delete(context.nativeTurnId);
                     return updated;
                   });
+                  yield* clearImageWork(context);
                   yield* releaseSettledTurnIfIdle(context.nativeTurnId);
                 }
               }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
@@ -7438,6 +7443,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
             if (payload.item.type === "imageGeneration") {
               if ((yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)) return;
+              if (context.cancelledImageItemIds?.has(payload.item.id)) return;
               yield* emitImageGenerationItem(context, payload.item, true);
               const { id, savedPath, status, failure } = payload.item;
               const state = imageTurn(payload.turnId);
@@ -8744,15 +8750,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
-              if (!holdsForGoal) {
-                yield* emitProviderEvent({
-                  type: "provider_turn.updated",
-                  driver: CODEX_PROVIDER,
-                  threadId: input.context.projectionThreadId,
-                  providerTurn: completedTurn,
-                });
-              }
               if (input.context.subagent !== null) {
+                // If the parent and its subagent task have already ended, the provider turn's
+                // terminal update can close the subscription. Publish both nodes before it.
                 yield* emitProviderEvent({
                   type: "node.updated",
                   driver: CODEX_PROVIDER,
@@ -8804,6 +8804,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     completedAt: input.completedAt,
                   },
                 });
+              }
+              if (!holdsForGoal) {
+                yield* emitProviderEvent({
+                  type: "provider_turn.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: input.context.projectionThreadId,
+                  providerTurn: completedTurn,
+                });
+              }
+              if (input.context.subagent !== null) {
                 yield* emitSubagentTaskUpdate({
                   subagent: input.context.subagent,
                   status: input.status,
