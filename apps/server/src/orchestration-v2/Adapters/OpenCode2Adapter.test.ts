@@ -2739,13 +2739,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           assert.equal((yield* continuation.awaitTerminal()).status, "completed");
         }
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
-        yield* harness.awaitEventOf(
+        const settled = yield* harness.awaitEventOf(
           "turn_item.updated",
           (event) =>
             event.turnItem.nativeItemRef?.nativeId === jobID &&
             event.turnItem.status ===
               (end === "report" ? "completed" : end === "stop" ? "interrupted" : "failed"),
         );
+        // The run stopped listening when Stop settled the row, so a correction needs its own route.
+        assert.equal(settled.sessionScoped === true, end === "failure during stop");
       }),
   );
 

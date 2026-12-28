@@ -1685,6 +1685,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly nativeTaskId?: string;
         readonly metadata: unknown;
         readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }>;
+        readonly sessionScoped?: boolean;
       },
     ) {
       const tool = turn.tools.get(id);
@@ -1810,7 +1811,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : undefined,
         },
       );
-      yield* emit({ type: "turn_item.updated", driver, turnItem });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem,
+        ...(result?.sessionScoped === true ? { sessionScoped: true } : {}),
+      });
       if (status === "running" || mcpServerName === undefined) return;
       // A script that returns the reference already renders through its own item.
       const returnedPage =
@@ -2453,6 +2459,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
       status: "completed" | "failed" | "interrupted",
       output?: string,
+      sessionScoped = false,
     ) {
       const job = state.scriptJobs.get(id);
       state.scriptJobs.delete(id);
@@ -2462,6 +2469,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         output,
         nativeTaskId: id,
         metadata: undefined,
+        sessionScoped,
       });
       job.turn.tools.delete(job.toolId);
     });
@@ -4129,6 +4137,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           id,
           outcome === "failed" ? "failed" : outcome === "cancelled" ? "interrupted" : "completed",
           payload.text,
+          // The job's run may have stopped listening once its row was first settled.
+          unreported !== undefined &&
+            rootOf(state).active?.input.runId !== unreported.turn.input.runId,
         );
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
