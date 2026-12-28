@@ -35,6 +35,7 @@ import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
 import {
   isLoopbackHost,
   isPrivateNetworkAddress,
+  isTunnelLikeAddress,
   isVirtualInterface,
   WINDOWS_HOST_ADAPTER_MAC,
 } from "../startupAccess.ts";
@@ -96,6 +97,8 @@ export function resolveBoundEndpoints(input: {
             !isBenchmarkingAddressHost(entry.address) &&
             !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
         )
+        // Clients offer the first address by default when they pair another device.
+        .toSorted((a, b) => Number(isTunnelLikeAddress(a)) - Number(isTunnelLikeAddress(b)))
         .map((entry) => entry.address)
     : [input.host!].filter(
         (address) =>

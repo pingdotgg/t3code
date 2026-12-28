@@ -78,6 +78,18 @@ export const isPrivateNetworkAddress = (address: string): boolean => {
 };
 
 /**
+ * A private /32 shares no subnet with other devices, which is how VPN tunnels appear under any
+ * adapter name. A cloud VM's only NIC can look the same, so rank it lower instead of dropping it.
+ * Tailnet addresses are also /32 but do reach the user's devices.
+ */
+export const isTunnelLikeAddress = (
+  entry: Pick<NodeOS.NetworkInterfaceInfo, "address" | "netmask">,
+): boolean =>
+  entry.netmask === "255.255.255.255" &&
+  isPrivateNetworkAddress(entry.address) &&
+  !isSharedAddressSpaceHost(entry.address);
+
+/**
  * A private-network listener binds every interface but serves only
  * connections that stay on loopback, a LAN, or the tailnet. Both ends must be
  * private: a cloud VM or a router port forward hands public clients to a
@@ -170,7 +182,9 @@ const resolveHeadlessConnectionHost = (
   const interfaceEntries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
     .flatMap(([name, entries]) =>
-      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
+      privateNetworkOnly && isVirtualInterface(name, platform)
+        ? []
+        : (entries ?? []).map((entry) => ({ ...entry, name })),
     );
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
@@ -188,10 +202,20 @@ const resolveHeadlessConnectionHost = (
   const externalIpv4Entries =
     routableIpv4Entries.length > 0 ? routableIpv4Entries : eligibleIpv4Entries;
   // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
-  const externalIpv4 = privateNetworkOnly
+  const firstIpv4 = privateNetworkOnly
     ? (externalIpv4Entries.find((entry) => !isSharedAddressSpaceHost(entry.address)) ??
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
+  const externalIpv4 =
+    firstIpv4 && isTunnelLikeAddress(firstIpv4)
+      ? (externalIpv4Entries.find(
+          (entry) =>
+            entry.netmask !== "255.255.255.255" &&
+            !isSharedAddressSpaceHost(entry.address) &&
+            !entry.name.startsWith("br-") &&
+            !isVirtualInterface(entry.name, platform),
+        ) ?? firstIpv4)
+      : firstIpv4;
   if (externalIpv4) {
     return externalIpv4.address;
   }

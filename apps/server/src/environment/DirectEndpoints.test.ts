@@ -101,17 +101,23 @@ const virtualInterface = (address: string, mac = "02:42:ac:11:00:01") => [
 ];
 
 describe("resolveBoundEndpoints", () => {
-  it("lists every external IPv4 address for a wildcard bind, tagging the tailnet one", () => {
+  it("lists every external IPv4 address for a wildcard bind, tagging the tailnet one and putting a /32 tunnel last", () => {
+    const ProtonVPN = virtualInterface("10.2.0.2", "00:00:00:00:00:00").map((entry) => ({
+      ...entry,
+      netmask: "255.255.255.255",
+      cidr: "10.2.0.2/32",
+    }));
     expect(
       resolveBoundEndpoints({
         platform: "linux",
         host: "0.0.0.0",
         port: 3773,
-        interfaces: INTERFACES,
+        interfaces: { ProtonVPN, ...INTERFACES },
       }),
     ).toEqual([
       { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      { kind: "lan", httpBaseUrl: "http://10.2.0.2:3773/" },
     ]);
   });
 
