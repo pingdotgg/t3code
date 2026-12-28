@@ -291,7 +291,7 @@ describe("vcsActionState", () => {
     }),
   );
 
-  it("tracks finite mutations without letting an older completion clear newer state", async () => {
+  it("tracks finite mutations without letting an older completion or a refresh clear newer state", async () => {
     const runtime = Atom.runtime(Layer.empty) as unknown as Atom.AtomRuntime<
       EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore,
       never
@@ -322,6 +322,20 @@ describe("vcsActionState", () => {
       () => secondAction,
     );
     const secondActionId = registry.get(manager.stateAtom(target)).actionId;
+
+    let finishRefresh!: () => void;
+    const refresh = manager.track(
+      registry,
+      target,
+      { operation: "refresh_status", label: "Refreshing source control status" },
+      () =>
+        new Promise<AtomCommandResult<string, never>>((resolve) => {
+          finishRefresh = () => resolve(AsyncResult.success("refreshed"));
+        }),
+    );
+    expect(registry.get(manager.stateAtom(target)).operation).toBe("switch_ref");
+    finishRefresh();
+    expect(await refresh).toMatchObject({ _tag: "Success", value: "refreshed" });
 
     finishFirst();
     await first;

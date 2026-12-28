@@ -1,6 +1,7 @@
 import { getThemeColorsForAppearance, T3_CHAT_THEME } from "@t3tools/shared/themePalettes";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   decodePreferences,
@@ -110,9 +111,16 @@ describe("decodePreferences", () => {
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      foldBackgroundUpdates: true,
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
+      lastModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "fable",
+        options: [{ id: "effort", value: "max" }],
+      },
+      modelOptionMemory: { claudeAgent: { fable: [{ id: "effort", value: "max" }] } },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
       threadSwipes: { full: "pin", secondary: "copy-thread" },
@@ -141,6 +149,7 @@ describe("decodePreferences", () => {
         },
       ],
       dismissedStoreUpdate: "2.7.0",
+      openedWrapped2026: true,
       reviewPrompt: {
         startedAt: 1_750_000_000_000,
         finishedRunIds: ["run-1"],
