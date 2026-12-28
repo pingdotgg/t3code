@@ -1886,6 +1886,50 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("answers an automatic approval without queueing again behind other callbacks", () =>
+    Effect.gen(function* () {
+      const gates = [
+        { entered: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() },
+        { entered: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() },
+      ] as const;
+      const pendingGates = [...gates];
+      const agy = yield* openAgyHarness({
+        runtime: { onPrompt: () => Effect.never },
+        onSessionEvent: (event) => {
+          const gate = event._tag === "AvailableCommandsUpdated" ? pendingGates.shift() : undefined;
+          return gate === undefined
+            ? Effect.void
+            : Deferred.succeed(gate.entered, undefined).pipe(
+                Effect.andThen(Deferred.await(gate.release)),
+              );
+        },
+      });
+      const turn = yield* agy.thread.startTurn("run a command");
+      yield* turn.awaitStarted();
+
+      yield* agy.controller().emit({ _tag: "AvailableCommandsUpdated", availableCommands: [] });
+      yield* Deferred.await(gates[0].entered);
+      const permission = yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_status", kind: "execute", title: "git status" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      // Lets the test scope close when the request is still queued behind the gate.
+      yield* Effect.addFinalizer(() => Deferred.succeed(gates[1].release, undefined));
+      yield* agy.controller().emit({ _tag: "AvailableCommandsUpdated", availableCommands: [] });
+      yield* Deferred.succeed(gates[0].release, undefined);
+      yield* Deferred.await(gates[1].entered);
+
+      // The second callback still holds the permit, so another acquisition would never return.
+      assert.deepEqual(yield* Fiber.join(permission), {
+        outcome: { outcome: "selected", optionId: "allow" },
+      });
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
