@@ -6,9 +6,7 @@ import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/co
 import {
   EnvironmentId,
   EventId,
-  NodeId,
   ProjectId,
-  RuntimeRequestId,
   ThreadId,
   type ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
@@ -3846,92 +3844,6 @@ it.effect(
             unloads,
             hasPendingBackgroundWork: Ref.getAndSet(deferOnce, false),
             releaseRecorded,
-          }),
-        ),
-        Effect.scoped,
-      );
-    }),
-);
-
-it.effect(
-  "ProviderSessionManagerV2 keeps an idle thread and its session while a runtime request is pending",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const unloads = yield* Queue.unbounded<string>();
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread-provider-session-manager-pending-request");
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-        });
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-        });
-        const providerThread = makeProviderThread({
-          idAllocator,
-          threadId,
-          providerSessionId,
-          now,
-          nativeThreadId: "native-pending-request",
-        });
-        const runtime = yield* manager.open({
-          threadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* runtime.resumeThread({ providerThread });
-        yield* manager.holdForTurnStart(
-          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
-          Effect.void,
-        );
-        const writeRequest = Effect.fnUntraced(function* (status: "pending" | "resolved") {
-          const nodeId = NodeId.make("node-pending-approval");
-          yield* eventSink.write({
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
-                type: "runtime-request.updated",
-                threadId,
-                nodeId,
-                driver: runtime.driver,
-                occurredAt: now,
-                payload: {
-                  id: RuntimeRequestId.make("request-pending-approval"),
-                  nodeId,
-                  providerTurnId: null,
-                  nativeRequestRef: null,
-                  kind: "command",
-                  status,
-                  responseCapability: { type: "live", providerSessionId },
-                  createdAt: now,
-                  resolvedAt: status === "resolved" ? now : null,
-                },
-              },
-            ],
-          });
-        });
-        yield* writeRequest("pending");
-        yield* TestClock.adjust("1 second");
-        assert.deepEqual(yield* Queue.clear(unloads), []);
-        assert.isTrue(yield* manager.isLive(providerSessionId));
-        yield* writeRequest("resolved");
-        yield* TestClock.adjust("1 second");
-        yield* Stream.fromQueue(unloads).pipe(
-          Stream.takeUntil((action) => action === "close"),
-          Stream.runDrain,
-        );
-        assert.isFalse(yield* manager.isLive(providerSessionId));
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 1000,
-            unloads,
           }),
         ),
         Effect.scoped,

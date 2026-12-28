@@ -2192,26 +2192,6 @@ export const layerWithOptions = (
           Effect.uninterruptible,
         );
 
-      // Only the live session can answer these, so a failed read counts as pending.
-      const hasPendingLiveRequest = Effect.fn("ProviderSessionManager.hasPendingLiveRequest")(
-        function* (input: {
-          readonly providerSessionId: ProviderSessionId;
-          readonly threadId: ThreadId;
-        }) {
-          const { runtimeRequests } = yield* projectionStore.getThreadRecords(
-            input.threadId,
-            ["runtimeRequests"],
-            { runtimeRequestStatuses: ["pending"] },
-          );
-          return runtimeRequests.some(
-            ({ responseCapability }) =>
-              responseCapability.type === "live" &&
-              responseCapability.providerSessionId === input.providerSessionId,
-          );
-        },
-        (effect) => effect.pipe(Effect.orElseSucceed(() => true)),
-      );
-
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2257,11 +2237,6 @@ export const layerWithOptions = (
                 delegatedChildArchive(threadId).pipe(
                   Effect.map((child) => child === "awaiting_delivery"),
                 ),
-              ),
-            ) ||
-            Option.isSome(
-              yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
-                hasPendingLiveRequest({ providerSessionId: input.providerSessionId, threadId }),
               ),
             );
           if (hasPendingWork) {
@@ -2956,7 +2931,6 @@ export const layerWithOptions = (
               ) {
                 return "retry" as const;
               }
-              if (yield* hasPendingLiveRequest(input)) return "retry" as const;
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
