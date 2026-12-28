@@ -80,7 +80,7 @@ function SignatureForm({ session }: { readonly session: ScheduledTaskEditorSessi
             key="encoding"
             label={encodingLabel}
             value={signature.encoding}
-            chevron="down"
+            chevron="menu"
             disabled={disabled}
             menu={
               <MenuOverlay

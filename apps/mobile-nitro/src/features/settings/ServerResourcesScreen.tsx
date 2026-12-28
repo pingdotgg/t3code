@@ -173,7 +173,7 @@ export function ServerResourcesScreen() {
             key="measure"
             label={show}
             value={measures[measure]}
-            chevron="down"
+            chevron="menu"
             menu={
               <MenuOverlay
                 accessibilityTitle={show}
@@ -191,7 +191,7 @@ export function ServerResourcesScreen() {
             key="period"
             label={m(msg("Period"))}
             value={formatHistoryWindowLabel(period.windowMs, text.locale, m)}
-            chevron="down"
+            chevron="menu"
             menu={
               <MenuOverlay
                 accessibilityTitle={m(msg("Period"))}

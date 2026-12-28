@@ -197,7 +197,7 @@ function TranscribeOnRow(props: {
     <ValueRow
       label={title}
       value={value}
-      chevron="down"
+      chevron="menu"
       menu={
         <MenuOverlay
           accessibilityTitle={`${title}, ${value}`}

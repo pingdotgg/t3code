@@ -20,10 +20,8 @@ import { View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { projectScriptMenuIcon } from "../terminal/terminalMenu.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
@@ -128,7 +126,6 @@ function ImportRow(props: {
   readonly onImport: (script: T3ProjectFileScript) => void;
 }) {
   const m = useMessages();
-  const theme = useTheme();
   const [only] = props.scripts;
   if (props.scripts.length === 1 && only) {
     return (
@@ -146,7 +143,7 @@ function ImportRow(props: {
         icon="arrow.down.circle"
         title={m(msg("Import from t3.json"))}
         disabled={props.busy}
-        accessory={<Icon name="chevron.down" size={14} color={theme.chevron} />}
+        accessory={<MenuChevron />}
       />
       {props.busy ? null : (
         <MenuOverlay
@@ -308,7 +305,7 @@ export function ProjectActionScreen() {
           <ValueRow
             label={m(msg("Icon"))}
             value={selectedIcon === undefined ? "" : m(selectedIcon.label)}
-            chevron="down"
+            chevron="menu"
             disabled={disabled}
             menu={
               <MenuOverlay

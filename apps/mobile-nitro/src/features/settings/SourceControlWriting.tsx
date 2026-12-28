@@ -88,7 +88,7 @@ export function SourceControlWritingSections(props: {
         <ValueRow
           label={m(msg({ context: "how commit messages are written" })`Style`)}
           value={style.mode === null ? mixed : m(SOURCE_CONTROL_WRITING_STYLES[style.mode].label)}
-          chevron="down"
+          chevron="menu"
           disabled={styleLocked}
           menu={
             <MenuOverlay
@@ -216,7 +216,7 @@ function ModelRow(props: {
           ? m(msg({ context: "values differ across targets" })`Mixed`)
           : (name ?? props.fallback)
       }
-      chevron="down"
+      chevron="menu"
       disabled={props.disabled || target === undefined}
       menu={
         <MenuOverlay

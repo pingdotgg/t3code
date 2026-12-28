@@ -208,7 +208,7 @@ export function LinkEnvironmentScreen() {
                 ? m(msg("Another address…"))
                 : m(msg("Choose a machine")))
             }
-            {...(machines.length === 0 ? {} : { chevron: "down" as const })}
+            {...(machines.length === 0 ? {} : { chevron: "menu" as const })}
             disabled={busy}
             menu={
               machines.length === 0 ? undefined : (
@@ -312,7 +312,7 @@ export function LinkEnvironmentScreen() {
           <ValueRow
             label={m(msg({ context: "access level" })`Access`)}
             value={accessLabel(draft.access, m)}
-            chevron="down"
+            chevron="menu"
             disabled={busy}
             menu={
               <MenuOverlay

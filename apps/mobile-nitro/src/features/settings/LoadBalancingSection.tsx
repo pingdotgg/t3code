@@ -40,7 +40,7 @@ export function LoadBalancingSection(props: {
                 icon={symbolOf(environmentId)}
                 label={label}
                 value={m(LOAD_PREFERENCES.find(({ value }) => value === selected)?.label ?? "")}
-                chevron="down"
+                chevron="menu"
                 menu={
                   <MenuOverlay
                     accessibilityTitle={label}

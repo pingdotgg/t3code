@@ -414,7 +414,7 @@ export function ServerSettingsScreen() {
         {...(icon === undefined ? {} : { icon })}
         label={label}
         value={value}
-        chevron="down"
+        chevron="menu"
         disabled={disabledFor(key)}
         menu={
           <MenuOverlay
@@ -700,7 +700,7 @@ export function ServerSettingsScreen() {
                     ? m(msg({ context: "values differ across targets" })`Mixed`)
                     : mergeMethodLabel(uniform("pullRequestMergeMethod"))
                 }
-                chevron="down"
+                chevron="menu"
                 disabled={disabledFor("pullRequestMergeMethod")}
                 menu={
                   <MenuOverlay
@@ -958,7 +958,7 @@ function InactiveDaysRow({ page }: AutoSettleProps) {
         indented
         label={title}
         value={mixed}
-        chevron="down"
+        chevron="menu"
         disabled={disabled}
         menu={
           <MenuOverlay

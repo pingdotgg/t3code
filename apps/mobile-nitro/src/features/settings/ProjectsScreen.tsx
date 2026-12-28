@@ -53,9 +53,8 @@ import { selectedSettingsProjectKeyAtom, selectSettingsProject } from "./Environ
 import { copyText } from "../../platform/native.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
@@ -511,7 +510,6 @@ function CheckoutRow(props: {
   readonly removable?: boolean;
 }) {
   const { member } = props;
-  const theme = useTheme();
   const m = useMessages();
   const settings = useAtomValue(projectGroupingAtom);
   const { selected, ownLabel, choices } = checkoutGroupingChoices(member, settings, m);
@@ -556,7 +554,7 @@ function CheckoutRow(props: {
         subtitle={fileBasename(member.workspaceRoot) || member.workspaceRoot}
         subtitleLines={1}
         {...(ownLabel === null ? {} : { detail: ownLabel })}
-        accessory={<Icon name="chevron.down" size={14} color={theme.chevron} />}
+        accessory={<MenuChevron />}
       />
       <MenuOverlay
         accessibilityTitle={[props.environmentLabel, member.workspaceRoot, ownLabel]

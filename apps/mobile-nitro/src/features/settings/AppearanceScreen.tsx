@@ -52,7 +52,7 @@ import {
   readSystemColorPalettes,
   type MaterialYouPalettes,
 } from "../../ui/materialYou.ts";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { themeFor, useTheme } from "../../ui/theme.ts";
@@ -500,7 +500,7 @@ function MenuRow<Id extends string>(props: {
       <Text fontSize={15} color={theme.muted}>
         {selected === undefined ? "" : m(selected.label)}
       </Text>
-      <Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />
+      <MenuChevron />
       <MenuOverlay
         accessibilityTitle={props.label}
         items={props.choices.map((choice) => ({

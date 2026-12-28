@@ -199,7 +199,7 @@ export function WorktreeCleanupSection({ page }: { readonly page: ScopedSettings
     <ValueRow
       label={label}
       value={value}
-      chevron="down"
+      chevron="menu"
       disabled={disabled}
       menu={
         <MenuOverlay

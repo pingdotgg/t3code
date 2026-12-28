@@ -76,7 +76,7 @@ export function BackgroundActivitySection({ page }: SectionProps) {
             ? m(msg("Mixed"))
             : m(BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS[option])
         }
-        chevron="down"
+        chevron="menu"
         disabled={disabled}
         menu={
           <MenuOverlay
@@ -158,7 +158,7 @@ function RetentionRow({
     <ValueRow
       label={label}
       value={days === undefined ? m(msg("Mixed")) : storageRetentionLabel(days, m)}
-      chevron="down"
+      chevron="menu"
       disabled={disabled}
       menu={
         <MenuOverlay
@@ -327,7 +327,7 @@ export function AgentFeedbackSection({ page }: SectionProps) {
       <ValueRow
         label={title}
         value={mode === undefined ? m(msg("Mixed")) : m(AGENT_FEEDBACK_MODE_LABELS[mode])}
-        chevron="down"
+        chevron="menu"
         disabled={disabled}
         menu={
           <MenuOverlay

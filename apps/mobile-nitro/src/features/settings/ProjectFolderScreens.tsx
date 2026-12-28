@@ -48,8 +48,7 @@ import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
@@ -256,7 +255,7 @@ export function ProjectRepositoriesSection(props: {
             icon="folder.badge.plus"
             title={m(msg("Add folder"))}
             disabled={addable.length === 0}
-            accessory={<Icon name="chevron.down" size={14} color={theme.chevron} />}
+            accessory={<MenuChevron />}
           />
           <MenuOverlay
             accessibilityTitle={m(msg("Add folder"))}

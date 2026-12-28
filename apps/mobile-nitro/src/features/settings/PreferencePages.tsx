@@ -142,7 +142,7 @@ export function GeneralScreen() {
         <ValueRow
           label={m(msg("Time format"))}
           value={m(TIMESTAMP_FORMAT_LABELS[preferences.timestampFormat])}
-          chevron="down"
+          chevron="menu"
           menu={
             <MenuOverlay
               accessibilityTitle={m(msg("Time format"))}
@@ -163,7 +163,7 @@ export function GeneralScreen() {
         <ValueRow
           label={m(msg("Project grouping"))}
           value={m(GROUPING_OPTIONS[preferences.projectGroupingMode].title)}
-          chevron="down"
+          chevron="menu"
           menu={
             <MenuOverlay
               accessibilityTitle={m(msg("Project grouping"))}
@@ -183,7 +183,7 @@ export function GeneralScreen() {
         <ValueRow
           label={m(msg("Project order"))}
           value={m(HOME_PROJECT_SORT_ORDER_LABELS[preferences.projectSortOrder])}
-          chevron="down"
+          chevron="menu"
           menu={
             <MenuOverlay
               accessibilityTitle={m(msg("Project order"))}
@@ -366,7 +366,7 @@ export function ChatScreen() {
               ({ level }) => level === preferences.screenReaderAnnouncements,
             )?.title ?? "",
           )}
-          chevron="down"
+          chevron="menu"
           disabled={!preferencesLoaded}
           menu={
             <MenuOverlay

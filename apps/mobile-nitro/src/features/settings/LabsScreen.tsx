@@ -384,7 +384,7 @@ function SkippedRunsRow({ environments }: BetaProps) {
     <ValueRow
       label={label}
       value={kept === null ? m(msg("Mixed")) : String(kept)}
-      chevron="down"
+      chevron="menu"
       disabled={disabled}
       menu={
         <MenuOverlay

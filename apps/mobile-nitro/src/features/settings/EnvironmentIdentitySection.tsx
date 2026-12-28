@@ -99,7 +99,7 @@ export function EnvironmentIdentitySection({
       <ValueRow
         label={m(msg("Icon"))}
         value={m(ENVIRONMENT_MACHINE_KIND_LABELS[icon])}
-        chevron="down"
+        chevron="menu"
         disabled={iconLock !== null}
         menu={
           <MenuOverlay

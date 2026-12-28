@@ -11,7 +11,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
@@ -640,7 +640,7 @@ export function ValueRow(props: {
   /** One line under the label, such as why the value has no effect. */
   readonly line?: string;
   /** Left out for a row that acts in place. */
-  readonly chevron?: "down" | "right";
+  readonly chevron?: "menu" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
@@ -688,8 +688,10 @@ export function ValueRow(props: {
       >
         {props.value}
       </Text>
-      {props.chevron === undefined ? null : (
-        <Icon name={`chevron.${props.chevron}`} size={14} color={theme.tertiary} />
+      {props.chevron === undefined ? null : props.chevron === "menu" ? (
+        <MenuChevron />
+      ) : (
+        <Icon name="chevron.right" size={14} color={theme.chevron} />
       )}
       {disabled ? null : props.menu}
     </View>
@@ -719,7 +721,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
     <ValueRow
       label={props.label}
       value={value === undefined ? "" : m(value.title)}
-      chevron="down"
+      chevron="menu"
       disabled={props.disabled === true}
       menu={
         <MenuOverlay

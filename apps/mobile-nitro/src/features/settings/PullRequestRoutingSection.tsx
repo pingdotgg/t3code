@@ -17,14 +17,11 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { alert } from "../../ui/uikit.ts";
 
 /** Which machines this device lets share pull request data and source control access. */
 export function PullRequestRoutingSection() {
-  const theme = useTheme();
   const m = useMessages();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
@@ -53,7 +50,7 @@ export function PullRequestRoutingSection() {
                 title={label}
                 disabled={disabled}
                 detail={option === undefined ? "" : m(option.label)}
-                accessory={<Icon name="chevron.down" size={14} color={theme.chevron} />}
+                accessory={<MenuChevron />}
               />
               {disabled ? null : (
                 <MenuOverlay

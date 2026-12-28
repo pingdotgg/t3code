@@ -193,7 +193,7 @@ function TokenRows(props: {
         <ValueRow
           label={m(msg({ context: "where a secret value comes from" })`Source`)}
           value={source?.label ?? typed}
-          chevron="down"
+          chevron="menu"
           disabled={saving}
           menu={
             <MenuOverlay
@@ -493,7 +493,7 @@ function SourceEditor(props: {
                 ? (apps.find((app) => app.id === appId)?.fullName ?? appId)
                 : m(msg("The thread's"))
             }
-            chevron="down"
+            chevron="menu"
             disabled={locked}
             menu={
               <MenuOverlay

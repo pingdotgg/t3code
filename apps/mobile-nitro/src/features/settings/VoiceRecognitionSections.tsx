@@ -69,7 +69,7 @@ export function MenuRow(props: {
     <ValueRow
       label={props.label}
       value={props.value}
-      chevron="down"
+      chevron="menu"
       disabled={props.disabled === true}
       menu={
         <MenuOverlay
