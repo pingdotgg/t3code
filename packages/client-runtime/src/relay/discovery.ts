@@ -73,9 +73,17 @@ export function relayEnvironmentRegistration(
   return state.listed ? "unregistered" : "unknown";
 }
 
-/** The relay connects only managed tunnels; a publish-only link just reports agent activity. */
-export function acceptsRelayConnections(environment: RelayClientEnvironmentRecord): boolean {
-  return environment.endpoint.providerKind === "cloudflare_tunnel";
+/**
+ * Whether to offer T3 Connect for a listed host, given how it is saved on this device. A
+ * publish-only link just reports agent activity and the relay refuses to connect through it, so
+ * it adds nothing to a host that is already saved.
+ */
+export function offersRelayRoute(
+  environment: RelayClientEnvironmentRecord,
+  saved: { readonly relayManaged: boolean } | undefined,
+): boolean {
+  if (saved === undefined) return true;
+  return !saved.relayManaged && environment.endpoint.providerKind === "cloudflare_tunnel";
 }
 
 function validateStatus(

@@ -1,4 +1,3 @@
-import { Discovery } from "@t3tools/client-runtime/relay";
 import {
   errorDisplayMessage,
   findErrorTraceId,
@@ -12,7 +11,7 @@ import {
   RelayConnectionTarget,
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
+import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -217,9 +216,13 @@ export function CloudEnvironmentConnectRows({
       (only === undefined || environmentId === only) &&
       environmentId !== primaryEnvironmentId &&
       !desktopLocalIds.has(environmentId) &&
-      (showSavedEnvironments || !savedById.has(environmentId)) &&
       !(selection && savedWithoutRelay.has(environmentId)) &&
-      !(savedWithoutRelay.has(environmentId) && !Discovery.acceptsRelayConnections(environment))
+      (savedById.has(environmentId)
+        ? showSavedEnvironments
+        : Discovery.offersRelayRoute(
+            environment,
+            savedWithoutRelay.has(environmentId) ? { relayManaged: false } : undefined,
+          ))
     );
   };
   const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>

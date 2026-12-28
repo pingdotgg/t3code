@@ -466,11 +466,13 @@ export function AddEnvironmentDialog({
     </div>
   );
   const relayRecord =
-    routeTarget !== null && !routeTarget.relayManaged
-      ? relayDiscoveryState.environments.get(routeTarget.environmentId)?.environment
-      : undefined;
+    routeTarget === null
+      ? undefined
+      : relayDiscoveryState.environments.get(routeTarget.environmentId)?.environment;
   const relayRouteOffer =
-    relayRecord !== undefined && Discovery.acceptsRelayConnections(relayRecord)
+    routeTarget !== null &&
+    relayRecord !== undefined &&
+    Discovery.offersRelayRoute(relayRecord, routeTarget)
       ? relayRecord
       : null;
   const addRelayRoute = async () => {

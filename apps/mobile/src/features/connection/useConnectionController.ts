@@ -22,7 +22,6 @@ import {
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { relayManagedEnvironmentIds } from "./environmentSections";
 
 export interface RelayEnvironmentView {
   readonly environment: RelayClientEnvironmentRecord;
@@ -55,10 +54,6 @@ export function useConnectionController() {
     "relay environment refresh",
   );
 
-  const registeredIds = useMemo(
-    () => relayManagedEnvironmentIds(connectedEnvironments),
-    [connectedEnvironments],
-  );
   const relayEnvironments = useMemo<ReadonlyArray<RelayEnvironmentView>>(
     () =>
       [...discovery.environments.values()].map((entry) => ({
@@ -71,15 +66,16 @@ export function useConnectionController() {
     [discovery.environments, messages],
   );
   const availableRelayEnvironments = useMemo(() => {
-    const savedIds = new Set(connectedEnvironments.map((environment) => environment.environmentId));
-    return relayEnvironments.filter(
-      ({ environment }) =>
-        !registeredIds.has(environment.environmentId) &&
-        !(
-          savedIds.has(environment.environmentId) && !Discovery.acceptsRelayConnections(environment)
-        ),
+    const savedById = new Map(
+      connectedEnvironments.map(({ environmentId, isRelayManaged }) => [
+        environmentId,
+        { relayManaged: isRelayManaged },
+      ]),
     );
-  }, [connectedEnvironments, registeredIds, relayEnvironments]);
+    return relayEnvironments.filter(({ environment }) =>
+      Discovery.offersRelayRoute(environment, savedById.get(environment.environmentId)),
+    );
+  }, [connectedEnvironments, relayEnvironments]);
 
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
     connectPairingUrlMutation({

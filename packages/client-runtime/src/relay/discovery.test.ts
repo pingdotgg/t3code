@@ -671,7 +671,11 @@ describe("RelayEnvironmentDiscovery", () => {
           yield* TestClock.adjust(0);
 
           const { environments: listed } = yield* SubscriptionRef.get(discovery.state);
-          expect(listed.get(host.environmentId)!.environment.endpoint.providerKind).toBe("manual");
+          const relisted = listed.get(host.environmentId)!.environment;
+          const { offersRelayRoute } = RelayEnvironmentDiscovery;
+          expect(offersRelayRoute(host, { relayManaged: false })).toBe(true);
+          expect(offersRelayRoute(relisted, { relayManaged: false })).toBe(false);
+          expect(offersRelayRoute(relisted, undefined)).toBe(true);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );

@@ -57,18 +57,10 @@ export const relayEnvironmentDiscovery =
 export const availableRelayEnvironmentsAtom = Atom.make((get) => {
   const discovery = get(relayEnvironmentDiscovery.stateValueAtom);
   const catalog = get(environmentCatalog.catalogValueAtom);
-  const registered = new Set<string>();
-  for (const [environmentId, entry] of catalog.entries) {
-    if (hasRelayRoute(entry)) registered.add(environmentId);
-  }
-  return [...discovery.environments.values()].filter(
-    ({ environment }) =>
-      !registered.has(environment.environmentId) &&
-      !(
-        catalog.entries.has(environment.environmentId) &&
-        !Discovery.acceptsRelayConnections(environment)
-      ),
-  );
+  return [...discovery.environments.values()].filter(({ environment }) => {
+    const saved = catalog.entries.get(environment.environmentId);
+    return Discovery.offersRelayRoute(environment, saved && { relayManaged: hasRelayRoute(saved) });
+  });
 }).pipe(Atom.withLabel("nitro:available-relay-environments"));
 
 /** False until Clerk has loaded the stored client, like Clerk's `isLoaded`. */
