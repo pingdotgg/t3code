@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../i18n/messages.ts";
+import { ContextMenu } from "./ContextMenu.tsx";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -53,6 +54,8 @@ export interface TreeRowProps {
   readonly onPress?: (() => void) | undefined;
   readonly disclosure?: string;
   readonly stop?: TreeRowStop | null;
+  /** Offered by a long press on a row that opens and has no Stop. */
+  readonly onDelete?: { readonly label: string; readonly onPress: () => void } | null;
 }
 
 const indentOf = (level: number) =>
@@ -108,7 +111,7 @@ const ELBOW_LAYOUT = {
 export function TreeRow(props: TreeRowProps) {
   const theme = useTheme();
   const m = useMessages();
-  const { level, onPress, stop, branch, stem } = props;
+  const { level, onPress, stop, branch, stem, onDelete } = props;
   const indent = indentOf(level);
   const step = indent - indentOf(level - 1);
   const lead = (
@@ -229,7 +232,20 @@ export function TreeRow(props: TreeRowProps) {
         />
       ) : null}
       {stop == null && onPress !== undefined ? (
-        <Pressable onPress={onPress}>{body}</Pressable>
+        onDelete == null ? (
+          <Pressable onPress={onPress}>{body}</Pressable>
+        ) : (
+          <ContextMenu
+            items={[
+              { id: "delete", title: onDelete.label, systemImage: "trash", destructive: true },
+            ]}
+            onSelect={(id) => {
+              if (id === "delete") onDelete.onPress();
+            }}
+          >
+            <Pressable onPress={onPress}>{body}</Pressable>
+          </ContextMenu>
+        )
       ) : (
         body
       )}
