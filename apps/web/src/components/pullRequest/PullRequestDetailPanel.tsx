@@ -98,6 +98,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { PANEL_SHORTCUT_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -746,7 +747,11 @@ export function PullRequestDetailPanel({
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
-    if (command !== "pullRequest.copyNumber") return;
+    if (
+      command !== "pullRequest.copyNumber" ||
+      view.document.querySelector(PANEL_SHORTCUT_LAYER_SELECTOR)
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat)

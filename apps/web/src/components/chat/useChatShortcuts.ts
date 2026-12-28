@@ -28,7 +28,7 @@ import {
   isComposerBehindModal,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
-  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+  PANEL_SHORTCUT_LAYER_SELECTOR as OPEN_LAYER,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
@@ -56,8 +56,6 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.previousTurn",
   "thread.nextTurn",
 ]);
-// The narrow right panel renders as a sheet-popup, so it must not block closing itself.
-const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
 // The code editor's search panel sits in a shadow root, so match it on the event path.
