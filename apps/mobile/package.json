@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/mobile",
-  "version": "0.1.38",
+  "version": "0.1.39",
   "private": true,
   "main": "index.ts",
   "scripts": {
