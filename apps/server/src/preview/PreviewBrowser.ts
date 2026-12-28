@@ -15,7 +15,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as NodeCrypto from "node:crypto";
 
 import * as ServerConfig from "../config.ts";
@@ -25,31 +27,31 @@ import { openZipArchive } from "../zipArchive.ts";
 // https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json
 // Never pin below 156.0.8078.70: the shell has no CRLSet and older SPKI blocklists trust
 // compromised eMudhra intermediates (crrev.com/c/8627687).
-export const VERSION = "158.0.8127.88";
+export const VERSION = "159.0.8154.112";
 const ARCHIVES = {
   linux64: {
-    bytes: 132_091_593,
-    sha256: "63401333cc587645bfaeea7f0c90958b327d249251e23954a47f30112ca23d5b",
+    bytes: 131_970_436,
+    sha256: "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
   },
   "linux-arm64": {
-    bytes: 129_942_265,
-    sha256: "9f89b7ef6574e4bbf6ddda9f17f1fab5626e93d6f7d852653232d0d3554df975",
+    bytes: 130_065_932,
+    sha256: "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00",
   },
   "mac-arm64": {
-    bytes: 105_060_087,
-    sha256: "69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3",
+    bytes: 105_866_992,
+    sha256: "8f64b835cbc04ab0a6f6cf014fcf5b1acd97bc386045e96d5e3d8fddc9714a54",
   },
   "mac-x64": {
-    bytes: 112_314_759,
-    sha256: "dc1ac31965cb2ec7794aed8c66127aceea304ae15353cd56fc4b8bde44091548",
+    bytes: 112_225_692,
+    sha256: "07deeee4d25bd2e561f7c5c215dd777e0d691f2088956f73d473323a8d3075a8",
   },
   win32: {
-    bytes: 122_509_314,
-    sha256: "936ad5e7f530bdd66b7261d0a2ceed76b057d429cf31b770a95fd903a7969856",
+    bytes: 119_836_995,
+    sha256: "05114b94562f38218fcf7fc85ff58f88228f123c73680366206074f2b13dad92",
   },
   win64: {
-    bytes: 127_879_225,
-    sha256: "e935ea2d4633495b5e9ab7bc66bcd982806329c0ee9ecbafc1ac9596a3b34cdb",
+    bytes: 130_120_919,
+    sha256: "7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd",
   },
 } as const;
 

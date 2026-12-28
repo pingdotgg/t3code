@@ -14,7 +14,8 @@ import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -25,6 +26,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -119,6 +121,7 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStepMessageMigration),
     ),
     database,
   );
@@ -768,4 +771,47 @@ it.effect(
         assert.equal(freed.result, "go on");
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an answer reaches its run after the client that sent it disconnects", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, directory, made } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("asks.ts"),
+      `T3.workflow("asks", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(T3.ask("sure", { title: "Sure?", choices: ["Yes", "No"] }), (said) =>
+    Option.isSome(said) ? said.value.choice : "nobody"),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
+      const workflows = Context.get(context, Workflows.Workflows);
+      yield* turn(true);
+      const { runId } = yield* workflows.start("asks", {}, { idempotencyKey: "a" });
+      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+
+      const lookingUp = yield* Deferred.make<void>();
+      const found = yield* Deferred.make<{ readonly label: string }>();
+      const survived = yield* Deferred.make<boolean>();
+      const request = yield* workflows
+        .answer(
+          runId,
+          "sure",
+          { choice: "Yes" },
+          Deferred.succeed(lookingUp, undefined).pipe(
+            Effect.andThen(Deferred.await(found)),
+            Effect.onExit((exit) => Deferred.succeed(survived, Exit.isSuccess(exit))),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(lookingUp);
+      yield* Fiber.interrupt(request);
+      yield* Deferred.succeed(found, { label: "Laptop" });
+      assert.isTrue(yield* Deferred.await(survived));
+
+      const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      assert.equal(done.result, "Yes");
+    }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -1,21 +1,18 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isWebhookDedupeTemplate } from "@t3tools/contracts";
+import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import {
-  EnvironmentId,
+  isWebhookDedupeTemplate,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  type ProjectId,
-  ScheduledTaskId,
+  scheduledTaskThreadMode,
   type ScheduledTask,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
   type ScheduledTaskSendMode,
   type ScheduledTaskUpsertSchedule,
-  scheduledTaskThreadMode,
-  type ModelSelection,
-  type RuntimeMode,
-  type ProviderInteractionMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -26,6 +23,11 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import {
+  rebaseScheduledTaskFields,
+  rebaseScheduledTaskSchedule,
+  type RebasedDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -134,8 +136,6 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly weekdays: ReadonlySet<number>;
   readonly projectId: string;
   readonly threadId: string;
-  /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
-  readonly savedThreadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly sendMode: ScheduledTaskSendMode;
   readonly workspaceMode: WorkspaceMode;
@@ -345,7 +345,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     weekdays,
     projectId: task.projectId,
     threadId: task.threadId ?? "",
-    savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
     sendMode: task.sendMode,
     ...workspaceDraft(task.workspaceStrategy),
@@ -370,6 +369,54 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     filters,
     savedFilters: filters,
   };
+}
+
+/** Takes a live update of the task being edited: what the user changed stays, the rest follows. */
+export function rebaseTaskDraft(
+  session: RebasedDraft<DraftState>,
+  task: ScheduledTask,
+): RebasedDraft<DraftState> {
+  const remote = taskToDraft(task);
+  return rebaseScheduledTaskSchedule(
+    "scheduleMode",
+    [
+      ["timeOfDay"],
+      ["runAt", "savedRunAt"],
+      ["weekdays"],
+      ["intervalMinutes"],
+      [
+        "signatureEnabled",
+        "signatureHeader",
+        "signatureEncoding",
+        "signaturePrefix",
+        "signatureSecret",
+      ],
+      ["maxDeliveryAgeMinutes"],
+      ["replayKey", "savedReplayKey"],
+      ["coalesceKey", "savedCoalesceKey"],
+      ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
+      ["filters", "savedFilters"],
+    ],
+    rebaseScheduledTaskFields(
+      {
+        fields: [
+          ["title"],
+          ["prompt"],
+          ["enabled"],
+          ["runtimeMode"],
+          ["interactionMode"],
+          ["sendMode"],
+          ["gateScript"],
+          ["modelSelection"],
+        ],
+        destination: ["projectId", "threadId", "threadMode"],
+        workspace: ["workspaceMode", "baseRef", "startFromOrigin", "existingWorktreePath"],
+      },
+      session,
+      remote,
+    ),
+    remote,
+  );
 }
 
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */

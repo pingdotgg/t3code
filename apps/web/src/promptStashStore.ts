@@ -1,4 +1,5 @@
-import { ComposerContextRecord, EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts";
+import { EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,

@@ -1,5 +1,5 @@
 import broadcastCss from "./broadcast.css?inline";
-import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, isShadowRootOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
 import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
@@ -47,7 +47,7 @@ const isSensitive = (text: string) => patterns.some((pattern) => text.search(pat
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
-  const { ShadowRoot, StaticRange } = view;
+  const { StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -104,7 +104,7 @@ export function maskBroadcastText(doc: Document) {
               });
               mask.add(range);
               const owner =
-                part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+                part.node.parentElement ?? (isShadowRootOfAnyWindow(root) ? root.host : null);
               owner?.toggleAttribute("data-broadcast-highlight", true);
               painted.push({ range, owner });
             }
