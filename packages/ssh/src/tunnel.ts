@@ -854,8 +854,7 @@ service_home() {
     "$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"; do
     if read_service_home "$UNIT_FILE"; then return; fi
   done
-  # Asking the manager can take seconds, so a host that already has data in ~/.t3 skips it.
-  [ -d "$HOME/.t3/userdata" ] || read_service_home "$(manager_unit_dir)/t3code.service" || true
+  read_service_home "$(manager_unit_dir)/t3code.service" || true
 }
 CUSTOM_HOME="\${T3CODE_HOME:-}"
 CUSTOM_HOME="\${CUSTOM_HOME#"\${CUSTOM_HOME%%[![:space:]]*}"}"
@@ -1733,6 +1732,10 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   };
 });
 
+/** Stop and log reading need the login profile only to find a T3CODE_HOME it sets. */
+const remoteKnownHomeShellArgs = (serverHome: string | undefined) =>
+  serverHome === undefined ? remoteLoginShellArgs() : ["sh", "-s"];
+
 const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
@@ -1749,7 +1752,7 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
     stateKey,
   });
   yield* runSshCommand(target, {
-    remoteCommandArgs: remoteLoginShellArgs(),
+    remoteCommandArgs: remoteKnownHomeShellArgs(serverHome),
     stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId), serverHome),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -1771,7 +1774,7 @@ const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(
   ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
 > {
   const result = yield* runSshCommand(target, {
-    remoteCommandArgs: remoteLoginShellArgs(),
+    remoteCommandArgs: remoteKnownHomeShellArgs(serverHome),
     stdin: buildRemoteLogTailScript(yield* remoteStateKey(target), serverHome),
     timeoutMs: 10_000,
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),

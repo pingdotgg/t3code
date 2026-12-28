@@ -1118,7 +1118,11 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home, XDG_RUNTIME_DIR: home },
+            env: {
+              PATH: `${home}/bin:${process.env.PATH ?? ""}`,
+              HOME: home,
+              XDG_RUNTIME_DIR: home,
+            },
             extendEnv: false,
           }),
         );
@@ -1186,13 +1190,24 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
   it.live.each([
     ["::1", "the default T3 home"],
     ["127.0.0.1", "the background service's T3 home"],
+    ["127.0.0.1", "a T3 home only the systemd manager's unit names, beside data in ~/.t3"],
   ] as const)("adopts a running server bound to %s in %s", ([host, homeKind]) =>
     Effect.gen(function* () {
       const { fs, home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
       let t3Home = `${home}/.t3`;
-      if (homeKind === "the background service's T3 home") {
+      if (homeKind !== "the default T3 home") {
         t3Home = `${home}/T3 "data"\t100%`;
-        const unitDir = `${home}/.config/systemd/user`;
+        let unitDir = `${home}/.config/systemd/user`;
+        if (homeKind !== "the background service's T3 home") {
+          unitDir = `${home}/manager config/systemd/user`;
+          yield* fs.makeDirectory(`${home}/.t3/userdata`, { recursive: true });
+          yield* fs.makeDirectory(`${home}/bin`);
+          yield* fs.writeFileString(
+            `${home}/bin/busctl`,
+            `#!/bin/sh\necho '{"type":"as","data":["${unitDir}.control","${unitDir}"]}'\n`,
+            { mode: 0o755 },
+          );
+        }
         yield* fs.makeDirectory(unitDir, { recursive: true });
         yield* fs.writeFileString(
           `${unitDir}/t3code.service`,
