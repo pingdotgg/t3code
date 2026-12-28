@@ -922,7 +922,19 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           gate_script = excluded.gate_script,
-          updated_at = excluded.updated_at,
+          -- A save that leaves the prompt and its launch alone still retries the failed run.
+          updated_at = CASE
+            WHEN ${waitsForPreparationRetry}
+              AND excluded.prompt = scheduled_tasks.prompt
+              AND excluded.project_id = scheduled_tasks.project_id
+              AND excluded.thread_mode = scheduled_tasks.thread_mode
+              AND excluded.workspace_strategy_json = scheduled_tasks.workspace_strategy_json
+              AND excluded.model_selection_json = scheduled_tasks.model_selection_json
+              AND excluded.runtime_mode = scheduled_tasks.runtime_mode
+              AND excluded.interaction_mode = scheduled_tasks.interaction_mode
+            THEN scheduled_tasks.updated_at
+            ELSE excluded.updated_at
+          END,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
           next_run_at = CASE
@@ -934,15 +946,6 @@ export const layer = Layer.effect(
               AND scheduled_tasks.enabled = excluded.enabled
             THEN scheduled_tasks.next_run_at
             ELSE excluded.next_run_at
-          END,
-          -- An edited task runs as saved instead of retrying the worktree of its failed run.
-          pending_outcome_thread_id = CASE
-            WHEN ${waitsForPreparationRetry} THEN NULL
-            ELSE scheduled_tasks.pending_outcome_thread_id
-          END,
-          pending_outcome_message_id = CASE
-            WHEN ${waitsForPreparationRetry} THEN NULL
-            ELSE scheduled_tasks.pending_outcome_message_id
           END,
           -- Only rotate changes a live token, so a save racing a rotation
           -- cannot bring the old URL back.
@@ -1271,8 +1274,8 @@ export const layer = Layer.effect(
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
-        const [stillThisRun] = yield* sql<{ once_run_at: string | null }>`
-          SELECT CASE json_extract(schedule_json, '$.type')
+        const [stillThisRun] = yield* sql<{ once_run_at: string | null; updated_at: string }>`
+          SELECT updated_at, CASE json_extract(schedule_json, '$.type')
             WHEN 'once' THEN json_extract(schedule_json, '$.runAt') END AS once_run_at
           FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -1420,6 +1423,7 @@ export const layer = Layer.effect(
             ? preparationRetryAt(stillThisRun.once_run_at, yield* Clock.currentTimeMillis)
             : null;
         // Clears Queued in the same write, so no read sees the run as succeeded meanwhile.
+        // A retry starts out unedited (updated_at = last_run_at), unless a save came first.
         const updated = yield* sql<{ next_run_at: string | null }>`
           UPDATE scheduled_tasks
           SET last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0,
@@ -1427,6 +1431,11 @@ export const layer = Layer.effect(
                 WHEN enabled = 1 AND json_extract(schedule_json, '$.type') = 'once'
                 THEN COALESCE(next_run_at, ${retryAt})
                 ELSE next_run_at
+              END,
+              updated_at = CASE
+                WHEN ${retryAt} IS NOT NULL AND updated_at = ${stillThisRun.updated_at}
+                THEN last_run_at
+                ELSE updated_at
               END
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
@@ -1565,18 +1574,15 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
-    // The same run is prepared again, so its prompt cannot be sent twice. Someone may have
-    // retried it from the thread meanwhile; then there is only its outcome left to follow.
-    const retryPreparation = Effect.fn("ScheduledTaskService.retryPreparation")(function* (
-      commandId: CommandId,
-      failed: { readonly threadId: ThreadId; readonly messageId: MessageId },
-    ) {
-      const { threadId, messageId } = failed;
-      const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
-        messageIds: [messageId],
-      });
-      const runId = messages.find((message) => message.id === messageId)?.runId;
-      if (runId != null) {
+    // The run whose worktree can be prepared again, or null once it moved on: someone can retry
+    // it from the thread before the task does.
+    const findFailedPreparation = Effect.fn("ScheduledTaskService.findFailedPreparation")(
+      function* (threadId: ThreadId, messageId: MessageId) {
+        const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
+          messageIds: [messageId],
+        });
+        const runId = messages.find((message) => message.id === messageId)?.runId;
+        if (runId == null) return null;
         const { runs, turnItems } = yield* threadManagement.getThreadRecords(
           threadId,
           ["runs", "turnItems"],
@@ -1588,12 +1594,9 @@ export const layer = Layer.effect(
           },
         );
         const run = runs.find((candidate) => candidate.id === runId) ?? null;
-        if (isUnreachableRemoteFailure(latestRootProviderFailure(run, turnItems))) {
-          yield* threadLaunch.retryPreparation({ commandId, threadId, runId });
-        }
-      }
-      return { threadId, queued: false };
-    });
+        return isUnreachableRemoteFailure(latestRootProviderFailure(run, turnItems)) ? runId : null;
+      },
+    );
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
@@ -1627,7 +1630,7 @@ export const layer = Layer.effect(
         const parsedNextRunAt =
           active.nextRunAt === null ? Option.none() : DateTime.make(active.nextRunAt);
         // Matches waitsForPreparationRetry: the slot at runAt itself always sends the prompt.
-        const failedPreparation =
+        const failedOutcome =
           trigger === "scheduled" &&
           active.schedule.type === "once" &&
           active.lastRunStatus === "failed" &&
@@ -1659,6 +1662,17 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        const failedRunId =
+          failedOutcome === null
+            ? null
+            : yield* findFailedPreparation(failedOutcome.threadId, failedOutcome.messageId).pipe(
+                Effect.mapError((cause) =>
+                  taskError("Could not check the failed run.", { taskId: active.id, cause }),
+                ),
+              );
+        // An edited task launches as saved, but only while its failed run never sent the prompt.
+        const failedPreparation =
+          failedRunId !== null && active.updatedAt !== active.lastRunAt ? null : failedOutcome;
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
@@ -1844,7 +1858,16 @@ export const layer = Layer.effect(
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const dispatch =
           failedPreparation !== null
-            ? yield* Effect.exit(retryPreparation(commandId, failedPreparation))
+            ? yield* Effect.exit(
+                (failedRunId === null
+                  ? Effect.void
+                  : threadLaunch.retryPreparation({
+                      commandId,
+                      threadId: failedPreparation.threadId,
+                      runId: failedRunId,
+                    })
+                ).pipe(Effect.as({ threadId: failedPreparation.threadId, queued: false })),
+              )
             : boundThreadId === null
               ? yield* Effect.exit(
                   resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(

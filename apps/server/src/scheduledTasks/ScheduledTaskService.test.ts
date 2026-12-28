@@ -48,6 +48,7 @@ import * as ServerConfig from "../config.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1321,7 +1322,27 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a one-time run whose worktree fetch cannot reach the remote is tried again", () =>
+it.effect.each([
+  { name: "is tried again", edit: {}, retriedByUser: false, runs: 1 },
+  {
+    name: "is tried again after a rename",
+    edit: { title: "Renamed" },
+    retriedByUser: false,
+    runs: 1,
+  },
+  {
+    name: "sends an edited prompt instead",
+    edit: { prompt: "Edited" },
+    retriedByUser: false,
+    runs: 2,
+  },
+  {
+    name: "is not sent twice after Retry and a rename",
+    edit: { title: "Renamed" },
+    retriedByUser: true,
+    runs: 1,
+  },
+])("a one-time run whose worktree fetch cannot reach the remote $name", (scenario) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const sql = yield* SqlClient.SqlClient;
@@ -1347,7 +1368,8 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
         title: "Unreachable remote",
         workspaceRoot: repo,
       });
-      const { task } = yield* service.upsert({
+      const input = {
+        id: ScheduledTaskId.make("task:unreachable-remote"),
         title: "Release notes",
         prompt: "Draft the release notes",
         enabled: true,
@@ -1357,7 +1379,8 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
         runtimeMode: "full-access",
         interactionMode: "default",
-      });
+      } as const;
+      const { task } = yield* service.upsert(input);
       const failed = yield* service.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
         Stream.filter((current) => current?.lastRunStatus === "failed"),
@@ -1392,12 +1415,35 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
           Stream.runHead,
           Effect.forkChild,
         );
+      const assertReleased = Effect.gen(function* () {
+        const { event } = Option.getOrThrow(yield* Fiber.join(released));
+        assert.isTrue(event.type === "run.updated" && event.payload.status === "starting");
+        assert.equal(event.type === "run.updated" ? event.payload.id : null, failedRun.run_id);
+      });
+      if (scenario.retriedByUser) {
+        const launches = yield* ThreadLaunchService.ThreadLaunchService;
+        yield* launches.retryPreparation({
+          commandId: CommandId.make("command:user-retry"),
+          threadId: failedRun.thread_id,
+          runId: failedRun.run_id,
+        });
+        yield* assertReleased;
+      }
+      if (Object.keys(scenario.edit).length > 0) {
+        yield* service.upsert({ ...input, ...scenario.edit });
+      }
+      const dispatched = yield* service.subscribeList().pipe(
+        Stream.filter(
+          ({ tasks }) => tasks[0]?.runCount === 2 && tasks[0].lastRunStatus === "succeeded",
+        ),
+        Stream.runHead,
+        Effect.forkChild,
+      );
       yield* TestClock.adjust("5 minutes");
-      const { event } = Option.getOrThrow(yield* Fiber.join(released));
-      assert.isTrue(event.type === "run.updated" && event.payload.status === "starting");
-      assert.equal(event.type === "run.updated" ? event.payload.id : null, failedRun.run_id);
+      yield* Fiber.join(dispatched);
+      if (!scenario.retriedByUser && scenario.runs === 1) yield* assertReleased;
       const sent = yield* sql`SELECT thread_id FROM orchestration_v2_projection_runs`;
-      assert.lengthOf(sent, 1);
+      assert.lengthOf(sent, scenario.runs);
     }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
   }).pipe(
     Effect.scoped,
