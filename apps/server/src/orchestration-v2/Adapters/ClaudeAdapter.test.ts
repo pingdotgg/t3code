@@ -12271,7 +12271,6 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
 
       yield* h.claude.emitAll([
         subagentToolResult(TOOL_USE_ID, IDLE_BASH),
-        F.taskNotification({ taskId: "idle-shell", toolUseId: IDLE_BASH, ownedBySubagent: true }),
         F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Still auditing." }),
       ]);
       yield* h.awaitContinuation(1);
@@ -12320,7 +12319,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
   );
 
   it.effect.each(["resumes", "is stopped", "loses its process"] as const)(
-    "keeps a background subagent running while it waits for its own command, until it %s",
+    "keeps a background subagent running while it waits for its own timer or monitor, until it %s",
     (end) =>
       Effect.gen(function* () {
         const TASK_ID = "task-waiting";
@@ -12339,12 +12338,19 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* h.finishTurn("LAUNCHED");
         if (end === "loses its process") yield* h.claude.emitAndWait(started);
         for (const frame of [
-          F.taskStarted({
-            ...SHELL,
-            taskType: "local_bash",
-            isBackgrounded: true,
-            parentTaskId: TASK_ID,
-          }),
+          F.assistantToolUse(
+            {
+              id: SHELL.toolUseId,
+              name: end === "loses its process" ? "Monitor" : "Bash",
+              input: { command: "sleep 20" },
+            },
+            { parentToolUseId: LAUNCH },
+          ),
+          // The list can name the owner and the start leave it out.
+          F.bgTasksChanged([
+            { task_id: SHELL.taskId, task_type: "local_bash", parent_task_id: TASK_ID },
+          ]),
+          F.taskStarted({ ...SHELL, taskType: "local_bash", isBackgrounded: true }),
           F.taskNotification({
             taskId: TASK_ID,
             toolUseId: LAUNCH,
@@ -12417,7 +12423,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
   );
 
   it.effect(
-    "keeps a self-resuming background subagent in its launch run when its shell's start names no owner",
+    "reopens a completed background subagent that resumes under a new run_id while root is idle",
     () =>
       Effect.gen(function* () {
         const TASK_ID = "ae3f32459af762a5f";
@@ -12470,8 +12476,6 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* h.awaitContinuation(1);
         yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
         yield* h.finishTurn("Noted.");
-        const launchRunId = subagentUpdates()[0]?.runId;
-        assert.isTrue(subagentUpdates().every((subagent) => subagent.status === "running"));
 
         for (const frame of [
           F.taskNotification({
@@ -12485,8 +12489,14 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         ]) {
           yield* h.claude.emitAndWait(frame);
         }
+        yield* h.awaitContinuation(2);
+        yield* h.startWakeTurn("Background task completed.", {
+          attemptId: RunAttemptId.make("attempt-claude-self-resume-3"),
+          providerTurnOrdinal: 3,
+        });
+        assert.equal((yield* h.awaitTerminal(3)).status, "completed");
 
-        yield* h.startTurn("Ping", { providerTurnOrdinal: 3 });
+        yield* h.startTurn("Ping", { providerTurnOrdinal: 4 });
         yield* h.finishTurn("PONG");
         for (const frame of [
           ...subagentAssistant({ parentToolUseId: LAUNCH, bashToolUseId: RESUMED_BASH }),
@@ -12508,7 +12518,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const resumed = subagentUpdates().at(-1);
         assert.equal(resumed?.status, "running");
         assert.isNull(resumed?.completedAt);
-        assert.equal(resumed?.runId, launchRunId);
+        assert.equal(resumed?.runId, "run-attempt-claude-self-resume-3");
         const routing = subagentRouting(h.harness.events(), [RESUMED_BASH]);
         assert.deepEqual(
           [...(routing.toolThreadIds.get(RESUMED_BASH) ?? [])],
@@ -12539,12 +12549,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.result === "DONE");
         yield* h.harness.awaitEventOf("message.updated", (e) => e.message.text === "DONE");
         assert.equal(subagentUpdates().at(-1)?.status, "completed");
-        assert.equal(subagentUpdates().at(-1)?.runId, launchRunId);
         assert.deepEqual(
           subagentRouting(h.harness.events(), [])
             .assistantTexts(routing.childThreadId)
             .filter((t) => t === "WAITING" || t === "LATE" || t === "DONE"),
-          ["DONE"],
+          ["WAITING", "DONE"],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );

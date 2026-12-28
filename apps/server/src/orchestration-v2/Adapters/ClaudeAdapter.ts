@@ -17711,13 +17711,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       yield* Ref.get(pendingBackgroundTasksByNativeThread),
                       context.nativeThreadId,
                     );
+                    const awaited = taskIdSetForNativeThread(
+                      yield* Ref.get(awaitedBackgroundTasksByNativeThread),
+                      context.nativeThreadId,
+                    );
                     // Decided on arrival: by the time a wake replays it, the work may have ended.
+                    // Only awaited work counts: any other command can be a server left running.
                     if (
                       message.status === "completed" &&
                       !launchedInForeground &&
-                      // A listed task is a command or monitor, which owns no work.
-                      !roster.has(message.task_id) &&
-                      roster.values().some((task) => task.parentTaskId === message.task_id)
+                      awaited
+                        .values()
+                        .some((taskId) => roster.get(taskId)?.parentTaskId === message.task_id)
                     ) {
                       appliedSubagentOutcomes.add(message);
                       waitingSubagentNotices.set(message.task_id, message);
