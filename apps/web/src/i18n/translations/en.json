@@ -14107,7 +14107,6 @@
   "87ab4fefa7f7d7db": "Confidential DMs are one to one.",
   "1c3561a9f35e75b0": "Bots can't join confidential DMs.",
   "5913eb7e8dd09729": "Only you and this person can read it. It isn't covered by your org's records.",
-  "e0306de6157c31fb": "Your org can read standard DMs. Messages are kept forever and legal holds apply.",
   "bbba289849c2fec3": "Find people and bots",
   "5fa848c75da03853": ["Pick up to ", ["max"], " people or bots."],
   "104fe20dc5367745": [["picked"], " of ", ["max"], " picked"],

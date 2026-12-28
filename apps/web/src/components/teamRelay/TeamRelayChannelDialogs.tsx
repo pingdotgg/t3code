@@ -717,11 +717,11 @@ export function TeamRelayNewDmDialog({
           <DialogTitle>
             <T>New message</T>
           </DialogTitle>
-          <DialogDescription>
-            {useConfidential
-              ? gt`Only you and this person can read it. It isn't covered by your org's records.`
-              : gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
-          </DialogDescription>
+          {useConfidential ? (
+            <DialogDescription>
+              {gt`Only you and this person can read it. It isn't covered by your org's records.`}
+            </DialogDescription>
+          ) : null}
           <Input
             autoFocus
             className="mt-2"

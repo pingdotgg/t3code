@@ -5,7 +5,7 @@ import type {
   TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
-import { HashIcon, LockIcon, PencilIcon, ShieldIcon, UserPlusIcon } from "lucide-react";
+import { HashIcon, LockIcon, PencilIcon, UserPlusIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
@@ -62,19 +62,12 @@ export function TeamRelayConversationIntro({
         )}
         <div className="grid gap-1.5">
           <h2 className="font-bold text-xl">{title}</h2>
-          <p className="flex items-center gap-1.5 text-messaging-muted text-xs">
-            {confidential ? (
-              <>
-                <LockIcon aria-hidden className="size-3 shrink-0" />
-                {gt`End-to-end encrypted. Only you and this person can read it.`}
-              </>
-            ) : (
-              <>
-                <ShieldIcon aria-hidden className="size-3 shrink-0" />
-                {gt`Your org can read standard DMs. Messages are kept forever and legal holds apply.`}
-              </>
-            )}
-          </p>
+          {confidential ? (
+            <p className="flex items-center gap-1.5 text-messaging-muted text-xs">
+              <LockIcon aria-hidden className="size-3 shrink-0" />
+              {gt`End-to-end encrypted. Only you and this person can read it.`}
+            </p>
+          ) : null}
         </div>
         {others.length === 1 && openProfile ? (
           <Button variant="outline" size="sm" onClick={() => openProfile(others[0]!)}>
