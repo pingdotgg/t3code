@@ -43,7 +43,7 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
-import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
+import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
