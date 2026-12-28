@@ -12859,19 +12859,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ? []
           : yield* sql<{ distance: number }>`
               SELECT (
-                SELECT COUNT(*) ${allItems}
+                SELECT COUNT(*) FROM (
+                  SELECT 1 ${allItems}
                   AND (ordinal, turn_item_id) ${past} (
                     COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}),
                     json_extract(gap.value, '$.from.turn_item_id'))
                   AND (ordinal, turn_item_id) ${through} (
                     json_extract(gap.value, '$.to.ordinal'), json_extract(gap.value, '$.to.turn_item_id'))
+                  LIMIT ${ORDINAL_FINE_BUCKET_SIZE}
+                )
               ) AS distance
               FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
               ORDER BY gap.key`;
       let position = edge;
       const page: Array<Omit<TimelineIndexRow, "item"> & { position: number }> = [];
       for (const [i, key] of selected.entries()) {
-        position += (descending ? -1 : 1) * (distances[i]?.distance ?? 1);
+        const distance = distances[i]?.distance ?? 1;
+        // Once a gap fills a bucket, use the existing rank index instead of scanning the rest.
+        position =
+          distance === ORDINAL_FINE_BUCKET_SIZE
+            ? yield* local.visibleBefore(key.ordinal, key.turn_item_id)
+            : position + (descending ? -distance : distance);
         if (position <= after) break;
         page.push({
           sourceThreadId: threadId,
