@@ -88,8 +88,8 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
   owner's own lines and ordering survive agent writes.
 - **Into the prompt.** The first desktop call of each run (`desktop_observe` or `desktop_act`,
   since `open "App"` needs no look first) returns the note in a `memory` field. It travels with the tool result, so every provider gets it, including threads the pill
-  steers but did not start and ordinary threads that pick up the desktop. Once per run (not
-  once per thread) survives compaction. The note is capped at 3,600 bytes, below Codex's
+  steers but did not start and ordinary threads that pick up the desktop. A thread gets it once,
+  and again when the note changes or its context may have lost it (see the pill notes below). The note is capped at 3,600 bytes, below Codex's
   4,000-byte entry limit; the tool refuses additions past the cap and asks the agent to merge
   or remove entries.
 - **Writes.** `desktop_remember` (`key`, `about`, `fact`; omit `fact` to remove), a
@@ -151,8 +151,10 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
 - **The pill is a launcher, so the helper runs whenever desktop control is on.** `layerLauncher` builds
   `DesktopControl` at server startup (the MCP toolkit's copy is the same memoized layer), and it
   restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it steers
-  the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
-  stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
+  the turn of the thread that last used the desktop, or starts a thread in the scratch project. It
+  ends a running batch (`stopped: "steer"`, not a stop, so the turn may go on) only when
+  `VoiceIntent` says so: it has a stop word or revises what was sent. Anything else lets the batch
+  finish, and the server must then not mark that batch as behind either. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
 - **A request can land while no batch runs.** The agent is then already choosing its next batch
   from the old request, and sending the new one to the thread does not mean the agent has read it.
@@ -172,9 +174,15 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
   ended unfinished; the server restarts the session's running turn with it. Orchestration cannot
   retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to start on its best guess and let later
   pieces steer it, and to answer a piece it can't guess from with only "…", which the pill never
-  shows; that turn ends with no status word. The pill reports `heard` at most once a second while
+  shows. The pill reports `heard` at most once a second while
   the user talks, and the server asks a waiting agent to clarify after 4 s without one,
   once until the user says more or the agent replies in words.
+- **The pill never shows chat text.** A finished turn ends the working state with no word, and only
+  `tandem_speak_reply` (`DesktopControl.speakReply`) puts words in the pill or reads them aloud.
+- **Rules and memory are sent once per context.** Every copy in a tool result stays in the thread
+  and is read again on each later model call. They are resent only when their text changes or
+  `ContextEpoch` does (a finished compaction or a new provider session). `desktop_step` hides the
+  calls it makes, so it passes the rules on in its own result.
   `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
 - **What the pill asks for reaches other threads as the user's.** A `t3_thread_send` from a run
   that carries a pill message is stored as the user's, with its sender thread kept, and

@@ -109,11 +109,10 @@ let goReplay = Replay(
 expect(
   run(goReplay, careful: false),
   [
-    .send("Go", revises: false),
     .send("Go to the hub rollout.  thread", revises: false),
     .send("Thread.", revises: false),
   ],
-  "today's rule sends \"Go\" on its own")
+  "a bare \"Go\" is held until more arrives, even without careful endpointing")
 expect(
   run(goReplay, careful: true),
   [.send("Go to the hub rollout. Thread.", revises: false)],
@@ -376,7 +375,6 @@ if case .send(let corrected)? = rt.tick(at: 11.5), corrected.final, !corrected.c
   print("FAIL - contradictory final did not clear continuation")
 }
 
-// Punctuation on its own is a breath or a click to the speech engine, never a request.
 func check(_ passed: Bool, _ name: String) {
   if passed {
     print("ok - \(name)")
@@ -385,6 +383,67 @@ func check(_ passed: Bool, _ name: String) {
     print("FAIL - \(name)")
   }
 }
+
+// Only a stop or a revision ends the running batch; a follow-up waits its turn.
+check(!VoiceIntent.interrupts("then reply to Bryant about lunch", revises: false), "a follow-up does not interrupt")
+check(!VoiceIntent.interrupts("open the waiting room thread", revises: false), "\"waiting\" is not \"wait\"")
+for words in ["Stop.", "cancel that", "Wait", "hold on", "Never mind", "abort", "don’t send it", "do not send it"] {
+  check(VoiceIntent.interrupts(words, revises: false), "\"\(words)\" interrupts")
+}
+check(VoiceIntent.interrupts("Open the local model", revises: true), "a revision interrupts")
+
+let followSignal = StopSignal()
+let running = followSignal.request()
+followSignal.begin(generation: running)
+_ = followSignal.request(interrupt: VoiceIntent.interrupts("and then archive it", revises: false))
+expectStop(followSignal, nil, "unrelated speech leaves the running batch alone")
+_ = followSignal.request(interrupt: VoiceIntent.interrupts("stop", revises: false))
+expectStop(followSignal, "steer", "\"stop\" ends the running batch")
+
+/// Says `steps` to a real-time endpointer and returns what it sent.
+func realtime(_ steps: [(at: TimeInterval, text: String, final: Bool)], until: TimeInterval)
+  -> [RealtimeVoiceEndpointer.Utterance]
+{
+  var endpointer = RealtimeVoiceEndpointer(nextId: { "u" })
+  var pending = steps
+  var sent: [RealtimeVoiceEndpointer.Utterance] = []
+  var now = 0.0
+  while now <= until {
+    while let next = pending.first, next.at <= now + 1e-9 {
+      pending.removeFirst()
+      endpointer.heard(next.text, final: next.final, at: now)
+    }
+    if case .send(let utterance)? = endpointer.tick(at: now) { sent.append(utterance) }
+    now += 0.05
+  }
+  return sent
+}
+
+for opener in ["um", "hey tandem", "can you", "open", "so I want", "so I want to"] {
+  check(realtime([(0, opener, true)], until: 5).isEmpty, "\"\(opener)\" alone is held")
+}
+for noise in [".", "..", "...", "…"] {
+  check(realtime([(0, noise, true)], until: 5).isEmpty, "\"\(noise)\" never emits")
+  var legacy = VoiceEndpointer(careful: false)
+  legacy.heard(noise, final: true, at: 0)
+  check(legacy.tick(at: 5) == nil && legacy.flush(at: 6) == nil, "\"\(noise)\" is never a request")
+}
+check(realtime([(0, "hey tandem can you", false)], until: 0.7).isEmpty, "four opener words are not a draft")
+check(realtime([(0, "open Slack and,", false)], until: 0.7).isEmpty, "a three-word clause is not a draft yet")
+let held = realtime([(0, "can you", true), (3, "open the rollout thread", true)], until: 8)
+check(held.map(\.text) == ["can you open the rollout thread"], "a held opener goes out with what follows")
+check(held.first?.interrupt == false, "a new utterance does not interrupt")
+let stop = realtime([(0, "stop", false)], until: 0.7)
+check(stop.map(\.text) == ["stop"] && stop.first?.interrupt == true, "\"stop\" goes at once and interrupts")
+let stopThenMore = realtime([(0, "stop", false), (0.5, "stop that right now", false)], until: 2.5)
+check(stopThenMore.map(\.interrupt) == [true, false], "one spoken stop interrupts once")
+
+var asked = VoiceEndpointer(careful: true)
+asked.heard("open", final: true, at: 0)
+check(asked.tick(at: 10) == nil, "careful endpointing holds a bare opener")
+check(asked.flush(at: 11) == .send("open", revises: false), "Return sends a held opener")
+
+// Punctuation on its own is a breath or a click to the speech engine, never a request.
 for noise in ["", " ", ".", "..", "...", " . , ", ",", "?", "!", "…"] {
   check(!isMeaningfulUtterance(noise), "\"\(noise)\" is not an utterance")
 }
@@ -409,7 +468,6 @@ for noise in [".", ".."] {
     early == nil && realtime.tick(at: 5) == nil && realtime.flush(at: 6) == nil,
     "real-time endpointer drops \"\(noise)\"")
 }
-
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

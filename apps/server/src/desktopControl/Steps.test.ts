@@ -50,7 +50,12 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
-    show: () => Effect.die("Steps never show a reader card."),
+    speakReply: () =>
+      Effect.fail(new DesktopControlUnavailableError({ reason: "desktop_step never replies" })),
+    show: () =>
+      Effect.fail(
+        new DesktopControlUnavailableError({ reason: "Steps never show a reader card." }),
+      ),
   });
   const actor = Layer.succeed(Actor.Actor, {
     configured: Effect.succeed(options.configured ?? true),
