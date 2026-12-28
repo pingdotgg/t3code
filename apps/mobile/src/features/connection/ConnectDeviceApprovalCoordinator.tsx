@@ -1,8 +1,10 @@
 import { useMessages, getMessages, msg, plural, part, type M } from "gt-react-native";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
+  answerConnectDevices,
   connectDeviceNotice,
   markConnectDevicesSeen as advanceConnectDevicesSeen,
+  pruneConnectDevicesAnswered,
   unseenConnectDevices,
   type WatchedConnectHost,
 } from "@t3tools/client-runtime/connect-device-notices";
@@ -86,19 +88,38 @@ const announcedHosts = new Map<EnvironmentId, WatchedHost>();
 let ownDeviceKey: Promise<string | null> | undefined;
 const loadOwnDeviceKey = () => (ownDeviceKey ??= authEnvironment.loadDeviceKey(appAtomRegistry));
 
-const loadSeenThrough = async () => {
+const loadNoticeState = async () => {
   const preferences = await loadPreferences().catch(() => null);
-  return preferences === null ? null : (preferences.connectDevicesSeenThrough ?? {});
+  return preferences === null
+    ? null
+    : {
+        seen: preferences.connectDevicesSeenThrough ?? {},
+        answered: preferences.connectDevicesAnswered ?? {},
+      };
 };
 
-const markConnectDevicesSeen = (
-  hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
-) =>
+type NewestHosts = ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly newest: number;
+}>;
+
+const markConnectDevicesSeen = (hosts: NewestHosts) =>
   updatePreferences((current) => ({
     connectDevicesSeenThrough: advanceConnectDevicesSeen(
       current.connectDevicesSeenThrough ?? {},
       hosts,
     ),
+  })).catch(() => undefined);
+
+const answerNewDeviceNotice = (hosts: Parameters<typeof answerConnectDevices>[1] & NewestHosts) =>
+  updatePreferences((current) => ({
+    connectDevicesSeenThrough: advanceConnectDevicesSeen(
+      current.connectDevicesSeenThrough ?? {},
+      hosts,
+    ),
+    connectDevicesAnswered: answerConnectDevices(current.connectDevicesAnswered ?? {}, hosts, [
+      ...announcedHosts.values(),
+    ]),
   })).catch(() => undefined);
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
@@ -118,12 +139,13 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
     const m = await getMessages();
-    const seen = await loadSeenThrough();
-    if (seen === null) return answer("done");
+    const stored = await loadNoticeState();
+    if (stored === null) return answer("done");
     const { quiet, ...notice } = connectDeviceNotice(
       [...announcedHosts.values()],
-      seen,
+      stored.seen,
       await loadOwnDeviceKey(),
+      () => stored.answered,
     );
     if (quiet.length > 0) void markConnectDevicesSeen(quiet);
     const [firstHost] = notice.hosts;
@@ -160,14 +182,14 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
         {
           text: m(msg({ context: "button, look at a device before deciding about it" })`Review`),
           onPress: () => {
-            void markConnectDevicesSeen(notice.hosts).then(() => answer("done"));
+            void answerNewDeviceNotice(notice.hosts).then(() => answer("done"));
             reviewDevices(notice.devices);
           },
         },
         {
           text: m(msg("OK")),
           onPress: () => {
-            void markConnectDevicesSeen(notice.hosts).then(() => answer("done"));
+            void answerNewDeviceNotice(notice.hosts).then(() => answer("done"));
           },
         },
       ],
@@ -196,9 +218,18 @@ function NewConnectDeviceWatcher(props: {
       announce: props.announce,
       devices: current,
     });
-    const seen = await loadSeenThrough();
+    const stored = await loadNoticeState();
+    const host = announcedHosts.get(props.environmentId);
     // The host went away while preferences loaded.
-    if (seen === null || announcedHosts.get(props.environmentId)?.devices !== current) return;
+    if (stored === null || host?.devices !== current) return;
+    const { seen, answered } = stored;
+    if (pruneConnectDevicesAnswered(answered, [host]) !== answered) {
+      void updatePreferences((latest) => ({
+        connectDevicesAnswered: pruneConnectDevicesAnswered(latest.connectDevicesAnswered ?? {}, [
+          host,
+        ]),
+      })).catch(() => undefined);
+    }
     const seenThrough = seen[props.environmentId];
     const { unseen, newest } = unseenConnectDevices(current, seenThrough);
     if (!props.announce || unseen.length === 0) {
@@ -207,11 +238,15 @@ function NewConnectDeviceWatcher(props: {
       }
       return;
     }
-    // Rare from here on: only a key that arrived waits for this client's own key, and only then
-    // are the other hosts read for keys already answered for elsewhere.
+    // Rare from here on: only a key that arrived waits for this client's own key.
     const ownKey = await loadOwnDeviceKey();
     if (announcedHosts.get(props.environmentId)?.devices !== current) return;
-    const { quiet } = connectDeviceNotice([...announcedHosts.values()], seen, ownKey);
+    const { quiet } = connectDeviceNotice(
+      [...announcedHosts.values()],
+      seen,
+      ownKey,
+      () => answered,
+    );
     const known = quiet.find((host) => host.environmentId === props.environmentId);
     if (known !== undefined) {
       await markConnectDevicesSeen([known]);

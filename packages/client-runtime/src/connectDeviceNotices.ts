@@ -43,24 +43,67 @@ export function mergeUnseenConnectDevices<
   return { hosts: reached, devices: [...devices.values()] };
 }
 
-/**
- * Per-host watermarks as each client stores them: `seenThrough` under the environment id, and
- * under `since:<environment id>` the watermark the client started that host at. Keys that were
- * already there at the start were never shown to anyone, so they vouch for nothing.
- */
-export type ConnectDevicesSeen = Readonly<Record<string, number>>;
-
-const sinceKey = (environmentId: string) => `since:${environmentId}`;
-
 export function markConnectDevicesSeen(
-  seen: ConnectDevicesSeen,
+  seen: Readonly<Record<string, number>>,
   hosts: ReadonlyArray<{ readonly environmentId: string; readonly newest: number }>,
-): ConnectDevicesSeen {
-  const next: Record<string, number> = { ...seen };
+): Readonly<Record<string, number>> {
+  const next = { ...seen };
   for (const { environmentId, newest } of hosts) {
-    const seenThrough = next[environmentId];
-    next[environmentId] = Math.max(seenThrough ?? 0, newest);
-    next[sinceKey(environmentId)] ??= seenThrough ?? newest;
+    next[environmentId] = Math.max(next[environmentId] ?? 0, newest);
+  }
+  return next;
+}
+
+/**
+ * Keys whose notice the user answered, as each client stores them: the key's approval time on
+ * that host under `<environment id>:<thumbprint>`. An entry outlives its host being offline.
+ */
+export type ConnectDevicesAnswered = Readonly<Record<string, number>>;
+
+type ListedHost = Pick<WatchedConnectHost, "environmentId" | "devices">;
+
+const lists = (host: ListedHost | undefined, thumbprint: string, approvedAt: number) =>
+  host?.devices.some(
+    (device) =>
+      device.proofKeyThumbprint === thumbprint &&
+      device.approvedAt.epochMilliseconds === approvedAt,
+  ) === true;
+
+/**
+ * Forgets answered keys that a loaded host no longer lists with that approval time, so a revoked
+ * key is announced again. Returns the same record when nothing changed.
+ */
+export function pruneConnectDevicesAnswered(
+  answered: ConnectDevicesAnswered,
+  hosts: ReadonlyArray<ListedHost>,
+): ConnectDevicesAnswered {
+  let next: Record<string, number> | undefined;
+  for (const entry in answered) {
+    const split = entry.lastIndexOf(":");
+    const host = hosts.find(({ environmentId }) => environmentId === entry.slice(0, split));
+    if (host === undefined || lists(host, entry.slice(split + 1), answered[entry]!)) continue;
+    next ??= { ...answered };
+    delete next[entry];
+  }
+  return next ?? answered;
+}
+
+/** Remembers an answered notice's keys, those its host still lists: an alert can outlive them. */
+export function answerConnectDevices(
+  answered: ConnectDevicesAnswered,
+  notice: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly unseen: ReadonlyArray<AuthConnectDevice>;
+  }>,
+  hosts: ReadonlyArray<ListedHost>,
+): ConnectDevicesAnswered {
+  const next = { ...answered };
+  for (const { environmentId, unseen } of notice) {
+    const host = hosts.find((listed) => listed.environmentId === environmentId);
+    for (const { proofKeyThumbprint, approvedAt } of unseen) {
+      if (!lists(host, proofKeyThumbprint, approvedAt.epochMilliseconds)) continue;
+      next[`${environmentId}:${proofKeyThumbprint}`] = approvedAt.epochMilliseconds;
+    }
   }
   return next;
 }
@@ -74,30 +117,23 @@ export interface WatchedConnectHost {
 
 /**
  * The notice the watched hosts call for, and the `quiet` hosts whose watermark moves without one.
- * Not announced: `ownKey`, and a key still listed on a host where it arrived while this client
- * watched and the watermark passed it. A revoked key is listed nowhere, so it is announced again.
+ * Not announced: `ownKey`, and a key answered for on any host. `answered` is only read when a
+ * key arrived, and a loaded host that no longer lists a key does not vouch for it.
  */
 export function connectDeviceNotice<Host extends WatchedConnectHost>(
   hosts: ReadonlyArray<Host>,
-  seen: ConnectDevicesSeen,
+  seen: Readonly<Record<string, number>>,
   ownKey: string | null,
+  answered: () => ConnectDevicesAnswered,
 ) {
   const looked = hosts.map((host) => {
     const { unseen, newest } = unseenConnectDevices(host.devices, seen[host.environmentId]);
     return { ...host, unseen: host.announce ? unseen : [], newest };
   });
   const familiar = new Set<string>(ownKey === null ? [] : [ownKey]);
-  // Other hosts' lists are only read when there is something to announce.
   if (looked.some((host) => host.unseen.length > 0)) {
-    for (const host of looked) {
-      const seenThrough = seen[host.environmentId];
-      if (seenThrough === undefined) continue;
-      const since = seen[sinceKey(host.environmentId)] ?? seenThrough;
-      const through = host.announce ? seenThrough : host.newest;
-      for (const { proofKeyThumbprint, approvedAt } of host.devices) {
-        const at = approvedAt.epochMilliseconds;
-        if (at > since && at <= through) familiar.add(proofKeyThumbprint);
-      }
+    for (const entry in pruneConnectDevicesAnswered(answered(), hosts)) {
+      familiar.add(entry.slice(entry.lastIndexOf(":") + 1));
     }
   }
   const remaining = looked.map((host) =>

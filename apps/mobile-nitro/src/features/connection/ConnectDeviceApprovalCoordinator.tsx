@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
+  answerConnectDevices,
   connectDeviceNotice,
   markConnectDevicesSeen as advanceConnectDevicesSeen,
+  pruneConnectDevicesAnswered,
   unseenConnectDevices,
   type WatchedConnectHost,
 } from "@t3tools/client-runtime/connect-device-notices";
@@ -107,9 +109,12 @@ const loadOwnDeviceKey = () => (ownDeviceKey ??= authEnvironment.loadDeviceKey(a
 
 const readSeenThrough = () => readPreferences().connectDevicesSeenThrough;
 
-const markConnectDevicesSeen = (
-  hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
-) => {
+type NewestHosts = ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly newest: number;
+}>;
+
+const markConnectDevicesSeen = (hosts: NewestHosts) => {
   return savePreferences({
     connectDevicesSeenThrough: advanceConnectDevicesSeen(
       readPreferences().connectDevicesSeenThrough,
@@ -117,6 +122,18 @@ const markConnectDevicesSeen = (
     ),
   }).catch(() => undefined);
 };
+
+const answerNewDeviceNotice = (hosts: Parameters<typeof answerConnectDevices>[1] & NewestHosts) => {
+  const current = readPreferences();
+  return savePreferences({
+    connectDevicesSeenThrough: advanceConnectDevicesSeen(current.connectDevicesSeenThrough, hosts),
+    connectDevicesAnswered: answerConnectDevices(current.connectDevicesAnswered, hosts, [
+      ...announcedHosts.values(),
+    ]),
+  }).catch(() => undefined);
+};
+
+const readAnswered = () => readPreferences().connectDevicesAnswered;
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
   const [device, ...others] = devices;
@@ -145,6 +162,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       [...announcedHosts.values()],
       readSeenThrough(),
       ownKey,
+      readAnswered,
     );
     if (quiet.length > 0) void markConnectDevicesSeen(quiet);
     const [firstHost] = notice.hosts;
@@ -184,7 +202,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       ],
     );
     if (choice === 0 || choice === 1) {
-      await markConnectDevicesSeen(notice.hosts);
+      await answerNewDeviceNotice(notice.hosts);
       answer("done");
       if (choice === 0) reviewDevices(notice.devices);
     } else {
@@ -220,26 +238,26 @@ function NewConnectDeviceWatcher(props: {
     if (devices === undefined) return;
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
-      announcedHosts.set(environmentId, {
-        environmentId,
-        label: environmentLabel,
-        announce,
-        devices,
-      });
+      const host = { environmentId, label: environmentLabel, announce, devices };
+      announcedHosts.set(environmentId, host);
+      const answered = pruneConnectDevicesAnswered(readAnswered(), [host]);
+      if (answered !== readAnswered()) {
+        void savePreferences({ connectDevicesAnswered: answered }).catch(() => undefined);
+      }
       const seenThrough = readSeenThrough()[environmentId];
       const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
       if (!announce || unseen.length === 0) {
         if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
         return;
       }
-      // Rare from here on: only a key that arrived waits for this client's own key, and only then
-      // are the other hosts read for keys already answered for elsewhere.
+      // Rare from here on: only a key that arrived waits for this client's own key.
       const ownKey = await loadOwnDeviceKey();
       if (announcedHosts.get(environmentId)?.devices !== devices) return;
       const { quiet } = connectDeviceNotice(
         [...announcedHosts.values()],
         readSeenThrough(),
         ownKey,
+        readAnswered,
       );
       const known = quiet.find((host) => host.environmentId === environmentId);
       if (known !== undefined) {

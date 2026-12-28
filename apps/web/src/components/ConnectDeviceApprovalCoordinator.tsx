@@ -8,8 +8,11 @@ import {
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  answerConnectDevices,
   connectDeviceNotice,
+  type ConnectDevicesAnswered,
   markConnectDevicesSeen,
+  pruneConnectDevicesAnswered,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
@@ -100,6 +103,23 @@ let ownDeviceKey: Promise<string | null> | undefined;
 const CONNECT_DEVICES_SEEN_KEY = "t3code:connect-devices-seen-through";
 const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
 
+const CONNECT_DEVICES_ANSWERED_KEY = "t3code:connect-devices-answered";
+// Storage is read once and again only when a key arrives; another tab may have answered since.
+let answeredDevices: ConnectDevicesAnswered | undefined;
+const readAnswered = () =>
+  (answeredDevices = readLocalStorageValue(
+    CONNECT_DEVICES_ANSWERED_KEY,
+    {},
+    ConnectDevicesSeenThrough,
+  ));
+const updateAnswered = (update: (current: ConnectDevicesAnswered) => ConnectDevicesAnswered) =>
+  writeLocalStorageValue(
+    CONNECT_DEVICES_ANSWERED_KEY,
+    (current) => (answeredDevices = update(current)),
+    {},
+    ConnectDevicesSeenThrough,
+  );
+
 /**
  * One toast for every new device, however many environments it signed in to. Devices approved
  * by hand are already known, so hosts that require approval only move their watermark.
@@ -131,7 +151,15 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
         {},
         ConnectDevicesSeenThrough,
       );
-    const { quiet, ...notice } = connectDeviceNotice(watched, seen, ownKey ?? null);
+    const remembered = answeredDevices ?? readAnswered();
+    if (pruneConnectDevicesAnswered(remembered, watched) !== remembered) {
+      updateAnswered((current) => pruneConnectDevicesAnswered(current, watched));
+    }
+    const { quiet, ...notice } = connectDeviceNotice(watched, seen, ownKey ?? null, readAnswered);
+    const answer = () => {
+      markSeen(notice.hosts);
+      updateAnswered((current) => answerConnectDevices(current, notice.hosts, watched));
+    };
     if (quiet.length > 0) markSeen(quiet);
     // Only a notice waits for this client's own key, which is loaded once and only then.
     if (ownKey === undefined) {
@@ -189,7 +217,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       actionProps: {
         children: m(msg({ context: "verb, opens the device in settings" })`Review`),
         onClick: () => {
-          markSeen(notice.hosts);
+          answer();
           close();
           void navigate({
             to: "/settings/access",
@@ -200,7 +228,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       data: {
         hideCopyButton: true,
         onClose: () => {
-          markSeen(notice.hosts);
+          answer();
           // A dismissed toast is gone, so the next unseen device needs a new one.
           if (shown.current?.renderedKey === renderedKey) shown.current = null;
         },

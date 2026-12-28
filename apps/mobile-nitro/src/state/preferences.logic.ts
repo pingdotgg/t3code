@@ -301,6 +301,8 @@ const Preferences = Schema.Struct({
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
+  /** T3 Connect devices whose notice was answered, as `client-runtime` keys them. */
+  connectDevicesAnswered: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
   dictationEnabled: Schema.Boolean,
@@ -371,6 +373,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openedWrapped2026: false,
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
+  connectDevicesAnswered: {},
   microphones: [],
   dictationEnabled: true,
   rawAudioEnabled: null,
@@ -397,6 +400,14 @@ const cachedSchemaIs = <A>(schema: Schema.Schema<A>): ((u: unknown) => u is A) =
 
 const boolOr = (value: unknown, fallback: boolean): boolean =>
   typeof value === "boolean" ? value : fallback;
+
+const numberRecordOr = (value: unknown): Record<string, number> =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.values(value).every((v) => typeof v === "number")
+    ? (value as Record<string, number>)
+    : {};
 
 const stringOr = (value: unknown, fallback: string): string =>
   typeof value === "string" ? value : fallback;
@@ -619,13 +630,8 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.reviewPrompt,
       DEFAULT_PREFERENCES.reviewPrompt,
     ),
-    connectDevicesSeenThrough:
-      typeof record.connectDevicesSeenThrough === "object" &&
-      record.connectDevicesSeenThrough !== null &&
-      !Array.isArray(record.connectDevicesSeenThrough) &&
-      Object.values(record.connectDevicesSeenThrough).every((v) => typeof v === "number")
-        ? (record.connectDevicesSeenThrough as Record<string, number>)
-        : DEFAULT_PREFERENCES.connectDevicesSeenThrough,
+    connectDevicesSeenThrough: numberRecordOr(record.connectDevicesSeenThrough),
+    connectDevicesAnswered: numberRecordOr(record.connectDevicesAnswered),
     microphones:
       Array.isArray(record.microphones) && record.microphones.length > 0
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))

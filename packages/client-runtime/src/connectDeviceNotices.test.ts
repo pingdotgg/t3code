@@ -3,9 +3,11 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  answerConnectDevices,
   connectDeviceNotice,
-  type ConnectDevicesSeen,
+  type ConnectDevicesAnswered,
   markConnectDevicesSeen,
+  pruneConnectDevicesAnswered,
   mergeUnseenConnectDevices,
   unseenConnectDevices,
   type WatchedConnectHost,
@@ -55,81 +57,93 @@ describe("connectDeviceNotice", () => {
   const host = (
     environmentId: string,
     devices: ReadonlyArray<AuthConnectDevice>,
-  ): WatchedConnectHost => ({ environmentId, announce: true, devices });
-  /** What a client does with every evaluation: save the quiet hosts, and the notice once answered. */
-  const settle = (
-    hosts: ReadonlyArray<WatchedConnectHost>,
-    seen: ConnectDevicesSeen,
-    answer = true,
-  ) => {
-    const notice = connectDeviceNotice(hosts, seen, "own");
+    announce = true,
+  ): WatchedConnectHost => ({ environmentId, announce, devices });
+  interface Stored {
+    readonly seen: Readonly<Record<string, number>>;
+    readonly answered: ConnectDevicesAnswered;
+  }
+  const fresh: Stored = { seen: {}, answered: {} };
+  /** What a client does with every evaluation: prune, save the quiet hosts, and answer the notice. */
+  const settle = (hosts: ReadonlyArray<WatchedConnectHost>, stored: Stored, answer = true) => {
+    const answered = pruneConnectDevicesAnswered(stored.answered, hosts);
+    const notice = connectDeviceNotice(hosts, stored.seen, "own", () => answered);
     return {
       announced: notice.devices.map(({ proofKeyThumbprint }) => proofKeyThumbprint),
       on: notice.hosts.map(({ environmentId }) => environmentId),
-      seen: markConnectDevicesSeen(seen, [...notice.quiet, ...(answer ? notice.hosts : [])]),
+      seen: markConnectDevicesSeen(stored.seen, [...notice.quiet, ...(answer ? notice.hosts : [])]),
+      answered: answer ? answerConnectDevices(answered, notice.hosts, hosts) : answered,
     };
   };
 
   it("does not announce this client's own key when it arrives after the first look", () => {
-    const first = settle([host("a", []), host("b", [])], {});
+    const first = settle([host("a", []), host("b", [])], fresh);
     const own = device("own", 2_000);
-    const stranger = device("stranger", 3_000);
-    const later = settle([host("a", [own, stranger]), host("b", [])], first.seen);
+    const later = settle([host("a", [own, device("stranger", 3_000)]), host("b", [])], first);
 
     expect(first.announced).toEqual([]);
     expect(later).toMatchObject({ announced: ["stranger"], on: ["a"] });
-    expect(settle([host("a", [own]), host("b", [])], first.seen)).toMatchObject({
+    expect(settle([host("a", [own]), host("b", [])], first)).toMatchObject({
       announced: [],
       seen: { a: 2_000 },
     });
   });
 
-  it("announces a key once across hosts until it is revoked where it was answered for", () => {
+  it("announces an answered key once across hosts, also while its first host is not loaded", () => {
     const phone = device("phone", 2_000);
-    const start = settle([host("a", []), host("b", [])], {});
-    const answered = settle([host("a", [phone]), host("b", [])], start.seen);
-    const phoneOnB = device("phone", 5_000);
-    const reached = settle([host("a", [phone]), host("b", [phoneOnB])], answered.seen);
+    const start = settle([host("a", []), host("b", [])], fresh);
+    const answered = settle([host("a", [phone]), host("b", [])], start);
+    const phoneOnB = host("b", [device("phone", 5_000)]);
 
     expect(answered).toMatchObject({ announced: ["phone"], on: ["a"] });
-    expect(reached).toMatchObject({ announced: [], seen: { b: 5_000 } });
-    // Revoked on A, or A no longer watched: nothing vouches for the key.
-    expect(settle([host("a", []), host("b", [phoneOnB])], answered.seen).announced).toEqual([
-      "phone",
-    ]);
-    expect(settle([host("b", [phoneOnB])], answered.seen).announced).toEqual(["phone"]);
+    expect(settle([host("a", [phone]), phoneOnB], answered)).toMatchObject({
+      announced: [],
+      seen: { b: 5_000 },
+    });
+    expect(settle([phoneOnB], answered).announced).toEqual([]);
   });
 
-  it("still announces a key that was only there when this client first looked", () => {
-    const old = device("old", 1_000);
-    const start = settle([host("a", []), host("b", [old])], {});
+  it("announces a key again once the host it was answered on stops listing it", () => {
+    const start = settle([host("a", []), host("b", [])], fresh);
+    const answered = settle([host("a", [device("phone", 2_000)]), host("b", [])], start);
+    // A loads without the key and goes away before the key reaches B.
+    const revoked = settle([host("a", [])], answered);
 
-    expect(start.announced).toEqual([]);
-    expect(settle([host("a", [device("old", 4_000)]), host("b", [old])], start.seen)).toMatchObject(
-      { announced: ["old"], on: ["a"] },
+    expect(settle([host("b", [device("phone", 5_000)])], revoked).announced).toEqual(["phone"]);
+  });
+
+  it("does not let an alert answered after its key was revoked vouch for the key", () => {
+    const start = settle([host("a", []), host("b", [])], fresh);
+    const shown = connectDeviceNotice(
+      [host("a", [device("phone", 2_000)])],
+      start.seen,
+      null,
+      () => ({}),
     );
+    const late = answerConnectDevices(start.answered, shown.hosts, [host("a", [])]);
+
+    expect(late).toEqual({});
+  });
+
+  it("does not take a key on a host that requires approval for one somebody approved", () => {
+    const start = settle([host("a", []), host("b", [])], fresh);
+    // X got into A unanswered, then approval was turned on there, then X reached B.
+    const x = device("x", 2_000);
+    const later = settle([host("a", [x], false), host("b", [device("x", 3_000)])], start);
+
+    expect(later).toMatchObject({ announced: ["x"], on: ["b"], seen: { a: 2_000 } });
   });
 
   it("saves a quiet host's first look while another host has a notice open", () => {
-    const start = settle([host("a", [])], {});
-    const open = settle([host("a", [device("x", 2_000)]), host("b", [])], start.seen, false);
+    const start = settle([host("a", [])], fresh);
+    const open = settle([host("a", [device("x", 2_000)]), host("b", [])], start, false);
     const next = settle(
       [host("a", [device("x", 2_000)]), host("b", [device("y", 3_000)])],
-      open.seen,
+      open,
       false,
     );
 
     expect(open.seen).toMatchObject({ b: 0 });
     expect(next.announced).toEqual(["x", "y"]);
-  });
-
-  it("counts a key approved by hand as known on the hosts that skip approval", () => {
-    const start = settle([{ ...host("a", []), announce: false }, host("b", [])], {});
-    const approved = { ...host("a", [device("phone", 2_000)]), announce: false };
-
-    expect(settle([approved, host("b", [device("phone", 3_000)])], start.seen)).toMatchObject({
-      announced: [],
-      seen: { a: 2_000, b: 3_000 },
-    });
   });
 });

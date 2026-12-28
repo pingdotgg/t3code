@@ -165,6 +165,8 @@ export interface Preferences {
   readonly collapsedProjectGroups?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
+  /** T3 Connect devices whose notice was answered, as `client-runtime` keys them. */
+  readonly connectDevicesAnswered?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** The store release whose update notice was swiped away. */
   readonly dismissedStoreUpdate?: string;
@@ -296,6 +298,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
+    connectDevicesAnswered?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
     dismissedStoreUpdate?: string;
     openedWrapped2026?: boolean;
@@ -444,12 +447,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       (key): key is string => typeof key === "string",
     );
   }
-  if (
-    typeof parsed.connectDevicesSeenThrough === "object" &&
-    parsed.connectDevicesSeenThrough !== null
-  ) {
-    preferences.connectDevicesSeenThrough = Object.fromEntries(
-      Object.entries(parsed.connectDevicesSeenThrough).filter(
+  for (const field of ["connectDevicesSeenThrough", "connectDevicesAnswered"] as const) {
+    const stored = parsed[field];
+    if (typeof stored !== "object" || stored === null) continue;
+    preferences[field] = Object.fromEntries(
+      Object.entries(stored).filter(
         (entry): entry is [string, number] => typeof entry[1] === "number",
       ),
     );
