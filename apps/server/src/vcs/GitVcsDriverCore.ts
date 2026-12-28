@@ -231,8 +231,6 @@ const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
-// Covers a status poll served from the 15 second fetch cache plus a wait for the checkout lease.
-const FAST_FORWARD_FETCH_MAX_AGE = Duration.minutes(1);
 const REPOSITORY_PATHS_CACHE_CAPACITY = 2_048;
 const REPOSITORY_PATHS_CACHE_TTL = Duration.minutes(10);
 const REPOSITORY_PATHS_REFRESH_COALESCE_TTL = Duration.seconds(5);
@@ -1701,15 +1699,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
   const remoteHeadRefreshedAt = new Map<string, number>();
-  const statusFetchSucceededAt = new Map<string, number>();
-  const recordStatusFetchSuccess = Effect.fnUntraced(function* (key: string) {
-    statusFetchSucceededAt.delete(key);
-    statusFetchSucceededAt.set(key, yield* Clock.currentTimeMillis);
-    if (statusFetchSucceededAt.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
-      const oldestKey = statusFetchSucceededAt.keys().next().value;
-      if (oldestKey !== undefined) statusFetchSucceededAt.delete(oldestKey);
-    }
-  });
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
 
@@ -3161,7 +3150,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               statusRemoteRefreshFailures.delete(key);
             }),
           ),
-          Effect.tap(() => recordStatusFetchSuccess(key)),
           Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
           Effect.asVoid,
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
@@ -7336,10 +7324,103 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   }, Effect.scoped);
 
-  // An automatic pull follows a status fetch, so the commits are already here and no transport is
-  // needed. `git pull`'s own fetch had no deadline and ran while the caller held the checkout lease.
+  const fastForwardFailure = (
+    operation: string,
+    cwd: string,
+    args: ReadonlyArray<string>,
+    result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
+  ) => {
+    const reason = classifyGitFailure(result.stderr);
+    return new GitCommandError({
+      ...gitCommandContext({ operation, cwd, args }),
+      ...(reason === null ? {} : { reason }),
+      detail: pullFailureDetail(result.stderr),
+      exitCode: result.exitCode,
+      stdoutLength: result.stdout.length,
+      stderrLength: result.stderr.length,
+    });
+  };
+
+  // `git pull` split in two, so that only the local half runs under the caller's checkout lease.
+  // This half is everything that talks to a remote. Like the pull it replaces it has no deadline
+  // and keeps the server's own Git authentication environment.
+  const prepareFastForward: GitVcsDriver.GitVcsDriver["Service"]["prepareFastForward"] = Effect.fn(
+    "prepareFastForward",
+  )(function* (cwd, branch) {
+    const operation = "GitVcsDriver.prepareFastForward";
+    const [upstream, config] = yield* Effect.all(
+      [
+        runGitStdout(
+          operation,
+          cwd,
+          [
+            "for-each-ref",
+            "--format=%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+            `refs/heads/${branch}`,
+          ],
+          true,
+        ),
+        runGitStdout(
+          operation,
+          cwd,
+          [
+            "config",
+            "--get-regexp",
+            "^(submodule\\.recurse|extensions\\.partialclone|remote\\..*\\.promisor)$",
+          ],
+          true,
+        ),
+      ],
+      { concurrency: 2 },
+    );
+    const [upstreamRef = "", remote = "", remoteRef = ""] =
+      trimAsciiWhitespace(upstream).split("\0");
+    const settings = config.split("\n").map((line) => line.trim().split(" "));
+    const updateSubmodules = settings.some(
+      ([key, value]) => key === "submodule.recurse" && /^(true|yes|on|1|)$/i.test(value ?? ""),
+    );
+    const partialClone = settings.some(([key]) => key !== "submodule.recurse" && key !== "");
+    if (upstreamRef === "") {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd, args: ["fetch"] }),
+        detail: "Current branch has no upstream configured. Push with upstream first.",
+      });
+    }
+    const options = { timeoutMs: null, appendTruncationMarker: true, allowNonZeroExit: true };
+    if (remote !== "" && remote !== "." && remoteRef !== "") {
+      // A status fetch still running holds the locks of the refs this fetch moves.
+      const pending = statusFetches.get(`${yield* resolveGitCommonDir(cwd)}\0${remote}`);
+      if (pending) yield* Fiber.await(pending.fiber);
+      // Naming the branch makes Git fail when the remote no longer has it, and keeps another
+      // ref's failure out of this fetch. `submodule update` fetches a commit its submodule lacks,
+      // so the submodules are fetched here even where `fetch.recurseSubmodules` turns that off.
+      const args = [
+        "fetch",
+        ...(updateSubmodules ? ["--recurse-submodules=yes"] : []),
+        // FETCH_HEAD is written without a lock; overlapping a user's `git pull` makes that pull fail.
+        "--no-write-fetch-head",
+        "--",
+        remote,
+        remoteRef,
+      ];
+      const result = yield* executeGitWithStableDiagnostics(operation, cwd, args, options);
+      if (result.exitCode !== 0) return yield* fastForwardFailure(operation, cwd, args, result);
+    }
+    const commit = trimAsciiWhitespace(
+      yield* runGitStdout(operation, cwd, ["rev-parse", "--verify", `${upstreamRef}^{commit}`]),
+    );
+    if (partialClone) {
+      // A partial clone downloads file contents when it checks them out. A diff that reads them
+      // downloads the same ones first.
+      const args = ["diff", "--shortstat", "HEAD", commit];
+      const result = yield* executeGitWithStableDiagnostics(operation, cwd, args, options);
+      if (result.exitCode !== 0) return yield* fastForwardFailure(operation, cwd, args, result);
+    }
+    return { commit, updateSubmodules };
+  });
+
   const fastForwardToUpstream: GitVcsDriver.GitVcsDriver["Service"]["fastForwardToUpstream"] =
-    Effect.fn("fastForwardToUpstream")(function* (cwd) {
+    Effect.fn("fastForwardToUpstream")(function* (cwd, prepared) {
       const operation = "GitVcsDriver.fastForwardToUpstream";
       const [beforeSha = "", upstreamSha = "", headRef = "", upstreamFullRef = ""] =
         (yield* runGitStdout(
@@ -7351,27 +7432,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .split("\n")
           .map(trimAsciiWhitespace);
       const refName = branchNameFromHeadRef(headRef);
-      const args = ["merge", "--ff-only", upstreamSha];
-      const fail = (detail: string) =>
-        new GitCommandError({ ...gitCommandContext({ operation, cwd, args }), detail });
-      if (!refName || !upstreamFullRef.startsWith("refs/")) {
-        return yield* fail("Current branch has no fetched upstream to fast-forward to.");
-      }
-      const remote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
-      if (remote && remote !== ".") {
-        // Status keeps showing the last fetched refs when its fetch fails or is still running.
-        // Those can name a commit the remote has since withdrawn, which `git pull` never installed.
-        const fetchedAt = statusFetchSucceededAt.get(
-          `${yield* resolveGitCommonDir(cwd)}\0${remote}`,
-        );
-        if (
-          fetchedAt === undefined ||
-          (yield* Clock.currentTimeMillis) - fetchedAt >
-            Duration.toMillis(FAST_FORWARD_FETCH_MAX_AGE)
-        ) {
-          return yield* fail("The upstream has not been fetched recently enough to fast-forward.");
-        }
-      }
+      // Only the prepared commit is known to be on the remote with everything it needs here.
+      if (!refName || upstreamSha !== prepared.commit) return null;
       const result = {
         refName,
         upstreamRef: upstreamFullRef.replace(/^refs\/(?:remotes|heads)\//, ""),
@@ -7379,32 +7441,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (beforeSha === upstreamSha) return { status: "skipped_up_to_date" as const, ...result };
       // A deadline would kill git mid-checkout (e.g. a slow LFS smudge) and strand a half-updated tree.
       const run = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
-        const { exitCode, stdout, stderr } = yield* executeGitWithStableDiagnostics(
-          operation,
-          cwd,
-          args,
-          { timeoutMs: null, appendTruncationMarker: true, allowNonZeroExit: true },
-        );
-        if (exitCode === 0) return;
-        const reason = classifyGitFailure(stderr);
-        return yield* new GitCommandError({
-          ...gitCommandContext({ operation, cwd, args }),
-          ...(reason === null ? {} : { reason }),
-          detail: pullFailureDetail(stderr),
-          exitCode,
-          stdoutLength: stdout.length,
-          stderrLength: stderr.length,
+        const result = yield* executeGitWithStableDiagnostics(operation, cwd, args, {
+          timeoutMs: null,
+          appendTruncationMarker: true,
+          allowNonZeroExit: true,
         });
+        if (result.exitCode !== 0) return yield* fastForwardFailure(operation, cwd, args, result);
       });
-      yield* run(args);
+      yield* run(["merge", "--ff-only", prepared.commit]);
       // Unlike `git pull`, `git merge` leaves submodules behind under `submodule.recurse`.
-      const recurse = yield* runGitStdout(
-        operation,
-        cwd,
-        ["config", "--type=bool", "--get", "submodule.recurse"],
-        true,
-      );
-      if (trimAsciiWhitespace(recurse) === "true") {
+      if (prepared.updateSubmodules) {
         yield* run(["submodule", "update", "--recursive", "--checkout"]);
       }
       return { status: "pulled" as const, ...result };
@@ -12874,9 +12920,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
       return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
     }),
-    // No pull lock: this writes no FETCH_HEAD, so it never waits out another pull's network fetch.
-    fastForwardToUpstream: Effect.fnUntraced(function* (cwd) {
-      return yield* withListRefsInvalidation(cwd, fastForwardToUpstream(cwd));
+    prepareFastForward: Effect.fnUntraced(function* (cwd, branch) {
+      return yield* withListRefsInvalidation(cwd, prepareFastForward(cwd, branch));
+    }),
+    fastForwardToUpstream: Effect.fnUntraced(function* (cwd, prepared) {
+      return yield* withListRefsInvalidation(cwd, fastForwardToUpstream(cwd, prepared));
     }),
     readRangeContext,
     getReviewBranchCommits,

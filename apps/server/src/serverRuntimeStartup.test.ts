@@ -850,6 +850,7 @@ it.effect("automatic pull backs off a project folder that is gone or not a repos
 
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
+    const prepared: string[] = [];
     const pulled: string[] = [];
     const workingTreeReads: string[] = [];
     const remoteFacts = (cwd: string) =>
@@ -878,6 +879,11 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             behindCount: remote.behindCount,
             hasWorkingTreeChanges: cwd === "/dirty",
           });
+        }),
+      prepareFastForward: (cwd) =>
+        Effect.sync(() => {
+          prepared.push(cwd);
+          return { commit: "upstream", updateSubmodules: false };
         }),
       fastForwardToUpstream: (cwd) =>
         Effect.sync(() => {
@@ -928,8 +934,16 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    // Roots are checked concurrently, so the read order is not fixed.
-    assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
+    // A checkout that will not be pulled must not start the fetch.
+    assert.deepStrictEqual(prepared, ["/clean"]);
+    // Roots are checked concurrently, so the read order is not fixed. A pulled checkout is read
+    // again under the lease, after its fetch.
+    assert.deepStrictEqual(workingTreeReads.toSorted(), [
+      "/clean",
+      "/clean",
+      "/dirty",
+      "/switched",
+    ]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

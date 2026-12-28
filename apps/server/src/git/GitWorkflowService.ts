@@ -477,26 +477,37 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
-      function (cwd, expectedBranch) {
-        return withPullCheckoutLease(
+      function* (cwd, expectedBranch) {
+        const skipReason = git
+          .statusDetailsLocal(cwd, { includeNumstat: false, fullStatCheck: true })
+          .pipe(
+            Effect.map((local) => {
+              if (
+                !local.isRepo ||
+                local.branch !== expectedBranch ||
+                !local.hasUpstream ||
+                local.aheadCount > 0 ||
+                local.behindCount <= 0
+              )
+                return "checkout-changed" as const;
+              if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+              if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+              return null;
+            }),
+          );
+        // A turn start waits for the checkout lease, so the fetch runs before it. A checkout
+        // that cannot be pulled must not fetch at all: callers hold up its status for this.
+        const skipped = yield* skipReason;
+        if (skipped !== null) return skipped;
+        const prepared = yield* git.prepareFastForward(cwd, expectedBranch);
+        return yield* withPullCheckoutLease(
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, {
-              includeNumstat: false,
-              fullStatCheck: true,
-            });
-            if (
-              !local.isRepo ||
-              local.branch !== expectedBranch ||
-              !local.hasUpstream ||
-              local.aheadCount > 0 ||
-              local.behindCount <= 0
-            )
-              return "checkout-changed" as const;
-            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.fastForwardToUpstream(cwd);
+            // The checkout was not leased during the fetch; a turn may have started in it.
+            const skipped = yield* skipReason;
+            if (skipped !== null) return skipped;
+            return (yield* git.fastForwardToUpstream(cwd, prepared)) ?? "checkout-changed";
           }),
         );
       },

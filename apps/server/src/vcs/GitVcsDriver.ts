@@ -339,6 +339,12 @@ export interface GitFetchRemoteInput {
   refName?: string;
 }
 
+export interface GitPreparedFastForward {
+  /** The upstream's commit as the remote had it. */
+  readonly commit: string;
+  readonly updateSubmodules: boolean;
+}
+
 export interface GitRemoteExistsInput {
   cwd: string;
   remoteName: string;
@@ -557,10 +563,18 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     /**
-     * Fast-forwards to the upstream tracking ref without contacting the remote. Fails unless a
-     * status fetch of that remote succeeded in the last minute. Callers hold the checkout lease.
+     * The network half of a fast-forward pull: fetches the branch's upstream and what checking it
+     * out will need, so `fastForwardToUpstream` can run under the checkout lease without a remote.
      */
-    readonly fastForwardToUpstream: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly prepareFastForward: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<GitPreparedFastForward, GitCommandError>;
+    /** Null when the upstream is no longer at the prepared commit. */
+    readonly fastForwardToUpstream: (
+      cwd: string,
+      prepared: GitPreparedFastForward,
+    ) => Effect.Effect<VcsPullResult | null, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

@@ -919,7 +919,7 @@ describe("VcsStatusBroadcaster", () => {
       let manualEntered = false;
       const driverLayerGated = Layer.succeed(GitVcsDriver.GitVcsDriver, {
         ...driver,
-        fastForwardToUpstream: (pullCwd) =>
+        fastForwardToUpstream: (pullCwd, prepared) =>
           // Model Git holding the index lock during a fast-forward checkout.
           Effect.acquireUseRelease(
             fs.writeFileString(indexLock, ""),
@@ -928,7 +928,7 @@ describe("VcsStatusBroadcaster", () => {
                 Effect.andThen(Deferred.await(releaseAuto)),
               ),
             () => fs.remove(indexLock).pipe(Effect.orDie),
-          ).pipe(Effect.orDie, Effect.andThen(driver.fastForwardToUpstream(pullCwd))),
+          ).pipe(Effect.orDie, Effect.andThen(driver.fastForwardToUpstream(pullCwd, prepared))),
         pullCurrentBranch: (pullCwd) =>
           Effect.suspend(() => {
             if (pullCwd === nested) manualEntered = true;
