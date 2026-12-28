@@ -351,3 +351,22 @@ it("starts a grouped project's thread on the checkout whose machine has a usable
   await vi.waitFor(() => expect(scopes.openDraft).toHaveBeenCalledOnce());
   expect(scopes.openDraft).toHaveBeenCalledWith(scopeProjectRef(usable.environmentId, usable.id));
 });
+
+it("adds a typed folder on the machine highlighted in Add project", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const remote = page.getByRole("option", { name: /Build machine/ });
+  await expect.element(remote).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(remote).toHaveAttribute("data-highlighted");
+  await page.getByRole("combobox").fill("/remote/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: "remote",
+    input: { workspaceRoot: "/remote/app" },
+  });
+});
