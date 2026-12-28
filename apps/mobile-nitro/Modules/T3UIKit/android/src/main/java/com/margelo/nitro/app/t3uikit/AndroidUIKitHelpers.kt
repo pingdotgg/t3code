@@ -500,7 +500,7 @@ internal object CacheFilePreviewer {
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
-    val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
+    val playable = setOf("mp4", "mov", "webm", "mkv", "wav", "wave")
     val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
@@ -578,7 +578,7 @@ internal object CacheFilePreviewer {
           setOnPreparedListener {
             it.isLooping = false
             start()
-            if (ext == "wav") controller.show(0)
+            if (ext == "wav" || ext == "wave") controller.show(0)
           }
         }
         stage.addView(

@@ -449,6 +449,12 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && targets.length === 0) return yield* invalidTarget();
+      // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
+      // Validate before folder-origin classification so an unavailable ref or locked index keeps its
+      // precise preflight failure instead of looking like a moved-worktree refusal.
+      if (restoreFiles) {
+        yield* checkpoints.validateRestore({ targets });
+      }
       // Work in the folder a thread moved to is in no snapshot of the folder it left.
       const ranHere = (ordinal: number) => projections.ranIn(input.threadId, scope.cwd, ordinal);
       type Target = Parameters<typeof checkpoints.restore>[0]["targets"][number];
