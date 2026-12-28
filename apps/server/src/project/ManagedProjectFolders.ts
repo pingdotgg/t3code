@@ -106,7 +106,7 @@ export class NamedProjectFolderError extends Schema.TaggedError<NamedProjectFold
   override get message(): string {
     return isGitCommandError(this.cause) && isMissingExecutable(this.cause.cause)
       ? "Git isn't installed on this machine. Install Git to create a project."
-      : "Failed to create the project folder.";
+      : `Failed to create the project folder ${this.folder}.`;
   }
 }
 
