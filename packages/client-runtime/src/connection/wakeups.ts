@@ -12,6 +12,53 @@ export type ConnectionWakeup =
   | "credentials-changed"
   | "network-changed";
 
+export const DEFAULT_LONG_BACKGROUND_THRESHOLD_MS = 10_000;
+
+export type ApplicationActiveWakeup = Extract<
+  ConnectionWakeup,
+  "application-active" | "application-active-probe" | "application-active-long"
+>;
+
+export type MeasuredApplicationActiveWakeup = Extract<
+  ConnectionWakeup,
+  "application-active-probe" | "application-active-long"
+>;
+
+export interface ClassifyApplicationActiveWakeupOptions<
+  Short extends "application-active" | "application-active-probe" =
+    | "application-active"
+    | "application-active-probe",
+> {
+  readonly longBackgroundThresholdMs?: number;
+  readonly shortWakeup?: Short;
+}
+
+export function classifyApplicationActiveWakeup(
+  backgroundMs: number,
+  options?: {
+    readonly longBackgroundThresholdMs?: number;
+    readonly shortWakeup?: "application-active-probe";
+  },
+): MeasuredApplicationActiveWakeup;
+export function classifyApplicationActiveWakeup(
+  backgroundMs: number | null,
+  options?: ClassifyApplicationActiveWakeupOptions,
+): ApplicationActiveWakeup;
+export function classifyApplicationActiveWakeup(
+  backgroundMs: number | null,
+  options?: ClassifyApplicationActiveWakeupOptions,
+): ApplicationActiveWakeup {
+  const shortWakeup = options?.shortWakeup ?? "application-active-probe";
+  if (backgroundMs === null) {
+    return "application-active";
+  }
+  if (!Number.isFinite(backgroundMs) || backgroundMs < 0) {
+    return shortWakeup;
+  }
+  const thresholdMs = options?.longBackgroundThresholdMs ?? DEFAULT_LONG_BACKGROUND_THRESHOLD_MS;
+  return backgroundMs >= thresholdMs ? "application-active-long" : shortWakeup;
+}
+
 function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
   return (
     reason === "application-active" ||
@@ -24,10 +71,10 @@ export function resetsRetryBackoff(reason: ConnectionWakeup): boolean {
   return isApplicationActiveWakeup(reason) || reason === "network-changed";
 }
 
-// A resume from suspension leaves freshness to the supervisor's probe: a socket that answers it has
-// delivered every earlier update, and a socket that fails it is replaced, which resubscribes.
-export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {
-  return reason === "application-active";
+// A live socket relies on probe confirmation instead of tearing down healthy streams on wakeup;
+// a socket that fails its probe is replaced, which resubscribes.
+export function shouldResubscribeAfterWakeup(_reason: ConnectionWakeup): boolean {
+  return false;
 }
 
 // A brief app switch (the mobile probe) does not justify listing the whole account again.

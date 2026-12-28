@@ -9,7 +9,6 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
-import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
@@ -32,7 +31,50 @@ const tracedConnectionRequests = new Map([
 
 const relayOrigin = new URL(RELAY_URL).origin;
 const relayConnectPath = /^\/v1\/environments\/[^/]+\/connect$/;
+// Native startup prefetches expire 5 seconds after app launch and are never repopulated.
+const STARTUP_PREFETCH_WINDOW_MS = 5_000;
+const monotonicNowMs = () =>
+  typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+const startupPrefetchDeadlineMs = monotonicNowMs() + STARTUP_PREFETCH_WINDOW_MS;
+const drainedStartupPrefetchUrls = new Set<string>();
 let tracedRequestCount = 0;
+
+function abortError(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  if (typeof DOMException === "function") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function awaitWithAbort<A>(promise: Promise<A>, signal: AbortSignal | undefined): Promise<A> {
+  if (signal === undefined) return promise;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<A>((resolve, reject) => {
+    const onAbort = () => {
+      reject(abortError(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) {
+          reject(abortError(signal));
+        } else {
+          resolve(value);
+        }
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(signal.aborted ? abortError(signal) : error);
+      },
+    );
+  });
+}
 
 function makePrefetchedResponse(
   url: string,
@@ -77,10 +119,51 @@ function makePrefetchedResponse(
   return response as unknown as Response;
 }
 
+function fetchWithStartupPrefetch(
+  input: Parameters<typeof platformFetch>[0],
+  init: Parameters<typeof platformFetch>[1],
+  endpoint: URL | null,
+): ReturnType<typeof platformFetch> {
+  if (monotonicNowMs() > startupPrefetchDeadlineMs) {
+    if (drainedStartupPrefetchUrls.size > 0) drainedStartupPrefetchUrls.clear();
+    return platformFetch(input, init);
+  }
+  if (
+    endpoint !== null &&
+    endpoint.origin !== relayOrigin &&
+    endpoint.pathname === "/.well-known/t3/environment" &&
+    !drainedStartupPrefetchUrls.has(endpoint.href)
+  ) {
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    if (method === "GET") {
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      if (signal?.aborted) {
+        return Promise.reject(abortError(signal));
+      }
+      drainedStartupPrefetchUrls.add(endpoint.href);
+      const ready = t3Platform().takePrefetchedGetSync(endpoint.href);
+      if (ready !== undefined) {
+        return Promise.resolve(makePrefetchedResponse(endpoint.href, ready));
+      }
+      return awaitWithAbort(t3Platform().takePrefetchedGet(endpoint.href), signal).then(
+        (prefetched) =>
+          prefetched === undefined
+            ? platformFetch(input, init)
+            : makePrefetchedResponse(endpoint.href, prefetched),
+      );
+    }
+  }
+  return platformFetch(input, init);
+}
+
 const traceStartupFetch: typeof platformFetch = (input, init) => {
-  if (!startupTraceIsActive()) return platformFetch(input, init);
   const url = typeof input === "string" || input instanceof URL ? input : input.url;
   const endpoint = URL.parse(url);
+  // Consume native startup prefetches even after the first environment finishes tracing so
+  // additional prefetched environments still avoid a duplicate descriptor round trip.
+  if (!startupTraceIsActive()) return fetchWithStartupPrefetch(input, init, endpoint);
   if (endpoint === null) return platformFetch(input, init);
   const path = endpoint.pathname;
   const request =
@@ -94,23 +177,7 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   if (request === undefined) return platformFetch(input, init);
   const requestId = ++tracedRequestCount;
   markStartupPhase(`${request} requested #${requestId}`);
-  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  const pending = (() => {
-    if (request === "Environment descriptor" && method === "GET") {
-      const ready = t3Platform().takePrefetchedGetSync(endpoint.href);
-      if (ready !== undefined) {
-        return Promise.resolve(makePrefetchedResponse(endpoint.href, ready));
-      }
-      return t3Platform()
-        .takePrefetchedGet(endpoint.href)
-        .then((prefetched) =>
-          prefetched === undefined
-            ? platformFetch(input, init)
-            : makePrefetchedResponse(endpoint.href, prefetched),
-        );
-    }
-    return platformFetch(input, init);
-  })();
+  const pending = fetchWithStartupPrefetch(input, init, endpoint);
   return pending.then(
     (response) => {
       markStartupPhase(`${request} received #${requestId}`);
@@ -175,7 +242,7 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      routeOrder: "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",

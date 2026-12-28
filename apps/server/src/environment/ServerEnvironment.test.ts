@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -350,19 +351,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect(unlinked.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("true"));
+        yield* TestClock.adjust("3 seconds");
         const withoutLink = yield* serverEnvironment.getDescriptor;
         expect(withoutLink.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(RELAY_URL_SECRET, encode(""));
         yield* secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential"));
+        yield* TestClock.adjust("3 seconds");
         const emptyUrl = yield* serverEnvironment.getDescriptor;
         expect(emptyUrl.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
+        yield* TestClock.adjust("2 seconds");
+        const cachedBeforeTtl = yield* serverEnvironment.getDescriptor;
+        expect(cachedBeforeTtl.capabilities.agentActivityPublishing).toBe(false);
+
+        yield* TestClock.adjust("1 second");
         const linked = yield* serverEnvironment.getDescriptor;
         expect(linked.capabilities.agentActivityPublishing).toBe(true);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
+        yield* TestClock.adjust("3 seconds");
         const disabled = yield* serverEnvironment.getDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));

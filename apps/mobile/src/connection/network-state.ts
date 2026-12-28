@@ -26,7 +26,8 @@ interface PendingRead {
 
 interface PendingForegroundBroadcast {
   readonly order: number;
-  readonly targets: Set<(status: NetworkStatus) => void>;
+  readonly statusTargets: Set<(status: NetworkStatus) => void>;
+  readonly stateTargets: Set<(state: Network.NetworkState) => void>;
 }
 
 function networkStatusFromState(state: Network.NetworkState): NetworkStatus {
@@ -54,7 +55,8 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   let appStateSubscription: RemovableSubscription | null = null;
   let attachingAppState = false;
 
-  const needsAppStateSubscription = () => statusListeners.size > 0 || inFlight !== null;
+  const needsAppStateSubscription = () =>
+    statusListeners.size > 0 || stateListeners.size > 0 || inFlight !== null;
 
   const clearInFlight = () => {
     if (inFlight === null) {
@@ -156,19 +158,23 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
             clearInFlight();
             return;
           }
-          if (appState !== "active" || statusListeners.size === 0) {
+          if (appState !== "active" || (statusListeners.size === 0 && stateListeners.size === 0)) {
             return;
           }
           const read = startOrJoinRead();
           if (pendingForeground !== null && pendingForeground.order === read.order) {
             for (const listener of statusListeners) {
-              pendingForeground.targets.add(listener);
+              pendingForeground.statusTargets.add(listener);
+            }
+            for (const listener of stateListeners) {
+              pendingForeground.stateTargets.add(listener);
             }
             return;
           }
           const broadcast: PendingForegroundBroadcast = {
             order: read.order,
-            targets: new Set(statusListeners),
+            statusTargets: new Set(statusListeners),
+            stateTargets: new Set(stateListeners),
           };
           pendingForeground = broadcast;
           void read.promise
@@ -181,9 +187,14 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
                 return;
               }
               const status = networkStatusFromState(state);
-              for (const listener of broadcast.targets) {
+              for (const listener of broadcast.statusTargets) {
                 if (statusListeners.has(listener)) {
                   listener(status);
+                }
+              }
+              for (const listener of broadcast.stateTargets) {
+                if (stateListeners.has(listener)) {
+                  listener(state);
                 }
               }
             })
@@ -215,7 +226,7 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     syncAppStateSubscription();
     return () => {
       statusListeners.delete(listener);
-      if (statusListeners.size === 0) {
+      if (statusListeners.size === 0 && stateListeners.size === 0) {
         pendingForeground = null;
       }
       syncNetworkSubscription();
@@ -226,9 +237,14 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   const subscribeState = (listener: (state: Network.NetworkState) => void) => {
     stateListeners.add(listener);
     syncNetworkSubscription();
+    syncAppStateSubscription();
     return () => {
       stateListeners.delete(listener);
+      if (statusListeners.size === 0 && stateListeners.size === 0) {
+        pendingForeground = null;
+      }
       syncNetworkSubscription();
+      syncAppStateSubscription();
     };
   };
 

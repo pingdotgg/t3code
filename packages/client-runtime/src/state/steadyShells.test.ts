@@ -395,6 +395,13 @@ describe("stepSteadyShells", () => {
     state = stepSteadyShells(state, [answeredA, arrivedB], 1_900, resumed);
     expect(shown(state, B)).toBe(freshB);
 
+    // A fast replacement socket that lands directly in "live" clears unconfirmed without an intermediate sync step.
+    const replacedA = shell(A, freshA, "live", 2, 0, 0, 2);
+    state = stepSteadyShells(confirming, [replacedA, arrivedB], 1_900, resumed);
+    expect(state.shells.get(A)?.unconfirmed).toBe(false);
+    expect(shown(state, A)).toBe(freshA);
+    expect(shown(state, B)).toBe(freshB);
+
     // The supervisor gives up on a dead one, whose replacement answers in time.
     state = stepSteadyShells(confirming, [shell(A, oldA, "connecting"), arrivedB], 2_000, resumed);
     expect(state.releaseAt).toBe(1_800 + GROUP);
@@ -821,5 +828,42 @@ describe("createSteadyShellAtoms", () => {
     expect(shown()).toEqual([[A, B], [B]]);
     releaseRows();
     releaseHeader();
+  });
+
+  it("keeps shell unconfirmed across seamless transport promotion until the replacement shell syncs", () => {
+    const oldRpcSession = { id: "session-1" };
+    const newRpcSession = { id: "session-2" };
+    const first = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [{ ...shell(A, rows(1, [thread("a")]), "live", 1, 0, 0, 1), shellSession: oldRpcSession }],
+      0,
+      signals(0),
+    );
+    const resumed = stepSteadyShells(
+      first,
+      [{ ...shell(A, rows(1, [thread("a")]), "live", 1, 0, 0, 1), shellSession: oldRpcSession }],
+      100,
+      signals(1),
+    );
+    expect(resumed.shells.get(A)?.unconfirmed).toBe(true);
+
+    // Transport generation advances on seamless replacement, but shell still holds session 1's live rows.
+    const promoted = stepSteadyShells(
+      resumed,
+      [{ ...shell(A, rows(1, [thread("a")]), "live", 1, 0, 0, 2), shellSession: oldRpcSession }],
+      120,
+      signals(1),
+    );
+    expect(promoted.shells.get(A)?.unconfirmed).toBe(true);
+
+    // Once the replacement session finishes synchronizing the shell, unconfirmed clears.
+    const synced = stepSteadyShells(
+      promoted,
+      [{ ...shell(A, rows(2, [thread("a")]), "live", 2, 0, 0, 2), shellSession: newRpcSession }],
+      150,
+      signals(1),
+    );
+    expect(synced.shells.get(A)?.unconfirmed).toBe(false);
+    expect(shown(synced, A)?.snapshotSequence).toBe(2);
   });
 });

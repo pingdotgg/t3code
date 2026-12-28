@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,9 @@ import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -588,5 +591,277 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         expect(revokedClientWebSocket.revokedAt.epochMilliseconds).toBeGreaterThanOrEqual(0);
       }
     }).pipe(Effect.provide(layerSessionStore())),
+  );
+
+  it.effect("coalesces lastConnectedAt writes to once per 30 seconds per session", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE test_last_connected_writes (written INTEGER NOT NULL)`;
+      yield* sql`
+        CREATE TRIGGER count_last_connected_writes
+        AFTER UPDATE OF last_connected_at ON auth_sessions
+        BEGIN
+          INSERT INTO test_last_connected_writes (written) VALUES (1);
+        END
+      `;
+      const writeCount = () =>
+        sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM test_last_connected_writes
+        `.pipe(Effect.map((rows) => rows[0]?.count ?? 0));
+
+      const client = yield* sessions.issue({ subject: "reconnect-client" });
+      const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+      yield* sessions.streamChanges.pipe(
+        Stream.runForEach((change) => Queue.offer(changes, change)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      const awaitSessionChange = Effect.gen(function* () {
+        while (true) {
+          const change = yield* Queue.take(changes);
+          if (
+            change.type === "clientUpserted" &&
+            change.clientSession.sessionId === client.sessionId
+          ) {
+            return change.clientSession;
+          }
+        }
+      });
+
+      yield* sessions.markConnected(client.sessionId);
+      const firstConnect = yield* awaitSessionChange;
+      expect(firstConnect.connected).toBe(true);
+      expect(yield* writeCount()).toBe(1);
+
+      yield* sessions.markDisconnected(client.sessionId);
+      const firstDisconnect = yield* awaitSessionChange;
+      expect(firstDisconnect.connected).toBe(false);
+
+      yield* TestClock.adjust(Duration.seconds(29));
+      yield* sessions.markConnected(client.sessionId);
+      const fastReconnect = yield* awaitSessionChange;
+      expect(fastReconnect.connected).toBe(true);
+      expect(yield* writeCount()).toBe(1);
+
+      yield* sessions.markDisconnected(client.sessionId);
+      yield* awaitSessionChange;
+
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* sessions.markConnected(client.sessionId);
+      const afterWindowReconnect = yield* awaitSessionChange;
+      expect(afterWindowReconnect.connected).toBe(true);
+      expect(yield* writeCount()).toBe(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory, TestClock.layer()),
+      ),
+    ),
+  );
+
+  it.effect.each([
+    "markDisconnected",
+    "revoke",
+    "revokeByProofKey",
+    "revokeAllExcept",
+    "replace",
+  ] as const)(
+    "does not resurrect a session when a delayed markConnected update finishes after %s",
+    (operation) =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let remainingSkips = -1;
+        let pausedDeferred: Deferred.Deferred<void> | undefined;
+        let releaseDeferred: Deferred.Deferred<void> | undefined;
+        const gatedClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillis: Effect.suspend(() => {
+            if (remainingSkips > 0) {
+              remainingSkips -= 1;
+              return baseClock.currentTimeMillis;
+            }
+            if (
+              remainingSkips === 0 &&
+              pausedDeferred !== undefined &&
+              releaseDeferred !== undefined
+            ) {
+              remainingSkips = -1;
+              const paused = pausedDeferred;
+              const release = releaseDeferred;
+              return Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(baseClock.currentTimeMillis),
+              );
+            }
+            return baseClock.currentTimeMillis;
+          }),
+        };
+
+        yield* Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          const owner = yield* sessions.issue({ subject: "owner" });
+          const client = yield* sessions.issue(relaySessionInput);
+          const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+          yield* sessions.streamChanges.pipe(
+            Stream.runForEach((change) => Queue.offer(changes, change)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+
+          const paused = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          pausedDeferred = paused;
+          releaseDeferred = release;
+          // Skip markConnected's own DateTime.now so the pause lands inside the forked fiber's
+          // loadActiveSession right after getById + connected=true are read, before emit.
+          remainingSkips = 1;
+
+          yield* sessions.markConnected(client.sessionId);
+          yield* Deferred.await(paused);
+
+          if (operation === "markDisconnected") {
+            yield* sessions.markDisconnected(client.sessionId);
+          } else if (operation === "revoke") {
+            yield* sessions.revoke(client.sessionId);
+          } else if (operation === "revokeByProofKey") {
+            yield* sessions.revokeByProofKey(relaySessionInput.proofKeyThumbprint);
+          } else if (operation === "revokeAllExcept") {
+            yield* sessions.revokeAllExcept(owner.sessionId);
+          } else {
+            yield* sessions.issue({ ...relaySessionInput, replaceSessionId: client.sessionId });
+          }
+
+          let observed: SessionStore.SessionCredentialChange;
+          while (true) {
+            const change = yield* Queue.take(changes);
+            if (
+              (change.type === "clientRemoved" && change.sessionId === client.sessionId) ||
+              (change.type === "clientUpserted" &&
+                change.clientSession.sessionId === client.sessionId)
+            ) {
+              observed = change;
+              break;
+            }
+          }
+          if (operation === "markDisconnected") {
+            expect(observed).toMatchObject({
+              type: "clientUpserted",
+              clientSession: { sessionId: client.sessionId, connected: false },
+            });
+          } else {
+            expect(observed).toEqual({
+              type: "clientRemoved",
+              sessionId: client.sessionId,
+            });
+          }
+
+          // Let the delayed markConnected fiber finish and verify it publishes no stale upsert.
+          yield* Deferred.succeed(release, undefined);
+          // A subsequent event for another session runs through the same store/PubSub pipeline.
+          yield* sessions.markConnected(owner.sessionId);
+          while (true) {
+            const change = yield* Queue.take(changes);
+            if (
+              change.type === "clientUpserted" &&
+              change.clientSession.sessionId === owner.sessionId
+            ) {
+              break;
+            }
+            if (
+              (change.type === "clientRemoved" && change.sessionId === client.sessionId) ||
+              (change.type === "clientUpserted" &&
+                change.clientSession.sessionId === client.sessionId)
+            ) {
+              throw new Error(`Unexpected stale session event: ${JSON.stringify(change)}`);
+            }
+          }
+          const trailing = (yield* Queue.clear(changes)).filter((change) =>
+            change.type === "clientRemoved"
+              ? change.sessionId === client.sessionId
+              : change.clientSession.sessionId === client.sessionId,
+          );
+          expect(trailing).toEqual([]);
+        }).pipe(Effect.provideService(Clock.Clock, gatedClock));
+      }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
+  );
+
+  it.effect(
+    "does not emit a stale disconnect event when markDisconnected finishes after revoke or reconnect",
+    () =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let remainingSkips = -1;
+        let pausedDeferred: Deferred.Deferred<void> | undefined;
+        let releaseDeferred: Deferred.Deferred<void> | undefined;
+        const gatedClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillis: Effect.suspend(() => {
+            if (remainingSkips > 0) {
+              remainingSkips -= 1;
+              return baseClock.currentTimeMillis;
+            }
+            if (
+              remainingSkips === 0 &&
+              pausedDeferred !== undefined &&
+              releaseDeferred !== undefined
+            ) {
+              remainingSkips = -1;
+              const paused = pausedDeferred;
+              const release = releaseDeferred;
+              return Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(baseClock.currentTimeMillis),
+              );
+            }
+            return baseClock.currentTimeMillis;
+          }),
+        };
+
+        yield* Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          const client = yield* sessions.issue(relaySessionInput);
+          const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+          yield* sessions.streamChanges.pipe(
+            Stream.runForEach((change) => Queue.offer(changes, change)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+
+          yield* sessions.markConnected(client.sessionId);
+          const connectedEvent = yield* Queue.take(changes);
+          expect(connectedEvent).toMatchObject({
+            type: "clientUpserted",
+            clientSession: { sessionId: client.sessionId, connected: true },
+          });
+
+          const paused = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          pausedDeferred = paused;
+          releaseDeferred = release;
+          remainingSkips = 0;
+
+          const disconnectFiber = yield* sessions
+            .markDisconnected(client.sessionId)
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Deferred.await(paused);
+
+          // Revoke while markDisconnected's loadActiveSession is in flight with the unrevoked row.
+          yield* sessions.revoke(client.sessionId);
+          const removedEvent = yield* Queue.take(changes);
+          expect(removedEvent).toEqual({
+            type: "clientRemoved",
+            sessionId: client.sessionId,
+          });
+
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(disconnectFiber);
+
+          const trailing = (yield* Queue.clear(changes)).filter((change) =>
+            change.type === "clientRemoved"
+              ? change.sessionId === client.sessionId
+              : change.clientSession.sessionId === client.sessionId,
+          );
+          expect(trailing).toEqual([]);
+        }).pipe(Effect.provideService(Clock.Clock, gatedClock));
+      }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
   );
 });

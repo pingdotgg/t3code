@@ -9,12 +9,15 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -22,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -29,10 +33,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { observeServerTime } from "../clock.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
@@ -243,6 +247,28 @@ function canResumeFrom(
   return sameShellIdentity(origin, identity) && age >= 0 && age < CACHE_RESUME_MAX_AGE_MILLIS;
 }
 
+const projectIdentitiesDigestCache = new WeakMap<
+  OrchestrationV2ShellSnapshot["projects"],
+  string
+>();
+
+// Matches the server's `projectIdentitiesDigest` so warm WS resumes skip resending project enrichment.
+function projectIdentitiesDigest(
+  projects: OrchestrationV2ShellSnapshot["projects"],
+): string | undefined {
+  const cached = projectIdentitiesDigestCache.get(projects);
+  if (cached !== undefined) return cached;
+  let payload = "";
+  for (const project of projects) {
+    payload += JSON.stringify([project.id, project.repositoryIdentity ?? null]);
+  }
+  const bytes = Hex.decode(hashTelemetryId(payload));
+  if (Result.isFailure(bytes)) return undefined;
+  const digest = Base64Url.encode(bytes.success);
+  projectIdentitiesDigestCache.set(projects, digest);
+  return digest;
+}
+
 type HttpShellOutcome =
   | { readonly kind: "snapshot"; readonly projectIdentities: string | undefined }
   /** The server can replay from the rows the client holds. */
@@ -268,7 +294,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
-  const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
   const inRegistry = Option.match(registry, {
@@ -956,13 +981,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   // A server whose descriptor names its shell flags is asked for the shell as soon as the
   // connection is prepared, while the socket opens and the config downloads. When the supervisor
-  // exposes an opening socket on a direct route, the socket pipelines the shell subscription
-  // directly alongside initial config instead of racing a second HTTP snapshot on the same host.
+  // exposes an opening socket on a direct route, or on a warm relay resume, the socket pipelines
+  // `subscribeShell` directly alongside initial config instead of firing a competing HTTP GET.
   const canPipelineDirectSocket = (prepared: PreparedConnection | null) =>
     supervisor.openingSession !== undefined &&
     prepared !== null &&
     prepared.target._tag !== "RelayConnectionTarget" &&
     descriptorShellIdentity(prepared.descriptor) !== null;
+  const canPipelineOpeningSocket = (prepared: PreparedConnection | null, warmResume: boolean) =>
+    supervisor.openingSession !== undefined &&
+    prepared !== null &&
+    descriptorShellIdentity(prepared.descriptor) !== null &&
+    (prepared.target._tag !== "RelayConnectionTarget" || warmResume);
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
     SynchronizedRef.modifyEffect(
@@ -980,7 +1010,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
         if (current !== null) yield* Fiber.interrupt(current.fiber);
         const identity = descriptorShellIdentity(prepared?.descriptor);
-        if (prepared === null || identity === null || canPipelineDirectSocket(prepared)) {
+        if (prepared === null || identity === null) {
+          return [null, null] as const;
+        }
+        const held = yield* SubscriptionRef.get(state);
+        const warmResume =
+          Option.isSome(held.snapshot) &&
+          canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
+        if (canPipelineOpeningSocket(prepared, warmResume)) {
           return [null, null] as const;
         }
         // Items a closed session still has in flight must not land on the rows this loads.
@@ -1035,16 +1072,36 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     Effect.forkScoped,
   );
 
-  const resubscriptions = Stream.merge(
-    Stream.fromQueue(reloadRequests),
-    Option.match(wakeups, {
-      onNone: () => Stream.never,
-      onSome: (service) =>
-        service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
-    }),
-  );
+  const resubscriptions = Stream.fromQueue(reloadRequests);
 
   const verifiedConfigIdentity = new WeakMap<RpcSession, ShellOriginIdentity | null>();
+  // Retained across `setDisconnected` so a dying or unverified openingSession failure does not
+  // publish a stale ShellSyncError or queue spurious reloads after supersession or rejection.
+  let lastAttempt: {
+    readonly session: RpcSession;
+    readonly attemptId: number;
+    readonly verification?: Deferred.Deferred<OpeningVerification>;
+  } | null = null;
+
+  const attemptFailurePolicy = Effect.fnUntraced(function* () {
+    const failed = lastAttempt;
+    if (failed === null) return "ignore" as const;
+    const active = yield* Ref.get(activeSubscription);
+    if (active === null || active.attemptId !== failed.attemptId) {
+      return "ignore" as const;
+    }
+    if (!(yield* isCurrentSession(failed.session))) {
+      return "ignore" as const;
+    }
+    if (failed.verification === undefined) {
+      return "verified" as const;
+    }
+    const settled = yield* pollOpeningVerification(failed.verification);
+    if (Option.isNone(settled)) {
+      return "pending" as const;
+    }
+    return settled.value.kind === "matched" ? ("verified" as const) : ("ignore" as const);
+  });
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(
@@ -1102,7 +1159,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               onFailure: () =>
                 Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
               onSuccess: (config) => {
-                if (config.environment.environmentId !== environmentId) {
+                if (
+                  config.environment.environmentId !== environmentId ||
+                  orchestrationProtocolCompatibilityError(config.environment) !== null
+                ) {
                   return Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(
                     Effect.asVoid,
                   );
@@ -1139,6 +1199,19 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             ),
             Effect.forkIn(stateScope),
           );
+        } else if (supervisor.openingSession !== undefined && readySession !== session) {
+          const config = yield* Effect.raceFirst(session.initialConfig, session.closed).pipe(
+            Effect.option,
+          );
+          if (
+            Option.isNone(config) ||
+            config.value.environment.environmentId !== environmentId ||
+            orchestrationProtocolCompatibilityError(config.value.environment) !== null
+          ) {
+            return yield* Effect.never;
+          }
+          identity = shellIdentity(config.value.environment, config.value);
+          verifiedConfigIdentity.set(session, identity);
         } else {
           identity = yield* session.initialConfig.pipe(
             Effect.map((config) => shellIdentity(config.environment, config)),
@@ -1168,6 +1241,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               );
               verifiedConfigIdentity.set(session, identity);
               verification = undefined;
+            } else if (settled.value.kind === "rejected") {
+              return yield* Effect.never;
             }
           }
         }
@@ -1190,6 +1265,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           Effect.gen(function* () {
             if (!(yield* isCurrentSession(session))) return null;
             const nextAttemptId = ++syncAttemptId;
+            lastAttempt = {
+              session,
+              attemptId: nextAttemptId,
+              ...(verification === undefined ? {} : { verification }),
+            };
             yield* replaceActiveSubscription({
               session,
               attemptId: nextAttemptId,
@@ -1246,6 +1326,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
 
         const current = yield* SubscriptionRef.get(state);
+        const knownProjectIdentities =
+          loaded?.kind === "snapshot"
+            ? loaded.projectIdentities
+            : resumingHeldRows && Option.isSome(current.snapshot)
+              ? projectIdentitiesDigest(current.snapshot.value.projects)
+              : undefined;
         const subscribeInput: ShellSubscribeInput =
           Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")
             ? { ...omission, requestCompletionMarker: true as const }
@@ -1257,10 +1343,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 // Only rows the client already held may be refused; a cursor from the snapshot just
                 // loaded falls back to the socket snapshot, so a refusal cannot loop.
                 ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
-                // No stream item has touched the snapshot just loaded, so its identities still hold.
-                ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
-                  ? { knownProjectIdentities: loaded.projectIdentities }
-                  : {}),
+                ...(knownProjectIdentities !== undefined ? { knownProjectIdentities } : {}),
                 ...omission,
                 requestCompletionMarker: true as const,
               };
@@ -1271,12 +1354,36 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       }),
       {
         // A defect parks the stream, so resubscribe after a backoff rather than wait for a wakeup.
-        onDefect: (cause) =>
-          setStreamError(Cause.squash(cause)).pipe(
-            Effect.andThen(Effect.sleep(subscriptionRetryDelay("250 millis", defectRetries++))),
-            Effect.andThen(Queue.offer(reloadRequests, undefined)),
-          ),
-        onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
+        onDefect: Effect.fn("EnvironmentShellState.onDefect")(function* (cause) {
+          const failed = lastAttempt;
+          const policy = yield* attemptFailurePolicy();
+          if (failed === null || policy === "ignore") return;
+          if (policy === "verified") {
+            yield* setStreamError(Cause.squash(cause));
+          }
+          yield* Effect.sleep(subscriptionRetryDelay("250 millis", defectRetries++));
+          if (
+            lastAttempt?.attemptId !== failed.attemptId ||
+            !(yield* isCurrentSession(failed.session))
+          ) {
+            return;
+          }
+          if (failed.verification !== undefined) {
+            const settled = yield* pollOpeningVerification(failed.verification);
+            if (Option.isSome(settled) && settled.value.kind !== "matched") return;
+          }
+          yield* Queue.offer(reloadRequests, undefined);
+        }),
+        onExpectedFailure: Effect.fn("EnvironmentShellState.onExpectedFailure")(function* (cause) {
+          const failed = lastAttempt;
+          if (failed === null) return;
+          if (failed.verification !== undefined) {
+            const outcome = yield* Deferred.await(failed.verification);
+            if (outcome.kind !== "matched") return;
+          }
+          if ((yield* attemptFailurePolicy()) !== "verified") return;
+          yield* setStreamError(Cause.squash(cause));
+        }),
         // A clean EOF before `synchronized` (without `snapshot-required` replacing it) would park
         // the shell in `synchronizing` while the socket stays connected.
         onComplete: Effect.fn("EnvironmentShellState.onComplete")(function* (completedSession) {
@@ -1341,7 +1448,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 !waiting &&
                 active !== null &&
                 current.status === "live" &&
-                current.commandHistory?.synchronizedSession === active.session
+                current.commandHistory?.synchronizedSession === active.session &&
+                (yield* isCurrentSession(active.session))
               ) {
                 return;
               }

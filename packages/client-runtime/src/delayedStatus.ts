@@ -22,6 +22,7 @@ export interface DelayedStatusInput<A> {
   readonly value: A | null;
   readonly deadlinePassed: boolean;
   readonly showDelayMs?: number | undefined;
+  readonly minVisibleMs?: number | undefined;
 }
 
 /**
@@ -31,7 +32,13 @@ export interface DelayedStatusInput<A> {
  */
 export function stepDelayedStatus<A>(
   state: DelayedStatusState<A> | null,
-  { key, value, deadlinePassed, showDelayMs = STATUS_SHOW_DELAY_MS }: DelayedStatusInput<A>,
+  {
+    key,
+    value,
+    deadlinePassed,
+    showDelayMs = STATUS_SHOW_DELAY_MS,
+    minVisibleMs = STATUS_MIN_VISIBLE_MS,
+  }: DelayedStatusInput<A>,
   now: () => number,
 ): DelayedStatusState<A> {
   const idle = (): DelayedStatusState<A> => ({ phase: "idle", key });
@@ -44,7 +51,7 @@ export function stepDelayedStatus<A>(
     phase: "shown",
     key,
     value: shownValue,
-    holdUntil: now() + STATUS_MIN_VISIBLE_MS,
+    holdUntil: now() + minVisibleMs,
   });
 
   if (state === null || state.key !== key) return value === null ? idle() : pending();
@@ -55,7 +62,7 @@ export function stepDelayedStatus<A>(
       if (value === null) return idle();
       return deadlinePassed ? shown(value) : state;
     case "shown":
-      if (value === null) return deadlinePassed ? idle() : state;
+      if (value === null) return minVisibleMs <= 0 || deadlinePassed ? idle() : state;
       return value === state.value ? state : shown(value);
   }
 }

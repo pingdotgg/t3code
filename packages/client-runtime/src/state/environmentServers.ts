@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -385,6 +386,7 @@ export function resolveServerWelcomeState(
 const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
   function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const environmentId = supervisor.target.environmentId;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
     const state = yield* SubscriptionRef.make<EnvironmentServerLifecycleState>({
       ...EMPTY_SERVER_LIFECYCLE_STATE,
@@ -406,6 +408,67 @@ const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleS
               [undefined, update(current, Option.getOrNull(latestSession))] as const,
           ),
         ),
+      );
+    });
+
+    // Pipelined opening-session events wait until initialConfig verifies environmentId and
+    // compatibility and the supervisor promotes the session so unverified hosts cannot commit state.
+    const awaitPromotedSession = Effect.fnUntraced(function* (session: RpcSession) {
+      if (Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session) {
+        return true;
+      }
+      const openingRef = supervisor.openingSession;
+      if (
+        openingRef === undefined ||
+        Option.getOrNull(yield* SubscriptionRef.get(openingRef)) !== session
+      ) {
+        return false;
+      }
+      const sessionSuperseded = Stream.merge(
+        SubscriptionRef.changes(supervisor.session),
+        SubscriptionRef.changes(openingRef),
+      ).pipe(
+        Stream.mapEffect(() =>
+          Effect.all([SubscriptionRef.get(supervisor.session), SubscriptionRef.get(openingRef)]),
+        ),
+        Stream.filter(
+          ([active, opening]) =>
+            Option.getOrNull(active) !== session && Option.getOrNull(opening) !== session,
+        ),
+        Stream.runHead,
+        Effect.as(false),
+      );
+      const verified = yield* Effect.raceFirst(
+        session.initialConfig.pipe(
+          Effect.map(
+            (config) =>
+              config.environment.environmentId === environmentId &&
+              orchestrationProtocolCompatibilityError(config.environment) === null,
+          ),
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
+        Effect.raceFirst(
+          session.closed.pipe(Effect.catchCause(() => Effect.succeed(false))),
+          sessionSuperseded,
+        ),
+      );
+      if (!verified) return false;
+      if (Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session) {
+        return true;
+      }
+      return yield* Stream.merge(
+        SubscriptionRef.changes(supervisor.session),
+        SubscriptionRef.changes(openingRef),
+      ).pipe(
+        Stream.mapEffect(() =>
+          Effect.all([SubscriptionRef.get(supervisor.session), SubscriptionRef.get(openingRef)]),
+        ),
+        Stream.filter(
+          ([active, opening]) =>
+            Option.getOrNull(active) === session || Option.getOrNull(opening) !== session,
+        ),
+        Stream.runHead,
+        Effect.map(Option.exists(([active]) => Option.getOrNull(active) === session)),
       );
     });
 
@@ -435,13 +498,22 @@ const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleS
         );
         return {};
       }),
+      { includeOpeningSession: true },
     ).pipe(
       Stream.runForEach(([session, event]) =>
-        updateWithCurrentSession((current, currentSession) =>
-          applyServerLifecycleEvent(
-            current.currentSession === currentSession ? current : { ...current, currentSession },
-            session,
-            event,
+        awaitPromotedSession(session).pipe(
+          Effect.flatMap((promoted) =>
+            promoted
+              ? updateWithCurrentSession((current, currentSession) =>
+                  applyServerLifecycleEvent(
+                    current.currentSession === currentSession
+                      ? current
+                      : { ...current, currentSession },
+                    session,
+                    event,
+                  ),
+                )
+              : Effect.void,
           ),
         ),
       ),

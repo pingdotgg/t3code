@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -495,6 +496,8 @@ export class SessionStore extends Context.Service<
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
+const LAST_CONNECTED_AT_WRITE_COALESCE_MS = Duration.toMillis(Duration.seconds(30));
+const LAST_CONNECTED_AT_CACHE_SWEEP_THRESHOLD = 4_096;
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literals([1, 2]),
@@ -568,7 +571,20 @@ const make = Effect.gen(function* () {
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
+  const scope = yield* Effect.scope;
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
+  const lastConnectedAtWrittenMs = new Map<AuthSessionId, number>();
+  let nextLifecycleSeq = 0;
+  const sessionLifecycleSeq = new Map<AuthSessionId, number>();
+  const advanceSessionLifecycleSeq = (sessionId: AuthSessionId): number => {
+    const next = ++nextLifecycleSeq;
+    sessionLifecycleSeq.set(sessionId, next);
+    return next;
+  };
+  const invalidateSessionLifecycle = (sessionId: AuthSessionId): void => {
+    ++nextLifecycleSeq;
+    sessionLifecycleSeq.delete(sessionId);
+  };
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
@@ -615,12 +631,6 @@ const make = Effect.gen(function* () {
       clientSession,
     }).pipe(Effect.asVoid);
 
-  const emitRemoved = (sessionId: AuthSessionId) =>
-    PubSub.publish(changesPubSub, {
-      type: "clientRemoved",
-      sessionId,
-    }).pipe(Effect.asVoid);
-
   const loadActiveSession = Effect.fn("SessionStore.loadActiveSession")(function* (
     sessionId: AuthSessionId,
   ) {
@@ -653,42 +663,113 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
-    Ref.modify(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      const wasDisconnected = !next.has(sessionId);
-      next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-      return [wasDisconnected, next] as const;
-    }).pipe(
-      Effect.flatMap((wasDisconnected) =>
-        wasDisconnected
-          ? DateTime.now.pipe(
-              Effect.flatMap((lastConnectedAt) =>
-                authSessions.setLastConnectedAt({
+  const clearRevokedSessionsAndEmit = (sessionIds: ReadonlyArray<AuthSessionId>) =>
+    sessionIds.length === 0
+      ? Effect.void
+      : Ref.update(connectedSessionsRef, (current) => {
+          const next = new Map(current);
+          for (const sessionId of sessionIds) {
+            next.delete(sessionId);
+            lastConnectedAtWrittenMs.delete(sessionId);
+            invalidateSessionLifecycle(sessionId);
+          }
+          return next;
+        }).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              for (const sessionId of sessionIds) {
+                PubSub.publishUnsafe(changesPubSub, {
+                  type: "clientRemoved",
                   sessionId,
-                  lastConnectedAt,
+                });
+              }
+            }),
+          ),
+        );
+
+  const markConnected: SessionStore["Service"]["markConnected"] = Effect.fn(
+    "SessionStore.markConnected",
+  )(function* (sessionId) {
+    const [wasDisconnected, seq] = yield* Ref.modify(connectedSessionsRef, (current) => {
+      const next = new Map(current);
+      const disconnected = !next.has(sessionId);
+      next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
+      return [[disconnected, advanceSessionLifecycleSeq(sessionId)] as const, next] as const;
+    });
+    const now = yield* DateTime.now;
+    const nowMs = now.epochMilliseconds;
+    const lastWrittenMs = lastConnectedAtWrittenMs.get(sessionId);
+    const shouldWriteLastConnectedAt =
+      wasDisconnected &&
+      (lastWrittenMs === undefined || nowMs - lastWrittenMs >= LAST_CONNECTED_AT_WRITE_COALESCE_MS);
+    if (shouldWriteLastConnectedAt) {
+      if (lastConnectedAtWrittenMs.size >= LAST_CONNECTED_AT_CACHE_SWEEP_THRESHOLD) {
+        for (const [id, writtenMs] of lastConnectedAtWrittenMs) {
+          if (nowMs - writtenMs >= LAST_CONNECTED_AT_WRITE_COALESCE_MS) {
+            lastConnectedAtWrittenMs.delete(id);
+          }
+        }
+      }
+      lastConnectedAtWrittenMs.set(sessionId, nowMs);
+    }
+    // Keep SQLite writes and PubSub fan-out off the WebSocket 101 upgrade critical path.
+    yield* (
+      shouldWriteLastConnectedAt
+        ? authSessions
+            .setLastConnectedAt({
+              sessionId,
+              lastConnectedAt: now,
+            })
+            .pipe(
+              Effect.tapCause(() =>
+                Effect.sync(() => {
+                  if (lastConnectedAtWrittenMs.get(sessionId) === nowMs) {
+                    lastConnectedAtWrittenMs.delete(sessionId);
+                  }
                 }),
               ),
             )
+        : Effect.void
+    ).pipe(
+      Effect.flatMap(() =>
+        sessionLifecycleSeq.get(sessionId) === seq
+          ? loadActiveSession(sessionId)
+          : Effect.succeedNone,
+      ),
+      Effect.flatMap((session) =>
+        Option.isSome(session)
+          ? Effect.sync(() => {
+              // Guard atomically against a disconnect or revoke that landed while
+              // setLastConnectedAt / loadActiveSession was in flight.
+              if (
+                sessionLifecycleSeq.get(sessionId) === seq &&
+                Ref.getUnsafe(connectedSessionsRef).has(sessionId)
+              ) {
+                PubSub.publishUnsafe(changesPubSub, {
+                  type: "clientUpserted",
+                  clientSession: session.value,
+                });
+              }
+            })
           : Effect.void,
       ),
-      Effect.flatMap(() => loadActiveSession(sessionId)),
-      Effect.flatMap((session) =>
-        Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
-      ),
       Effect.catchCause((cause) =>
-        Effect.logError("Failed to publish connected-session auth update.").pipe(
-          Effect.annotateLogs({
-            sessionId,
-            cause,
-          }),
-        ),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logError("Failed to publish connected-session auth update.").pipe(
+              Effect.annotateLogs({
+                sessionId,
+                cause,
+              }),
+            ),
       ),
-      Effect.withSpan("SessionStore.markConnected"),
+      Effect.forkIn(scope),
+      Effect.asVoid,
     );
+  });
 
   const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId) =>
-    Ref.update(connectedSessionsRef, (current) => {
+    Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
       const remaining = (next.get(sessionId) ?? 0) - 1;
       if (remaining > 0) {
@@ -696,11 +777,31 @@ const make = Effect.gen(function* () {
       } else {
         next.delete(sessionId);
       }
-      return next;
+      return [{ seq: advanceSessionLifecycleSeq(sessionId), remaining }, next] as const;
     }).pipe(
-      Effect.flatMap(() => loadActiveSession(sessionId)),
-      Effect.flatMap((session) =>
-        Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
+      Effect.flatMap(({ seq, remaining }) =>
+        loadActiveSession(sessionId).pipe(
+          Effect.flatMap((session) =>
+            Effect.sync(() => {
+              if (sessionLifecycleSeq.get(sessionId) !== seq) return;
+              if (Option.isSome(session)) {
+                if (remaining <= 0) {
+                  sessionLifecycleSeq.delete(sessionId);
+                }
+                PubSub.publishUnsafe(changesPubSub, {
+                  type: "clientUpserted",
+                  clientSession: session.value,
+                });
+              } else {
+                invalidateSessionLifecycle(sessionId);
+                PubSub.publishUnsafe(changesPubSub, {
+                  type: "clientRemoved",
+                  sessionId,
+                });
+              }
+            }),
+          ),
+        ),
       ),
       Effect.catchCause((cause) =>
         Effect.logError("Failed to publish disconnected-session auth update.").pipe(
@@ -792,17 +893,7 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ sessionId, cause })));
       if (claims.jkt) latestSessionByProofKey.set(claims.jkt, sessionId);
       if (replacedSessionIds.length > 0) {
-        yield* Ref.update(connectedSessionsRef, (current) => {
-          const next = new Map(current);
-          for (const replacedSessionId of replacedSessionIds) {
-            next.delete(replacedSessionId);
-          }
-          return next;
-        });
-        yield* Effect.forEach(replacedSessionIds, emitRemoved, {
-          concurrency: "unbounded",
-          discard: true,
-        });
+        yield* clearRevokedSessionsAndEmit(replacedSessionIds);
       }
       yield* emitUpsert(
         toAuthClientSession({
@@ -1224,12 +1315,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {
-        yield* Ref.update(connectedSessionsRef, (current) => {
-          const next = new Map(current);
-          next.delete(sessionId);
-          return next;
-        });
-        yield* emitRemoved(sessionId);
+        yield* clearRevokedSessionsAndEmit([sessionId]);
       }
       return revoked;
     },
@@ -1247,12 +1333,7 @@ const make = Effect.gen(function* () {
     const revokedSessionIds = yield* authSessions
       .revokeByProofKey({ proofKeyThumbprint, revokedAt })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
-    yield* Ref.update(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      for (const revokedSessionId of revokedSessionIds) next.delete(revokedSessionId);
-      return next;
-    });
-    yield* Effect.forEach(revokedSessionIds, emitRemoved, { discard: true });
+    yield* clearRevokedSessionsAndEmit(revokedSessionIds);
     return revokedSessionIds.length;
   });
 
@@ -1271,21 +1352,7 @@ const make = Effect.gen(function* () {
         ),
       );
     if (revokedSessionIds.length > 0) {
-      yield* Ref.update(connectedSessionsRef, (current) => {
-        const next = new Map(current);
-        for (const revokedSessionId of revokedSessionIds) {
-          next.delete(revokedSessionId);
-        }
-        return next;
-      });
-      yield* Effect.forEach(
-        revokedSessionIds,
-        (revokedSessionId) => emitRemoved(revokedSessionId),
-        {
-          concurrency: "unbounded",
-          discard: true,
-        },
-      );
+      yield* clearRevokedSessionsAndEmit(revokedSessionIds);
     }
     return revokedSessionIds.length;
   });

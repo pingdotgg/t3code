@@ -7,9 +7,11 @@ import {
 import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -345,9 +347,10 @@ export const make = Effect.gen(function* () {
     },
   };
 
-  // Publishing opt-in, relay links and uptime change at runtime (also from the `t3 connect` CLI),
-  // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
-  // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
+  // Publishing opt-in, relay links and uptime can change from the `t3 connect` CLI. Cache them
+  // briefly so hot descriptor probes avoid disk I/O while out-of-process changes still appear soon,
+  // and keep one coalesced read with a 1 s fallback so stalled I/O never hangs liveness probes.
+  const RUNTIME_FIELDS_CACHE_TTL_NANOS = Duration.toNanosUnsafe(Duration.seconds(3));
   const scope = yield* Effect.scope;
   const readRuntimeFields = Effect.all({
     agentActivityPublishing: readAgentActivityPublishingActive(secrets),
@@ -355,6 +358,7 @@ export const make = Effect.gen(function* () {
   });
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
   let lastRuntimeFields: RuntimeFields = { agentActivityPublishing: false, alwaysOn: undefined };
+  let lastRuntimeFieldsExpiresAtNanos: bigint | undefined;
   let pendingRead: Deferred.Deferred<RuntimeFields> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
@@ -362,9 +366,12 @@ export const make = Effect.gen(function* () {
     pendingRead = read;
     return readRuntimeFields.pipe(
       Effect.tap((fields) =>
-        Effect.sync(() => {
-          lastRuntimeFields = fields;
-        }),
+        Clock.monotonicTimeNanos.pipe(
+          Effect.map((now) => {
+            lastRuntimeFields = fields;
+            lastRuntimeFieldsExpiresAtNanos = now + RUNTIME_FIELDS_CACHE_TTL_NANOS;
+          }),
+        ),
       ),
       Effect.ensuring(
         Effect.sync(() => {
@@ -376,9 +383,15 @@ export const make = Effect.gen(function* () {
       Effect.as(read),
     );
   }).pipe(Effect.uninterruptible);
-  const runtimeFields = startRead.pipe(
-    Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
-    Effect.map(Option.getOrElse(() => lastRuntimeFields)),
+  const runtimeFields = Clock.monotonicTimeNanos.pipe(
+    Effect.flatMap((now) =>
+      lastRuntimeFieldsExpiresAtNanos !== undefined && now < lastRuntimeFieldsExpiresAtNanos
+        ? Effect.succeed(lastRuntimeFields)
+        : startRead.pipe(
+            Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
+            Effect.map(Option.getOrElse(() => lastRuntimeFields)),
+          ),
+    ),
   );
 
   // A settings `environmentName` renames this environment live; empty uses the machine's name.

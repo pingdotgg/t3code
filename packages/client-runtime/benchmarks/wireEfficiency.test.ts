@@ -1049,10 +1049,7 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
           h.descriptor = { ...h.descriptor, capabilities: olderCapabilities };
         },
       ),
-      Story.Host.dropSockets(host, { code: 1012 }),
-      Story.Client.awaitPhase(host, "backoff"),
-      Story.Client.retryNow(host),
-      Story.Client.awaitConnected(host, { minGeneration: 2 }),
+      Story.Client.reconnect(host, { minGeneration: 2 }),
       Story.do("refresh first badge after reconnecting to older server", (state) =>
         Effect.gen(function* () {
           yield* Deferred.await(reconnectedAtom!);

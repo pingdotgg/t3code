@@ -1,13 +1,10 @@
-import type { Wakeups } from "@t3tools/client-runtime/connection";
+import { Wakeups } from "@t3tools/client-runtime/connection";
 
-export const NITRO_LONG_BACKGROUND_AFTER_MS = 10_000;
+export const NITRO_LONG_BACKGROUND_AFTER_MS = Wakeups.DEFAULT_LONG_BACKGROUND_THRESHOLD_MS;
 /** A process that becomes active this soon after it started is launching, not returning. */
 export const NITRO_LAUNCH_ACTIVATION_WITHIN_MS = 5_000;
 
-export type NitroApplicationActiveWakeup = Extract<
-  Wakeups.ConnectionWakeup,
-  "application-active-probe" | "application-active-long"
->;
+export type NitroApplicationActiveWakeup = Wakeups.MeasuredApplicationActiveWakeup;
 
 /**
  * Classifies a return to `active` as a brief switch (`probe`) or a long suspension (`long`).
@@ -35,15 +32,11 @@ export function resolveNitroApplicationActiveWakeup(input: {
     Number.isFinite(input.nativeBackgroundDurationMs) &&
     input.nativeBackgroundDurationMs >= 0
   ) {
-    return input.nativeBackgroundDurationMs >= NITRO_LONG_BACKGROUND_AFTER_MS
-      ? "application-active-long"
-      : "application-active-probe";
+    return Wakeups.classifyApplicationActiveWakeup(input.nativeBackgroundDurationMs);
   }
   // iOS goes inactive without suspending for Control Center, alerts, and the app switcher.
   if (input.fallbackBackgroundedAtMs === null) return null;
-  return input.nowMs - input.fallbackBackgroundedAtMs >= NITRO_LONG_BACKGROUND_AFTER_MS
-    ? "application-active-long"
-    : "application-active-probe";
+  return Wakeups.classifyApplicationActiveWakeup(input.nowMs - input.fallbackBackgroundedAtMs);
 }
 
 /**

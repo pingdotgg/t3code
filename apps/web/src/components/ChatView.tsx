@@ -771,8 +771,6 @@ export default function ChatView(props: ChatViewProps) {
     threadSyncPhase === "failed" && serverProjection === null ? threadSyncError : null;
   // After a failed load the detail is still missing, and a send would treat the thread as empty.
   const threadDetailLoading = threadSyncPhase === "loading" || threadLoadError !== null;
-  // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
-  const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
@@ -1490,6 +1488,12 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
+  // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
+  const shownThreadSyncPhase = useDelayedStatus(
+    routeThreadKey,
+    activeEnvironmentUnavailable ? null : threadSyncPhase,
+    { minVisibleMs: 0 },
+  );
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -3957,7 +3961,6 @@ export default function ChatView(props: ChatViewProps) {
     workLocallyResendReady,
   ]);
 
-  const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows

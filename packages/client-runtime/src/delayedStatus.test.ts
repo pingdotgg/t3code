@@ -44,4 +44,38 @@ describe("stepDelayedStatus", () => {
     expect(step(shown, null, 500)).toBe(shown);
     expect(step(shown, null, 800).phase).toBe("idle");
   });
+
+  it("clears immediately when minVisibleMs is 0 while keeping the show delay", () => {
+    const pending = stepDelayedStatus<string>(
+      null,
+      {
+        key: "thread-1",
+        value: "syncing",
+        deadlinePassed: false,
+        showDelayMs: 400,
+        minVisibleMs: 0,
+      },
+      () => 0,
+    );
+    expect(delayedStatusDeadline(pending)).toBe(400);
+    const shown = stepDelayedStatus(
+      pending,
+      {
+        key: "thread-1",
+        value: "syncing",
+        deadlinePassed: true,
+        showDelayMs: 400,
+        minVisibleMs: 0,
+      },
+      () => 400,
+    );
+    expect(shownDelayedStatus(shown, "thread-1")).toBe("syncing");
+    const cleared = stepDelayedStatus(
+      shown,
+      { key: "thread-1", value: null, deadlinePassed: false, showDelayMs: 400, minVisibleMs: 0 },
+      () => 400,
+    );
+    expect(cleared.phase).toBe("idle");
+    expect(shownDelayedStatus(cleared, "thread-1")).toBeNull();
+  });
 });

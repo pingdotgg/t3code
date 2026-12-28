@@ -1571,9 +1571,11 @@ export const make = Effect.gen(function* () {
   });
 
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
-  yield* powerMonitor.onSimpleEvent("resume", () => {
+  const forwardSystemResume = () => {
     runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
-  });
+  };
+  yield* powerMonitor.onSimpleEvent("resume", forwardSystemResume);
+  yield* powerMonitor.onSimpleEvent("unlock-screen", forwardSystemResume);
 
   return DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),

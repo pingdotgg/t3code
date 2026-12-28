@@ -37,9 +37,9 @@ const mobileNetworkState = createMobileNetworkState({
 const layerConnectivity = mobileNetworkState.layerConnectivity;
 const networkPathChanges = mobileNetworkState.networkPathChanges;
 
-const layerWakeups = Wakeups.layer({
-  appState,
-  changes: Stream.mergeAll(
+const layerWakeups = Layer.effect(
+  Wakeups.ConnectionWakeups,
+  Stream.mergeAll(
     [
       Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
         Effect.acquireRelease(
@@ -67,8 +67,11 @@ const layerWakeups = Wakeups.layer({
       networkPathChanges,
     ],
     { concurrency: "unbounded" },
+  ).pipe(
+    Stream.share({ capacity: "unbounded" }),
+    Effect.map((changes) => ({ appState, changes })),
   ),
-});
+);
 
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {

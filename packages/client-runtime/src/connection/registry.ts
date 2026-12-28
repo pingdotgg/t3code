@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   type ConnectionCatalogEntry,
   type ConnectionCredential,
@@ -55,6 +56,7 @@ import {
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
+  routeHttpBaseUrl,
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
@@ -257,7 +259,39 @@ export const make = Effect.gen(function* () {
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const remoteAuthorization = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+
+  const evictConnectionCaches = (input?: {
+    readonly environmentId?: EnvironmentId;
+    readonly httpBaseUrl?: string;
+    readonly kind?: "bearer" | "dpop";
+  }) =>
+    Option.match(remoteAuthorization, {
+      onNone: () => Effect.void,
+      onSome: (service) => service.evictConnectionCaches?.(input) ?? Effect.void,
+    });
+
+  const evictEnvironmentCaches = (environmentId: EnvironmentId) =>
+    Effect.all(
+      [
+        evictConnectionCaches({ environmentId }),
+        driver.forgetEnvironment?.(environmentId) ?? Effect.void,
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
+
+  const evictRouteCaches = (environmentId: EnvironmentId, route: ConnectionRoute) => {
+    if (route.target._tag === "RelayConnectionTarget") {
+      return evictConnectionCaches({ environmentId, kind: "dpop" });
+    }
+    const httpBaseUrl = routeHttpBaseUrl(route);
+    return httpBaseUrl !== null
+      ? evictConnectionCaches({ environmentId, httpBaseUrl })
+      : evictConnectionCaches({ environmentId, kind: "bearer" });
+  };
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -744,6 +778,9 @@ export const make = Effect.gen(function* () {
           new Set(current).add(environmentId),
         );
         yield* forgetLastConnectedRoute(environmentId);
+        if (previous !== undefined) {
+          yield* evictConnectionCaches({ environmentId });
+        }
         yield* installEntryLocked(entry);
         return true;
       }),
@@ -889,6 +926,7 @@ export const make = Effect.gen(function* () {
             registration._tag === "BearerConnectionRegistration" &&
             registration.credential._tag === "BearerConnectionCredential"
           ) {
+            yield* evictConnectionCaches({ environmentId: target.environmentId, kind: "bearer" });
             const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
             if (scope !== undefined) {
               const state = yield* SubscriptionRef.get(scope.supervisor.state);
@@ -968,6 +1006,7 @@ export const make = Effect.gen(function* () {
           }
           yield* Effect.all(
             [
+              evictEnvironmentCaches(environmentId),
               cache.clear(environmentId).pipe(
                 Effect.catch((error) =>
                   Effect.logWarning("Could not clear cached environment data after removal.", {
@@ -1050,6 +1089,7 @@ export const make = Effect.gen(function* () {
     yield* closeServiceScope(environmentId);
     yield* Effect.all(
       [
+        evictEnvironmentCaches(environmentId),
         cache.clear(environmentId).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Could not clear cached environment data after removal.", {
@@ -1171,6 +1211,12 @@ export const make = Effect.gen(function* () {
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
         if (remaining.length === 0) return yield* removeLocked(environmentId);
+        const remainingSet = new Set(remaining);
+        for (const removedRoute of routes) {
+          if (!remainingSet.has(removedRoute)) {
+            yield* evictRouteCaches(environmentId, removedRoute);
+          }
+        }
         const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
         if (
           remembered !== undefined &&
@@ -1245,6 +1291,7 @@ export const make = Effect.gen(function* () {
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
+      yield* evictConnectionCaches({ kind: "dpop" });
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
         .filter((entry) => {
           const routes = connectionRoutes(entry);
@@ -1259,8 +1306,15 @@ export const make = Effect.gen(function* () {
             environmentId,
             Effect.gen(function* () {
               const entry = yield* userEntry(environmentId);
-              const remaining = routesAfterSignOut(connectionRoutes(entry));
+              const routes = connectionRoutes(entry);
+              const remaining = routesAfterSignOut(routes);
               if (remaining.length === 0) return yield* removeLocked(environmentId);
+              const remainingSet = new Set(remaining);
+              for (const removedRoute of routes) {
+                if (!remainingSet.has(removedRoute)) {
+                  yield* evictRouteCaches(environmentId, removedRoute);
+                }
+              }
               yield* replaceRoutesLocked(entry, remaining);
             }),
           ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),

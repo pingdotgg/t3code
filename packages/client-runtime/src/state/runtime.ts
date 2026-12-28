@@ -733,8 +733,9 @@ const queryConnectionAtomsByRuntime = new WeakMap<
 >();
 
 /**
- * The connection as a query's read sees it. `confirmedResumes` is for thread lists; a socket
- * that answered a resume probe delivered everything, so queries must not refetch for it.
+ * The connection as a query's read sees it. Ignore handshake stages, retry counters, and resume
+ * probes; while non-connected, session changes do not affect queries either, so a reconnect emits
+ * once when `phase` becomes `"connected"`.
  */
 function queryConnectionAtoms<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
@@ -747,13 +748,13 @@ function queryConnectionAtoms<R, ER>(
       const next = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
       const previous = Option.getOrNull(get.self<EnvironmentConnection | null>());
       if (previous === null || next === null) return next;
-      const [{ confirmedResumes: _previous, ...previousState }, previousSession] = previous;
-      const [{ confirmedResumes: _next, ...nextState }, nextSession] = next;
+      const [previousState, previousSession] = previous;
+      const [nextState, nextSession] = next;
       const same =
-        Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession) &&
-        (Object.keys(nextState) as Array<keyof typeof nextState>).every((key) =>
-          Object.is(previousState[key], nextState[key]),
-        );
+        previousState.phase === nextState.phase &&
+        (nextState.phase === "connected"
+          ? Option.getOrUndefined(previousSession) === Option.getOrUndefined(nextSession)
+          : Object.is(previousState.lastFailure, nextState.lastFailure));
       return same ? previous : next;
     }),
   );

@@ -115,9 +115,9 @@ const applicationActiveChanges = Stream.callback<
   ).pipe(Effect.asVoid),
 );
 
-const layerWakeups = Wakeups.layer({
-  appState: { current: currentAppState, onChange: onAppStateChange },
-  changes: Stream.mergeAll(
+const layerWakeups = Layer.effect(
+  Wakeups.ConnectionWakeups,
+  Stream.mergeAll(
     [
       applicationActiveChanges,
       networkPathChanges,
@@ -126,8 +126,14 @@ const layerWakeups = Wakeups.layer({
       ),
     ],
     { concurrency: "unbounded" },
+  ).pipe(
+    Stream.share({ capacity: "unbounded" }),
+    Effect.map((changes) => ({
+      appState: { current: currentAppState, onChange: onAppStateChange },
+      changes,
+    })),
   ),
-});
+);
 
 const layerCapabilities = Layer.succeedContext(
   Context.make(

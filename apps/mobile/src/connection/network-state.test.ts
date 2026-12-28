@@ -344,47 +344,55 @@ describe("createMobileNetworkState", () => {
     }),
   );
 
-  it.effect("coalesces networkPathChanges seeding and preserves path change detection", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeNetworkAdapter();
-      const mobileNetwork = createMobileNetworkState(fake.adapter);
+  it.effect(
+    "coalesces networkPathChanges seeding and broadcasts foreground path changes to state listeners",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeNetworkAdapter();
+        const mobileNetwork = createMobileNetworkState(fake.adapter);
 
-      const subscribers = yield* Effect.forEach(Array.from({ length: 13 }), () =>
-        collectStream(mobileNetwork.networkPathChanges),
-      );
+        const subscribers = yield* Effect.forEach(Array.from({ length: 13 }), () =>
+          collectStream(mobileNetwork.networkPathChanges),
+        );
 
-      expect(fake.networkSubscriptionsAdded).toBe(1);
-      expect(fake.appStateSubscriptionsAdded).toBe(1);
-      expect(fake.activeAppStateListeners).toBe(1);
-      expect(fake.readCalls).toBe(1);
+        expect(fake.networkSubscriptionsAdded).toBe(1);
+        expect(fake.appStateSubscriptionsAdded).toBe(1);
+        expect(fake.activeAppStateListeners).toBe(1);
+        expect(fake.readCalls).toBe(1);
 
-      fake.emitAppState("active");
-      expect(fake.readCalls).toBe(1);
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(1);
 
-      fake.reads[0]!.resolve({ isConnected: true, type: WIFI });
-      yield* Effect.promise(() => fake.reads[0]!.promise.then(() => undefined));
-      expect(fake.activeAppStateListeners).toBe(0);
-      expect(fake.appStateSubscriptionsRemoved).toBe(1);
+        fake.reads[0]!.resolve({ isConnected: true, type: WIFI });
+        yield* Effect.promise(() => fake.reads[0]!.promise.then(() => undefined));
+        expect(fake.activeAppStateListeners).toBe(1);
+        expect(fake.appStateSubscriptionsRemoved).toBe(0);
 
-      fake.emitAppState("active");
-      expect(fake.readCalls).toBe(1);
+        // Foreground resume refreshes network state and broadcasts interface changes missed while suspended.
+        fake.emitAppState("background");
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(2);
+        fake.reads[1]!.resolve({ isConnected: true, type: CELLULAR });
+        expect(
+          yield* Effect.forEach(subscribers, (subscriber) => Queue.take(subscriber.queue)),
+        ).toEqual(Array.from({ length: 13 }, () => "network-changed" as const));
 
-      fake.emitNetworkState({ isConnected: true, type: WIFI });
-      fake.emitNetworkState({ isConnected: false, type: NONE });
-      fake.emitNetworkState({ isConnected: true, type: CELLULAR });
+        fake.emitNetworkState({ isConnected: false, type: NONE });
+        fake.emitNetworkState({ isConnected: true, type: WIFI });
+        expect(
+          yield* Effect.forEach(subscribers, (subscriber) => Queue.take(subscriber.queue)),
+        ).toEqual(Array.from({ length: 13 }, () => "network-changed" as const));
 
-      expect(
-        yield* Effect.forEach(subscribers, (subscriber) => Queue.take(subscriber.queue)),
-      ).toEqual(Array.from({ length: 13 }, () => "network-changed" as const));
-
-      yield* Effect.forEach(subscribers, (subscriber) => subscriber.close, { discard: true });
-      expect(fake.activeNetworkListeners).toBe(0);
-      expect(fake.networkSubscriptionsRemoved).toBe(1);
-    }),
+        yield* Effect.forEach(subscribers, (subscriber) => subscriber.close, { discard: true });
+        expect(fake.activeNetworkListeners).toBe(0);
+        expect(fake.networkSubscriptionsRemoved).toBe(1);
+        expect(fake.activeAppStateListeners).toBe(0);
+        expect(fake.appStateSubscriptionsRemoved).toBe(1);
+      }),
   );
 
   it.effect(
-    "invalidates pre-background reads for path-only and subscriberless callers without foreground reads",
+    "invalidates pre-background reads on foreground for path-only listeners and keeps subscriberless callers quiet",
     () =>
       Effect.gen(function* () {
         const fake = makeFakeNetworkAdapter();
@@ -399,20 +407,19 @@ describe("createMobileNetworkState", () => {
         expect(fake.activeAppStateListeners).toBe(1);
 
         fake.emitAppState("background");
-        expect(fake.activeAppStateListeners).toBe(0);
+        expect(fake.activeAppStateListeners).toBe(1);
 
         fake.emitAppState("active");
-        expect(fake.readCalls).toBe(1);
+        expect(fake.readCalls).toBe(2);
 
         const foregroundStatusFiber = yield* connectivity.status.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
         expect(fake.readCalls).toBe(2);
-        expect(fake.activeAppStateListeners).toBe(1);
 
         fake.reads[1]!.resolve({ isConnected: false, type: NONE });
         expect(yield* Fiber.join(foregroundStatusFiber)).toBe("offline");
-        expect(fake.activeAppStateListeners).toBe(0);
+        expect(fake.activeAppStateListeners).toBe(1);
 
         fake.reads[0]!.resolve({ isConnected: true, type: WIFI });
         yield* Effect.promise(() => fake.reads[0]!.promise.then(() => undefined));
@@ -512,20 +519,20 @@ describe("createMobileNetworkState", () => {
       expect(fake.readCalls).toBe(2);
       yield* secondStatus.close;
 
-      // AppState stays attached until the in-flight read settles so backgrounding can invalidate it.
+      // AppState stays attached while pathSub is still subscribed.
       expect(fake.activeAppStateListeners).toBe(1);
       expect(fake.activeNetworkListeners).toBe(1);
 
       fake.reads[1]!.resolve({ isConnected: true, type: WIFI });
       yield* Effect.promise(() => fake.reads[1]!.promise.then(() => undefined));
 
-      expect(fake.activeAppStateListeners).toBe(0);
-      expect(fake.appStateSubscriptionsRemoved).toBe(1);
+      expect(fake.activeAppStateListeners).toBe(1);
+      expect(fake.appStateSubscriptionsRemoved).toBe(0);
       expect(fake.activeNetworkListeners).toBe(1);
 
       const reattachedStatus = yield* collectStream(connectivity.changes);
       expect(fake.activeAppStateListeners).toBe(1);
-      expect(fake.appStateSubscriptionsAdded).toBe(2);
+      expect(fake.appStateSubscriptionsAdded).toBe(1);
 
       fake.emitAppState("active");
       expect(fake.readCalls).toBe(3);
@@ -546,7 +553,7 @@ describe("createMobileNetworkState", () => {
       expect(fake.activeNetworkListeners).toBe(0);
       expect(fake.activeAppStateListeners).toBe(0);
       expect(fake.networkSubscriptionsRemoved).toBe(1);
-      expect(fake.appStateSubscriptionsRemoved).toBe(2);
+      expect(fake.appStateSubscriptionsRemoved).toBe(1);
     }),
   );
 });
