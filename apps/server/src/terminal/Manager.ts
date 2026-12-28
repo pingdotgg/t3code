@@ -2143,7 +2143,6 @@ function createTerminalSpawnEnv(
   home: string,
   threadId: string,
   browserCommand: string | undefined,
-  characterLocale: string | undefined,
 ): NodeJS.ProcessEnv {
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
   const unset = new Set(runtimeUnsetEnv.map(envName));
@@ -2186,10 +2185,6 @@ function createTerminalSpawnEnv(
     !Object.hasOwn(spawnEnv, "BROWSER")
   ) {
     spawnEnv.BROWSER = browserCommand;
-  }
-  // launchd and plain containers set no locale; shells in the C locale mismeasure non-ASCII prompts.
-  if (characterLocale && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
-    spawnEnv.LC_CTYPE = characterLocale;
   }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
@@ -2414,12 +2409,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // Inherit the full environment minus createTerminalSpawnEnv's blocklist; allowlists silently drop user tooling variables.
   const baseEnv = options.env ?? process.env;
   const shellResolver = options.shellResolver ?? (() => defaultShellResolver(platform, baseEnv));
-  // perl and man warn on every start about a locale that is not installed.
-  const hasCUtf8 = yield* fileSystem
-    .exists("/usr/lib/locale/C.utf8/LC_CTYPE")
-    .pipe(Effect.orElseSucceed(() => false));
-  const linuxLocale = platform === "linux" && hasCUtf8 ? "C.UTF-8" : undefined;
-  const characterLocale = platform === "darwin" ? "en_US.UTF-8" : linuxLocale;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const resolveLaunchInputEnvironment = Effect.fn("terminal.resolveLaunchInputEnvironment")(
     function* <Input extends TerminalOpenInput | TerminalAttachInput>(
@@ -3770,8 +3759,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               yield* HostProcess.HomeDirectory,
               session.threadId,
               options.browserCommand,
-              characterLocale,
             );
+            // Services and containers can start without a locale; shells in the C locale mismeasure non-ASCII prompts.
+            if (!terminalEnv.LC_ALL && !terminalEnv.LC_CTYPE && !terminalEnv.LANG) {
+              if (platform === "darwin") {
+                terminalEnv.LC_CTYPE = "en_US.UTF-8";
+              } else if (
+                platform === "linux" &&
+                // perl and man warn on every start about a locale that is not installed.
+                (yield* fileSystem
+                  .exists("/usr/lib/locale/C.utf8/LC_CTYPE")
+                  .pipe(Effect.orElseSucceed(() => false)))
+              ) {
+                terminalEnv.LC_CTYPE = "C.UTF-8";
+              }
+            }
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
               options.managedBinaryCacheDir !== undefined &&
