@@ -157,3 +157,14 @@ it.live(
       await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
     }),
 );
+
+it.live("says a requested agent is not installed without a stack trace", () =>
+  Effect.promise(async () => {
+    await using setup = await fixture(["codex"]);
+    const result = await setup.run(["--agent", "claude"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("`claude` is not installed or was not found on PATH.");
+    expect(result.stderr).not.toContain("TriageAgentUnavailableError");
+    expect(result.stderr).not.toContain("triage.ts:");
+  }),
+);
