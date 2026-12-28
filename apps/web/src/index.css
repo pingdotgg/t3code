@@ -2975,6 +2975,92 @@ code {
   }
 }
 
+.sidebar-drag-stack {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-sidebar-foreground) 18%, var(--color-sidebar)),
+    0 12px 28px -8px rgb(0 0 0 / 32%);
+}
+
+/* A colored group's surfaces are shades of its color; its lines stay neutral. The
+   rows' own utilities read the first three. */
+.sidebar-group-tint {
+  /* Vivid colors lie outside sRGB, where a translucent layer and a solid mix clip differently. */
+  --group-shade: rgb(from var(--group-tint) clamp(0, r, 255) clamp(0, g, 255) clamp(0, b, 255));
+  --contrast-sidebar-row-hover: color-mix(in srgb, var(--group-shade) 9%, transparent);
+  --contrast-sidebar-row-active: color-mix(in srgb, var(--group-shade) 20%, transparent);
+  --contrast-sidebar-row-selected: color-mix(in srgb, var(--group-shade) 14%, transparent);
+  --contrast-accent: color-mix(in srgb, var(--group-shade) 24%, transparent);
+  --group-card: color-mix(in srgb, var(--group-shade) 22%, var(--color-sidebar));
+  --group-card-edge: color-mix(in srgb, var(--group-shade) 38%, var(--color-sidebar));
+}
+
+/* Solid, and unlayered so the hover color cannot replace it: the rows below would show through. */
+.sidebar-lifted-card {
+  background:
+    linear-gradient(var(--color-sidebar-row-active), var(--color-sidebar-row-active)),
+    var(--sidebar-backdrop, var(--color-sidebar));
+}
+
+/* The open row's color over the block, as one color. */
+.sidebar-group-tint .sidebar-lifted-card {
+  background: color-mix(
+    in srgb,
+    var(--group-shade) 28%,
+    var(--sidebar-backdrop, var(--color-sidebar))
+  );
+}
+
+.sidebar-group-fill,
+.sidebar-group-tint::before {
+  background-color: color-mix(in srgb, var(--group-shade) 10%, transparent);
+}
+
+/* Solid, so the rows a lifted stack passes over do not show through. */
+.sidebar-stack-edge {
+  border-color: var(
+    --group-card-edge,
+    color-mix(
+      in srgb,
+      var(--color-sidebar-foreground) calc(20% - var(--stack-depth) * 4%),
+      var(--color-sidebar)
+    )
+  );
+  background-color: var(
+    --group-card,
+    color-mix(
+      in srgb,
+      var(--color-sidebar-foreground) calc(9% - var(--stack-depth) * 2%),
+      var(--color-sidebar)
+    )
+  );
+}
+
+/* The alpha is set because a theme's sidebar color can be translucent, and the mix would be too. */
+.sidebar-group-connector {
+  color: rgb(
+    from color-mix(in srgb, var(--color-sidebar-foreground) 38%, var(--color-sidebar)) r g b / 1
+  );
+}
+
+.sidebar-group-connector-open {
+  stroke: rgb(
+    from color-mix(in srgb, var(--color-sidebar-foreground) 70%, var(--color-sidebar)) r g b / 1
+  );
+}
+
+/* Rows on the move have their group's line, and a fold its tint, drawn on layers of their own. */
+[data-folding] > [data-group-connector],
+[data-lines-drawn] > [data-group-connector],
+[data-thread-moving] > [data-thread-item] > [data-group-connector] {
+  visibility: hidden;
+}
+
+[data-folding]::before,
+[data-lines-drawn]::before,
+[data-thread-moving] > [data-thread-group]::before {
+  display: none;
+}
+
 /* Let the sortable rows open label clearance before painting the dividers.
    This runs once per pickup; rows retain dnd-kit's normal 200ms transitions. */
 .sidebar-drag-boundary-label {

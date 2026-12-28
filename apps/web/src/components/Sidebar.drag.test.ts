@@ -516,6 +516,25 @@ describe("sidebar drag projection", () => {
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
   });
 
+  it("opens the gap for an idle thread inside the group it would join", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      marker("groups-header"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      { kind: "thread", key: "g1", section: "active", group: "G" },
+      { kind: "thread", key: "g2", section: "active", group: "G" },
+      marker("idle-header"),
+      thread("a", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview({ items, settledOrder: [], settledExpanded: true }, "a", "g2");
+    expect(result.get("g1")?.y).toBe(0);
+    expect(result.get("g2")?.y).toBeGreaterThan(0);
+    expect(result.get(sidebarMarkerId("idle-header"))?.y).toBe(result.get("g2")?.y);
+  });
+
   // regression: #52953 a group drag counted an empty shelf's hint and lifted the bottom shelves
   it("keeps bottom-pinned shelves in place while a group moves", () => {
     const items: SidebarListItem[] = [
