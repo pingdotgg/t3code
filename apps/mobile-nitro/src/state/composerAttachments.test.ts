@@ -146,6 +146,8 @@ it("restores files with an unsent draft after relaunch", async () => {
   });
   const photo = savedPhoto("saved-photo");
   const photoOnly = savedPhoto("photo-only");
+  const liveThreadPhoto = savedPhoto("live-thread-photo");
+  const livePhotoOnly = savedPhoto("live-photo-only");
   const savedDrafts = {
     "relaunch:thread": { text: "Keep this", attachments: [photo] },
     "relaunch:photo-only": { text: "", attachments: [photoOnly] },
@@ -165,6 +167,11 @@ it("restores files with an unsent draft after relaunch", async () => {
     }),
   );
 
+  // Both attachments were added before the saved drafts finished hydrating. Live files stay first,
+  // and a live attachment on the thread means a dropped queued edit must not recover its text.
+  restoreDraftAttachments("relaunch:thread", environmentId, [liveThreadPhoto]);
+  restoreDraftAttachments("relaunch:photo-only", environmentId, [livePhotoOnly]);
+
   runAttachmentUploadCycle.mockClear();
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
@@ -173,17 +180,26 @@ it("restores files with an unsent draft after relaunch", async () => {
 
   const ids = (thread: string) =>
     readDraftAttachments(`relaunch:${thread}`).map((attachment) => attachment.id);
-  expect([ids("thread"), ids("photo-only")]).toEqual([["saved-photo"], ["photo-only"]]);
+  expect([ids("thread"), ids("photo-only")]).toEqual([
+    ["live-thread-photo", "saved-photo"],
+    ["live-photo-only", "photo-only"],
+  ]);
+  expect(readComposerDraft("relaunch:photo-only").text).toBe("");
   expect(readComposerDraft("relaunch:before-files-were-saved").text).toBe("Older draft");
   expect(removeCacheFiles.mock.calls).toEqual([["composer-attachments/queued-edit.png"]]);
   await flushComposerDrafts();
-  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).toEqual(savedDrafts);
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).toEqual({
+    "relaunch:thread": { text: "Keep this", attachments: [liveThreadPhoto, photo] },
+    "relaunch:photo-only": { text: "", attachments: [livePhotoOnly, photoOnly] },
+    "relaunch:before-files-were-saved": { text: "Older draft" },
+  });
 
   // No upload outlives the app, so each restored file is sent again after reconnecting.
   atoms.set(phaseAtom, "connected");
-  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(2);
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(4);
 
   removeDraftAttachment("relaunch:photo-only", environmentId, "photo-only");
+  removeDraftAttachment("relaunch:photo-only", environmentId, "live-photo-only");
   await flushComposerDrafts();
   expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(
     "relaunch:photo-only",
@@ -206,6 +222,37 @@ it("restores files with an unsent draft after relaunch", async () => {
     text: "",
     attachments: [savedPhoto("next")],
   });
+});
+
+it("persists a side-chat attachment removal after its previous save already fired", async () => {
+  const { environmentId } = environment("side-chat-stale", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const photo = {
+    id: "side-chat-photo",
+    kind: "image" as const,
+    path: "composer-attachments/side-chat-photo.png",
+    name: "side-chat-photo.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  };
+  const key = "side-chat-stale:thread";
+  restoreDraftAttachments(key, environmentId, [photo]);
+  setComposerDraftText(key, "/side inspect this");
+  await flushComposerDrafts();
+
+  // The side-chat send clears its text and the timer writes that stale attachment before the send
+  // removes it. A later flush must still rewrite the file after the attachment is taken.
+  clearComposerDraft(key);
+  await flushComposerDrafts();
+  const sending = readDraftAttachments(key);
+  takeDraftAttachments(key, environmentId, sending)();
+  await flushComposerDrafts();
+
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(key);
 });
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {

@@ -131,7 +131,10 @@ const unsentMessages = new Set<{
 type DraftFiles = (typeof NewChatPicks.Type)["attachments"];
 let draftFiles = {
   read: (): Readonly<Record<string, { readonly attachments: DraftFiles }>> => ({}),
-  restore: (_key: string, _attachments: DraftFiles): void => {},
+  hydrate: (
+    _files: Readonly<Record<string, DraftFiles>>,
+    _dropped: ReadonlySet<string>,
+  ): void => {},
 };
 
 /** `composerAttachments.ts` imports this file, so it registers the files its composers hold. */
@@ -163,12 +166,17 @@ function load() {
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
+      const savedFiles: Record<string, DraftFiles> = {};
       const files: Record<string, DraftFiles> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
         for (const [key, draft] of read.drafts) {
           const records = draft.context?.records ?? [];
+          savedFiles[key] = mergeSavedDraftAttachments(
+            savedFiles[key] ?? [],
+            draft.attachments ?? [],
+          );
           files[key] = mergeSavedDraftAttachments(files[key] ?? [], draft.attachments ?? []);
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -182,16 +190,27 @@ function load() {
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
+      // Files added while the read was in flight stay ahead of files from the old document.
+      for (const [key, { attachments }] of Object.entries(draftFiles.read())) {
+        if (!current[key]?.newChatPicks && !saved[key]?.newChatPicks) files[key] = attachments;
+      }
+      for (const [key, attachments] of Object.entries(savedFiles)) {
+        files[key] = mergeSavedDraftAttachments(files[key] ?? [], attachments);
+      }
       const drafts = { ...saved, ...current };
+      const droppedFiles = new Set<string>();
+      let changed = false;
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
         if (marker === -1 || key in current) continue;
+        changed = true;
         delete drafts[key];
         const threadKey = key.slice(0, marker);
         const { [key]: added = [], [threadKey]: kept = [] } = files;
         delete files[key];
+        droppedFiles.add(key);
         if (kept.length > 0 || !isEmptyComposerDraft(drafts[threadKey])) {
           discardAttachmentFiles(added);
           continue;
@@ -208,8 +227,9 @@ function load() {
         if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       // First, so whoever waits for the drafts finds their files too.
-      for (const key in files) if (files[key]?.length) draftFiles.restore(key, files[key]);
+      draftFiles.hydrate(files, droppedFiles);
       appAtomRegistry.set(state, { drafts, ready: true });
+      if (changed) scheduleSave();
     });
   return loading;
 }
