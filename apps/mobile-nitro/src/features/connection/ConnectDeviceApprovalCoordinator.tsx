@@ -1,10 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
-  knownConnectDeviceKeys,
-  mergeAcknowledgedConnectDeviceKeys,
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
+  acknowledgeConnectDevices,
+  connectDeviceNotice,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -40,6 +38,8 @@ import {
  */
 export function ConnectDeviceApprovalCoordinator() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  // The key loads asynchronously and unmounted atoms are dropped; currentNotice reads it later.
+  useAtomMount(authEnvironment.deviceKeyAtom);
   const connected = [...presentations.entries()].flatMap(([environmentId, presentation]) =>
     presentation.connection.phase === "connected" && presentation.serverConfig != null
       ? [
@@ -84,7 +84,7 @@ function ManagedHostWatchers(props: {
       <NewConnectDeviceWatcher
         environmentId={props.environmentId}
         environmentLabel={props.environmentLabel}
-        announce={!props.approvalRequired}
+        approvalRequired={props.approvalRequired}
       />
     </Fragment>
   );
@@ -95,47 +95,45 @@ interface NewDeviceNotice {
   readonly environmentId: EnvironmentId;
 }
 
-const announcedHosts = new Map<
+const watchedHosts = new Map<
   EnvironmentId,
   {
     readonly label: string;
-    readonly announce: boolean;
+    readonly environmentId: EnvironmentId;
+    readonly approvalRequired: boolean;
     readonly devices: ReadonlyArray<AuthConnectDevice>;
   }
 >();
 
-const readSeenState = () => {
+const markConnectDevicesSeen = (hosts: Parameters<typeof acknowledgeConnectDevices>[1]) => {
   const preferences = readPreferences();
-  return {
-    seenThrough: preferences.connectDevicesSeenThrough,
-    acknowledgedKeys: preferences.connectDevicesAcknowledgedKeys,
-  };
+  const next = acknowledgeConnectDevices(
+    {
+      seenThrough: preferences.connectDevicesSeenThrough,
+      acknowledged: preferences.connectDevicesAcknowledged,
+    },
+    hosts,
+  );
+  return savePreferences({
+    connectDevicesSeenThrough: next.seenThrough,
+    connectDevicesAcknowledged: next.acknowledged,
+  }).catch(() => undefined);
 };
 
-const markConnectDevicesSeen = (
-  hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
-  acknowledgedDevices: ReadonlyArray<{ readonly proofKeyThumbprint: string }> = [],
-) => {
-  const current = readPreferences();
-  return savePreferences({
-    connectDevicesSeenThrough: {
-      ...current.connectDevicesSeenThrough,
-      ...Object.fromEntries(
-        hosts.map(({ environmentId, newest }) => [
-          environmentId,
-          Math.max(current.connectDevicesSeenThrough[environmentId] ?? 0, newest),
-        ]),
-      ),
+const currentNotice = async () => {
+  // Every host's watcher registers in the same commit; merge after all of them have.
+  await Promise.resolve();
+  const preferences = readPreferences();
+  const notice = connectDeviceNotice(
+    [...watchedHosts.values()],
+    {
+      seenThrough: preferences.connectDevicesSeenThrough,
+      acknowledged: preferences.connectDevicesAcknowledged,
     },
-    ...(acknowledgedDevices.length > 0
-      ? {
-          connectDevicesAcknowledgedKeys: mergeAcknowledgedConnectDeviceKeys(
-            current.connectDevicesAcknowledgedKeys,
-            acknowledgedDevices,
-          ),
-        }
-      : {}),
-  }).catch(() => undefined);
+    appAtomRegistry.get(authEnvironment.deviceKeyAtom),
+  );
+  if (notice.quiet.length > 0) await markConnectDevicesSeen(notice.quiet);
+  return notice;
 };
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
@@ -158,29 +156,7 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
 // The notices still queued behind it then find nothing unseen and end without an alert.
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
-    // Every host's watcher registers in the same commit; merge after all of them have.
-    await Promise.resolve();
-    const { seenThrough: seen, acknowledgedKeys } = readSeenState();
-    const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
-    const watched = [...announcedHosts].map(([environmentId, host]) => ({
-      environmentId,
-      label: host.label,
-      announce: host.announce,
-      ...unseenConnectDevices(host.devices, seen[environmentId], ownDeviceKey),
-    }));
-    const approvedByHand = watched.filter((host) => !host.announce).flatMap((host) => host.unseen);
-    const knownKeys = knownConnectDeviceKeys(
-      mergeAcknowledgedConnectDeviceKeys(acknowledgedKeys, approvedByHand),
-      ownDeviceKey,
-    );
-    const notice = mergeUnseenConnectDevices(
-      watched.filter((host) => host.announce),
-      { knownProofKeyThumbprints: knownKeys },
-    );
-    const quiet = watched.filter(
-      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
-    );
-    if (quiet.length > 0) await markConnectDevicesSeen(quiet, approvedByHand);
+    const notice = await currentNotice();
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices.map(({ client: device }) => describeConnectDevice(device));
     if (!firstHost || firstDevice === undefined) return answer("done");
@@ -218,7 +194,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       ],
     );
     if (choice === 0 || choice === 1) {
-      await markConnectDevicesSeen(notice.hosts, notice.devices);
+      await markConnectDevicesSeen(notice.hosts);
       answer("done");
       if (choice === 0) reviewDevices(notice.devices);
     } else {
@@ -230,7 +206,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
 function NewConnectDeviceWatcher(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly announce: boolean;
+  readonly approvalRequired: boolean;
 }) {
   const accessResult = useAtomValue(
     authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
@@ -240,38 +216,37 @@ function NewConnectDeviceWatcher(props: {
   const latestRef = useRef({
     environmentId: props.environmentId,
     environmentLabel: props.environmentLabel,
-    announce: props.announce,
+    approvalRequired: props.approvalRequired,
   });
   useEffect(() => {
     latestRef.current = {
       environmentId: props.environmentId,
       environmentLabel: props.environmentLabel,
-      announce: props.announce,
+      approvalRequired: props.approvalRequired,
     };
-  }, [props.environmentId, props.environmentLabel, props.announce]);
+  }, [props.environmentId, props.environmentLabel, props.approvalRequired]);
 
   useEffect(() => {
     if (devices === undefined) return;
-    const { environmentId, environmentLabel, announce } = latestRef.current;
+    const { environmentId, environmentLabel, approvalRequired } = latestRef.current;
     void (async () => {
-      announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
-      const seenThrough = readSeenState().seenThrough[environmentId];
-      const ownDeviceKey = appAtomRegistry.get(authEnvironment.deviceKeyAtom);
-      const { unseen, newest } = unseenConnectDevices(devices, seenThrough, ownDeviceKey);
-      if (!announce || unseen.length === 0) {
-        if (seenThrough !== newest) {
-          await markConnectDevicesSeen([{ environmentId, newest }], !announce ? unseen : []);
-        }
-        return;
-      }
-      newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${newest}`, environmentId }]);
+      watchedHosts.set(environmentId, {
+        environmentId,
+        label: environmentLabel,
+        approvalRequired,
+        devices,
+      });
+      const notice = await currentNotice();
+      const host = notice.hosts.find((entry) => entry.environmentId === environmentId);
+      if (host === undefined) return;
+      newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${host.newest}`, environmentId }]);
     })();
   }, [devices]);
 
   useEffect(() => {
     const environmentId = props.environmentId;
     return () => {
-      announcedHosts.delete(environmentId);
+      watchedHosts.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
     };
   }, [props.environmentId]);

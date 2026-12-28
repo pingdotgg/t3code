@@ -165,8 +165,8 @@ export interface Preferences {
   readonly collapsedProjectGroups?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
-  /** Proof key thumbprints already acknowledged on this phone so other hosts do not re-announce them. */
-  readonly connectDevicesAcknowledgedKeys?: readonly string[];
+  /** `host:key` pairs of T3 Connect devices acknowledged on this phone, so other hosts do not repeat them. */
+  readonly connectDevicesAcknowledged?: readonly string[];
   readonly hostPressureDismissals?: HostPressureDismissals;
   /** The store release whose update notice was swiped away. */
   readonly dismissedStoreUpdate?: string;
@@ -298,7 +298,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
-    connectDevicesAcknowledgedKeys?: readonly string[];
+    connectDevicesAcknowledged?: readonly string[];
     hostPressureDismissals?: HostPressureDismissals;
     dismissedStoreUpdate?: string;
     openedWrapped2026?: boolean;
@@ -457,8 +457,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ),
     );
   }
-  if (Array.isArray(parsed.connectDevicesAcknowledgedKeys)) {
-    preferences.connectDevicesAcknowledgedKeys = parsed.connectDevicesAcknowledgedKeys.filter(
+  if (Array.isArray(parsed.connectDevicesAcknowledged)) {
+    preferences.connectDevicesAcknowledged = parsed.connectDevicesAcknowledged.filter(
       (key): key is string => typeof key === "string",
     );
   }

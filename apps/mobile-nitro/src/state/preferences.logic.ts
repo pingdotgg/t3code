@@ -301,8 +301,8 @@ const Preferences = Schema.Struct({
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
-  /** Proof key thumbprints already acknowledged on this phone so other hosts do not re-announce them. */
-  connectDevicesAcknowledgedKeys: Schema.Array(Schema.String),
+  /** `host:key` pairs of T3 Connect devices acknowledged on this phone, so other hosts do not repeat them. */
+  connectDevicesAcknowledged: Schema.Array(Schema.String),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
   dictationEnabled: Schema.Boolean,
@@ -373,7 +373,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openedWrapped2026: false,
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
-  connectDevicesAcknowledgedKeys: [],
+  connectDevicesAcknowledged: [],
   microphones: [],
   dictationEnabled: true,
   rawAudioEnabled: null,
@@ -629,9 +629,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Object.values(record.connectDevicesSeenThrough).every((v) => typeof v === "number")
         ? (record.connectDevicesSeenThrough as Record<string, number>)
         : DEFAULT_PREFERENCES.connectDevicesSeenThrough,
-    connectDevicesAcknowledgedKeys: Array.isArray(record.connectDevicesAcknowledgedKeys)
-      ? record.connectDevicesAcknowledgedKeys.filter((v): v is string => typeof v === "string")
-      : DEFAULT_PREFERENCES.connectDevicesAcknowledgedKeys,
+    connectDevicesAcknowledged: Array.isArray(record.connectDevicesAcknowledged)
+      ? record.connectDevicesAcknowledged.filter((v): v is string => typeof v === "string")
+      : DEFAULT_PREFERENCES.connectDevicesAcknowledged,
     microphones:
       Array.isArray(record.microphones) && record.microphones.length > 0
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))

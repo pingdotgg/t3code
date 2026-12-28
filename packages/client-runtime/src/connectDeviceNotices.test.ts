@@ -1,12 +1,12 @@
 import type { AuthConnectDevice } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  knownConnectDeviceKeys,
-  mergeAcknowledgedConnectDeviceKeys,
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
+  acknowledgeConnectDevices,
+  connectDeviceNotice,
+  type ConnectDevicesSeen,
 } from "./connectDeviceNotices.ts";
 
 const device = (proofKeyThumbprint: string, approvedAt: number): AuthConnectDevice => ({
@@ -15,96 +15,97 @@ const device = (proofKeyThumbprint: string, approvedAt: number): AuthConnectDevi
   approvedAt: DateTime.makeUnsafe(approvedAt),
 });
 
-describe("unseenConnectDevices", () => {
-  it("starts a new client at the newest key, then reports keys that arrive later", () => {
-    const own = device("own", 1_000);
-    const first = unseenConnectDevices([own], undefined);
-    expect(first).toEqual({ unseen: [], newest: 1_000 });
-
-    const stranger = device("stranger", 2_000);
-    expect(unseenConnectDevices([own, stranger], first.newest)).toEqual({
-      unseen: [stranger],
-      newest: 2_000,
-    });
-  });
+const host = (id: string, devices: ReadonlyArray<AuthConnectDevice>, approvalRequired = false) => ({
+  environmentId: EnvironmentId.make(id),
+  approvalRequired,
+  devices,
 });
 
-describe("mergeUnseenConnectDevices", () => {
+const seenAt = (seenThrough: Record<string, number>): ConnectDevicesSeen => ({
+  seenThrough,
+  acknowledged: [],
+});
+
+const announce = (hosts: ReadonlyArray<ReturnType<typeof host>>, seen: ConnectDevicesSeen) => {
+  const notice = connectDeviceNotice(hosts, seen, "own");
+  return {
+    announced: notice.hosts.map(
+      ({ environmentId }) =>
+        `${environmentId}: ${notice.devices.map((entry) => entry.proofKeyThumbprint).join(" ")}`,
+    ),
+    afterQuiet: acknowledgeConnectDevices(seen, notice.quiet),
+    afterOk: acknowledgeConnectDevices(seen, [...notice.quiet, ...notice.hosts]),
+  };
+};
+
+describe("connectDeviceNotice", () => {
+  it("starts a new client at the newest key, then reports keys that arrive later", () => {
+    const first = announce([host("a", [device("old", 1_000)])], seenAt({}));
+    expect(first.announced).toEqual([]);
+    expect(first.afterQuiet).toEqual(seenAt({ a: 1_000 }));
+
+    const later = [host("a", [device("old", 1_000), device("stranger", 2_000)])];
+    expect(announce(later, first.afterQuiet).announced).toEqual(["a: stranger"]);
+  });
+
   it("counts one key once across hosts and skips hosts with nothing new", () => {
     const phone = (ipAddress: string): AuthConnectDevice => ({
       ...device("phone", 2_000),
       client: { deviceType: "mobile", label: "T3 Code Mobile", ipAddress },
     });
-    const merged = mergeUnseenConnectDevices([
-      { label: "BeeBox", unseen: [phone("172.56.46.52")] },
-      { label: "Quiet", unseen: [] },
-      { label: "WoodRig", unseen: [phone("73.231.243.107"), device("laptop", 3_000)] },
-    ]);
+    const notice = connectDeviceNotice(
+      [
+        host("a", [phone("172.56.46.52")]),
+        host("quiet", []),
+        host("b", [phone("73.231.243.107"), device("laptop", 3_000)]),
+      ],
+      seenAt({ a: 0, quiet: 0, b: 0 }),
+      null,
+    );
 
-    expect(merged.hosts.map((host) => host.label)).toEqual(["BeeBox", "WoodRig"]);
-    expect(merged.devices).toEqual([
+    expect(notice.hosts.map(({ environmentId }) => environmentId)).toEqual(["a", "b"]);
+    expect(notice.devices).toEqual([
       { proofKeyThumbprint: "phone", client: { deviceType: "mobile", label: "T3 Code Mobile" } },
       { proofKeyThumbprint: "laptop" },
     ]);
   });
 
-  it("ignores this client's own key and devices the user already acknowledged on another host", () => {
-    const macMini = device("mac-mini", 1_000);
-    const phone = device("phone", 1_500);
-    const windows = device("windows", 2_000);
-    const phoneOnWindows = device("phone", 2_500);
-
-    expect(unseenConnectDevices([macMini], 0, "mac-mini")).toEqual({
-      unseen: [],
-      newest: 1_000,
-    });
-
-    const acknowledged = mergeAcknowledgedConnectDeviceKeys([], [phone]);
-    const knownKeys = knownConnectDeviceKeys(acknowledged, "mac-mini");
-    const merged = mergeUnseenConnectDevices(
-      [
-        {
-          label: "Mac Mini",
-          ...unseenConnectDevices([phone, windows], 1_500, "mac-mini"),
-        },
-        {
-          label: "Windows",
-          ...unseenConnectDevices([macMini, phoneOnWindows], 1_000, "mac-mini"),
-        },
-      ],
-      { knownProofKeyThumbprints: knownKeys },
-    );
-
-    expect(merged.hosts.map((host) => host.label)).toEqual(["Mac Mini"]);
-    expect(merged.devices).toEqual([{ proofKeyThumbprint: "windows" }]);
+  it("never announces this client's own key", () => {
+    const own = announce([host("a", [device("own", 2_000)])], seenAt({ a: 1_000 }));
+    expect(own.announced).toEqual([]);
+    expect(own.afterQuiet).toEqual(seenAt({ a: 2_000 }));
   });
 
-  it("does not let an automatic baseline on a new host suppress a new device on another host or hide later arrivals", () => {
-    const xOnB = device("device-x", 2_100);
-    const xOnA = device("device-x", 2_000);
-    const yOnB = device("device-y", 2_200);
+  it("does not repeat a device acknowledged or approved by hand on another host", () => {
+    const a = host("a", [device("phone", 2_000)]);
+    const { afterOk } = announce([a], seenAt({ a: 1_000, b: 1_000 }));
+    const b = host("b", [device("phone", 3_000), device("stranger", 3_100)]);
+    expect(announce([a, b], afterOk).announced).toEqual(["b: stranger"]);
 
-    // Host B baselines X automatically on first load without adding X to acknowledged keys.
-    const hostBFirst = unseenConnectDevices([xOnB], undefined, "own");
-    expect(hostBFirst).toEqual({ unseen: [], newest: 2_100 });
-    const acknowledged: ReadonlyArray<string> = [];
+    const byHand = host("a", [device("phone", 2_000)], true);
+    const onB = host("b", [device("phone", 3_000)]);
+    expect(announce([byHand, onB], seenAt({ a: 1_000, b: 1_000 })).announced).toEqual([]);
+  });
 
-    // Host A receives X later and still announces it because B's baseline was not acknowledged.
-    const hostA = unseenConnectDevices([xOnA], 1_500, "own");
-    const noticeForA = mergeUnseenConnectDevices([{ label: "Host A", ...hostA }], {
-      knownProofKeyThumbprints: knownConnectDeviceKeys(acknowledged, "own"),
-    });
-    expect(noticeForA.hosts.map((host) => host.label)).toEqual(["Host A"]);
-    expect(noticeForA.devices).toEqual([{ proofKeyThumbprint: "device-x" }]);
+  it("does not take a first-load baseline for an acknowledgement", () => {
+    const b = host("b", [device("stranger", 2_100)]);
+    const { afterQuiet } = announce([b], seenAt({ a: 1_000 }));
+    const a = host("a", [device("stranger", 2_000)]);
+    expect(announce([a, b], afterQuiet).announced).toEqual(["a: stranger"]);
+  });
 
-    // Host B kept its baseline at 2100, so device Y arriving at 2200 is still announced.
-    const hostBSecond = unseenConnectDevices([xOnB, yOnB], hostBFirst.newest, "own");
-    expect(hostBSecond).toEqual({ unseen: [yOnB], newest: 2_200 });
-    const afterAckX = mergeAcknowledgedConnectDeviceKeys(acknowledged, noticeForA.devices);
-    const noticeForB = mergeUnseenConnectDevices([{ label: "Host B", ...hostBSecond }], {
-      knownProofKeyThumbprints: knownConnectDeviceKeys(afterAckX, "own"),
-    });
-    expect(noticeForB.hosts.map((host) => host.label)).toEqual(["Host B"]);
-    expect(noticeForB.devices).toEqual([{ proofKeyThumbprint: "device-y" }]);
+  it("announces a revoked device that signs in again", () => {
+    const a = host("a", [device("stranger", 2_000)]);
+    const b = host("b", [device("stranger", 2_000)]);
+    const { afterOk } = announce([a, b], seenAt({ a: 1_000, b: 1_000 }));
+
+    const back = host("a", [device("stranger", 3_000)]);
+    // Revoked everywhere, and on this host only.
+    expect(announce([back, host("b", [])], afterOk).announced).toEqual(["a: stranger"]);
+    expect(announce([back, b], afterOk).announced).toEqual(["a: stranger"]);
+    // Revoked on the hosts that knew it, then new to a third.
+    const c = host("c", [device("stranger", 3_000)]);
+    const seen = { ...afterOk, seenThrough: { ...afterOk.seenThrough, c: 1_000 } };
+    expect(announce([host("a", []), host("b", []), c], seen).announced).toEqual(["c: stranger"]);
   });
 });

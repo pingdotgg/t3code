@@ -8,10 +8,8 @@ import {
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  knownConnectDeviceKeys,
-  mergeAcknowledgedConnectDeviceKeys,
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
+  acknowledgeConnectDevices,
+  connectDeviceNotice,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
@@ -99,7 +97,7 @@ export function ConnectDeviceApprovalCoordinator() {
 const CONNECT_DEVICES_SEEN_KEY = "t3code:connect-devices-seen-through";
 const ConnectDevicesSeenThrough = Schema.Record(Schema.String, Schema.Number);
 const CONNECT_DEVICES_ACKNOWLEDGED_KEY = "t3code:connect-devices-acknowledged";
-const ConnectDevicesAcknowledgedKeys = Schema.Array(Schema.String);
+const ConnectDevicesAcknowledged = Schema.Array(Schema.String);
 
 /**
  * One toast for every new device, however many environments it signed in to. Devices approved
@@ -116,62 +114,37 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
   useEffect(() => {
-    const seen = readLocalStorageValue(CONNECT_DEVICES_SEEN_KEY, {}, ConnectDevicesSeenThrough);
-    const acknowledged = readLocalStorageValue(
-      CONNECT_DEVICES_ACKNOWLEDGED_KEY,
-      [],
-      ConnectDevicesAcknowledgedKeys,
-    );
+    const readSeen = () => ({
+      seenThrough: readLocalStorageValue(CONNECT_DEVICES_SEEN_KEY, {}, ConnectDevicesSeenThrough),
+      acknowledged: readLocalStorageValue(
+        CONNECT_DEVICES_ACKNOWLEDGED_KEY,
+        [],
+        ConnectDevicesAcknowledged,
+      ),
+    });
     const watched = hosts.flatMap((host, index) => {
       const event = AsyncResult.getOrElse(access[index]!, () => null);
       // Older servers omit the list.
       const devices = event?.type === "snapshot" ? event.payload.connectDevices : undefined;
-      return devices === undefined
-        ? []
-        : [{ ...host, ...unseenConnectDevices(devices, seen[host.environmentId], ownDeviceKey) }];
+      return devices === undefined ? [] : [{ ...host, devices }];
     });
-    const markSeen = (
-      targets: Readonly<typeof watched>,
-      acknowledgedDevices: ReadonlyArray<{ readonly proofKeyThumbprint: string }> = [],
-    ) => {
+    const notice = connectDeviceNotice(watched, readSeen(), ownDeviceKey);
+    const markSeen = (targets: typeof notice.hosts) => {
+      const next = acknowledgeConnectDevices(readSeen(), targets);
       writeLocalStorageValue(
         CONNECT_DEVICES_SEEN_KEY,
-        (current) => ({
-          ...current,
-          ...Object.fromEntries(
-            targets.map((host) => [
-              host.environmentId,
-              Math.max(current[host.environmentId] ?? 0, host.newest),
-            ]),
-          ),
-        }),
+        next.seenThrough,
         {},
         ConnectDevicesSeenThrough,
       );
-      if (acknowledgedDevices.length > 0) {
-        writeLocalStorageValue(
-          CONNECT_DEVICES_ACKNOWLEDGED_KEY,
-          (current) => mergeAcknowledgedConnectDeviceKeys(current, acknowledgedDevices),
-          [],
-          ConnectDevicesAcknowledgedKeys,
-        );
-      }
+      writeLocalStorageValue(
+        CONNECT_DEVICES_ACKNOWLEDGED_KEY,
+        next.acknowledged,
+        [],
+        ConnectDevicesAcknowledged,
+      );
     };
-    const approvedByHand = watched
-      .filter((host) => host.approvalRequired)
-      .flatMap((host) => host.unseen);
-    const knownKeys = knownConnectDeviceKeys(
-      mergeAcknowledgedConnectDeviceKeys(acknowledged, approvedByHand),
-      ownDeviceKey,
-    );
-    const notice = mergeUnseenConnectDevices(
-      watched.filter((host) => !host.approvalRequired),
-      { knownProofKeyThumbprints: knownKeys },
-    );
-    const quiet = watched.filter(
-      (host) => !notice.hosts.includes(host) && seen[host.environmentId] !== host.newest,
-    );
-    if (quiet.length > 0) markSeen(quiet, approvedByHand);
+    if (notice.quiet.length > 0) markSeen(notice.quiet);
     const close = () => {
       if (shown.current) toastManager.close(shown.current.toastId);
       shown.current = null;
@@ -220,7 +193,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       actionProps: {
         children: m(msg({ context: "verb, opens the device in settings" })`Review`),
         onClick: () => {
-          markSeen(notice.hosts, notice.devices);
+          markSeen(notice.hosts);
           close();
           void navigate({
             to: "/settings/access",
@@ -231,7 +204,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       data: {
         hideCopyButton: true,
         onClose: () => {
-          markSeen(notice.hosts, notice.devices);
+          markSeen(notice.hosts);
           // A dismissed toast is gone, so the next unseen device needs a new one.
           if (shown.current?.renderedKey === renderedKey) shown.current = null;
         },
