@@ -92,6 +92,8 @@ export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  /** Where an editor that shows the live text has it now, through every edit since the start. */
+  readonly dictationAt?: number | undefined;
 };
 
 export type VoiceRecorderStatus = {
@@ -136,7 +138,11 @@ export type VoiceInputControllerDependencies = {
   readonly postProcess?:
     | ((
         transcript: string,
-        options: { readonly signal: AbortSignal; readonly draft: VoiceDraftSnapshot },
+        options: {
+          readonly signal: AbortSignal;
+          readonly draft: VoiceDraftSnapshot;
+          readonly locale: string;
+        },
       ) => Promise<string> | null)
     | undefined;
   readonly onPostProcessingError?: (error: unknown) => void;
@@ -188,6 +194,52 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
+/** The spaces a transcript gets when it is inserted at `caret` in `text`. */
+export function transcriptSpacing(text: string, caret: number, transcript: string, locale: string) {
+  const language = locale.split(/[-_]/)[0]!.toLowerCase();
+  if (WORD_SPACELESS_LANGUAGES.has(language)) return { before: "", after: "" };
+  const auto = language === "auto";
+  // Auto has no resolved locale: space known word-separated scripts without changing CJK.
+  // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear,
+  // and (?!\p{Pd}) keeps a Hebrew maqaf (a dash, not a word end) joined to the next word.
+  let leftBase = caret;
+  while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
+  const left = text.slice(Math.max(0, leftBase - 3), caret);
+  const right = text.slice(caret, caret + 3);
+  const leftEdge = auto
+    ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
+    : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
+  const rightEdge = auto
+    ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
+    : /^[\p{L}\p{M}\p{N}([{'"]/u;
+  // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
+  // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
+  // French spaces « and » from their word, so a no-break space still hugs, and in French any space does.
+  // A French « or ‹ before the caret always opens, so the dictated word is spaced from it.
+  const french = language === "fr";
+  const closesQuote = french
+    ? /(?:[^\s\p{Ps}\p{Pi}](?:[“”»›…]|\p{Zs}[»›])|[«‹])$/u
+    : /[^\s\p{Ps}\p{Pi}](?:[“”«»‹›…]|[\u00A0\u202F][»›])$/u;
+  const opensQuote = french
+    ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
+    : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
+  const leftNeedsBoundary =
+    (!auto ||
+      /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
+        transcript,
+      )) &&
+    (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(transcript))) &&
+    (!right || /^\s/.test(right));
+  const rightNeedsBoundary =
+    (!auto ||
+      /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
+        transcript,
+      )) &&
+    (rightEdge.test(right) || opensQuote.test(right)) &&
+    (!left || /\s$/.test(left));
+  return { before: leftNeedsBoundary ? " " : "", after: rightNeedsBoundary ? " " : "" };
+}
+
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -206,7 +258,8 @@ export function resolveTranscriptCommit(
 
   const { text } = current;
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
-  // ambiguous over repeated text, so insert after the selection under both extreme alignments.
+  // ambiguous over repeated text, so insert after the selection under both extreme alignments,
+  // unless the editor followed the edits itself.
   const unchanged = text === captured.text;
   // A select-all is usually left over from copying the draft, not a request to replace it.
   const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
@@ -217,59 +270,22 @@ export function resolveTranscriptCommit(
     keepsDraft && !edit && coversDraft(current.selection)
       ? { start: text.length, end: text.length }
       : current.selection;
-  const end = unchanged
+  const selected = unchanged && captured.selection.start !== captured.selection.end;
+  const end = selected
     ? captured.selection.end
-    : Math.max(
+    : (current.dictationAt ??
+      Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
-      );
-  const start = unchanged && !keepsDraft ? captured.selection.start : end;
+      ));
+  const start = selected && !keepsDraft ? captured.selection.start : end;
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
-  const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
-  if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
-    const auto = language === "auto";
-    // Auto has no resolved locale: space known word-separated scripts without changing CJK.
-    // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear,
-    // and (?!\p{Pd}) keeps a Hebrew maqaf (a dash, not a word end) joined to the next word.
+  if (isEmptySelection) {
     const caret = pasteSpansStart ? selection.end : start;
-    let leftBase = caret;
-    while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const left = text.slice(Math.max(0, leftBase - 3), caret);
-    const right = text.slice(caret, caret + 3);
-    const leftEdge = auto
-      ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
-      : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
-    const rightEdge = auto
-      ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
-      : /^[\p{L}\p{M}\p{N}([{'"]/u;
-    // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
-    // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
-    // French spaces « and » from their word, so a no-break space still hugs, and in French any space does.
-    // A French « or ‹ before the caret always opens, so the dictated word is spaced from it.
-    const french = language === "fr";
-    const closesQuote = french
-      ? /(?:[^\s\p{Ps}\p{Pi}](?:[“”»›…]|\p{Zs}[»›])|[«‹])$/u
-      : /[^\s\p{Ps}\p{Pi}](?:[“”«»‹›…]|[\u00A0\u202F][»›])$/u;
-    const opensQuote = french
-      ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
-      : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
-    const leftNeedsBoundary =
-      (!auto ||
-        /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
-          replacement,
-        )) &&
-      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
-      (!right || /^\s/.test(right));
-    const rightNeedsBoundary =
-      (!auto ||
-        /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
-          replacement,
-        )) &&
-      (rightEdge.test(right) || opensQuote.test(right)) &&
-      (!left || /\s$/.test(left));
-    insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
+    const { before, after } = transcriptSpacing(text, caret, replacement, locale);
+    insertion = before + replacement + after;
   }
 
   // A native paste still needs to replace its whole selection. Keep the selected
@@ -740,6 +756,7 @@ export class VoiceInputController {
           ? this.dependencies.postProcess?.(transcript, {
               signal: postProcessingAbortController.signal,
               draft: capturedDraft,
+              locale: transcription.locale,
             })
           : null;
       if (cleanup) {

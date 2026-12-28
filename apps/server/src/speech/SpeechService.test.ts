@@ -33,6 +33,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     backend: "Vulkan0",
     supportsStreaming: true,
     supportsLongForm: false,
+    rehears: false,
     supportsTranslation: true,
     supportsVocabulary: false,
     languages: ["en", "fr"] as string[],
@@ -71,10 +72,14 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     }),
   );
   // The cleanup tagger downloads a model; these tests cover the word-list fallback.
+  const clean = vi.fn<SpeechCleanupTagger.SpeechCleanupTagger["Service"]["clean"]>(
+    () => Effect.undefined,
+  );
   const cleanupTagger = Layer.succeed(
     SpeechCleanupTagger.SpeechCleanupTagger,
     SpeechCleanupTagger.SpeechCleanupTagger.of({
-      clean: () => Effect.undefined,
+      prepare: Effect.void,
+      clean,
       release: Effect.void,
     }),
   );
@@ -89,7 +94,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     Layer.provideMerge(ServerSettings.layerTest({ speechModelId: initialModelId })),
     Layer.provide(NodeServices.layer),
   );
-  return { native, loadNative, download, readyModels, layer };
+  return { native, loadNative, download, readyModels, clean, layer };
 };
 
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
@@ -501,6 +506,23 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect("cleans dictation while it is spoken, so the final text matches the live text", () => {
+  const { native, clean, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    clean.mockImplementation(({ text }) => Effect.succeed(text.replace("Alice, sorry, to ", "")));
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    const [committed, tentative] = ["Send it to Alice,", " sorry, to Bob."];
+    native.feed.mockResolvedValueOnce({ revision: 1, text: { committed, tentative } });
+    const { text } = yield* stream.feed(pcm());
+    expect(text!.committed + text!.tentative).toBe("Send it to Bob.");
+    native.finish.mockResolvedValueOnce(committed + tentative);
+    expect(yield* stream.finish).toBe("Send it to Bob.");
+    // Only the final text may wait for a cleaner that is still loading.
+    expect(clean.mock.calls.map(([input]) => input.live)).toEqual([true, false]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {
@@ -540,6 +562,21 @@ it.effect("a streamed dictation honors dictionary terms the streaming decoder ig
     });
     yield* stream.feed(pcm());
     expect(yield* stream.finish).toContain("DeepSeek for implementation");
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("live rehearing without vocabulary support still corrects dictionary terms", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.rehears = true;
+    native.finish.mockResolvedValueOnce("Use DeepSeq for implementation.");
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [{ term: "DeepSeek", aliases: [] }],
+    });
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe("Use DeepSeek for implementation.");
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 

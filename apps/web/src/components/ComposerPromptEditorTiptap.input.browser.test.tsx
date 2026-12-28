@@ -84,6 +84,7 @@ function Composer({
   literalText = false,
   disabled = false,
   editorRef = createRef<ComposerPromptEditorHandle>(),
+  dictationPreview = null,
   placeholder = "",
   placeholderSuffix,
 }: {
@@ -96,6 +97,7 @@ function Composer({
   literalText?: boolean;
   disabled?: boolean;
   editorRef?: ComposerPromptEditorProps["editorRef"];
+  dictationPreview?: ComposerPromptEditorProps["dictationPreview"];
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
 }) {
@@ -109,6 +111,7 @@ function Composer({
       contextRecords={new Map()}
       skills={skills}
       disabled={disabled}
+      dictationPreview={dictationPreview}
       placeholder={placeholder}
       placeholderSuffix={placeholderSuffix}
       onChange={(...args) => {
@@ -162,6 +165,78 @@ async function mountEditor(...props: Parameters<typeof composer>) {
     },
   });
 }
+
+it("replaces partial dictation in place without saving it over typed text or undo history", async () => {
+  const renderDraft = (committed: string | null, tentative = "") => (
+    <Composer
+      value=""
+      richTextEnabled
+      skills={[]}
+      placeholder="Message"
+      dictationPreview={committed === null ? null : { committed, tentative }}
+    />
+  );
+  await using screen = await render(renderDraft(""));
+  const editor = editorIn(screen.container);
+  editor.view.focus();
+  await screen.rerender(renderDraft("Send the report ", "to Alice"));
+  await expect.element(page.getByText("Send the report to Alice")).toBeVisible();
+  const preview = editor.view.dom.querySelector("[data-dictation-preview]")!;
+  const caret = editor.view.dom.ownerDocument.getSelection()!.getRangeAt(0);
+  expect(caret.collapsed).toBe(true);
+  expect(caret.comparePoint(preview, 0)).toBe(-1);
+  expect(screen.container.textContent).not.toContain("Message");
+  expect(editor.getText()).toBe("");
+  expect(editor.can().undo()).toBe(false);
+  await act(() => {
+    editor.commands.insertContent("Please");
+  });
+  await screen.rerender(renderDraft("Send the report ", "to Bob"));
+  expect(editor.view.dom.textContent).toBe("Please Send the report to Bob");
+  expect(editor.getText()).toBe("Please");
+  await screen.rerender(renderDraft(null));
+  expect(editor.view.dom.textContent).toBe("Please");
+  await act(() => {
+    editor.commands.undo();
+  });
+  expect(editor.getText()).toBe("");
+});
+
+it("keeps the dictation preview in place when the draft is redrawn from outside", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const mounted = (value: string, committed = "and", locale = "en") => (
+    <ComposerPromptEditor
+      editorRef={editorRef}
+      value={value}
+      cursor={5}
+      richTextEnabled
+      contextRecords={new Map()}
+      skills={[]}
+      disabled={false}
+      dictationPreview={{ committed, tentative: "", locale }}
+      placeholder=""
+      onChange={() => {}}
+      onPaste={() => {}}
+      onCommandKeyDown={() => false}
+    />
+  );
+  await using screen = await render(mounted("Alpha beta"));
+  const text = () => editorIn(screen.container).view.dom.textContent;
+  await vi.waitFor(() => expect(text()).toBe("Alpha and beta"));
+  await screen.rerender(mounted("Alpha beta gamma"));
+  await vi.waitFor(() => expect(text()).toBe("Alpha and beta gamma"));
+  await screen.rerender(mounted("Now Alpha beta gamma"));
+  await vi.waitFor(() => expect(text()).toBe("Now Alpha and beta gamma"));
+  expect(editorRef.current!.readDictationPosition()).toBe("Now Alpha".length);
+  // Spaced as the final transcript will be.
+  await screen.rerender(mounted("Now Alpha beta gamma", "、世界", "zh"));
+  await vi.waitFor(() => expect(text()).toBe("Now Alpha、世界 beta gamma"));
+  // Deleting "a beta g" leaves an "a" that a text comparison would take for the first one.
+  await act(() => {
+    editorIn(screen.container).commands.deleteRange({ from: 9, to: 17 });
+  });
+  expect(editorRef.current!.readDictationPosition()).toBe("Now Alph".length);
+});
 
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
   await act(async () => {

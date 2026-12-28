@@ -259,6 +259,22 @@ describe("environment voice input", () => {
 });
 
 describe("resolveTranscriptCommit", () => {
+  it("inserts where the editor shows the live text after edits on both sides", () => {
+    const captured = draft({ text: "Alpha beta", selection: { start: 5, end: 5 } });
+    const text = "Now Alpha beta later.";
+    const current = draft({ text, selection: { start: 4, end: 4 }, dictationAt: 9 });
+    expect(resolveTranscriptCommit(captured, current, "and", "en")).toMatchObject({
+      kind: "commit",
+      text: "Now Alpha and beta later.",
+    });
+    // Deleting the first letter and typing it again at the end restores the text, not the place.
+    const same = draft({ text: "aa", selection: { start: 1, end: 1 } });
+    expect(resolveTranscriptCommit(same, { ...same, dictationAt: 0 }, "and", "en")).toMatchObject({
+      kind: "commit",
+      text: "and aa",
+    });
+  });
+
   it.each([
     ["Hello", "world", "Hello world"],
     ["Привет", "мир", "Привет мир"],

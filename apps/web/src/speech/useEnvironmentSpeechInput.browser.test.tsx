@@ -27,6 +27,8 @@ import {
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
 const mocks = vi.hoisted(() => ({
+  prewarm: vi.fn(),
+  local: false,
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
@@ -49,6 +51,8 @@ const mocks = vi.hoisted(() => ({
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
+  cleanupHold: undefined as Promise<void> | undefined,
+  onText: undefined as Parameters<typeof createBrowserVoiceInputPlatform>[0]["onText"] | undefined,
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
@@ -77,7 +81,9 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+vi.mock("../state/clientHostEnvironment", () => ({
+  useIsClientHostEnvironment: () => mocks.local,
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
 }));
@@ -140,6 +146,7 @@ vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromi
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
+  prewarmEnvironmentSpeech: mocks.prewarm,
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
@@ -150,6 +157,8 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
         modelId: mocks.statusModelId,
         model: "Test",
         size: 1,
+        supportsConcurrentPreparation: true,
+        modelLoadState: "unloaded",
         supportsStreaming: false,
         supportsTranslation: false,
         acceleration: "auto",
@@ -186,7 +195,8 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
     draft: unknown,
     options: SpeechPostProcessingOptions,
   ) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
+      await mocks.cleanupHold;
       mocks.cleanupCalls.push(prepared.environmentId);
       mocks.cleanupDraft(draft);
       mocks.cleanupOptions.push(options);
@@ -210,6 +220,7 @@ function mockPlatform(
 ) {
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
+  mocks.onText = input.onText;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -245,6 +256,8 @@ function mockPlatform(
 const THREAD_ENV = "thread-env";
 
 function setup(options: { readonly destination?: string | null } = {}) {
+  mocks.local = false;
+  mocks.prewarm.mockClear();
   mocks.settings = {};
   setDestination(options.destination ?? null);
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
@@ -269,6 +282,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
   mocks.cleanupCalls = [];
+  mocks.cleanupHold = undefined;
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
   mocks.recordingOptions = [];
@@ -291,12 +305,15 @@ function Probe(props: {
   readonly projectName?: string;
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
+  readonly composer?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
+    allowDraftEdits: props.composer === true,
+    presented: props.composer,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
@@ -342,6 +359,19 @@ function expectNoAudioSent() {
   expect(mocks.transcribeCalls).toEqual([]);
   expect(mocks.statusRequests).toEqual([]);
 }
+
+it("warms a consented local composer once without opening the microphone", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe composer />);
+  expect(mocks.prewarm).not.toHaveBeenCalled();
+  mocks.local = true;
+  await screen.rerender(<Probe composer ownerKey="second" />);
+  expect(mocks.prewarm).toHaveBeenCalledOnce();
+  await screen.rerender(<Probe composer ownerKey="third" />);
+  expect(mocks.prewarm).toHaveBeenCalledOnce();
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(mocks.transcribeCalls).toEqual([]);
+});
 
 it.each([["nothing is configured", {}]])(
   "opens destination setup without sending audio when %s",
@@ -698,6 +728,25 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   await screen.rerender(<Probe />);
   await act(() => mocks.voice.stop());
   expect(mocks.cleanupCalls).toHaveLength(1);
+});
+
+it("keeps the spoken words on screen until the cleaned ones are committed", async () => {
+  setup({ destination: "env-a" });
+  chooseTranscriptCleanup(true);
+  const cleanup = Promise.withResolvers<void>();
+  mocks.cleanupHold = cleanup.promise;
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  await act(async () => mocks.onText?.({ committed: "", tentative: "dic", locale: "en" }));
+  await vi.waitFor(() => expect(mocks.voice.preview).toMatchObject({ tentative: "dic" }));
+  await act(async () => void mocks.voice.stop());
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("post-processing"));
+  expect(mocks.voice.preview).toMatchObject({ committed: "dictated", tentative: "" });
+  expect(mocks.committed).not.toHaveBeenCalled();
+  await act(async () => cleanup.resolve());
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  expect(mocks.committed).toHaveBeenCalledOnce();
+  expect(mocks.voice.preview).toBeNull();
 });
 
 it("keeps a raw recording when the transcription connection changes", async () => {

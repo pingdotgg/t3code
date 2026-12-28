@@ -1,4 +1,5 @@
 import "../composer-markdown-math";
+import { ComposerDictation, dictationPosition, syncDictation } from "./composerDictation";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -48,6 +49,7 @@ import {
 } from "@t3tools/contracts/assistantCitations";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { DictationPreview } from "../speech/voiceInputSession";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -205,6 +207,8 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
+  /** Where in the draft the live dictation is shown. */
+  readDictationPosition: () => number | undefined;
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
@@ -238,6 +242,7 @@ export interface ComposerPromptEditorProps {
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
+  dictationPreview?: DictationPreview | null;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
   ariaLabel?: string | undefined;
@@ -1312,6 +1317,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    ComposerDictation,
     ComposerImeSelectAll,
     ...(richText
       ? [
@@ -2637,6 +2643,13 @@ function ComposerPromptEditorTiptapInner(
     );
   };
 
+  const dictating = Boolean(props.dictationPreview?.committed || props.dictationPreview?.tentative);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish transient speech to the active ProseMirror view after restoring its draft
+  useLayoutEffect(() => {
+    if (appliedDraftKeyRef.current === draftKey)
+      syncDictation(editor, props.dictationPreview ?? null);
+  }, [editor, draftKey, props.dictationPreview]);
+
   useImperativeHandle(
     editorRef,
     () => ({
@@ -2675,6 +2688,7 @@ function ComposerPromptEditorTiptapInner(
         readSnapshot();
         return selectionRangeRef.current;
       },
+      readDictationPosition: () => (editor ? dictationPosition(editor.state) : undefined),
       captureAttachmentInsertion: () =>
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
@@ -2816,7 +2830,7 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {isEmpty && contextRecords.size === 0 && placeholder && !dictating ? (
               <div
                 dir="auto"
                 className={cn(

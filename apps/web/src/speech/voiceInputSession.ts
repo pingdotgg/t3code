@@ -46,7 +46,7 @@ const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
 export const IDLE_VOICE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
-type DraftInput = {
+type DraftInput = Pick<VoiceDraftSnapshot, "dictationAt"> & {
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
 };
@@ -88,11 +88,14 @@ export type VoiceInputSessionSnapshot = {
   readonly sendPending: boolean;
 };
 
+/** Live text, with the recording's language so it can be spaced like the final transcript. */
+export type DictationPreview = SpeechStreamText & { readonly locale?: string };
+
 export type VoiceInputSessionActivity = {
   readonly level: number;
   /** Counts levels received, so a meter redraws its scrolling history even when the level repeats. */
   readonly levels: number;
-  readonly preview: SpeechStreamText | null;
+  readonly preview: DictationPreview | null;
 };
 
 type SessionKey = {
@@ -237,6 +240,12 @@ export class VoiceInputSession {
         return Promise.reject(
           translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
+      // The live text can end before the last words, or never have appeared at all.
+      if (platformInput.getStreamingEnabled())
+        this.publishActivity({
+          ...this.activity,
+          preview: { committed: transcript.trim(), tentative: "", locale: options.locale },
+        });
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
           preferences.cleanupPrepared,
@@ -315,7 +324,10 @@ export class VoiceInputSession {
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
-        if (state.phase !== "recording" && state.phase !== "transcribing")
+        // The spoken words stay on screen until the cleaned ones replace them.
+        if (state.phase === "post-processing")
+          this.publishActivity({ ...SILENT_ACTIVITY, preview: this.activity.preview });
+        else if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
           this.pendingSubmission = null;
