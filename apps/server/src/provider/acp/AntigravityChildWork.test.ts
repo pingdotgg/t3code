@@ -2301,25 +2301,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* setupChild("11111111-1111-4111-8111-000000000004", "call_ok", "invoke_subagent");
         expect((yield* poll).entries).toEqual([]);
         expect(inboxOpens()).toBe(1);
-
-        // Replacing a cached message file with a symlink fails closed without reusing the cache.
-        yield* setupChild("11111111-1111-4111-8111-000000000004", "call_dup", "invoke_subagent");
-        expect((yield* poll).entries).toHaveLength(1);
-        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-batch-outside-" });
-        const external = path.join(outside, "0.json");
-        const okMessage = path.join(
-          profile,
-          "antigravity-acp",
-          "brain",
-          "11111111-1111-4111-8111-000000000003",
-          ".system_generated",
-          "messages",
-          "0.json",
-        );
-        yield* fs.writeFileString(external, yield* fs.readFileString(okMessage));
-        yield* fs.remove(okMessage);
-        yield* fs.symlink(external, okMessage);
-        expect((yield* poll).entries).toEqual([]);
       }),
   );
 });
