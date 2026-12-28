@@ -18,6 +18,7 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   lt,
   ne,
   not,
@@ -26,7 +27,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import {
@@ -37,7 +38,12 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import { type AccountCopy, type ActivityState, rolloutPlace } from "./accountCopy.ts";
+import {
+  type AccountCopy,
+  type ActivityState,
+  CLOCK_TOLERANCE_MS,
+  rolloutPlace,
+} from "./accountCopy.ts";
 
 export class PermissionOutboxPersistenceError extends Schema.TaggedError<PermissionOutboxPersistenceError>()(
   "PermissionOutboxPersistenceError",
@@ -76,7 +82,10 @@ export class PermissionOutbox extends Context.Service<
     readonly recordChange: (
       changes: ReadonlyArray<PermissionChange>,
     ) => Effect.Effect<void, PermissionOutboxPersistenceError>;
-    /** Sends the devices of accounts that are already copied again. */
+    /**
+     * Sends the devices of accounts that are already copied again. An account on its way back is
+     * asked again too, because what its object handed over doesn't have this change.
+     */
     readonly recordDeviceChange: (input: {
       readonly userIds: ReadonlyArray<string>;
     }) => Effect.Effect<void, PermissionOutboxPersistenceError>;
@@ -99,6 +108,17 @@ export class PermissionOutbox extends Context.Service<
     readonly senderOf: (input: {
       readonly userId: string;
     }) => Effect.Effect<"postgres" | "object", PermissionOutboxPersistenceError>;
+    /**
+     * Whether an activity object may have used this proof, for an account that Postgres sends for.
+     * A machine that just came from another account can still hold proofs it used there.
+     */
+    readonly mayBeUsed: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+      readonly linkedAt: string;
+      readonly proofIssuedAtSeconds: number;
+    }) => Effect.Effect<boolean, PermissionOutboxPersistenceError>;
     /** Moves accounts whose sender does not match the rollout, a few at a time. */
     readonly moveAccounts: (input: {
       readonly percent: number;
@@ -107,10 +127,14 @@ export class PermissionOutbox extends Context.Service<
       { readonly activated: number; readonly returned: number },
       PermissionOutboxPersistenceError
     >;
-    /** Stores what a returning account's object handed back, and lets Postgres send again. */
+    /**
+     * Stores what a returning account's object handed back, and lets Postgres send again. Does
+     * nothing if the account changed since that generation, and its object is asked again.
+     */
     readonly takeBack: (input: {
       readonly userId: string;
-      readonly state: ActivityState;
+      readonly generation: number;
+      readonly state: ActivityState | "never_started";
     }) => Effect.Effect<void, PermissionOutboxPersistenceError>;
     /** Accounts whose object is behind, those that lost a permission first. */
     readonly pendingCopies: (input: {
@@ -217,7 +241,7 @@ const devicesOfAccount = jsonRows<DeviceJson>(sql`
     devices.push_token, devices.push_to_start_token, devices.preferences_json,
     devices.updated_at as registered_at,
     cards.activity_push_token, cards.remote_started_at, cards.last_aggregate_json,
-    cards.last_live_activity_delivery_at
+    cards.last_live_activity_delivery_at, cards.updated_at as card_registered_at
   from ${relayMobileDevices} as devices
   left join ${relayLiveActivities} as cards
     on cards.user_id = devices.user_id and cards.device_id = devices.device_id
@@ -277,7 +301,14 @@ const make = Effect.gen(function* () {
             relayAgentActivityRows.environmentPublicKey,
             relayAgentActivityRows.threadId,
           ],
-          set: { ...values, stateJson: values.stateJson ?? sql`'null'::jsonb` },
+          set: {
+            ...values,
+            stateJson: values.stateJson ?? sql`'null'::jsonb`,
+            // Another account may have used proofs of this machine meanwhile.
+            proofWindowStart: sql`greatest(${relayAgentActivityRows.proofWindowStart}, excluded.proof_window_start)`,
+            proofJtis: sql`coalesce(${relayAgentActivityRows.proofJtis}, '{}') || excluded.proof_jtis`,
+            previousProofJtis: sql`coalesce(${relayAgentActivityRows.previousProofJtis}, '{}') || excluded.previous_proof_jtis`,
+          },
         });
     }
   });
@@ -315,41 +346,63 @@ const make = Effect.gen(function* () {
         ),
       );
     for (const device of devices) {
-      if (newer.has(device.device_id)) continue;
-      // The object owns these tokens, so any other row with one is from before it did.
-      if (device.push_token !== null) {
-        yield* db
-          .update(relayMobileDevices)
-          .set({ pushToken: null })
-          .where(eq(relayMobileDevices.pushToken, device.push_token));
+      if (!newer.has(device.device_id)) {
+        // The object owned these tokens when it handed over. A phone that registered one with
+        // another account since then keeps it.
+        const registeredLater = (column: AnyPgColumn, token: string) =>
+          db
+            .select({ deviceId: relayMobileDevices.deviceId })
+            .from(relayMobileDevices)
+            .where(and(eq(column, token), gt(relayMobileDevices.updatedAt, device.registered_at)));
+        const { pushToken, pushToStartToken } = relayMobileDevices;
+        let push = device.push_token;
+        if (push !== null && (yield* registeredLater(pushToken, push)).length > 0) push = null;
+        let toStart = device.push_to_start_token;
+        if (toStart !== null && (yield* registeredLater(pushToStartToken, toStart)).length > 0) {
+          toStart = null;
+        }
+        if (push !== null) {
+          yield* db.update(relayMobileDevices).set({ pushToken: null }).where(eq(pushToken, push));
+        }
+        if (toStart !== null) {
+          yield* db
+            .update(relayMobileDevices)
+            .set({ pushToStartToken: null })
+            .where(eq(pushToStartToken, toStart));
+        }
+        yield* db.insert(relayMobileDevices).values({
+          userId,
+          deviceId: device.device_id,
+          label: device.label,
+          platform: device.platform,
+          iosMajorVersion: device.ios_major_version,
+          androidApiLevel: device.android_api_level,
+          appVersion: device.app_version,
+          bundleId: device.bundle_id,
+          apsEnvironment: device.aps_environment,
+          pushToken: push,
+          pushToStartToken: toStart,
+          preferencesJson: parseJson(device.preferences_json) as RelayAgentAwarenessPreferences,
+          createdAt: device.registered_at,
+          updatedAt: device.registered_at,
+        });
       }
-      if (device.push_to_start_token !== null) {
-        yield* db
-          .update(relayMobileDevices)
-          .set({ pushToStartToken: null })
-          .where(eq(relayMobileDevices.pushToStartToken, device.push_to_start_token));
-      }
-      yield* db.insert(relayMobileDevices).values({
-        userId,
-        deviceId: device.device_id,
-        label: device.label,
-        platform: device.platform,
-        iosMajorVersion: device.ios_major_version,
-        androidApiLevel: device.android_api_level,
-        appVersion: device.app_version,
-        bundleId: device.bundle_id,
-        apsEnvironment: device.aps_environment,
-        pushToken: device.push_token,
-        pushToStartToken: device.push_to_start_token,
-        preferencesJson: parseJson(device.preferences_json) as RelayAgentAwarenessPreferences,
-        createdAt: device.registered_at,
-        updatedAt: device.registered_at,
-      });
+      // Also for a phone that registered again since, because only the object knows its card.
       if (device.activity_push_token !== null) {
         yield* db
           .update(relayLiveActivities)
           .set({ activityPushToken: null })
-          .where(eq(relayLiveActivities.activityPushToken, device.activity_push_token));
+          .where(
+            and(
+              eq(relayLiveActivities.activityPushToken, device.activity_push_token),
+              not(
+                and(
+                  eq(relayLiveActivities.userId, userId),
+                  eq(relayLiveActivities.deviceId, device.device_id),
+                )!,
+              ),
+            ),
+          );
       }
       const card = {
         activityPushToken: device.activity_push_token,
@@ -359,7 +412,10 @@ const make = Effect.gen(function* () {
             ? null
             : (parseJson(device.last_aggregate_json) as RelayAgentActivityAggregateState),
         lastLiveActivityDeliveryAt: device.last_live_activity_delivery_at,
-        updatedAt: device.last_live_activity_delivery_at ?? device.registered_at,
+        updatedAt:
+          device.last_live_activity_delivery_at ??
+          device.card_registered_at ??
+          device.registered_at,
       };
       yield* db
         .insert(relayLiveActivities)
@@ -406,7 +462,7 @@ const make = Effect.gen(function* () {
             .where(
               and(
                 eq(relayActivityAccounts.userId, userId),
-                eq(relayActivityAccounts.mode, "shadow"),
+                inArray(relayActivityAccounts.mode, ["shadow", "returning"]),
               ),
             );
         }
@@ -477,6 +533,30 @@ const make = Effect.gen(function* () {
       return isSentByObject(rows[0]?.mode) ? "object" : "postgres";
     }),
 
+    mayBeUsed: Effect.fn("relay.permission_outbox.may_be_used")(function* (input) {
+      // Only in the first minute of a link, so publishes don't pay for this.
+      const linkedAt = Date.parse(input.linkedAt);
+      if (input.proofIssuedAtSeconds * 1_000 > linkedAt + CLOCK_TOLERANCE_MS) return false;
+      const rows = yield* db
+        .select({ userId: relayActivityAccounts.userId })
+        .from(relayEnvironmentLinks)
+        .innerJoin(
+          relayActivityAccounts,
+          eq(relayActivityAccounts.userId, relayEnvironmentLinks.userId),
+        )
+        .where(
+          and(
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+            ne(relayEnvironmentLinks.userId, input.userId),
+            isNotNull(relayActivityAccounts.movedAt),
+          ),
+        )
+        .limit(1)
+        .pipe(Effect.mapError(failure("read")));
+      return rows.length > 0;
+    }),
+
     moveAccounts: Effect.fn("relay.permission_outbox.move_accounts")(
       function* ({ percent, limit }) {
         const movedAt = DateTime.formatIso(yield* DateTime.now);
@@ -534,19 +614,25 @@ const make = Effect.gen(function* () {
     ),
 
     takeBack: Effect.fn("relay.permission_outbox.take_back")(
-      function* ({ userId, state }) {
+      function* ({ userId, generation, state }) {
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* db.$client.withTransaction(
           Effect.gen(function* () {
             const [account] = yield* db
-              .select({ mode: relayActivityAccounts.mode, movedAt: relayActivityAccounts.movedAt })
+              .select({
+                mode: relayActivityAccounts.mode,
+                generation: relayActivityAccounts.generation,
+                movedAt: relayActivityAccounts.movedAt,
+              })
               .from(relayActivityAccounts)
               .where(eq(relayActivityAccounts.userId, userId))
               .for("update");
             if (account?.mode !== "returning" || account.movedAt === null) return;
-            const returningSince = account.movedAt;
-            yield* storeThreads(state.threads, now);
-            yield* storeDevices(userId, state.devices, returningSince);
+            if (account.generation !== generation) return;
+            if (state !== "never_started") {
+              yield* storeThreads(state.threads, now);
+              yield* storeDevices(userId, state.devices, account.movedAt);
+            }
             yield* db
               .update(relayActivityAccounts)
               .set({

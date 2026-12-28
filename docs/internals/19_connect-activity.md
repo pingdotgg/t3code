@@ -88,12 +88,21 @@ over the other's unsent work, so nothing has to work out whether that work was a
   that also holds devices, threads and their proof ids. Only publishes the object receives can ring.
   Alerts that Postgres already queued still go out, but its queued cards are dropped, and the object
   sends the current one when it starts.
-- **Back to Postgres.** The object stops deciding when it receives the change, and answers with its
-  devices, threads and proof ids. The feed writes them to Postgres and sets the mode in the same
-  transaction. The object still delivers the alerts it owes.
+- **Back to Postgres.** The object stops deciding when it receives the change, finishes the alerts it
+  owes, and answers with its devices, threads and proof ids. The feed writes them to Postgres and sets
+  the mode in the same transaction, but only if the account is still at the generation the object
+  answered for. Anything that changed since, such as a sign-out, makes it ask again.
+- **An object that never started says so.** Lowering the share can catch an account between the change
+  and its start. Postgres then still has the latest, and must not replace it with the object's copy.
 - **There is no way back without the object's answer.** The Postgres state from before the move no
   longer knows which alerts were sent, which proofs were used or which phone has which token. If an
   object can't answer, its account stays paused until it can.
+
+A phone can sign in or out while a copy is under way, and the copy doesn't know. So the object is
+told in every mode. It remembers such changes until it starts, and applies the later one.
+
+A machine takes its threads and proofs along when it changes accounts. An account that hands back
+leaves them out, and whoever sends for the new account refuses proofs from before the change.
 
 Publishes that arrive during a move are told to retry within seconds.
 
@@ -108,8 +117,11 @@ Publishes that arrive during a move are told to retry within seconds.
 - **An alert is a saved record, not a difference between two cards.** Deriving alerts from the last
   card, as Postgres does, loses the alert of a thread that didn't fit on it, and can repeat one after
   the card restarts. Its identity is device, thread, phase and time.
-- **An alert is claimed before it is sent.** A clear refusal releases the claim, and the alert is
-  retried while it is fresh.
+- **An alert is claimed before it is sent**, and nothing may wait between the claim and the send.
+  Everything that has to be asked, such as who owns the token, is asked first. A clear refusal
+  releases the claim, and the alert is retried. Other threads' publishes wait for that retry.
+- **An alarm never fails.** The platform gives up on one that does, and a waiting agent sends nothing
+  that would set another. It catches everything and sets the next alarm itself.
 - **An unknown outcome never rings again.** If a crash or timeout hides the answer, the alert may or
   may not have arrived. A card is sent again without sound. A device with only push notifications
   can miss that alert, because repeating it could ring twice.

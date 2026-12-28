@@ -76,11 +76,13 @@ const make = Effect.gen(function* () {
    * Once accounts can move, a phone that signs in to an account on Postgres must also take its token
    * from the object that may still send to it. If that fails, so does the registration.
    */
-  const claimForPostgres = Effect.fnUntraced(function* (token: ActivityObjects.DeviceToken) {
+  const claimForPostgres = Effect.fnUntraced(function* (
+    token: ActivityObjects.DeviceToken,
+    registeredAt: number,
+  ) {
     if (activityShadowPercent === 0) return;
-    // Just before Postgres records the registration, so a copy of this account can claim it later.
-    const registeredAt = (yield* DateTime.now).epochMilliseconds - 1;
-    yield* objects.claimToken({ token, registeredAt });
+    // Just before the registration itself, so a copy of this account can claim it later.
+    yield* objects.claimToken({ token, registeredAt: registeredAt - 1 });
   });
 
   const replay = (input: { readonly userId: string; readonly deviceId: string }) =>
@@ -101,15 +103,20 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": deviceId,
         "relay.mobile.platform": platform,
       });
+      const registeredAt = (yield* DateTime.now).epochMilliseconds;
       const moved = yield* objectSends(userId);
-      if (moved && (yield* objects.registerDevice({ userId, registration: payload }))) {
+      const answer = moved
+        ? yield* objects.registerDevice({ userId, registration: payload, registeredAt })
+        : "not_sender";
+      if (answer === "registered") {
         if (pushToken !== undefined) {
-          yield* shadow.devicesChanged(yield* devices.dropPushToken({ pushToken }));
+          yield* shadow.devicesChanged(yield* devices.dropPushToken({ userId, pushToken }));
         }
         return ok;
       }
-      if (pushToken !== undefined) {
-        yield* claimForPostgres({ platform, kind: "push", token: pushToken });
+      // An account on its way back still sends alerts, so its object keeps the token.
+      if (pushToken !== undefined && answer === "not_sender") {
+        yield* claimForPostgres({ platform, kind: "push", token: pushToken }, registeredAt);
       }
       const displaced = yield* devices.register({ userId, registration: payload });
       yield* shadow.devicesChanged([userId, ...displaced]);
@@ -121,15 +128,26 @@ const make = Effect.gen(function* () {
       function* ({ userId, payload }) {
         const { deviceId, activityPushToken } = payload;
         yield* Effect.annotateCurrentSpan({ "relay.mobile.device_id": deviceId });
+        const registeredAt = (yield* DateTime.now).epochMilliseconds;
         const moved = yield* objectSends(userId);
         const answer = moved
-          ? yield* objects.registerLiveActivity({ userId, deviceId, activityPushToken })
+          ? yield* objects.registerLiveActivity({
+              userId,
+              deviceId,
+              activityPushToken,
+              registeredAt,
+            })
           : "not_sender";
         if (answer === "device_not_registered") {
           return yield* new LiveActivities.LiveActivityDeviceNotRegisteredError({ deviceId });
         }
         if (answer === "registered") return ok;
-        yield* claimForPostgres({ platform: "ios", kind: "activity", token: activityPushToken });
+        if (answer === "not_sender") {
+          yield* claimForPostgres(
+            { platform: "ios", kind: "activity", token: activityPushToken },
+            registeredAt,
+          );
+        }
         yield* liveActivities.register({ userId, registration: payload });
         yield* shadow.devicesChanged([userId]);
         if (!moved) yield* replay({ userId, deviceId });
@@ -179,7 +197,12 @@ const make = Effect.gen(function* () {
       deviceId,
     }) {
       yield* Effect.annotateCurrentSpan({ "relay.mobile.device_id": deviceId });
-      if (yield* objectSends(userId)) yield* objects.unregisterDevice({ userId, deviceId });
+      if (yield* objectSends(userId)) {
+        const removedAt = (yield* DateTime.now).epochMilliseconds;
+        yield* objects.unregisterDevice({ userId, deviceId, removedAt });
+        // Before the row goes, or a hand-back that is under way could bring it back.
+        yield* outbox.recordDeviceChange({ userIds: [userId] });
+      }
       // Also while the object sends: an old row in Postgres must not come back with the account.
       yield* devices.unregister({ userId, deviceId });
       yield* shadow.devicesChanged([userId]);

@@ -54,6 +54,7 @@ export const migrate = Effect.gen(function* () {
       due_at INTEGER,
       resend INTEGER NOT NULL DEFAULT 0,
       attempts INTEGER NOT NULL DEFAULT 0,
+      retry_at INTEGER,
       claimed TEXT
     ) WITHOUT ROWID
   `;
@@ -77,6 +78,8 @@ interface DeliveryRow {
   readonly due_at: number | null;
   readonly resend: number;
   readonly attempts: number;
+  /** After a failed send, nothing goes out before this. */
+  readonly retry_at: number | null;
   readonly claimed: string | null;
 }
 
@@ -86,6 +89,7 @@ const EMPTY_DELIVERY: Omit<DeliveryRow, "device_id"> = {
   due_at: null,
   resend: 0,
   attempts: 0,
+  retry_at: null,
   claimed: null,
 };
 
@@ -102,17 +106,22 @@ const writeDelivery = Effect.fnUntraced(function* (row: DeliveryRow) {
 
 export const deliveryOf = readDelivery;
 
-/** Looks at a device again at `at`, or earlier if it was already due. Returns when. */
+/**
+ * Looks at a device again at `at`, or earlier if it was already due. Returns when. A publish waits
+ * for the retry of a failed send, or a busy thread would use up another thread's attempts.
+ */
 export const markDue = Effect.fn("ActivityDeliveryStore.markDue")(function* (
   deviceId: string,
   at: number,
   options?: { readonly resend?: boolean },
 ) {
-  const row = yield* readDelivery(deviceId);
-  const resend = options?.resend === true ? 1 : row.resend;
-  if (row.due_at !== null && row.due_at <= at && resend === row.resend) return row.due_at;
-  const dueAt = row.due_at === null ? at : Math.min(row.due_at, at);
-  yield* writeDelivery({ ...row, due_at: dueAt, resend });
+  const stored = yield* readDelivery(deviceId);
+  const row =
+    options?.resend === true ? { ...stored, resend: 1, attempts: 0, retry_at: null } : stored;
+  const wantedAt = Math.max(at, row.retry_at ?? at);
+  const dueAt = row.due_at === null ? wantedAt : Math.min(row.due_at, wantedAt);
+  if (row === stored && dueAt === row.due_at) return dueAt;
+  yield* writeDelivery({ ...row, due_at: dueAt });
   return dueAt;
 });
 
@@ -133,9 +142,13 @@ export const dueDevices = Effect.gen(function* () {
   return rows.map((row) => row.device_id);
 });
 
-export const hasOwedAlerts = Effect.gen(function* () {
+/** Whether an alert is still owed, or a send has not reported back. */
+export const hasUnfinishedSends = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql`SELECT 1 FROM alerts WHERE owed = 1 LIMIT 1`;
+  const rows = yield* sql`
+    SELECT 1 FROM alerts WHERE owed = 1
+    UNION ALL SELECT 1 FROM deliveries WHERE claimed IS NOT NULL LIMIT 1
+  `;
   return rows.length > 0;
 });
 
@@ -168,6 +181,18 @@ const isNews = (previous: RelayAgentActivityState | null, state: RelayAgentActiv
   return previous.phase !== state.phase || withoutTime(previous) === withoutTime(state);
 };
 
+const sameThread = (a: RelayAgentActivityState, b: RelayAgentActivityState) =>
+  a.environmentId === b.environmentId && a.threadId === b.threadId;
+
+const owedAlerts = Effect.fnUntraced(function* (deviceId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly alert_id: string; readonly state: string }>`
+    SELECT alert_id, state FROM alerts
+    WHERE device_id = ${deviceId} AND owed = 1 ORDER BY decided_at, alert_id
+  `;
+  return rows.map((row) => ({ id: row.alert_id, state: Option.getOrNull(decodeState(row.state)) }));
+});
+
 /**
  * Records what a published state means for every device: an alert it owes, and a card to look at.
  * Call in the transaction that stores the thread. Returns when the first device is due.
@@ -181,6 +206,8 @@ export const decidePublish = Effect.fn("ActivityDeliveryStore.decidePublish")(fu
   const sql = yield* SqlClient.SqlClient;
   const now = yield* Clock.currentTimeMillis;
   const { previous, state } = input;
+  // A host repeats an update whose answer it didn't get. Postgres may have rung for it before a move.
+  const isRepeat = previous !== null && state !== null && alertIdOf(previous) === alertIdOf(state);
   let firstDueAt: number | null = null;
   for (const device of yield* ActivityAccountStore.devices) {
     const preferences = parsePreferences(device.preferences_json);
@@ -189,12 +216,19 @@ export const decidePublish = Effect.fn("ActivityDeliveryStore.decidePublish")(fu
     const card =
       hasCard(device) && input.liveActivitiesEnabled && preferences.liveActivitiesEnabled;
     let due = card;
+    // The phone hasn't rung for this thread's last alert yet, and now never will.
+    const isOwed =
+      state !== null &&
+      (yield* owedAlerts(device.device_id)).some(
+        (alert) => alert.state !== null && sameThread(alert.state, state),
+      );
     if (
       state !== null &&
+      !isRepeat &&
       input.notificationsEnabled &&
       !isExpiredAgentActivityState(state, now) &&
       shouldAlertForActivity({ ...state, preferences, nowMs: now }) &&
-      (!card || isNews(previous, state))
+      (!card || isOwed || isNews(previous, state))
     ) {
       const owed = yield* sql`
         INSERT INTO alerts ${sql.insert({
@@ -231,12 +265,8 @@ export type Plan =
     }
   | { readonly kind: "notification"; readonly alert: PlannedAlert };
 
-const sameThread = (a: RelayAgentActivityState, b: RelayAgentActivityState) =>
-  a.environmentId === b.environmentId && a.threadId === b.threadId;
-
 /** Drops owed alerts that no longer describe their thread, then decides what to send. */
 export const plan = Effect.fn("ActivityDeliveryStore.plan")(function* (device: DeviceCopy) {
-  const sql = yield* SqlClient.SqlClient;
   const now = yield* Clock.currentTimeMillis;
   const delivery = yield* readDelivery(device.device_id);
   const preferences = parsePreferences(device.preferences_json);
@@ -245,13 +275,8 @@ export const plan = Effect.fn("ActivityDeliveryStore.plan")(function* (device: D
 
   const links = yield* ActivityAccountStore.links;
   const current = yield* ActivityAccountStore.threadStates;
-  const owed = yield* sql<{ readonly alert_id: string; readonly state: string }>`
-    SELECT alert_id, state FROM alerts
-    WHERE device_id = ${device.device_id} AND owed = 1 ORDER BY decided_at, alert_id
-  `;
   const alerts: Array<PlannedAlert> = [];
-  for (const row of owed) {
-    const state = Option.getOrNull(decodeState(row.state));
+  for (const { id, state } of yield* owedAlerts(device.device_id)) {
     const latest = state && current.find((candidate) => sameThread(candidate, state));
     const allowed =
       state !== null &&
@@ -261,8 +286,8 @@ export const plan = Effect.fn("ActivityDeliveryStore.plan")(function* (device: D
         (link) => link.environmentId === state.environmentId && link.notificationsEnabled,
       ) &&
       shouldAlertForActivity({ ...state, preferences, nowMs: now });
-    if (allowed) alerts.push({ id: row.alert_id, state });
-    else yield* settleAlerts(device.device_id, [row.alert_id]);
+    if (allowed) alerts.push({ id, state });
+    else yield* settleAlerts(device.device_id, [id]);
   }
 
   const aggregate = preferences.liveActivitiesEnabled
@@ -294,7 +319,8 @@ export const plan = Effect.fn("ActivityDeliveryStore.plan")(function* (device: D
       ? none(null)
       : ({ kind: "card", aggregate: null, alerts } satisfies Plan);
   }
-  if (hasCard(device)) {
+  // An alert that no card can carry doesn't wait for the card to end.
+  if (hasCard(device) && (alerts.length === 0 || device.push_token === null)) {
     // A card just started for a new thread waits for that thread's first state.
     const armedAt = device.remote_started_at === null ? null : Date.parse(device.remote_started_at);
     if (
@@ -347,6 +373,7 @@ export const claimSend = Effect.fn("ActivityDeliveryStore.claimSend")(function* 
   yield* writeDelivery({
     ...row,
     due_at: leaseUntil,
+    retry_at: null,
     claimed: encodeAlertIds(alerts.map((alert) => alert.id)),
   });
   return leaseUntil;
@@ -362,14 +389,15 @@ export type SendOutcome =
 
 /** Records how a send ended, and when to look at the device again. */
 export const finishSend = Effect.fn("ActivityDeliveryStore.finishSend")(function* (input: {
-  readonly deviceId: string;
+  readonly device: DeviceCopy;
   readonly plan: Exclude<Plan, { readonly kind: "none" }>;
   readonly outcome: SendOutcome;
   readonly leaseUntil: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const now = yield* Clock.currentTimeMillis;
-  const { plan: sent, outcome, deviceId } = input;
+  const { plan: sent, outcome, device } = input;
+  const deviceId = device.device_id;
   const alerts = sent.kind === "card" ? sent.alerts : [sent.alert];
   const row = yield* readDelivery(deviceId);
   const retryDelay = RETRY_DELAYS_MS[row.attempts];
@@ -391,12 +419,20 @@ export const finishSend = Effect.fn("ActivityDeliveryStore.finishSend")(function
   next.attempts = outcome === "sent" || givesUp ? 0 : row.attempts + 1;
 
   const owed = yield* sql`SELECT 1 FROM alerts WHERE device_id = ${deviceId} AND owed = 1 LIMIT 1`;
-  const cardExpiresAt =
-    sent.kind === "card" && sent.aggregate !== null ? aggregateExpiresAt(sent.aggregate) + 1 : null;
-  const wanted =
-    outcome !== "sent" && !givesUp ? now + retryDelay! : owed.length > 0 ? now : cardExpiresAt;
+  // After a notification, a card with nothing left to show still has to end.
+  const cardChangesAt =
+    sent.kind === "notification"
+      ? hasCard(device)
+        ? now
+        : null
+      : sent.aggregate === null
+        ? null
+        : aggregateExpiresAt(sent.aggregate) + 1;
+  const wanted = owed.length > 0 ? now : cardChangesAt;
   const changedMeanwhile = row.due_at !== null && row.due_at < input.leaseUntil;
-  next.due_at = changedMeanwhile ? Math.min(row.due_at, wanted ?? row.due_at) : wanted;
+  next.retry_at = outcome !== "sent" && !givesUp ? now + retryDelay! : null;
+  next.due_at =
+    next.retry_at ?? (changedMeanwhile ? Math.min(row.due_at, wanted ?? row.due_at) : wanted);
   yield* writeDelivery(next);
 });
 
@@ -460,8 +496,13 @@ export const clear = Effect.gen(function* () {
   yield* sql`DELETE FROM alerts`;
 });
 
-/** The account's devices with the cards they show, and its threads. */
-export const exportState = Effect.gen(function* () {
+/**
+ * The account's devices with the cards they show, and its threads. From here on this object looks
+ * at no device any more, because Postgres sends the next card.
+ */
+export const handOver = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE deliveries SET due_at = NULL WHERE due_at IS NOT NULL`;
   const { devices, threads } = yield* ActivityAccountStore.exportState;
   return {
     devices: yield* Effect.forEach(devices, (device) =>

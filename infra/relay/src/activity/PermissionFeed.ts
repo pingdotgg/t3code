@@ -58,15 +58,16 @@ export const deliverRound = Effect.fn("relay.permission_feed.round")(function* (
           Effect.timeout("3 seconds"),
           // For some minutes after a deploy, an object can still run code that hands nothing back.
           Effect.flatMap(({ generation, handedBack }) =>
-            outbox
-              .markDelivered({ userId, generation })
-              .pipe(
-                Effect.andThen(
-                  handedBack === undefined || handedBack === null
-                    ? Effect.void
-                    : outbox.takeBack({ userId, state: handedBack }),
-                ),
+            outbox.markDelivered({ userId, generation }).pipe(
+              Effect.andThen(
+                handedBack === undefined || handedBack === null
+                  ? Effect.void
+                  : outbox
+                      .takeBack({ userId, generation, state: handedBack })
+                      // Rolled back and repeated, so a slow one can't delay everyone's proof.
+                      .pipe(Effect.timeout("3 seconds")),
               ),
+            ),
           ),
           Effect.tap(() => Effect.sync(() => failed.delete(userId))),
           Effect.as(1),

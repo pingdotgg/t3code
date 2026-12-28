@@ -594,6 +594,13 @@ export const User = {
         .pipe(Effect.asVoid),
     ),
 
+  unregisterDevice: (user: Runner.UserRef, device: Runner.DeviceRef): Runner.StoryStep =>
+    step("user", `${user.userId} removes device ${device.deviceId}`, (state) =>
+      state
+        .dpopHttp(user, DEFAULT_DPOP, "DELETE", `/v1/mobile/devices/${device.deviceId}`)
+        .pipe(Effect.asVoid),
+    ),
+
   registerLiveActivity: (
     user: Runner.UserRef,
     deviceOrId: Runner.DeviceRef | string,
