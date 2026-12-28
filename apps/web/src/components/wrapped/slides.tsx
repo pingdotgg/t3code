@@ -259,7 +259,7 @@ function Key({ children }: { readonly children: ReactNode }) {
   return <span style={{ color: "var(--hg-accent)", display: "inline-block" }}>{children}</span>;
 }
 
-export function Count({
+function Count({
   to,
   ms = 140,
   dur = 950,
@@ -272,16 +272,14 @@ export function Count({
   readonly dur?: number;
   readonly ease?: (t: number) => number;
   readonly fmt?: (v: number) => string;
-  readonly align?: "left" | "center" | "right";
+  readonly align?: "center" | "right";
 }) {
   const spanRef = useRef<HTMLSpanElement>(null);
-  const formatValue = useStableCallback((value: number) =>
-    fmt ? fmt(value) : Math.round(value).toLocaleString("en-US"),
-  );
-  const reducedMotion = prefersReducedMotion();
-  const startText = fmt ? fmt(0) : "0";
-  const endText = fmt ? fmt(to) : Math.round(to).toLocaleString("en-US");
-  const initialText = reducedMotion ? endText : startText;
+  const formatText = (value: number) =>
+    fmt ? fmt(value) : Math.round(value).toLocaleString("en-US");
+  const formatValue = useStableCallback(formatText);
+  const endText = formatText(to);
+  const initialText = prefersReducedMotion() ? endText : formatText(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drive one-shot 120fps requestAnimationFrame count-up directly on the DOM text node without React re-renders
   useEffect(() => {
@@ -308,7 +306,8 @@ export function Count({
     return () => cancelAnimationFrame(raf);
   }, [to, ms, dur, ease, formatValue]);
 
-  // Reserve the widest formatted value up front so surrounding text stays put while counting.
+  // The final number holds the width, so the words around it stay put. A wider start is not
+  // reserved: "Top 100%" falling to "Top 3%" would leave a hole in the sentence for good.
   return (
     <span
       style={{
@@ -320,11 +319,6 @@ export function Count({
       <span aria-hidden="true" style={{ gridArea: "1 / 1", visibility: "hidden" }}>
         {endText}
       </span>
-      {!reducedMotion && startText !== endText ? (
-        <span aria-hidden="true" style={{ gridArea: "1 / 1", visibility: "hidden" }}>
-          {startText}
-        </span>
-      ) : null}
       <span ref={spanRef} style={{ gridArea: "1 / 1", textAlign: align }}>
         {initialText}
       </span>
