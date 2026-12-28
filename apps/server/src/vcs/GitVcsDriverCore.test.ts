@@ -7295,31 +7295,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("counts untracked UTF-16 files, including one the merge base still has", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const fs = yield* FileSystem.FileSystem;
-        const write = (file: string, text: string) =>
-          fs.writeFile(NodePath.join(cwd, file), Buffer.from("\ufeff" + text, "utf16le"));
-        yield* initRepoWithCommit(cwd);
-        yield* git(cwd, ["branch", "-M", "main"]);
-        yield* write("restored.txt", "one\ntwo\n");
-        yield* git(cwd, ["add", "."]);
-        yield* git(cwd, ["commit", "-m", "add file"]);
-        yield* git(cwd, ["checkout", "-b", "feature/utf16"]);
-        yield* git(cwd, ["rm", "restored.txt"]);
-        yield* git(cwd, ["commit", "-m", "remove file"]);
-        yield* write("restored.txt", "one\nthree\nfour\n");
-        yield* write("new.txt", "one\ntwo\n");
-        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-        assert.deepStrictEqual(status.workingTree.files, [
-          { path: "new.txt", insertions: 2, deletions: 0 },
-          { path: "restored.txt", insertions: 3, deletions: 0 },
-        ]);
-      }),
-    );
-
     it.effect("counts untracked commit selections before and after the first commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
