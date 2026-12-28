@@ -571,6 +571,30 @@ describe("serializeSelection", () => {
   ])("omits the marker of a parent item whose text is not selected: %j", (value, first, copied) => {
     expect(copy(value, first, "five")).toBe(copied);
   });
+
+  it.each([
+    ["# Alpha\nBravo", "\nBravo"],
+    ["> Alpha\n\nBravo", "\n\nBravo"],
+    ["- Alpha\n- Bravo", "\n- Bravo"],
+    ["- [x] Alpha\n- [ ] Bravo", "\n- [ ] Bravo"],
+    ["1. Alpha\n2. Bravo", "\n2. Bravo"],
+    ["- Alpha\n  - Bravo", "\n  - Bravo"],
+    ["```ts\nAlpha\n```\nBravo", "\nBravo"],
+    ["Alpha\n- Bravo", "\n- Bravo"],
+  ])(
+    "copies no marker of a block whose text ends where the selection starts: %j",
+    (value, copied) => {
+      const doc = ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, (name) => ({ label: name, description: null })),
+      );
+      let from = -1;
+      doc.descendants((node, pos) => {
+        if (node.isText && node.text === "Alpha") from = pos + node.nodeSize;
+      });
+      expect(serializeSelection(doc, from, doc.content.size - 1)).toBe(copied);
+    },
+  );
 });
 
 describe("model mention chips", () => {
