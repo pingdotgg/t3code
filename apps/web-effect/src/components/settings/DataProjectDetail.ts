@@ -136,7 +136,7 @@ export function ProjectDetail(
         }),
       }),
       Settings.Row(h, {
-        title: m(msg("Archive")),
+        title: m(msg({ context: "verb, archives a project" })`Archive`),
         description: group.archived
           ? m(msg("Hidden from project pickers. Threads and files are kept."))
           : m(msg("Hides the project from project pickers. Threads and files are kept.")),
