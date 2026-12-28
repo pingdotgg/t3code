@@ -2665,6 +2665,22 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
     }
     yield* fileSystem.remove(path.join(root, ".gitmodules"));
+    // Populated submodules outlive .gitmodules, so later turns still capture and compare them.
+    const laterRef = CheckpointRef.make("refs/t3/checkpoints/submodules-later");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: laterRef });
+    assert.strictEqual(
+      (yield* git(path.join(root, "library"), ["show", `${laterRef}:file.txt`])).stdout,
+      "changed\n",
+    );
+    yield* fileSystem.writeFileString(files[1]!, "changed again\n");
+    assert.isFalse(
+      yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd: root,
+        fromCheckpointRef: laterRef,
+        toCheckpointRef: copyRef,
+      }),
+    );
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [laterRef] });
     assert.isTrue(
       yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
