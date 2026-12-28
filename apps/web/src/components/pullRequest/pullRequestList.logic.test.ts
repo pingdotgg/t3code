@@ -218,6 +218,10 @@ describe("ranking what a search found", () => {
         "#42 octocat",
       ),
     ).toBe(35);
+
+    const partialNumber = row({ number: 420, title: "Unrelated work", headBranch: "fix/columns" });
+    expect(scorePullRequestMatch(partialNumber, "42 octocat")).toBe(10);
+    expect(scorePullRequestMatch(partialNumber, "#42 octocat")).toBe(10);
   });
 
   it("keeps visible title tiers when a hash number mismatches", () => {
@@ -225,12 +229,16 @@ describe("ranking what a search found", () => {
       number: 43,
       title: "Fix #42 columns",
       author: { login: "octocat", name: null, avatarUrl: null },
+      headBranch: "fix/#42-columns",
     });
 
     expect(scorePullRequestMatch(mismatched, "Fix #42 columns")).toBe(90);
     expect(scorePullRequestMatch(mismatched, "#42 columns")).toBe(80);
     expect(scorePullRequestMatch(mismatched, "#42")).toBe(80);
     expect(scorePullRequestMatch(mismatched, "#42 octocat")).toBe(30);
+    expect(scorePullRequestMatch(mismatched, "columns #42")).toBe(70);
+    expect(scorePullRequestMatch(mismatched, "columns  #42")).toBe(70);
+    expect(scorePullRequestMatch(mismatched, "fix/#42-columns")).toBe(60);
   });
 });
 
