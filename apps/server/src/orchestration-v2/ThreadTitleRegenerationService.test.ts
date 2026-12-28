@@ -572,7 +572,7 @@ describe("ThreadTitleRegenerationService", () => {
           Effect.fail(
             new TextGenerationError({
               operation: "generateThreadTitle",
-              detail: "Codex CLI request timed out.",
+              detail: "Model unavailable.",
             }),
           ),
       });
@@ -599,7 +599,7 @@ describe("ThreadTitleRegenerationService", () => {
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
         const threads = yield* ThreadManagement.ThreadManagementService;
         const outcome = (yield* threads.getThreadShell(threadId))?.lastTitleRegeneration;
-        assert.deepInclude(outcome, { requestId, status: "failed" });
+        assert.deepInclude(outcome, { requestId, status: "failed", initialFailure: "other" });
         assert.isUndefined(outcome?.message);
       }).pipe(Effect.provide(harness.layer));
     }),
@@ -647,6 +647,7 @@ describe("ThreadTitleRegenerationService", () => {
         assert.deepInclude(projection.thread.lastTitleRegeneration, {
           requestId,
           status: "failed",
+          initialFailure: "timeout",
         });
       }).pipe(Effect.provide(harness.layer));
     }),

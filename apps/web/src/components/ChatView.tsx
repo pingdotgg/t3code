@@ -2964,6 +2964,7 @@ export default function ChatView(props: ChatViewProps) {
     threadStatusLine,
     shortcuts: threadLifecycleShortcuts,
   } = useThreadLifecycle({
+    hostThreadRef: parentPanel?.hostRef,
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,

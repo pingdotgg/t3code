@@ -76,7 +76,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
     <Button
       label={props.action.label}
       onPress={props.action.onPress}
-      size={Platform.OS === "ios" ? "compact" : "default"}
+      size={Platform.OS === "ios" && inlineAction ? "compact" : "default"}
     />
   ) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo

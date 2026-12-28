@@ -254,8 +254,6 @@ import {
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { useThreadListActions } from "../home/useThreadListActions";
-import { useAppActive } from "../../lib/appState";
 import { Toast } from "../../components/ui/Toast";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import {
@@ -3866,11 +3864,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const closeVideoPreview = () =>
     setPreview((current) => (current === null ? null : { ...current, video: null }));
   const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
-  const active = useAppActive();
-  const failed = useAtomValue(
-    environmentThreadShells.titleFailureAtom(focused && active ? props.detailRef : null),
-  );
-  const { regenerateThreadTitle } = useThreadListActions();
   const toastExpired = useDeadlinePassed(toast?.until ?? null);
   const showToast = useStableCallback((message: string) =>
     setToast({ message, until: Date.now() + 2_000 }),
@@ -5767,9 +5760,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           onRequestClose={closeFilePreview}
           onAttachFile={props.onAttachPreviewFile}
         />
-        {failed || (toast && !toastExpired) ? (
+        {toast && !toastExpired ? (
           <View
-            pointerEvents={failed ? "box-none" : "none"}
+            pointerEvents="none"
             className="absolute z-[100]"
             style={{
               top: barInset + 8,
@@ -5777,18 +5770,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               right: contentRightInset + 12,
             }}
           >
-            {failed ? (
-              <Toast
-                tone="warning"
-                message={gt`Title generation failed.`}
-                action={{
-                  label: gt`Regenerate title`,
-                  onPress: () => void regenerateThreadTitle(failed),
-                }}
-              />
-            ) : (
-              toast && <Toast message={toast.message} singleLine />
-            )}
+            <Toast message={toast.message} singleLine />
           </View>
         ) : null}
       </View>

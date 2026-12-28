@@ -995,6 +995,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     message: String,
     actionTitle: String,
     inSidebar: Boolean,
+    warning: Boolean,
     onAction: Callback<() -> Unit>,
     onDismiss: Callback<() -> Unit>,
   ) {
@@ -1002,7 +1003,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
       val root = activity.findViewById<View>(android.R.id.content) ?: return@post
       activeSnackbar?.dismiss()
-      val snackbar = Snackbar.make(root, message, Snackbar.LENGTH_LONG)
+      val snackbar = Snackbar.make(root, message, if (warning) 10_000 else Snackbar.LENGTH_LONG)
       if (actionTitle.isNotEmpty()) {
         snackbar.setAction(actionTitle) { onAction.callAndForget() }
       }

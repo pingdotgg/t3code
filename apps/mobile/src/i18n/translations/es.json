@@ -2499,6 +2499,7 @@
   "fac83bd7643624dd": ["¿Detener ", ["label"], "?"],
   "dbdf2bf688ab29ef": "Detener",
   "6ac6617c5cc58099": "No se pudo generar el título.",
+  "1471c1a627424816": "Tiempo de espera agotado",
   "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "00dc6c25d399e444": "No se pudo detener el agente",
   "c0ba1ec68e4e3faf": "Comando",

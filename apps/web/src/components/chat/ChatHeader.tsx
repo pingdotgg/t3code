@@ -19,14 +19,11 @@ import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
-  useEffectEvent,
-  use,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { HiddenThreadContext } from "./backgroundThread";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
@@ -36,7 +33,7 @@ import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -241,7 +238,7 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
-  const { openMenu, closeMenu, readMenu } = useThreadActionMenu({
+  const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -249,26 +246,6 @@ export const ChatHeader = memo(function ChatHeader({
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
-  const hidden = use(HiddenThreadContext);
-  const failed = useAtomValue(
-    environmentThreadShells.titleFailureAtom(
-      isServerThread && canOperateThread && !hidden ? activeThreadRef : null,
-    ),
-  );
-  const showFailure = useEffectEvent(() => {
-    const id = toastManager.add({
-      type: "warning",
-      title: gt`Title generation failed.`,
-      data: { threadRef: activeThreadRef },
-      actionProps: {
-        children: gt`Regenerate title`,
-        onClick: () => void readMenu()?.run("regenerate-title"),
-      },
-    });
-    return () => toastManager.close(id);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the active thread owns its toast
-  useEffect(() => (failed ? showFailure() : undefined), [failed]);
   const { openMenu: openOriginMenu } = useThreadActionMenu({
     threadRef: originThreadRef,
     projectCwd: null,

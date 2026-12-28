@@ -2,7 +2,7 @@ internal import NitroModules
 internal import UIKit
 
 /// apps/mobile's swipe-dismissed toast (components/ui/Toast.tsx on iOS): a 28 pt glass capsule
-/// with a checkmark, a semibold footnote message and a compact action button, 8 pt above the
+/// with a status icon, a semibold footnote message and a compact action button, 8 pt above the
 /// visible tab bar. Beside the iPhone Duo's rail it ends level with the rail's tabs instead. A
 /// sidebar toast stays inside the sidebar column, above its bottom search.
 @MainActor
@@ -16,11 +16,12 @@ final class ToastView: UIVisualEffectView {
 
   static func show(
     in host: UIView, clearingBottomSearch: Bool, message: String, actionTitle: String,
+    warning: Bool,
     onAction: any Callback<(), Void>, onDismiss: any Callback<(), Void>
   ) {
     current?.removeFromSuperview()
     let toast = ToastView(
-      message: message, actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
+      message: message, actionTitle: actionTitle, warning: warning, onAction: onAction, onDismiss: onDismiss)
     host.addSubview(toast)
     // apps/mobile's deviceType "phone": the Duo and iPad use even 20 pt insets.
     let phone = host.traitCollection.userInterfaceIdiom == .phone && !ComposeTab.isDuoDevice
@@ -75,7 +76,7 @@ final class ToastView: UIVisualEffectView {
   }
 
   private init(
-    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    message: String, actionTitle: String, warning: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
   ) {
     self.onAction = onAction
@@ -93,7 +94,7 @@ final class ToastView: UIVisualEffectView {
 
     let icon = UIImageView(
       image: UIImage(
-        systemName: "checkmark.circle",
+        systemName: warning ? "exclamationmark.triangle" : "checkmark.circle",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 20)))
     icon.tintColor = .label
     icon.setContentHuggingPriority(.required, for: .horizontal)

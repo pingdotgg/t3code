@@ -99,6 +99,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { regenerateThreadTitle } from "../home/threadListActions.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
@@ -578,15 +579,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       focused && foreground && canOperate && !inspectorPreview ? threadRef : null,
     ),
   );
+  const expired = useDeadlinePassed(failed?.until ?? null);
   useEffect(() => {
-    if (!failed) return;
+    if (!failed || expired) return;
+    const title = m(msg("Title generation failed."));
     return showToast({
-      message: m(msg("Title generation failed.")),
+      warning: true,
+      message: failed.detail ? title + "\n" + m(failed.detail) : title,
       actionTitle: m(msg("Regenerate title")),
-      onAction: () => void regenerateThreadTitle(failed),
+      onAction: () => void regenerateThreadTitle(failed.thread),
       onDismiss: () => {},
     });
-  }, [failed, m]);
+  }, [failed, expired, m]);
   const shellRun = shell?.latestRun ?? null;
   useEffect(() => {
     if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);

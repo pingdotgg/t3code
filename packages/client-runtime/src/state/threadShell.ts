@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { toServerClock } from "../clock.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
@@ -40,6 +41,12 @@ import {
   threadKey,
   threadRefsEqual,
 } from "./entities.ts";
+
+export type TitleFailure = {
+  readonly thread: EnvironmentThreadShell;
+  readonly detail: string | null;
+  readonly until: number;
+};
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
@@ -960,31 +967,38 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
+  // A fast refusal can arrive in the first shell of a new thread, or during reconnect.
+  const recentTitleFailureMs = 60_000;
+  const seenTitleFailure = Atom.family((_key: string) =>
+    Atom.make<string | null>(null).pipe(Atom.setIdleTTL(recentTitleFailureMs)),
+  );
   const titleFailure = Atom.family((key: string | null) =>
-    Atom.make<EnvironmentThreadShell | null>((get) => {
+    Atom.make((get) => {
       if (!key) return null;
-      const { environmentId } = parseThreadKey(key);
-      if (get(input.connectionPhaseAtom(environmentId)) !== "connected") return null;
-      const shell = threadShellAtomFamily(key);
-      let previous = get.once(shell);
-      get.subscribe(shell, (thread) => {
-        const before = previous;
-        previous = thread;
-        if (!thread || thread.title !== before?.title || thread.titleRegeneration)
-          return get.setSelf(null);
-        const row = thread.source;
-        if (row.archivedAt || row.deletedAt || row.latestRunStopRequested) return get.setSelf(null);
-        if (row.status === "interrupted" || row.status === "cancelled") return get.setSelf(null);
-        // Manual failures carry a message and already have their own toast.
-        const last = row.lastTitleRegeneration;
-        if (!before.titleRegeneration || last?.status !== "failed" || last.message !== undefined)
-          return;
-        get.setSelf(thread);
-        // oxlint-disable-next-line effecttsgo/global-timers -- the client toast expires with this subscription
-        const timer = setTimeout(() => get.setSelf(null), 10_000);
-        get.addFinalizer(() => clearTimeout(timer));
-      });
-      return null;
+      const thread = get(threadShellAtomFamily(key));
+      const last = thread?.source.lastTitleRegeneration;
+      if (!thread || last?.status !== "failed" || !last.initialFailure) return null;
+      const row = thread.source;
+      if (row.archivedAt || row.deletedAt || row.latestRunStopRequested || row.titleRegeneration)
+        return null;
+      if (row.status === "interrupted" || row.status === "cancelled") return null;
+      if (get(input.connectionPhaseAtom(thread.environmentId)) !== "connected") return null;
+      const previous = Option.getOrNull(get.self<TitleFailure | null>());
+      if (previous?.thread.source.lastTitleRegeneration?.requestId === last.requestId)
+        return previous.thread.title === thread.title ? previous : null;
+      const seen = seenTitleFailure(key);
+      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      const age =
+        toServerClock(thread.environmentId, now) - DateTime.toEpochMillis(last.completedAt);
+      if (Math.abs(age) > recentTitleFailureMs || get.once(seen) === last.requestId) return null;
+      get.set(seen, last.requestId);
+      const detail =
+        last.initialFailure === "timeout"
+          ? msg("Timed out")
+          : last.initialFailure === "usage-limit"
+            ? msg("Usage limit reached.")
+            : null;
+      return { thread, detail, until: now + 10_000 };
     }).pipe(Atom.setIdleTTL(0)),
   );
 

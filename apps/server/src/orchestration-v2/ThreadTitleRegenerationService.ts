@@ -78,6 +78,13 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
+const USAGE_LIMIT =
+  /\b(?:insufficient_quota|usage_limit_reached|usage limit reached|exceeded your current quota)\b/iu;
+function initialFailure(message: string) {
+  if (/\btimed out\b/iu.test(message)) return "timeout";
+  return USAGE_LIMIT.test(message) ? "usage-limit" : "other";
+}
+
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -106,7 +113,12 @@ const make = Effect.gen(function* () {
               },
             }
           : input.outcome.status === "failed"
-            ? { outcome: { status: input.outcome.status } }
+            ? {
+                outcome: {
+                  status: "failed",
+                  initialFailure: initialFailure(input.outcome.message),
+                },
+              }
             : {}),
       })
       .pipe(Effect.asVoid);

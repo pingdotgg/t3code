@@ -2502,6 +2502,7 @@
   "fac83bd7643624dd": ["Zatrzymać ", ["label"], "?"],
   "dbdf2bf688ab29ef": "Zatrzymaj",
   "6ac6617c5cc58099": "Nie udało się wygenerować tytułu.",
+  "1471c1a627424816": "Przekroczono limit czasu",
   "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
   "c0ba1ec68e4e3faf": "Polecenie",
