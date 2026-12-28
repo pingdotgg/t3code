@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { confirmMock, settingsMock, hydrateMock } = vi.hoisted(() => {
+const { confirmMock, settingsMock, hydrateMock, readEnvironmentScopeMock } = vi.hoisted(() => {
   const confirmMock = vi.fn<(message: string, options?: unknown) => Promise<boolean>>();
   return {
     confirmMock,
     settingsMock: { confirmThreadArchive: false, confirmTerminalClose: true },
     hydrateMock: vi.fn<() => Promise<void>>(),
+    readEnvironmentScopeMock: vi.fn(() => false),
   };
 });
 
@@ -19,7 +20,11 @@ vi.mock("~/confirmDialog", () => ({
 }));
 
 vi.mock("~/state/session", () => ({
-  readEnvironmentScope: () => false,
+  readEnvironmentScope: readEnvironmentScopeMock,
+}));
+
+vi.mock("~/rpc/atomRegistry", () => ({
+  appAtomRegistry: { get: vi.fn() },
 }));
 
 import {
@@ -27,6 +32,7 @@ import {
   confirmThreadArchive,
   isTerminalCloseConfirmPending,
 } from "./terminalCloseConfirm";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 
 describe("terminal close confirmation", () => {
   beforeEach(() => {
@@ -34,6 +40,9 @@ describe("terminal close confirmation", () => {
     hydrateMock.mockReset();
     hydrateMock.mockResolvedValue(undefined);
     confirmMock.mockReset();
+    readEnvironmentScopeMock.mockReset();
+    readEnvironmentScopeMock.mockReturnValue(false);
+    vi.mocked(appAtomRegistry.get).mockReset();
   });
 
   it("closes single and multiple terminals immediately when confirmation is disabled", async () => {
@@ -53,6 +62,17 @@ describe("terminal close confirmation", () => {
 
   it("asks before archiving when settings hydration fails and terminal metadata is unavailable", async () => {
     hydrateMock.mockRejectedValueOnce(new Error("storage unavailable"));
+    confirmMock.mockResolvedValue(false);
+
+    await expect(
+      confirmThreadArchive({ environmentId: "environment", threadId: "thread" } as never, "Build"),
+    ).resolves.toBe(false);
+    expect(confirmMock).toHaveBeenCalledOnce();
+  });
+
+  it("asks before archiving when terminal metadata is unavailable", async () => {
+    readEnvironmentScopeMock.mockReturnValue(true);
+    vi.mocked(appAtomRegistry.get).mockReturnValue(null as never);
     confirmMock.mockResolvedValue(false);
 
     await expect(

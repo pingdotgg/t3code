@@ -100,5 +100,8 @@ export async function confirmThreadArchive(
       false
     );
   }
+  if (sessions === null && settings.confirmTerminalClose) {
+    return (await requestConfirmDialog(question, { variant: "destructive" })) ?? false;
+  }
   return !settings.confirmThreadArchive || ((await requestConfirmDialog(question)) ?? false);
 }
