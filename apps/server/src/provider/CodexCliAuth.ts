@@ -29,27 +29,24 @@ const DEVICE_CODE_DISABLED_DETAIL =
 
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
-export interface CodexCliAuthLaunch {
-  readonly binaryPath: string;
-  readonly homePath?: string | undefined;
-  readonly launchArgs?: string | undefined;
-  readonly environment?: NodeJS.ProcessEnv | undefined;
-}
+type CliLaunch = Omit<Parameters<typeof withCodexAppServerClient>[0], "cwd">;
 
 /**
  * Sign-in for a Codex instance that uses the user's own Codex CLI login. Each flow starts its own
  * short-lived `codex app-server` and drives `account/login/*`, so the CLI keeps owning auth.json.
  */
-export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options: {
-  readonly instanceId: ProviderInstanceId;
-  /** Instances that share this key share one Codex home, so one sign-in affects all of them. */
-  readonly credentialKey: string;
-  readonly launch: Effect.Effect<CodexCliAuthLaunch, ProviderSetupError>;
-  /** Runs after Codex confirms a sign-in or sign-out, to refresh the provider snapshot. */
-  readonly onChanged: Effect.Effect<void, ProviderSetupError>;
-  readonly keepChatGptLogin?: boolean;
-  readonly timeoutMs?: number;
-}) {
+export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (
+  options: {
+    readonly instanceId: ProviderInstanceId;
+    /** Instances that share this key share one Codex home, so one sign-in affects all of them. */
+    readonly credentialKey: string;
+    /** Runs after Codex confirms a sign-in or sign-out, to refresh the provider snapshot. */
+    readonly onChanged: Effect.Effect<void, ProviderSetupError>;
+  } & (
+    | { readonly launch: CliLaunch }
+    | { readonly switchToCli: Effect.Effect<CliLaunch, ProviderSetupError> }
+  ),
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
@@ -60,7 +57,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     });
 
   const openClient = Effect.fnUntraced(function* (operation: string) {
-    const launch = yield* options.launch;
+    const launch = "launch" in options ? options.launch : yield* options.switchToCli;
     const { client } = yield* withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError((cause) =>
@@ -197,12 +194,14 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
   ) {
     const client = yield* openClient("start");
     if (methodId === "apiKey") return yield* signInWithApiKey(client, context);
-    if (options.keepChatGptLogin) {
+    if ("switchToCli" in options) {
       const current = yield* client
         .request("account/read", { refreshToken: true })
         .pipe(Effect.option);
-      if (Option.isSome(current) && current.value.account?.type === "chatgpt")
-        return yield* confirm(client, context);
+      if (Option.isSome(current) && current.value.account?.type === "chatgpt") {
+        yield* context.verifying;
+        return yield* options.onChanged;
+      }
     }
     return yield* signInWithChatGpt(client, context);
   });
@@ -234,6 +233,6 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     defaultMethodId: "chatgpt",
     authenticate,
     logout,
-    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...("switchToCli" in options ? { timeoutMs: 20 * 60_000 } : {}),
   });
 });

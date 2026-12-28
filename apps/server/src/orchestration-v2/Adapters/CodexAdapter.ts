@@ -4,7 +4,7 @@ import {
   type CodexSteerState,
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
-import { rolloutHasToolAudio } from "./codexRolloutAudio.ts";
+import { watchRolloutAudio } from "./codexRolloutAudio.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -1584,6 +1584,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
+  droppedToolAudio?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -2148,21 +2149,12 @@ const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
 );
 
 const CodexChildSelection = Schema.Struct({
-  thread: Schema.Struct({ id: Schema.String }),
+  thread: Schema.Struct({ id: Schema.String, path: Schema.optional(Schema.NullOr(Schema.String)) }),
   model: Schema.NullOr(Schema.String),
   reasoningEffort: Schema.optional(Schema.NullOr(Schema.String)),
   serviceTier: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const decodeCodexChildModel = Schema.decodeUnknownEffect(CodexChildSelection);
-
-const decodeCodexThreadPath = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    thread: Schema.Struct({
-      id: Schema.String,
-      path: Schema.optional(Schema.NullOr(Schema.String)),
-    }),
-  }),
-);
 
 const decodeCodexChildThread = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -3087,38 +3079,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            toolAudio: Effect.Effect<boolean> | undefined;
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
-        const sharedRollouts = new Map<string, { readonly path: string; checked: number }>();
-        const rolloutSize = (path: string) =>
-          fileSystem.stat(path).pipe(
-            Effect.map((info) => Number(info.size)),
-            Effect.orElseSucceed(() => 0),
-          );
         const trackSharedRollout = Effect.fnUntraced(function* (thread: {
           readonly id: string;
           readonly path?: string | null | undefined;
         }) {
           if (adapterOptions.resolveRuntime === undefined || !thread.path) return;
-          if (sharedRollouts.has(thread.id)) return;
-          sharedRollouts.set(thread.id, {
-            path: thread.path,
-            checked: yield* rolloutSize(thread.path),
-          });
-        });
-        const droppedToolAudio = Effect.fn("CodexAdapter.droppedToolAudio")(function* (
-          nativeThreadId: string,
-        ) {
-          const rollout = sharedRollouts.get(nativeThreadId);
-          if (rollout === undefined) return false;
-          const from = rollout.checked;
-          rollout.checked = yield* rolloutSize(rollout.path);
-          if (rollout.checked <= from) return false;
-          return yield* rolloutHasToolAudio(fileSystem, rollout.path, from, rollout.checked).pipe(
-            Effect.orElseSucceed(() => false),
-          );
+          const loaded = loadedConfig.get(thread.id);
+          if (loaded && !loaded.toolAudio)
+            loaded.toolAudio = yield* watchRolloutAudio(fileSystem, thread.path);
         });
         const recordLoad = (
           id: string,
@@ -3133,6 +3110,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            toolAudio: previous?.toolAudio,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -8221,6 +8199,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (!completionHasClass &&
                     (input.failureMessage === previousFailure.nativeMessage ||
                       input.failureMessage === previousFailure.failure.message)));
+              if (
+                input.context.droppedToolAudio &&
+                failure.code === "subscription_sharing_unsupported_capability"
+              ) {
+                failure = { ...failure, codexCliSignIn: { instanceId: adapterOptions.instanceId } };
+              }
               const httpStatus =
                 codexErrorHttpStatus(input.failureErrorInfo) ??
                 (matchesNotification ? codexErrorHttpStatus(previousFailure.errorInfo) : null);
@@ -9285,16 +9269,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 "warning",
               );
             }
-            if (
-              context.subagent === null &&
-              status !== "interrupted" &&
-              (yield* droppedToolAudio(payload.threadId))
-            ) {
+            const toolAudio = loadedConfig.get(payload.threadId)?.toolAudio;
+            if (context.subagent === null && toolAudio) context.droppedToolAudio = yield* toolAudio;
+            if (context.droppedToolAudio && status === "completed") {
               yield* emitSystemNotice(
                 context,
                 `codex-dropped-audio:${payload.turn.id}`,
-                "Let GPT hear this clip",
-                "Your ChatGPT connection can't play audio, but Codex CLI can. Sign in to Codex CLI to use it.",
+                "Codex CLI",
+                "This connection can't play audio.",
                 "info",
                 { instanceId: adapterOptions.instanceId },
               );
@@ -9551,18 +9533,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 );
               }),
             ),
-            Effect.tap((response) =>
-              decodeCodexThreadPath(response).pipe(
-                Effect.flatMap(({ thread }) => trackSharedRollout(thread)),
-                Effect.ignore,
-              ),
-            ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
               decodeCodexChildModel(response).pipe(
                 Effect.flatMap((resumed) =>
                   resumed.thread.id === threadId
                     ? Effect.sync(() => reroutedThreads.delete(threadId)).pipe(
+                        Effect.andThen(trackSharedRollout(resumed.thread)),
                         Effect.andThen(
                           updateSubagentSelection(
                             threadId,

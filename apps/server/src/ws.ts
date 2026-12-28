@@ -93,7 +93,7 @@ import {
 } from "@t3tools/contracts/project";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { ProviderSetupError, type ProviderAuthStartInput } from "@t3tools/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
@@ -3550,6 +3550,8 @@ const layerWsRpc = (
         const providerAuth = yield* ProviderAuthService.ProviderAuthService;
         const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
         const codexCliSwitch = yield* CodexCliSwitch.CodexCliSwitch;
+        const authFor = (input: ProviderAuthStartInput) =>
+          input.switchTo === "codexCli" ? codexCliSwitch : providerAuth;
         const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
         const npmRelease = yield* NpmRelease.NpmRelease;
         const config = yield* ServerConfig.ServerConfig;
@@ -4366,10 +4368,7 @@ const layerWsRpc = (
               );
               return { outcome };
             }),
-          [WS_METHODS.providerAuthStart]: (input) =>
-            input.switchTo === "codexCli"
-              ? codexCliSwitch.start(input, currentSessionId)
-              : providerAuth.start(input, currentSessionId),
+          [WS_METHODS.providerAuthStart]: (input) => authFor(input).start(input, currentSessionId),
           [WS_METHODS.providerAuthRespond]: (input) =>
             Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(
               Effect.andThen(providerAuth.respond(input, currentSessionId)),
@@ -4381,15 +4380,11 @@ const layerWsRpc = (
           [WS_METHODS.chatGptHandoffSubscribe]: (input) =>
             subscribeChatGptHandoff(input, currentSessionId),
           [WS_METHODS.providerAuthCancel]: (input) =>
-            input.switchTo === "codexCli"
-              ? codexCliSwitch.cancel(input, currentSessionId)
-              : providerAuth.cancel(input, currentSessionId),
+            authFor(input).cancel(input, currentSessionId),
           [WS_METHODS.providerAuthRemoveMethod]: (input) => providerAuth.removeMethod(input),
           [WS_METHODS.providerAuthLogout]: (input) => providerAuth.logout(input),
           [WS_METHODS.providerAuthSubscribe]: (input) =>
-            input.switchTo === "codexCli"
-              ? codexCliSwitch.subscribe(input, currentSessionId)
-              : providerAuth.subscribe(input, currentSessionId),
+            authFor(input).subscribe(input, currentSessionId),
           [WS_METHODS.providerInstallStart]: (input) => providerInstallation.start(input),
           [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
           [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),

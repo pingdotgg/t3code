@@ -47,6 +47,7 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { codexCliSignInTarget } from "@t3tools/client-runtime/codex-cli-switch";
 import { CodexCliSignInCard } from "./CodexCliSignInCard";
 import * as DateTime from "effect/DateTime";
 import {
@@ -507,15 +508,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       />
     );
   }
-  if (notice?.type === "system_notice" && notice.codexCliSignIn !== undefined) {
-    return (
-      <CodexCliSignInCard
-        environmentId={ctx.activeThreadEnvironmentId}
-        threadId={notice.threadId}
-        instanceId={notice.codexCliSignIn.instanceId}
-      />
-    );
-  }
+  const cliSignIn = codexCliSignInTarget(ctx.activeThreadEnvironmentId, item);
+  if (cliSignIn) return <CodexCliSignInCard {...cliSignIn} />;
   if (item?.type === "error" && item.status === "failed") {
     const warning = item.failure.class === "usage_limit";
     const resetAt = item.failure.resetAt;

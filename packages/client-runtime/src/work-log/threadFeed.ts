@@ -739,14 +739,6 @@ function itemToolPresentation(
   );
 }
 
-const systemNoticeSummary = (
-  item: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
-  resolve: M,
-) =>
-  item.codexCliSignIn === undefined
-    ? systemNoticeLabel(item.message, resolve)
-    : resolve(msg("Let GPT hear this clip"));
-
 function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,
@@ -754,7 +746,7 @@ function itemSummary(
   locale?: string,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return systemNoticeSummary(item, resolve);
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
@@ -874,7 +866,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return systemNoticeSummary(item, resolve) || null;
+      return systemNoticeLabel(item.message, resolve) || null;
     case "error":
       return providerErrorPresentation(item, resolve, locale).detail;
     case "compaction":
@@ -999,7 +991,7 @@ export function formatItemFullDetail(
       .filter(Boolean)
       .join("\n\n");
   }
-  if (item.type === "system_notice") return systemNoticeSummary(item, resolve);
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   return JSON.stringify(
     {
       visibility: row.visibility,

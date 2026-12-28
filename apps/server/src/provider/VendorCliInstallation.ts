@@ -89,7 +89,7 @@ const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
 
-const isTerminal = (state: ProviderInstallState) =>
+export const isTerminal = (state: ProviderInstallState) =>
   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
 // The fallback fields a client acts on; a change to any of them makes a finished operation stale.
 const FALLBACK_SHOWN_FIELDS = [

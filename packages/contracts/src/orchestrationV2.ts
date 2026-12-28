@@ -2078,6 +2078,8 @@ export const GoogleAccountVerificationUrl = TrimmedNonEmptyString.check(
   ),
 );
 
+const CodexCliSignIn = Schema.Struct({ instanceId: ProviderInstanceId });
+
 /** Producers must redact credentials from diagnostic text before construction. */
 export const OrchestrationV2ProviderFailure = Schema.Struct({
   class: OrchestrationV2ProviderFailureClass,
@@ -2086,6 +2088,7 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
   retryable: Schema.NullOr(Schema.Boolean),
   resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   verificationUrl: Schema.optionalKey(GoogleAccountVerificationUrl),
+  codexCliSignIn: Schema.optionalKey(CodexCliSignIn),
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
 
@@ -2451,7 +2454,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
-      codexCliSignIn: Schema.optional(Schema.Struct({ instanceId: ProviderInstanceId })),
+      codexCliSignIn: Schema.optionalKey(CodexCliSignIn),
     }),
     Schema.Struct({
       ...base,

@@ -103,11 +103,13 @@ export const ProviderAuthResponse = Schema.Union([
 ]);
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;
 
-const ProviderAuthSwitchTo = Schema.optionalKey(Schema.Literal("codexCli"));
+export const ProviderAuthSubscribeInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  switchTo: Schema.optionalKey(Schema.Literal("codexCli")),
+});
 
 export const ProviderAuthStartInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  switchTo: ProviderAuthSwitchTo,
+  ...ProviderAuthSubscribeInput.fields,
   retryThreadId: Schema.optionalKey(ThreadId),
   methodId: Schema.optionalKey(SetupOperationId),
   returnUrl: Schema.optionalKey(Schema.String),
@@ -159,14 +161,8 @@ export const ProviderAuthCompleteInput = Schema.Struct({
 });
 export type ProviderAuthCompleteInput = typeof ProviderAuthCompleteInput.Type;
 
-export const ProviderAuthSubscribeInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  switchTo: ProviderAuthSwitchTo,
-});
-
 export const ProviderAuthCancelInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  switchTo: ProviderAuthSwitchTo,
+  ...ProviderAuthSubscribeInput.fields,
   flowId: SetupOperationId,
 });
 export type ProviderAuthCancelInput = typeof ProviderAuthCancelInput.Type;

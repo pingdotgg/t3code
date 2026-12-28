@@ -16,24 +16,32 @@ const decodeToolOutput = Schema.decodeUnknownOption(
   ),
 );
 
-// Codex's app-server reports tool items without their audio; only its session file shows it.
-export const rolloutHasToolAudio = Effect.fn("codexRolloutAudio.rolloutHasToolAudio")(function* (
+export const watchRolloutAudio = Effect.fn("watchRolloutAudio")(function* (
   fileSystem: FileSystem.FileSystem,
   path: string,
-  from: number,
-  to: number,
 ) {
-  return yield* fileSystem.stream(path, { offset: from, bytesToRead: to - from }).pipe(
-    Stream.decodeText(),
-    Stream.splitLines,
-    Stream.filter((line) => line.includes('"input_audio"')),
-    Stream.map((line) => decodeToolOutput(line)),
-    Stream.filter(
-      (item) =>
-        Option.isSome(item) &&
-        item.value.payload.output.some((content) => content.type === "input_audio"),
-    ),
-    Stream.runHead,
-    Effect.map(Option.isSome),
+  const size = fileSystem.stat(path).pipe(
+    Effect.map((info) => Number(info.size)),
+    Effect.orElseSucceed(() => 0),
   );
+  let offset = yield* size;
+  return Effect.gen(function* () {
+    const from = offset;
+    offset = yield* size;
+    if (offset <= from) return false;
+    return yield* fileSystem.stream(path, { offset: from, bytesToRead: offset - from }).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.includes('"input_audio"')),
+      Stream.map((line) => decodeToolOutput(line)),
+      Stream.filter(
+        (item) =>
+          Option.isSome(item) &&
+          item.value.payload.output.some((content) => content.type === "input_audio"),
+      ),
+      Stream.runHead,
+      Effect.map(Option.isSome),
+      Effect.orElseSucceed(() => false),
+    );
+  });
 });
