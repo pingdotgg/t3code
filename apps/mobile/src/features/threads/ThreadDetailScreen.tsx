@@ -1736,7 +1736,10 @@ function ThreadDetailBody(
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
   const citeHere = useStableCallback((citation: AssistantCitation, draftKey: string) => {
-    if (!canCiteAssistantText || props.composerDraftKey !== draftKey) return false;
+    if (!canCiteAssistantText || props.composerDraftKey !== draftKey) {
+      Dialog.alert(gt`Could not add quote`, gt`Try again in a moment.`);
+      return false;
+    }
     if (!insertComposerCitation(draftKey, citation)) {
       Dialog.alert(
         gt`Could not add quote`,

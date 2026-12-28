@@ -622,8 +622,13 @@ export async function insertComposerCitation(
       { title: mNow(msg("Cite in parent chat")) },
       ...(local ? [{ title: mNow(msg("Cite in this chat")) }] : []),
     ]);
-    if (choice === 2 && local)
-      return !hasQueuedDictationSend(key) && insertLocalCitation(key, citation);
+    if (choice === 2 && local) {
+      if (hasQueuedDictationSend(key)) {
+        void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+        return false;
+      }
+      return insertLocalCitation(key, citation);
+    }
     if (choice !== 1) return false;
     const target = draftKeyOf(parent);
     if (
