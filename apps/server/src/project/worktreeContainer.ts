@@ -152,10 +152,10 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     const linkAt = yield* fileSystem
       .stat(gitFile)
       .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
-    // Equal timestamps are ambiguous. A stale metadata directory and the current link can tie.
-    // The structural checks above provide reliable move evidence when identity is unavailable.
-    // A known mismatch still wins, while a matching identity does not need timestamp evidence.
-    if (repositoryIdentityMatch !== true && indexedAt < linkAt) return;
+    // Equal timestamps are ambiguous. Without identity, only a strictly newer metadata index
+    // provides freshness evidence for the move. A known mismatch still wins, while a matching
+    // identity does not need timestamp evidence.
+    if (repositoryIdentityMatch !== true && indexedAt <= linkAt) return;
     yield* writeFileStringAtomically({
       filePath: gitFile,
       contents: `gitdir: ${target.split(path.sep).join("/")}\n`,

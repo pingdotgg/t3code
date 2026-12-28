@@ -141,6 +141,13 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         );
 
         assert.equal(yield* fileSystem.readFileString(link), original);
+
+        // Equal timestamps do not establish ownership when identity is unavailable either.
+        yield* fileSystem.utimes(staleIndex, 0, 0);
+        yield* fileSystem.utimes(link, 0, 0);
+        yield* relinkMovedWorktrees(at("gone"), at("other"), [{ worktreePath: at("reused") }]);
+
+        assert.equal(yield* fileSystem.readFileString(link), original);
       }),
     );
 
@@ -174,7 +181,8 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
           path.join(target, "gitdir"),
           path.relative(target, at("feature", ".git")),
         );
-        yield* fileSystem.utimes(targetIndex, 0, 0);
+        // A remote-less move can use a strictly newer metadata index as its freshness evidence.
+        yield* fileSystem.utimes(targetIndex, 1_000, 1_000);
         yield* fileSystem.utimes(at("feature", ".git"), 0, 0);
         const indexedAt = Option.getOrThrow((yield* fileSystem.stat(targetIndex)).mtime);
         yield* relinkMovedWorktrees(at("app"), at("app-moved"), [{ worktreePath: at("feature") }]);
