@@ -88,7 +88,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         <T>
           The thread moves with its conversation and its code, including commits you have not pushed
           and uncommitted changes. This copy becomes read-only.
-        </T>
+        </T>{" "}
+        <T>Scheduled tasks stay here and stop running. Recreate them on the other machine.</T>
       </Text>
       {outboxWaiting ? (
         <Text accessibilityRole="alert" className="pt-2 text-sm text-danger-foreground">

@@ -204,7 +204,8 @@ function PendingHandoffRequest(props: {
           <T>
             It moves with its conversation and its code, uncommitted changes included. This copy
             becomes read-only.
-          </T>
+          </T>{" "}
+          <T>Scheduled tasks stay here and stop running. Recreate them on the other machine.</T>
         </p>
         <Select
           value={target?.environmentId ?? null}

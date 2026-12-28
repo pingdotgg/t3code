@@ -214,7 +214,7 @@ function PendingHandoffRequest(props: {
               ? (targets.error ?? gt`Asking linked machines…`)
               : options.length === 0 && linkable.length === 0
                 ? gt`This machine has no linked machines.`
-                : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`}
+                : `${gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`} ${gt`Scheduled tasks stay here and stop running. Recreate them on the other machine.`}`}
         </Text>
       </View>
       {error !== null ? (
