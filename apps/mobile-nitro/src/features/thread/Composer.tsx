@@ -1675,16 +1675,9 @@ export const Composer = memo(function Composer(props: {
         : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
     );
   }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
-  const compactAttachmentLimit = splitExpanded ? 3 : 1;
-  // At 200% Android text size, leave the editor MIN_MEASURABLE_WIDTH beside a two-digit
-  // count, model badge, mic and Send. Three thumbnails or a compaction offer need more room.
-  const minInlineCountWidth = splitExpanded || compaction.tokens !== null ? 600 : 400;
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
-    (Platform.OS === "android" &&
-      sides.contentWidth < minInlineCountWidth &&
-      attachments.length - compactAttachmentLimit >= 10) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
@@ -2231,7 +2224,7 @@ export const Composer = memo(function Composer(props: {
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}
-                    limit={compactAttachmentLimit}
+                    limit={splitExpanded ? 3 : 1}
                     {...(editable
                       ? {
                           onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
