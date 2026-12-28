@@ -165,6 +165,8 @@ export interface TailscaleStatus {
    * does not mean the tailnet is reachable. `null` when the CLI omits BackendState.
    */
   readonly running: boolean | null;
+  /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
+  readonly stopped: boolean;
   readonly magicDnsName: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
@@ -235,6 +237,7 @@ export const parseTailscaleStatus = (
       const capMap = parsed.Self?.CapMap;
       return {
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
+        stopped: parsed.BackendState === "Stopped",
         magicDnsName: normalizeMagicDnsName(parsed),
         tailnetIpv4Addresses,
         httpsServeEnabled:
@@ -554,6 +557,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -763,6 +767,28 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
     return live.includes(true) ? ("other" as const) : ("dead" as const);
   },
 );
+
+/**
+ * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
+ * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
+ */
+export const readTailscaleServePortIsShareable = Effect.fn(
+  "tailscale.readTailscaleServePortIsShareable",
+)(function* (servePort: number) {
+  const status = decodeTailscaleServeStatusJson(
+    yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
+  );
+  if (Option.isNone(status)) {
+    return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+  }
+  const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
+  return (
+    Object.keys(status.value?.Web ?? {}).some(onPort) &&
+    !Object.entries(status.value?.AllowFunnel ?? {}).some(
+      ([hostPort, allowed]) => allowed && onPort(hostPort),
+    )
+  );
+});
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
