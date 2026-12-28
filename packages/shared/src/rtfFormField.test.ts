@@ -3,9 +3,15 @@ import { rtfFormFieldChoices } from "./rtfFormField.ts";
 
 const FIELD = String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2CHOICE{\*\ffl Red}{\*\ffl Green}}}}}{\fldrslt RESULT}}`;
 
+// Style 1 is hidden and style 2 sets no visibility.
+const STYLES = new Map([
+  [1, { hiddenText: true }],
+  [2, {}],
+]);
+
 function shown(choice: string, result = "") {
   const source = FIELD.replace("CHOICE", choice).replace("RESULT", result);
-  const entry = rtfFormFieldChoices(source)(source.indexOf("\\fldinst ") + 9);
+  const entry = rtfFormFieldChoices(source, STYLES)(source.indexOf("\\fldinst ") + 9);
   return typeof entry === "number" ? source.slice(entry, source.indexOf("}", entry)) : entry;
 }
 
@@ -25,6 +31,7 @@ describe("RTF drop-down form fields", () => {
       String.raw`{\*\do\dptxbx{\dptxbxtext{\pict\pngblip 123456}}}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext \v Hidden}}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext \deleted Deleted}}`,
+      String.raw`{\*\do\dptxbx{\dptxbxtext\cs1 {\cs2 Hidden}}}`,
       String.raw`{\shprslt{\*\do\dptxbx{\dptxbxtext Hidden}}}`,
     ])
       expect(shown(String.raw`\ffres1`, unseen)).toBe("Green");
@@ -38,6 +45,7 @@ describe("RTF drop-down form fields", () => {
       String.raw`{\shp{\*\shpinst{\shptxt Green}}}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext Green}}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext{\v Hidden}\v\v0 Green}}`,
+      String.raw`{\*\do\dptxbx{\dptxbxtext\cs1 {\plain\cs2 Green}}}`,
     ])
       expect(shown(String.raw`\ffres1`, result)).toBeUndefined();
   });

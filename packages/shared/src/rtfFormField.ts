@@ -60,15 +60,19 @@ export function rtfFormFieldChoices(
     // readers skip, or is hidden or deleted in an old text box. Stopping at a nested field keeps
     // the scans of a run of fields linear.
     let ignoredFrom: number | undefined;
-    let format: { oldBox: boolean; own?: RtfCharacterStyle; style?: RtfCharacterStyle } = {
-      oldBox: false,
-    };
+    let format: {
+      oldBox: boolean;
+      own?: RtfCharacterStyle;
+      style?: RtfCharacterStyle;
+      inherited?: RtfCharacterStyle | undefined;
+    } = { oldBox: false };
     const formats: (typeof format)[] = [];
     const unseen = (flag: "hiddenText" | "deleted") => format.own?.[flag] ?? format.style?.[flag];
     for (let match; depth >= 0 && (match = next());) {
       if (match[0] === "{") {
         depth++;
-        formats.push(format);
+        formats.push({ ...format });
+        format.inherited = format.style;
       } else if (match[0] === "}") {
         format = formats.pop() ?? format;
         if (--depth < (ignoredFrom ?? 0)) ignoredFrom = undefined;
@@ -83,7 +87,7 @@ export function rtfFormFieldChoices(
         const flag = match[1] === "v" ? "hiddenText" : "deleted";
         format = { ...format, own: { ...format.own, [flag]: Number(match[2] ?? 1) !== 0 } };
       } else if (match[1] === "cs" && match[2] !== undefined) {
-        const inherited = formats.at(-1)?.style;
+        const { inherited } = format;
         const id = Number(match[2]);
         const style = {
           hiddenText:
