@@ -4,6 +4,12 @@ import {
 } from "@t3tools/shared/advertisedEndpoint";
 import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
 import {
+  isSharedSubnetAddress,
+  isTunnelLikeAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "@t3tools/shared/lanInterfaces";
+import {
   DesktopServerExposureModeSchema,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
@@ -86,8 +92,16 @@ const isHostOnlyInterface = (name: string): boolean =>
   name === "vEthernet (WSL)" ||
   name === "vEthernet (WSL (Hyper-V firewall))";
 
-// VirtualBox and VMware host-only adapters on Windows, whose names can be a plain "Ethernet 2".
-const HOST_ONLY_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
+// Rules for every platform apply: skipping a real LAN here only keeps the first address.
+const canReplaceTunnel = (entry: {
+  readonly name: string;
+  readonly address: string;
+  readonly netmask?: string | undefined;
+  readonly mac: string;
+}): boolean =>
+  isSharedSubnetAddress(entry) &&
+  !WINDOWS_HOST_ADAPTER_MAC.test(entry.mac) &&
+  (entry.name.startsWith("vEthernet") || !isVirtualInterface(entry.name, "linux"));
 
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
@@ -120,9 +134,7 @@ const resolveLanAdvertisedHost = (
   );
   // Windows VPN adapters can have arbitrary names and a /32 address with no shared subnet.
   const preferred =
-    direct.find(
-      ({ netmask, mac }) => netmask !== "255.255.255.255" && !HOST_ONLY_ADAPTER_MAC.test(mac),
-    ) ??
+    (direct[0] && isTunnelLikeAddress(direct[0]) ? direct.find(canReplaceTunnel) : undefined) ??
     direct[0] ??
     lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];

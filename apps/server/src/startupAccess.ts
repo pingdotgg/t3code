@@ -11,6 +11,12 @@ import {
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isSharedSubnetAddress,
+  isTunnelLikeAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "@t3tools/shared/lanInterfaces";
 import { QrCode } from "@t3tools/shared/qrCode";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
@@ -48,27 +54,6 @@ export const isLoopbackHost = (host: string | undefined): boolean => {
 };
 
 /**
- * Container, VM, Kubernetes and hotspot networks reach only this machine's guests. Docker bridges are
- * `br-` plus 12 hex digits; host bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN.
- * Windows hotspot adapters are named `Local Area Connection* 2`, with the asterisk in every language.
- */
-const VIRTUAL_INTERFACE =
-  /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)|\* \d+$/;
-
-// VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
-export const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
-
-/**
- * systemd-nspawn's `ve-*`/`vz-*` and NixOS containers' `vb-*` name host-side
- * veths after the machine. Windows aliases are user-renameable, so these
- * prefixes only apply to Linux interface discovery.
- */
-const LINUX_CONTAINER_INTERFACE = /^(ve-|vb-|vz-)/;
-
-export const isVirtualInterface = (name: string, platform: NodeJS.Platform): boolean =>
-  VIRTUAL_INTERFACE.test(name) || (platform === "linux" && LINUX_CONTAINER_INTERFACE.test(name));
-
-/**
  * Loopback or private-range IPv4 (LAN, tailnet, CGNAT), not link-local, in
  * plain or IPv4-mapped IPv6 form.
  */
@@ -76,26 +61,6 @@ export const isPrivateNetworkAddress = (address: string): boolean => {
   const ipv4 = address.replace(/^::ffff:/i, "");
   return NodeNet.isIPv4(ipv4) && !ipv4.startsWith("169.254.") && isPrivateNetworkHost(ipv4);
 };
-
-/**
- * A private /32 shares no subnet with other devices, which is how VPN tunnels appear under any
- * adapter name. A cloud VM's only NIC can look the same, so rank it lower instead of dropping it.
- * Tailnet addresses are also /32 but do reach the user's devices.
- */
-export const isTunnelLikeAddress = (
-  entry: Pick<NodeOS.NetworkInterfaceInfo, "address" | "netmask">,
-): boolean =>
-  entry.netmask === "255.255.255.255" &&
-  isPrivateNetworkAddress(entry.address) &&
-  !isSharedAddressSpaceHost(entry.address);
-
-/** A LAN address other devices share a subnet with: the only kind that outranks a tunnel. */
-export const isSharedSubnetAddress = (
-  entry: Pick<NodeOS.NetworkInterfaceInfo, "address" | "netmask">,
-): boolean =>
-  entry.netmask !== "255.255.255.255" &&
-  isPrivateNetworkAddress(entry.address) &&
-  !isSharedAddressSpaceHost(entry.address);
 
 /**
  * A private-network listener binds every interface but serves only

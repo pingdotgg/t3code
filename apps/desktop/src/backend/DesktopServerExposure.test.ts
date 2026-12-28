@@ -335,6 +335,10 @@ describe("DesktopServerExposure", () => {
       ProtonVPN: [
         { address: "10.2.0.2", family: "IPv4", internal: false, netmask: "255.255.255.255" },
       ],
+      WAN: [{ address: "203.0.113.7", family: "IPv4", internal: false, netmask: "255.255.255.0" }],
+      "Local Area Connection* 2": [
+        { address: "192.168.137.1", family: "IPv4", internal: false, netmask: "255.255.255.0" },
+      ],
       ...lanNetworkInterfaces,
     };
 
@@ -358,7 +362,10 @@ describe("DesktopServerExposure", () => {
         assert.equal((yield* serverExposure.backendConfig).bindHost, "0.0.0.0");
 
         networkInterfaces.en0 = undefined;
-        // VirtualBox's host-only adapter reaches only this machine's guests.
+        // Podman and VirtualBox host-only networks reach only this machine's guests.
+        networkInterfaces.podman0 = [
+          { address: "10.88.0.1", family: "IPv4", internal: false, netmask: "255.255.0.0" },
+        ];
         networkInterfaces["Ethernet 2"] = [
           { address: "192.168.56.1", family: "IPv4", internal: false, mac: "0a:00:27:00:00:01" },
         ];

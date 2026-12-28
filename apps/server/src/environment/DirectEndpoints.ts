@@ -26,20 +26,19 @@ import {
   isTailnetHost,
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
+import {
+  isSharedSubnetAddress,
+  isTunnelLikeAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "@t3tools/shared/lanInterfaces";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
-import {
-  isLoopbackHost,
-  isPrivateNetworkAddress,
-  isSharedSubnetAddress,
-  isTunnelLikeAddress,
-  isVirtualInterface,
-  WINDOWS_HOST_ADAPTER_MAC,
-} from "../startupAccess.ts";
+import { isLoopbackHost, isPrivateNetworkAddress } from "../startupAccess.ts";
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
