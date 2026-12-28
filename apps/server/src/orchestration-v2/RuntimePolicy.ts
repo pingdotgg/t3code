@@ -9,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Redacted from "effect/Redacted";
+import { ProgressReporterService } from "../progress/ProgressReporterService.ts";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -134,10 +136,12 @@ export const layerFromProjectStore: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
   | AgentSourceControlEnvironment.AgentSourceControlEnvironment
+  | ProgressReporterService
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const progress = yield* ProgressReporterService;
     const agentEnvironment = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -211,13 +215,22 @@ export const layerFromProjectStore: Layer.Layer<
             instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
           ),
         );
-        const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
-          concurrency: 2,
-        });
+        const [workspace, checkoutEnvironment] = yield* Effect.all(
+          [readWorkspace, readEnvironment],
+          {
+            concurrency: 2,
+          },
+        );
+        const progressEnv = progress.environmentFor({ threadId: input.thread.id });
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          ...(Object.keys(environment).length === 0 ? {} : { environment }),
+          environment: {
+            ...checkoutEnvironment,
+            ...Object.fromEntries(
+              Object.entries(progressEnv).map(([name, value]) => [name, Redacted.make(value)]),
+            ),
+          },
         });
       }),
     });

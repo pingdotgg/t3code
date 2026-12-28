@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { runtimeOriginForConfig } from "../serverRuntimeState.ts";
 import { ServerConfig } from "../config.ts";
 import { makeProcessTreeSampler } from "./processTreeMetrics.ts";
 
@@ -59,9 +60,9 @@ function summarizeBuild(snapshot: ProgressTaskSnapshot, tracker: Tracker) {
 
 export interface ProgressReporterShape {
   readonly token: string;
-  readonly terminalEnvFor: (input: {
+  readonly environmentFor: (input: {
     readonly threadId: string;
-    readonly terminalId: string;
+    readonly terminalId?: string;
   }) => Record<string, string>;
   readonly reportHttp: (input: ProgressReportHttpInput) => Effect.Effect<ProgressTaskSnapshot>;
   readonly ingestTerminalOutput: (input: {
@@ -217,15 +218,16 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     return summarizeBuild(snapshot, build);
   };
 
-  const terminalEnvFor: ProgressReporterShape["terminalEnvFor"] = ({ threadId, terminalId }) => ({
+  const environmentFor: ProgressReporterShape["environmentFor"] = ({ threadId, terminalId }) => ({
     AKCODE_PROGRESS: "1",
     AKCODE_PROGRESS_VERSION: "2",
     T3CODE_THREAD_ID: threadId,
-    T3CODE_TERMINAL_ID: terminalId,
-    T3CODE_PROGRESS_URL: `http://127.0.0.1:${config.port}/api/progress`,
+    T3CODE_PROGRESS_URL: `${runtimeOriginForConfig(config, config.port)}/api/progress`,
     T3CODE_PROGRESS_TOKEN: token,
     AKCODE_THREAD_ID: threadId,
-    AKCODE_TERMINAL_ID: terminalId,
+    ...(terminalId === undefined
+      ? {}
+      : { T3CODE_TERMINAL_ID: terminalId, AKCODE_TERMINAL_ID: terminalId }),
   });
 
   const reportHttp = Effect.fn("ProgressReporter.reportHttp")((input: ProgressReportHttpInput) =>
@@ -311,7 +313,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
 
   return {
     token,
-    terminalEnvFor,
+    environmentFor,
     reportHttp,
     ingestTerminalOutput,
     listTasks,

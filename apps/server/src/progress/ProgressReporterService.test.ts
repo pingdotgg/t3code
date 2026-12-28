@@ -24,7 +24,7 @@ describe("ProgressReporterService", () => {
     () =>
       Effect.gen(function* () {
         const svc = yield* ProgressReporterService.ProgressReporterService;
-        const env = svc.terminalEnvFor({ threadId: "th-1", terminalId: "term-1" });
+        const env = svc.environmentFor({ threadId: "th-1", terminalId: "term-1" });
         assert.strictEqual(env.AKCODE_PROGRESS, "1");
         assert.strictEqual(env.AKCODE_PROGRESS_VERSION, "2");
         assert.strictEqual(env.T3CODE_THREAD_ID, "th-1");

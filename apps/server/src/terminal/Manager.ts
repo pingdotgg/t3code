@@ -2444,7 +2444,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     resolveProviderInstanceEnvironment,
     ...(Option.isSome(progressReporterOption)
       ? {
-          progressEnvFor: progressReporterOption.value.terminalEnvFor,
+          progressEnvFor: progressReporterOption.value.environmentFor,
           onTerminalOutput: progressReporterOption.value.ingestTerminalOutput,
         }
       : {}),

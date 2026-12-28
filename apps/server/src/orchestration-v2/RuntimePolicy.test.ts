@@ -16,6 +16,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as ProgressReporterService from "../progress/ProgressReporterService.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -160,6 +161,17 @@ const layerWithPolicy = (
   },
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provideMerge(
+      ProgressReporterService.layer.pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(
+          Layer.succeed(ServerConfig.ServerConfig, {
+            host: "100.64.0.9",
+            port: 3773,
+          } as ServerConfig.ServerConfig["Service"]),
+        ),
+      ),
+    ),
     Layer.provide(ServerSettings.layerTest(options?.settings ?? {}, policy)),
     Layer.provide(options?.agentEnvironment ?? AgentSourceControlEnvironment.layerNone),
     Layer.provide(options?.workspaceFolders ?? layerWorkspaceFoldersTest()),
@@ -241,7 +253,14 @@ it.effect(
       const turn = yield* policy.resolve({ thread, modelSelection });
       assert.deepEqual(checkouts, ["/project-root"]);
       assert.notInclude(JSON.stringify(turn), "work-token");
-      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { GH_TOKEN: "work-token" });
+      const env = ProviderAdapter.runtimePolicyEnvironment(turn);
+      const progress = yield* ProgressReporterService.ProgressReporterService;
+      assert.equal(env.GH_TOKEN, "work-token");
+      assert.equal(env.T3CODE_THREAD_ID, thread.id);
+      assert.equal(env.T3CODE_PROGRESS_URL, "http://100.64.0.9:3773/api/progress");
+      assert.equal(env.T3CODE_PROGRESS_TOKEN, progress.token);
+      assert.isUndefined(env.T3CODE_TERMINAL_ID);
+      assert.notInclude(JSON.stringify(turn), progress.token);
     }).pipe(Effect.provide(layerWithPolicy(undefined, { agentEnvironment })));
   },
 );
@@ -251,7 +270,7 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
     const turn = yield* policy.resolve({ thread, modelSelection });
-    assert.isUndefined(turn.environment);
+    assert.isUndefined(ProviderAdapter.runtimePolicyEnvironment(turn).GH_TOKEN);
   }).pipe(
     Effect.provide(
       layerWithPolicy(undefined, {
