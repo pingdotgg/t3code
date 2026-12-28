@@ -1,4 +1,9 @@
-import { MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CommandId,
+  MessageId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX } from "@t3tools/contracts/orchestrationV2";
 
 const HANDOVER_COMPACTION_PREFIX = "placement-handover-compact:";
@@ -18,6 +23,15 @@ export const placementRestartMessageId = (threadId: ThreadId, runId: RunId) =>
 /** The `/compact` after a turn whose account takes no next one. */
 export const placementHandoverCompactionMessageId = (threadId: ThreadId, runId: RunId | null) =>
   MessageId.make(`${HANDOVER_COMPACTION_PREFIX}${threadId}:${runId}`);
+
+const SWITCH_COMPACTION_PREFIX = "placement-switch-compact:";
+
+/** The `/compact` on the account an idle thread leaves, ahead of the send `commandId` made. */
+export const placementSwitchCompactionMessageId = (commandId: CommandId) =>
+  MessageId.make(`${SWITCH_COMPACTION_PREFIX}${commandId}`);
+
+export const isPlacementSwitchCompaction = (messageId: MessageId) =>
+  messageId.startsWith(SWITCH_COMPACTION_PREFIX);
 
 export const isPlacementCompactionMessage = (messageId: MessageId) =>
   messageId.startsWith(PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX) ||

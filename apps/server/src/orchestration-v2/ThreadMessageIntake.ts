@@ -2,12 +2,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import {
-  CommandId,
-  MessageId,
-  type ProjectId,
-  type ProviderThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ProjectId, type ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -29,6 +24,7 @@ import {
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { extractedTextPath } from "../attachmentPaths.ts";
@@ -47,6 +43,7 @@ import {
   pickLeavesProfile,
   staysInProfile,
 } from "../placement/placementPick.ts";
+import { placementSwitchCompactionMessageId } from "../placement/placementMessages.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -293,7 +290,7 @@ const dispatchPlacementSwitchCompaction = Effect.fn(
     .dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`${command.commandId}:placement-switch-compact`),
-      messageId: MessageId.make(`placement-switch-compact:${command.commandId}`),
+      messageId: placementSwitchCompactionMessageId(command.commandId),
       threadId: command.threadId,
       modelSelection: from,
       text: IDLE_COMPACTION_TEXT,
@@ -606,16 +603,32 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
       }
     }
   }
-  const claim = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: command.threadId,
-    attachments: command.attachments ?? [],
-  }).pipe(Effect.result);
+  // Register cleanup as the claim completes. A live confirmation may cancel a
+  // retry before dispatch starts, or while it waits for the thread lock.
+  const claim = yield* Effect.acquireRelease(
+    AttachmentClaims.claimPendingAttachments({
+      threadId: command.threadId,
+      attachments: command.attachments ?? [],
+    }),
+    (claimed, exit) => {
+      if (
+        !Exit.hasInterrupts(exit) ||
+        command.type !== "message.dispatch" ||
+        claimed.claimedPaths.length === 0
+      )
+        return Effect.void;
+      return Effect.gen(function* () {
+        if (!(yield* threads.hasAcceptedReceipt(command.commandId))) return;
+        const messages = yield* threads.getMessagesById(command.threadId, [command.messageId]);
+        const stored = messages.get(command.messageId);
+        if (stored) yield* releaseUnusedClaims(claimed.claimedPaths, stored.attachments);
+      }).pipe(Effect.ignore({ log: "Warn" }));
+    },
+    { interruptible: true },
+  ).pipe(Effect.result);
   if (claim._tag === "Failure") {
     // A retry can lose access to the upload after the first send or edit committed its own copy.
-    if (
-      (command.type === "message.dispatch" || command.type === "queued-run.edit") &&
-      (yield* threads.hasReceipt(command.commandId))
-    ) {
+    if (yield* threads.hasReceipt(command.commandId)) {
       return yield* threads.dispatch(command);
     }
     return yield* claim.failure;
@@ -656,7 +669,7 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
           : Effect.void,
       ),
     );
-});
+}, Effect.scoped);
 
 class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
   "AttachmentSendConflictError",

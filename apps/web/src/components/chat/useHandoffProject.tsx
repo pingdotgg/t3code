@@ -1,7 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf, type ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -38,17 +39,8 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-  const key = source?.repositoryIdentity
-    ? repositoryGroupingKeyOf(source.repositoryIdentity)
-    : undefined;
-  const matches =
-    key && !projectChoices
-      ? synced.filter(
-          (project) =>
-            project.repositoryIdentity &&
-            repositoryGroupingKeyOf(project.repositoryIdentity) === key,
-        )
-      : [];
+  const identity = source?.repositoryIdentity;
+  const matches = identity && !projectChoices ? projectsWithRepository(synced, identity) : [];
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,

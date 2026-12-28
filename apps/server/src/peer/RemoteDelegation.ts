@@ -9,7 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2RemoteTaskChild,
@@ -48,10 +48,11 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import { cloneUrlForProtocol, cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { placementProfileOfTags } from "@t3tools/shared/placement";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../mcp/toolkits/attachment/tools.ts";
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
@@ -341,15 +342,15 @@ const make = Effect.gen(function* () {
         message: "Pass target.projectId: this thread's project has no repository to match there.",
       });
     }
-    return { project, identity, key: repositoryGroupingKeyOf(identity) };
+    return { project, identity };
   });
 
   const projectsThere = Effect.fn("RemoteDelegation.projectsThere")(function* (
     scope: McpInvocationContext.McpInvocationScope,
     environmentId: EnvironmentId,
-    key: string,
+    identity: RepositoryIdentity,
   ) {
-    const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    const rows: Array<ProjectListRow> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
@@ -357,15 +358,10 @@ const make = Effect.gen(function* () {
           cursor,
           limit: 100,
         });
-      matches.push(
-        ...listed.projects.filter(
-          ({ repositoryIdentity }) =>
-            repositoryIdentity != null && repositoryGroupingKeyOf(repositoryIdentity) === key,
-        ),
-      );
+      rows.push(...listed.projects);
       cursor = listed.nextCursor;
     }
-    return matches;
+    return projectsWithRepository(rows, identity);
   });
 
   /** The peer's project with this thread's repository, or the one the caller named. */
@@ -376,14 +372,14 @@ const make = Effect.gen(function* () {
     requested: ProjectId | undefined,
   ) {
     if (requested !== undefined) return requested;
-    const { key } = yield* repositoryHere(parentProjectId);
-    const matches = yield* projectsThere(scope, environmentId, key);
+    const { identity } = yield* repositoryHere(parentProjectId);
+    const matches = yield* projectsThere(scope, environmentId, identity);
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
         matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(identity)}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
           : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
@@ -1068,10 +1064,10 @@ const make = Effect.gen(function* () {
     parentProjectId: ProjectId,
     clones: LeastBusyMachine.Clones,
   ) {
-    const { project, identity, key } = yield* repositoryHere(parentProjectId);
+    const { project, identity } = yield* repositoryHere(parentProjectId);
     // One in a folder of its repository would open at the repository's top there.
     if (project.workspaceRoot.startsWith(`${identity.rootPath}/`)) return;
-    const place = `${environmentId} ${key}`;
+    const place = `${environmentId} ${repositoryGroupingKeyOf(identity)}`;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     if (now - (broughtAt.get(place) ?? -FAILED_THERE_MS) < FAILED_THERE_MS) return;
     broughtAt.set(place, now);
@@ -1143,7 +1139,19 @@ const make = Effect.gen(function* () {
             parentProjectId === undefined
               ? Effect.succeed([{ id: NO_PROJECT }])
               : repositoryHere(parentProjectId).pipe(
-                  Effect.flatMap(({ key }) => projectsThere(scope, environmentId, key)),
+                  Effect.flatMap(({ identity }) =>
+                    projectsThere(scope, environmentId, identity).pipe(
+                      // A launch starts from the remote's branch, which another fork has its own of.
+                      Effect.map((found) =>
+                        found.filter(
+                          ({ repositoryIdentity }) =>
+                            repositoryIdentity != null &&
+                            repositoryGroupingKeyOf(repositoryIdentity) ===
+                              repositoryGroupingKeyOf(identity),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
             canRunThere(scope, environmentId, runs),
           ],

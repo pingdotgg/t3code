@@ -181,13 +181,17 @@ export function DiffFileTree({
     if (expansionKey !== undefined) {
       const applied = appliedDirectories.current;
       const shown = applied?.key === expansionKey ? applied.paths : new Set<string>();
-      const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey) ?? [];
+      const collapsed = new Set(collapsedDirectoriesByExpansionKey.get(expansionKey));
       for (const path of directoryPaths) {
-        if (shown.has(path)) continue;
+        if (shown.has(path) || collapsed.has(path)) continue;
         const directory = model.getItem(path);
-        if (directory === null || !("expand" in directory)) continue;
-        if (collapsed.includes(path)) directory.collapse();
-        else directory.expand();
+        if (directory !== null && "expand" in directory) directory.expand();
+      }
+      // Expanding a folder also expands its parents, so collapse afterwards.
+      for (const path of directoryPaths) {
+        if (!collapsed.has(path)) continue;
+        const directory = model.getItem(path);
+        if (directory !== null && "collapse" in directory) directory.collapse();
       }
       appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };
     }

@@ -2415,6 +2415,14 @@ describe("delegate auto-restart", () => {
           'API Error: 400 {"error":{"type":"invalid_request_error","code":"model_not_found"}}',
       }),
     ).toBe("unroutable_model");
+    // So can one whose own credit is not used up.
+    expect(
+      classifyRestartCause({
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        lastError: "Claude Code: Credit balance is too low",
+      }),
+    ).toBe("usage_limit");
     expect(classifyRestartCause({ status: "failed", lastErrorClass: "permission_error" })).toBe(
       null,
     );

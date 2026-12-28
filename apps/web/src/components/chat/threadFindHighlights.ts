@@ -225,6 +225,23 @@ function foldsHiding(range: Range, container: HTMLElement): Element[] {
   return folds;
 }
 
+/**
+ * Where a match is in its row, for choosing the first one in view. A match without a box, or in a
+ * `[hidden]` fold, is where the nearest rendered element around it is. The fold comes first:
+ * Chromium gives text in `hidden="until-found"` the box it would have if the fold were open.
+ */
+export function findMatchRect(range: Range, row: Element): DOMRect {
+  const start = rangeElement(range.startContainer);
+  let fold: Element | null = null;
+  for (let element = start; element && element !== row; element = element.parentElement) {
+    if (element.hasAttribute("hidden")) fold = element;
+  }
+  if (!fold && range.getClientRects().length > 0) return range.getBoundingClientRect();
+  let box = fold ? fold.parentElement : start;
+  while (box && box !== row && box.getClientRects().length === 0) box = box.parentElement;
+  return (box ?? row).getBoundingClientRect();
+}
+
 /** Asks the folds hiding a match to open; true when the match was hidden. */
 export function revealFolded(range: Range, container: HTMLElement): boolean {
   const folds = foldsHiding(range, container);
