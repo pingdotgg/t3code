@@ -48,6 +48,7 @@ import {
   entryWithRoutes,
   insertRoute,
   routeHttpBaseUrl,
+  RELAY_ROUTE_ID,
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -55,7 +56,9 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
-const SESSION_LOSS_RETRY_DELAY_MS = 250;
+// Every client of a relay loses its session together when the relay restarts, so those
+// reconnects are spread out. A direct route has one user's devices behind it.
+const RELAY_SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -2007,9 +2010,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
-      // The first loss of a live session retries almost at once; the ladder
-      // still counts it, so a host that keeps dropping sessions backs off.
+      // The first loss of a live session retries at once; the ladder still
+      // counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
+      const lostOverRelay = Option.contains(yield* Ref.get(lastRouteId), RELAY_ROUTE_ID);
       failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
@@ -2027,7 +2031,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
-          ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+          ? lostOverRelay
+            ? Math.round(RELAY_SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            : 0
           : error.reason === "approval-pending"
             ? Math.max(
                 APPROVAL_PENDING_RETRY_DELAY_MS,

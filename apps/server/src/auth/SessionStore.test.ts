@@ -10,7 +10,9 @@ import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -114,6 +116,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         expect(yield* Deferred.isDone(ownerInvalidated)).toBe(false);
         yield* sessions.awaitInvalidation(client.sessionId);
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("reports a socket that closes at once as disconnected last", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const client = yield* sessions.issue(relaySessionInput);
+      const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+      const subscribed = yield* Deferred.make<void>();
+      yield* sessions.streamChanges.pipe(
+        Stream.onStart(Deferred.succeed(subscribed, undefined)),
+        Stream.runForEach((change) => Queue.offer(changes, change)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.await(subscribed);
+
+      // The connected report is still in the background when the socket closes.
+      yield* sessions.markConnected(client.sessionId);
+      yield* sessions.markDisconnected(client.sessionId);
+
+      const reported = yield* Queue.takeN(changes, 2);
+      expect(reported.at(-1)).toMatchObject({
+        type: "clientUpserted",
+        clientSession: { sessionId: client.sessionId, connected: false },
+      });
+      expect((yield* sessions.listActive())[0]?.lastConnectedAt).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
   );
 
   it.effect("expires a connected session at its credential deadline", () =>

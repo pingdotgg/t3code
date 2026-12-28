@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
@@ -568,6 +570,7 @@ const make = Effect.gen(function* () {
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
+  const storeScope = yield* Effect.scope;
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
@@ -653,6 +656,10 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // One connection report at a time: a socket's "connected" report runs after its upgrade, so
+  // without this it could be published after the same socket's "disconnected" one.
+  const connectionReports = yield* Semaphore.make(1);
+
   const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
     Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
@@ -661,7 +668,7 @@ const make = Effect.gen(function* () {
       return [wasDisconnected, next] as const;
     }).pipe(
       Effect.flatMap((wasDisconnected) =>
-        wasDisconnected
+        (wasDisconnected
           ? DateTime.now.pipe(
               Effect.flatMap((lastConnectedAt) =>
                 authSessions.setLastConnectedAt({
@@ -670,21 +677,29 @@ const make = Effect.gen(function* () {
                 }),
               ),
             )
-          : Effect.void,
-      ),
-      Effect.flatMap(() => loadActiveSession(sessionId)),
-      Effect.flatMap((session) =>
-        Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logError("Failed to publish connected-session auth update.").pipe(
-          Effect.annotateLogs({
-            sessionId,
-            cause,
-          }),
+          : Effect.void
+        ).pipe(
+          Effect.flatMap(() => loadActiveSession(sessionId)),
+          Effect.flatMap((session) =>
+            Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
+          ),
+          connectionReports.withPermits(1),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.logError("Failed to publish connected-session auth update.").pipe(
+                  Effect.annotateLogs({
+                    sessionId,
+                    cause,
+                  }),
+                ),
+          ),
+          Effect.withSpan("SessionStore.markConnected"),
+          // The WebSocket upgrade waits for this effect, and only the count above gates anything.
+          Effect.forkIn(storeScope),
         ),
       ),
-      Effect.withSpan("SessionStore.markConnected"),
+      Effect.asVoid,
     );
 
   const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId) =>
@@ -698,9 +713,13 @@ const make = Effect.gen(function* () {
       }
       return next;
     }).pipe(
-      Effect.flatMap(() => loadActiveSession(sessionId)),
-      Effect.flatMap((session) =>
-        Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
+      Effect.flatMap(() =>
+        loadActiveSession(sessionId).pipe(
+          Effect.flatMap((session) =>
+            Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
+          ),
+          connectionReports.withPermits(1),
+        ),
       ),
       Effect.catchCause((cause) =>
         Effect.logError("Failed to publish disconnected-session auth update.").pipe(

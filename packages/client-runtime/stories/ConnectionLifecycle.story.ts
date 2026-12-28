@@ -888,7 +888,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         // Away from home, only the first reconnect waits for the LAN to answer.
         Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
         Story.Host.dropSockets(box),
-        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.awaitPhase(box, "connecting"),
         Connection.stepUntil(box, {
           step: "100 millis",
           maxSteps: 20,
@@ -955,6 +955,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("redials a lost direct session at once and a lost relay session after a spread", () => {
+    const direct = Story.Host.define("env-loss-direct", {
+      label: "Direct",
+      httpBaseUrl: "https://loss-direct.example.test",
+    });
+    const remote = Story.Host.define("env-loss-relay", {
+      label: "Remote",
+      httpBaseUrl: "https://loss-relay.example.test",
+    });
+
+    return Story.make({
+      name: "first-session-loss-retry",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [direct, remote],
+    })(
+      Story.Client.registerBearer(direct),
+      Story.Relay.linkHost(remote),
+      Story.Client.registerRelay(remote),
+      Story.Client.awaitConnected(direct, { minGeneration: 1 }),
+      Story.Client.awaitConnected(remote, { minGeneration: 1 }),
+
+      // The clock is paused, so only a retry that waits for nothing connects here.
+      Story.Host.dropSockets(direct),
+      Story.Client.awaitConnected(direct, { minGeneration: 2 }),
+
+      Story.Host.dropSockets(remote),
+      Story.Client.awaitPhase(remote, "backoff"),
+      Story.advance("250 millis"),
+      Story.Client.awaitConnected(remote, { minGeneration: 2 }),
+
+      // A direct host that keeps dropping its sessions still backs off.
+      Story.Host.dropSockets(direct),
+      Story.Client.awaitPhase(direct, "backoff"),
+    );
+  });
 
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {
