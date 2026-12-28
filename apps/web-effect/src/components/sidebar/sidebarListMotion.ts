@@ -6,6 +6,8 @@ const motionTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
+// Offscreen rows animate for nothing; a long list would start an animation per row.
+const VIEWPORT_ANIMATION_OVERSCAN_PX = 100;
 
 interface RowPosition {
   readonly top: number;
@@ -179,6 +181,12 @@ export function observeSidebarListMotion(list: HTMLElement): () => void {
     let shift = 0;
     const max = list.scrollHeight - list.clientHeight;
     if (scrollTop > max && list.scrollTop >= max - 1) shift = list.scrollTop - scrollTop;
+    const visibleTop = list.scrollTop;
+    const visibleBottom = visibleTop + list.clientHeight;
+    // Covers the whole path: a row can cross the viewport with both ends outside it.
+    const passesViewport = (top: number, offset: number, height: number) =>
+      top + Math.max(offset, 0) + height >= visibleTop - VIEWPORT_ANIMATION_OVERSCAN_PX &&
+      top + Math.min(offset, 0) <= visibleBottom + VIEWPORT_ANIMATION_OVERSCAN_PX;
     const movedDelta = new Map<HTMLElement, number>();
     const nextOrder = [...next.keys()];
     const oldOrder = previous === null ? [] : [...previous.keys()];
@@ -206,7 +214,11 @@ export function observeSidebarListMotion(list: HTMLElement): () => void {
       for (const [node, position] of previous) {
         if (kept(node)) continue;
         const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), kept);
-        fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
+        const travel = delta === undefined ? rowTravel(position.height) : -delta;
+        const startTop = position.top + remainingOffset(node) + shift;
+        if (passesViewport(startTop, travel, position.height)) {
+          fadeOut(node, position, travel, shift);
+        }
       }
       // The clones above read these animations, so they stop only now.
       for (const node of crossed) {
@@ -237,6 +249,7 @@ export function observeSidebarListMotion(list: HTMLElement): () => void {
               (row) => previous.has(row) && !crossed.has(row),
             );
             const travel = delta === undefined ? -rowTravel(position.height) : delta;
+            if (!passesViewport(position.top, travel, position.height)) continue;
             const animation = node.animate(
               [
                 { opacity: 0, transform: `translateY(${travel}px)` },
@@ -256,7 +269,9 @@ export function observeSidebarListMotion(list: HTMLElement): () => void {
           continue;
         }
         const delta = movedDelta.get(node);
-        if (delta !== undefined) move(node, delta);
+        if (delta === undefined) continue;
+        if (passesViewport(position.top, delta, position.height)) move(node, delta);
+        else cancel(node);
       }
     }
     positions = next;
