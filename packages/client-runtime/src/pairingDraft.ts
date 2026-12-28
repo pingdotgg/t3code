@@ -14,3 +14,9 @@ export const pairingDraftAtom = Atom.make<PairingDraft | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("pairing-draft"),
 );
+
+/** A pairing request may clear only the draft it started with. */
+export const pairingDraftIsCurrent = (
+  current: PairingDraft | null,
+  submitted: PairingDraft | null,
+): boolean => current === submitted;

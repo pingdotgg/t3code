@@ -24,7 +24,7 @@ import {
   createRemoteEnvironmentProjectionAtoms,
   createSavedEnvironmentLabelsAtom,
 } from "./remote-environment-projections";
-import { pairingDraftAtom } from "@t3tools/client-runtime/pairing-draft";
+import { pairingDraftAtom, pairingDraftIsCurrent } from "@t3tools/client-runtime/pairing-draft";
 import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
@@ -57,6 +57,7 @@ export async function pairEnvironment(
   pairingUrl: string,
   expectedEnvironmentId?: EnvironmentId,
 ): Promise<PairingOutcome> {
+  const submittedDraft = appAtomRegistry.get(pairingDraftAtom);
   const m = await getMessages();
   const result = await runAtomCommand(
     appAtomRegistry,
@@ -65,7 +66,9 @@ export async function pairEnvironment(
     { reportFailure: false },
   );
   if (AsyncResult.isSuccess(result)) {
-    appAtomRegistry.set(pairingDraftAtom, null);
+    if (pairingDraftIsCurrent(appAtomRegistry.get(pairingDraftAtom), submittedDraft)) {
+      appAtomRegistry.set(pairingDraftAtom, null);
+    }
     return { ok: true, error: null };
   }
   const error = Cause.squash(result.cause);

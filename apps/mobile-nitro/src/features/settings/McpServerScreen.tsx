@@ -20,7 +20,7 @@ import {
   startFormSave,
   toggleFormEnvironment,
 } from "@t3tools/client-runtime/environment-form";
-import { sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
+import { mcpServerFormHasChanges, sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -73,6 +73,12 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const { listed, chosen, waiting, canSetStartup, fixed } = targets;
   const fixedNote = environmentFormFixedNote(targets);
   const several = listed.length > 1;
+  const edited = mcpServerFormHasChanges(
+    draft,
+    editor.initialDraft,
+    choice.picked,
+    editor.initialChoice.picked,
+  );
   const environmentProblem = environmentFormProblem(targets, editor.attempted && !saving, m);
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
   // Another client or an agent can remove the server while this is open, and saving would add it
@@ -82,7 +88,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const problem = editor.attempted ? targets.problem : undefined;
   useEffect(() => () => closeMcpServerEditor(id), [id]);
   // Nothing is lost once every chosen environment has the server.
-  useRouteDiscardGuard(navigation, editor.edited && !targets.complete);
+  useRouteDiscardGuard(navigation, edited && !targets.complete);
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
   const updateOauth = (patch: Partial<McpServerDraft["oauth"]>) =>
@@ -266,7 +272,6 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                 onPress={() =>
                   patchMcpServerEditor(id, {
                     choice: toggleFormEnvironment(choice, environmentId),
-                    edited: true,
                   })
                 }
               />

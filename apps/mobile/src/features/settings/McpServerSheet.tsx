@@ -29,6 +29,7 @@ import {
   toolFormDraft,
   toolFormTargets,
   toolNames,
+  mcpServerFormHasChanges,
   sameServerDraft,
   type ToolFormChoice,
 } from "@t3tools/client-runtime/tools-matrix";
@@ -172,12 +173,11 @@ export function McpServerSheet(props: {
       fullHeight
       open={finished === null}
       dismissDisabled={saving && finished === null}
-      // Every edit makes a new draft or set of environments, so nothing is compared while typing.
       // Nothing is lost once every chosen environment has the server.
       unsaved={
         finished === null &&
         !targets.complete &&
-        (draft !== initial || choice.picked !== initialChoice.picked)
+        mcpServerFormHasChanges(draft, initial, choice.picked, initialChoice.picked)
       }
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,

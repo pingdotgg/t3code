@@ -1132,6 +1132,19 @@ export const sameServerDraft = (left: McpServerDraft, right: McpServerDraft) =>
   left.name.trim() === right.name.trim() &&
   JSON.stringify(draftConfig(left)) === JSON.stringify(draftConfig(right));
 
+const sameEnvironmentSelection = (
+  left: ReadonlySet<EnvironmentId>,
+  right: ReadonlySet<EnvironmentId>,
+) => left.size === right.size && [...left].every((environmentId) => right.has(environmentId));
+
+/** Whether an MCP form still differs from the values it opened with. */
+export const mcpServerFormHasChanges = (
+  draft: McpServerDraft,
+  initialDraft: McpServerDraft,
+  picked: ReadonlySet<EnvironmentId>,
+  initialPicked: ReadonlySet<EnvironmentId>,
+) => !sameServerDraft(draft, initialDraft) || !sameEnvironmentSelection(picked, initialPicked);
+
 /**
  * Failed environments that turn out to have the server just as it was sent: the connection can drop
  * after a write lands. A draft changed since then hasn't been saved, so it doesn't count.

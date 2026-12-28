@@ -21,6 +21,7 @@ import {
   toolFormTargets,
   type ToolsEnvironment,
   writeToolAction,
+  mcpServerFormHasChanges,
   sameServerDraft,
 } from "./toolsMatrix.ts";
 
@@ -258,6 +259,19 @@ describe("tools matrix", () => {
     const different = environment("a", { mcpServers: { docs: http("https://other.example") } });
     expect(targets(different).complete).toBe(false);
     expect(targets(back, { ...draft, url: "https://new.example" }).complete).toBe(false);
+  });
+
+  it("recognizes reverted draft values and changed environment selections", () => {
+    const initial = initialDraft({ kind: "add" }, null);
+    const a = EnvironmentId.make("a");
+    const b = EnvironmentId.make("b");
+
+    expect(mcpServerFormHasChanges(initial, initial, new Set([a]), new Set([a]))).toBe(false);
+    expect(
+      mcpServerFormHasChanges({ ...initial, name: "docs" }, initial, new Set([a]), new Set([a])),
+    ).toBe(true);
+    expect(mcpServerFormHasChanges(initial, initial, new Set([b]), new Set([a]))).toBe(true);
+    expect(mcpServerFormHasChanges(initial, initial, new Set([a, b]), new Set([a]))).toBe(true);
   });
 
   it("turns off every spelling of a name on a server that takes the whole list", async () => {

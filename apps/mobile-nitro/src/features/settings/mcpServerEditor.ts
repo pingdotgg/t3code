@@ -32,8 +32,9 @@ interface McpServerEditorTarget {
 interface McpServerEditor extends McpServerEditorTarget {
   /** Tells a save that finishes late from the form opened after it. */
   readonly id: number;
+  readonly initialDraft: McpServerDraft;
   readonly draft: McpServerDraft;
-  readonly edited: boolean;
+  readonly initialChoice: ToolFormChoice;
   readonly attempted: boolean;
   readonly choice: ToolFormChoice;
 }
@@ -48,13 +49,16 @@ let editors = 0;
 
 /** Starts a draft; the caller then opens the McpServer route. */
 export function startMcpServerEditor(target: McpServerEditorTarget): void {
+  const initialDraft = toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds);
+  const initialChoice = environmentFormChoice(target.environmentIds);
   appAtomRegistry.set(mcpServerEditorAtom, {
     ...target,
     id: ++editors,
-    draft: toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds),
-    edited: false,
+    initialDraft,
+    draft: initialDraft,
+    initialChoice,
     attempted: false,
-    choice: environmentFormChoice(target.environmentIds),
+    choice: initialChoice,
   });
 }
 
@@ -65,7 +69,7 @@ const read = (id: number) => {
 
 export function patchMcpServerEditor(
   id: number,
-  patch: Partial<Pick<McpServerEditor, "attempted" | "choice" | "edited">>,
+  patch: Partial<Pick<McpServerEditor, "attempted" | "choice">>,
 ): void {
   const editor = read(id);
   if (editor !== null) appAtomRegistry.set(mcpServerEditorAtom, { ...editor, ...patch });
@@ -80,7 +84,6 @@ export function updateMcpServerDraft(
   appAtomRegistry.set(mcpServerEditorAtom, {
     ...editor,
     draft: { ...editor.draft, ...update(editor.draft) },
-    edited: true,
   });
 }
 

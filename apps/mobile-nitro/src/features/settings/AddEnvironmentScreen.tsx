@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pairingDraftAtom } from "@t3tools/client-runtime/pairing-draft";
+import { pairingDraftAtom, pairingDraftIsCurrent } from "@t3tools/client-runtime/pairing-draft";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
@@ -146,11 +146,17 @@ export function AddEnvironmentScreen() {
   const submit = () => {
     if (connectDisabled) return;
     dismissKeyboard();
+    const submittedDraft = appAtomRegistry.get(pairingDraftAtom);
     setConnecting(true);
     setError(null);
     void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
       (result) => {
-        if (result._tag === "Success") appAtomRegistry.set(pairingDraftAtom, null);
+        if (
+          result._tag === "Success" &&
+          pairingDraftIsCurrent(appAtomRegistry.get(pairingDraftAtom), submittedDraft)
+        ) {
+          appAtomRegistry.set(pairingDraftAtom, null);
+        }
         if (!mountedRef.current) return;
         setConnecting(false);
         if (result._tag !== "Success") {
