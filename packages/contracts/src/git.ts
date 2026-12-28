@@ -418,6 +418,8 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
   stderrLength: Schema.optional(Schema.Number),
   outputLength: Schema.optional(Schema.Number),
   reason: ForwardCompatibleOptional(GitCommandFailureReason),
+  /** The remote could not be reached, so the same command can succeed later. */
+  retryable: Schema.optional(Schema.Boolean),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {

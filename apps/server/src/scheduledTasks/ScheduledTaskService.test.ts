@@ -1243,6 +1243,36 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
       const current = Option.getOrThrow(yield* Fiber.join(failed));
       assert.include(current?.lastRunError ?? "", "Git could not reach the remote");
       assert.isNotNull(current?.nextRunAt);
+
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const [before] = yield* sql<{ thread_id: ThreadId; run_id: RunId }>`
+        SELECT thread_id, run_id FROM orchestration_v2_projection_runs
+      `;
+      const failedRun = yield* Effect.fromNullishOr(before);
+      yield* git.execute({
+        operation: "schedule-test",
+        cwd: repo,
+        args: ["remote", "set-url", "origin", repo],
+      });
+      const released = yield* threads
+        .streamStoredEventsFrom({
+          threadId: failedRun.thread_id,
+          afterSequence: yield* threads.getThreadEventSequence(failedRun.thread_id),
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) => event.type === "run.updated" && event.payload.status !== "preparing",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* TestClock.adjust("5 minutes");
+      const { event } = Option.getOrThrow(yield* Fiber.join(released));
+      assert.isTrue(event.type === "run.updated" && event.payload.status === "starting");
+      assert.equal(event.type === "run.updated" ? event.payload.id : null, failedRun.run_id);
+      const sent = yield* sql`SELECT thread_id FROM orchestration_v2_projection_runs`;
+      assert.lengthOf(sent, 1);
     }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
   }).pipe(
     Effect.scoped,

@@ -1107,13 +1107,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
   ) {
     return "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
   }
-  if (
-    lines.some((line) =>
-      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
-        line,
-      ),
-    )
-  ) {
+  if (isRemoteUnreachable(stderr)) {
     return "Git could not reach the remote. Check the server's network connection and remote host, then retry.";
   }
   if (
@@ -1145,6 +1139,16 @@ function isRefLockFailure(stderr: string): boolean {
     );
 }
 
+function isRemoteUnreachable(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
+        line.trim(),
+      ),
+    );
+}
+
 // Covers a stalled or dropped HTTP(S) transfer, not a refused connection or an HTTP status.
 function isHttpTransferFailure(stderr: string): boolean {
   return stderr
@@ -1165,6 +1169,12 @@ function isSshConnectionDrop(stderr: string): boolean {
         line.trim(),
       ),
     );
+}
+
+function isRemoteConnectionFailure(stderr: string): boolean {
+  return (
+    isRemoteUnreachable(stderr) || isHttpTransferFailure(stderr) || isSshConnectionDrop(stderr)
+  );
 }
 
 interface Trace2Monitor {
@@ -12199,6 +12209,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   cwd: input.cwd,
                   args,
                 }),
+                ...(isRemoteConnectionFailure(result.stderr) ? { retryable: true } : {}),
                 detail: fetchFailureDetail(result.stderr) ?? options.fallbackErrorDetail,
                 ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
                 stdoutLength: result.stdout.length,
@@ -12238,6 +12249,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cwd: input.cwd,
         args: scopedArgs,
       }),
+      ...(isRemoteConnectionFailure(result.stderr) ? { retryable: true } : {}),
       detail: fetchFailureDetail(result.stderr) ?? options.fallbackErrorDetail,
       ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
       stdoutLength: result.stdout.length,

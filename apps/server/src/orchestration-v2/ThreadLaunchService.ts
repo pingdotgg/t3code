@@ -13,7 +13,7 @@ import {
   type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { GitCommandError } from "@t3tools/contracts/git";
+import { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Actor,
@@ -346,6 +346,8 @@ export class ThreadLaunchService extends Context.Service<
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
+const isTaskFolderError = Schema.is(TaskFolderError);
+const isGitCommandError = Schema.is(GitCommandError);
 
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
@@ -354,6 +356,14 @@ function failureDetail(error: unknown): string {
     return `Workspace preparation failed during ${error.operation.replaceAll("-", " ")}: ${detail}`;
   }
   return `Workspace preparation failed: ${error instanceof Error ? error.message : String(error)}`;
+}
+
+/** Whether the Git remote could not be reached, also when a task folder's repository hit it. */
+function isRetryableFailure(error: unknown): boolean {
+  if (isThreadLaunchError(error) || isTaskFolderError(error)) {
+    return isRetryableFailure(error.cause);
+  }
+  return isGitCommandError(error) && error.retryable === true;
 }
 
 const make = Effect.gen(function* () {
@@ -1474,7 +1484,7 @@ const make = Effect.gen(function* () {
         cause,
         message: failureDetail(cause),
         class: "validation_error",
-        retryable: false,
+        retryable: isRetryableFailure(cause),
       }),
     });
     const runIsPreparing = threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] }).pipe(
