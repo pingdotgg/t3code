@@ -1688,7 +1688,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
       timeLabel,
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
-      providerNameLabel,
+      providerNameLabel: providerInstance?.showBadge ? providerInstance.displayName : null,
       hasQueuedMessages: props.hasQueuedMessages === true,
       regeneratingTitle: isRegeneratingTitle,
     },

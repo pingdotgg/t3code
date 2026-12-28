@@ -1295,7 +1295,7 @@ export const layer = Layer.effect(
             }).pipe(Effect.ignoreCause({ log: true })),
           { concurrency: "unbounded", discard: true },
         );
-        // A rename keeps the instance live, so its new label only arrives from a fresh read.
+        // Presentation changes keep the instance live and only arrive from a fresh read.
         const published = new Map(
           (yield* Ref.get(providersRef)).map((provider) => [provider.instanceId, provider]),
         );
@@ -1303,13 +1303,14 @@ export const layer = Layer.effect(
           carriedOver.values(),
           (instance) =>
             Effect.gen(function* () {
-              // Its first check publishes the new label anyway; the placeholder must not replace the cache.
+              // The first check publishes the new presentation. Keep the cache until then.
               if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return;
               const { provider, source } = yield* readInstanceSnapshot(instance);
               const previous = published.get(instance.instanceId);
               if (
                 previous?.displayName !== provider.displayName ||
-                previous?.accentColor !== provider.accentColor
+                previous?.accentColor !== provider.accentColor ||
+                previous?.iconUrl !== provider.iconUrl
               ) {
                 yield* syncProvider(provider, source);
               }

@@ -189,6 +189,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"
           icon={acpRegistryIconUrl}
+          localIcon={props.acpRegistryAgentId ? undefined : props.acpRegistryIconUrl}
         />
       ) : isCustomEndpoint ? (
         // The tile is a size container: below ~18px it keeps one letter and drops the mark.

@@ -30,6 +30,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import type { ProviderSignInKey } from "@t3tools/provider-core/client";
+import { LOCAL_ACP_ICON_MAX_EDGE, localAcpIconUrl } from "@t3tools/shared/localAcpIcon";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {
@@ -438,6 +439,25 @@ export function withProviderAccentColor(
   const { accentColor: _omit, ...rest } = instance;
   const accentColor = normalizeProviderAccentColor(value);
   return accentColor ? { ...rest, accentColor } : rest;
+}
+
+/** Keep transparency and use the largest thumbnail that fits in the provider snapshot. */
+export async function fitLocalAcpIcon(
+  render: (edge: number) => string | Promise<string>,
+): Promise<string> {
+  for (const edge of [LOCAL_ACP_ICON_MAX_EDGE, 32, 24, 16]) {
+    const icon = localAcpIconUrl(await render(edge));
+    if (icon) return icon;
+  }
+  throw new Error("Could not fit provider icon");
+}
+
+export function withLocalAcpIcon(
+  instance: ProviderInstanceConfig,
+  value: string | undefined,
+): ProviderInstanceConfig {
+  const { localAcpIcon: _omit, ...rest } = instance;
+  return value === undefined ? rest : { ...rest, localAcpIcon: value };
 }
 
 export function withProviderConfig(

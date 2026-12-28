@@ -16,9 +16,12 @@ import {
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
 import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -27,9 +30,11 @@ import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -42,7 +47,12 @@ import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import {
+  makeProviderInstanceRegistry,
+  ProviderInstanceRegistry,
+} from "./ProviderInstanceRegistry.ts";
+import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
@@ -322,6 +332,45 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* PubSub.take(changes);
       expect(yield* instance!.snapshot.getSnapshot).toMatchObject({ displayName: "Renamed" });
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("syncs a local ACP icon and its removal without retiring the instance", () =>
+    Effect.gen(function* () {
+      const id = ProviderInstanceId.make("studio");
+      const entry = {
+        driver: AcpRegistryDriver.driverKind,
+        enabled: false,
+        config: { source: "local", commandPath: "studio-agent" },
+      };
+      const icon =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [AcpRegistryDriver],
+        configMap: { [id]: entry },
+      });
+      const instance = yield* registry.getInstance(id);
+      const services = yield* Layer.build(
+        ProviderRegistry.layer.pipe(
+          Layer.provide(Layer.succeed(ProviderInstanceRegistry, registry)),
+          Layer.provide(Layer.succeed(ProviderInstanceRegistryMutator, mutator)),
+        ),
+      );
+      const clients = Context.get(services, ProviderRegistry.ProviderRegistry);
+      const replacement =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+      for (const localAcpIcon of [icon, replacement, undefined]) {
+        const update = yield* clients.streamChanges.pipe(
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* mutator.reconcile({ [id]: localAcpIcon ? { ...entry, localAcpIcon } : entry });
+        const providers = Option.getOrThrow(yield* Fiber.join(update));
+        const published = providers.find((provider) => provider.instanceId === id);
+        expect(published).toBeDefined();
+        expect(published?.iconUrl).toBe(localAcpIcon);
+        expect(yield* registry.getInstance(id)).toBe(instance);
+      }
+    }).pipe(Effect.provide(AcpRegistrySupport.layerFromHost.pipe(Layer.provideMerge(layerTest)))),
   );
 
   it.effect("tells clients which instances can investigate a checkout", () =>

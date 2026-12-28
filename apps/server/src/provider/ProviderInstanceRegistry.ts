@@ -15,6 +15,7 @@ import {
   withSettingsSecrets,
   type SettingsSecretSlot,
 } from "@t3tools/contracts/settingsSecretValue";
+import { localAcpInstanceIcon } from "@t3tools/shared/localAcpIcon";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -79,6 +80,7 @@ const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boole
 const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
+  localAcpIcon: _localAcpIcon,
   usageAccess: _usageAccess,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
@@ -111,11 +113,13 @@ const withLivePresentation = (
   defaultSnapshotDisplayName: string | undefined,
 ) => {
   let current = created;
+  let icon = localAcpInstanceIcon(created);
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
     const next: { -readonly [K in keyof S]: S[K] } = {
       ...snapshot,
       investigatesCheckout: instance.investigatesCheckout === true,
     };
+    if (icon) next.iconUrl = icon;
     for (const key of ["displayName", "accentColor"] as const) {
       const value = current[key];
       if (value === created[key]) continue;
@@ -146,6 +150,7 @@ const withLivePresentation = (
   };
   const setPresentation = (entry: ProviderInstanceConfig) => {
     current = entry;
+    icon = localAcpInstanceIcon(entry);
   };
   return { instance: wrapped, setPresentation };
 };
@@ -648,7 +653,11 @@ const makeReconcile = <R>(input: {
         if (result.kind === "live") {
           builtEntries.set(instanceId, result.live);
         } else {
-          builtUnavailable.set(instanceId, result.snapshot);
+          const icon = localAcpInstanceIcon(entry);
+          builtUnavailable.set(
+            instanceId,
+            icon ? { ...result.snapshot, iconUrl: icon } : result.snapshot,
+          );
           if (result.secretsUnreadable) builtSecretsUnreadable.set(instanceId, entry);
           if (result.secrets) failedSecrets.set(instanceId, result.secrets);
         }

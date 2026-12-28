@@ -3,6 +3,7 @@ import {
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { fitLocalAcpIcon } from "@t3tools/client-runtime/provider-instance-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderSendTurnSupportedImageMimeType,
@@ -460,6 +461,26 @@ async function loadImagePicker() {
     throw new Error((await getMessages())(msg("The photo library is unavailable right now.")), {
       cause: error,
     });
+  }
+}
+
+export async function pickLocalAcpIcon() {
+  const endHandoff = beginForegroundHandoff();
+  try {
+    const picker = await loadImagePicker();
+    const result = await picker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      shouldDownloadFromNetwork: true,
+    });
+    const asset = result.assets?.[0];
+    if (!asset) return undefined;
+    return await fitLocalAcpIcon(async (maxEdge) => {
+      const rendered = await renderPhoto(asset.uri, "png", { maxEdge });
+      if (rendered.uri !== asset.uri) await removeTemporaryCapture(rendered.uri);
+      return `data:image/png;base64,${rendered.base64}`;
+    });
+  } finally {
+    endHandoff();
   }
 }
 

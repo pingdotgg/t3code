@@ -10,6 +10,7 @@ import {
   resolveRemoteOperateAccess,
   selectedProjectIds,
   withCodexSetupMode,
+  withLocalAcpIcon,
   withProviderAccentColor,
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -36,6 +37,7 @@ import type { ProviderSecretSetting } from "@t3tools/client-runtime/provider-sec
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isLocalAcpCommand } from "@t3tools/shared/localAcpIcon";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -60,6 +62,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { pickLocalAcpIcon } from "../../state/composerAttachments.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ActionRow,
   FieldRow,
@@ -215,6 +219,7 @@ function ProviderDetail(props: {
   const projectIds = selectedProjectIds(projectGroups, selectedProjectKey, environmentId);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [pickingIcon, setPickingIcon] = useState(false);
   const [scrollTo, setScrollTo] = useState<{ readonly key: ProviderTextId } | null>(null);
   const {
     row,
@@ -226,6 +231,16 @@ function ProviderDetail(props: {
     canSetProjectEnabled,
     setProjectEnabled,
   } = useProviderInstanceEditor(environment, instanceId, projectIds);
+  const savePickedIcon = useRef<((value: string) => Promise<boolean>) | null>(null);
+  // The native picker can outlive a settings refresh or the entire editor.
+  useLayoutEffect(() => {
+    const target = row?.explicitInstance;
+    if (readOnly || projectIds !== null || pending || !target || !isLocalAcpCommand(target)) return;
+    savePickedIcon.current = (value) => saveNow(withLocalAcpIcon(target, value));
+    return () => {
+      savePickedIcon.current = null;
+    };
+  });
   if (!row) {
     return (
       <ProviderPage>
@@ -241,13 +256,26 @@ function ProviderDetail(props: {
   const { projectScoped, projectDenial } = description.enablement;
   // Everything but the switch belongs to the environment, so a selected project locks it.
   const locked = readOnly || projectScoped;
-  const disabled = locked || pending;
+  const disabled = locked || pending || pickingIcon;
   const textLocked = locked || saving;
   const problems = attempted
     ? providerDraftProblems(draft, description)
     : new Set<ProviderTextId>();
   const changeText = (id: ProviderTextId, text: string) =>
     setDraft((current) => withProviderDraftText(current, instance, id, text));
+  const pickIcon = async () => {
+    setPickingIcon(true);
+    try {
+      const value = await pickLocalAcpIcon();
+      if (value) {
+        const commit = savePickedIcon.current;
+        if (commit) await commit(value);
+      }
+    } catch {
+      void showAlert(m(msg("Choose icon")), m(msg("This image could not be loaded.")));
+    }
+    setPickingIcon(false);
+  };
   const pickColor = async (color: string) => {
     const typed = draft.texts.accentColor;
     if (!(await saveNow(withProviderAccentColor(instance, color)))) return;
@@ -503,6 +531,26 @@ function ProviderDetail(props: {
         disabled={textLocked}
         onChange={(text) => changeText("displayName", text)}
       />
+      {isLocalAcpCommand(instance) ? (
+        <GroupedRow
+          key="choose-icon"
+          title={m(msg("Choose icon"))}
+          accessory={
+            <ProviderIcon driver={instance.driver} iconUrl={instance.localAcpIcon} size={22} />
+          }
+          disabled={disabled}
+          onPress={() => void pickIcon()}
+        />
+      ) : null}
+      {isLocalAcpCommand(instance) && instance.localAcpIcon ? (
+        <ActionRow
+          key="remove-icon"
+          icon="xmark"
+          title={m(msg("Remove icon"))}
+          disabled={disabled}
+          onPress={() => void saveNow(withLocalAcpIcon(instance, undefined))}
+        />
+      ) : null}
       <AccentSwatches
         key="swatches"
         value={color}
