@@ -22,8 +22,6 @@ import {
   serverEnvironment,
 } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import ChatMarkdown from "../ChatMarkdown";
-import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
@@ -502,8 +500,6 @@ export function SubagentTurnItemLink({
   );
 }
 
-const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
-
 function SubagentTimelineLink(props: {
   readonly background?:
     | {
@@ -670,7 +666,7 @@ function SubagentTimelineLink(props: {
     label: (
       <span className="flex min-w-0 items-baseline gap-2">
         <span
-          className="min-w-0 truncate font-medium text-foreground"
+          className="min-w-0 max-w-1/2 truncate font-medium text-foreground"
           dir={textDirection(props.title)}
         >
           {props.title}
@@ -687,19 +683,7 @@ function SubagentTimelineLink(props: {
             {detail.includes("/") && !detail.includes(" ") ? (
               <MiddleTruncate value={detail} showTitle={false} className="flex" />
             ) : (
-              <ChatMarkdown
-                inline
-                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
-                cwd={undefined}
-                parseRawHtml={false}
-                extensions={{
-                  preview: {
-                    fallback: detail,
-                    maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
-                    html: "text",
-                  },
-                }}
-              />
+              detail
             )}
           </span>
         ) : null}
