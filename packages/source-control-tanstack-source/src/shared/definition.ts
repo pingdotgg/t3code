@@ -190,7 +190,7 @@ export const definition = defineSourceControl({
   changeRequestCloseCommand: /\bsrc\s+pr\s+(?:merge|close)\b/u,
   changeRequestCreateCommand: /\bsrc\s+pr\s+(?:create|new)\b/u,
   changeRequestEditCommand:
-    /\bsrc\s+pr\s+(?:edit|comment|review|ready|reopen|lock|unlock|update-branch)\b/u,
+    /\bsrc\s+pr\s+(?:edit|comment|review|ready|reopen|lock|unlock|update-branch)(?![\w-])/u,
   authorProfileUrl: ({ login }) =>
     login.endsWith("[bot]")
       ? null

@@ -981,9 +981,8 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  // An agent can edit a pull request from a shell with its host's CLI, which clears no cache, so
-  // a read held from before the command still has the old title, description and conversation.
-  // Drop the project's reads once the command ends, so the agent's next read asks the host.
+  // A host CLI edit from a shell clears no cache, so a read held from before it keeps the old
+  // title, description and conversation until the project's reads are dropped.
   const refreshEditedChangeRequests = (threadId: ThreadId) =>
     engine.getThreadShell(threadId).pipe(
       Effect.flatMap((thread) =>
@@ -1079,7 +1078,7 @@ export const make = Effect.gen(function* () {
               isChangeRequestEditCommand(item.input) &&
               endedOnce(editCommands, event.threadId, item)
             ) {
-              // First, so the agent's next read finds the reads gone.
+              // Before the reactions above, which can wait on the host.
               reaction = Effect.andThen(refreshEditedChangeRequests(event.threadId), reaction);
             }
             // Every reaction skips a running command, so only an ended one forks.

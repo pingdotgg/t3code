@@ -111,7 +111,7 @@ export const definition = defineSourceControl({
   // `new` is glab's alias for `create`.
   changeRequestCreateCommand: /\bglab\s+mr\s+(?:create|new)\b/u,
   // `note` comments and `revoke` withdraws an approval.
-  changeRequestEditCommand: /\bglab\s+mr\s+(?:update|note|approve|revoke|reopen|rebase)\b/u,
+  changeRequestEditCommand: /\bglab\s+mr\s+(?:update|note|approve|revoke|reopen|rebase)(?![\w-])/u,
   // Bot users, unlike GitHub's, have real profile pages.
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
