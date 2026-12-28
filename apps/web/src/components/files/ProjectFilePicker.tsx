@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -12,7 +13,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Spinner } from "../ui/spinner";
-import { CommandPaletteContent } from "../CommandPaletteContent";
+import { CommandPaletteContent, type CommandPaletteInitialInput } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import {
@@ -23,7 +24,7 @@ import {
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
 
 interface ProjectFilePickerProps {
-  readonly initialQuery?: string | undefined;
+  readonly initialInput?: CommandPaletteInitialInput | undefined;
   readonly setOpen: (open: boolean) => void;
 }
 
@@ -92,7 +93,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const { target } = props;
   const gt = useGT();
   const messages = useMessages();
-  const [query, setQuery] = useState(props.initialQuery ?? "");
+  const [query, setQuery] = useState(props.initialInput?.query ?? "");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const result = useProjectFilePickerQuery(
     target.environmentId,
@@ -126,7 +127,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     ),
     icon: <PierreEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
     run: async () => {
-      useRightPanelStore.getState().openFile(target.threadRef, match.path);
+      useRightPanelStore.getState().openFile(target.threadRef, projectPanelPath(match.path));
     },
   }));
 
@@ -172,6 +173,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       }}
       panelSize="tall-list"
       testId="project-file-picker"
+      pendingSelectionRef={props.initialInput?.selectionRef}
       value={query}
     >
       <CommandPaletteResults
@@ -202,7 +204,7 @@ export function ProjectFilePicker(props: ProjectFilePickerProps) {
   return (
     <OpenProjectFilePicker
       setOpen={props.setOpen}
-      initialQuery={props.initialQuery}
+      initialInput={props.initialInput}
       target={target}
     />
   );

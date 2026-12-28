@@ -66,6 +66,7 @@ import {
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  GiftIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -102,8 +103,8 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
@@ -213,12 +214,10 @@ import {
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
-  newThreadNoProjectIndex,
   findHighlightedCommandPaletteItem,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
   type CommandPaletteProject,
-  type CommandPaletteReturnContext,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
   filterCommandPaletteGroups,
@@ -240,7 +239,7 @@ import {
   reduceCommandPaletteSearchState,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
-import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
+import { CommandPaletteContent, type CommandPaletteInitialInput } from "./CommandPaletteContent";
 import {
   selectCommandPaletteClientSettings,
   useEnvironmentLookups,
@@ -249,6 +248,7 @@ import {
 } from "./CommandPaletteLookups";
 import {
   buildNewThreadInProjectItems,
+  NEW_THREAD_NO_PROJECT_VALUE,
   buildProjectSearchItems,
 } from "./CommandPaletteProjectItems";
 import {
@@ -333,8 +333,6 @@ function openIntentView(
   }
 }
 
-const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
-
 // A sync IPC read, so it runs once: switching frontends always reloads the window.
 let runningCustomFrontend: boolean | undefined;
 function isRunningCustomFrontend(): boolean {
@@ -342,31 +340,26 @@ function isRunningCustomFrontend(): boolean {
   return runningCustomFrontend;
 }
 
+type PaletteViewProps = CommandPaletteDialogProps & {
+  readonly initialInput: CommandPaletteInitialInput;
+};
+
 export default function CommandPaletteViews(
-  props: CommandPaletteDialogProps & {
-    readonly typed: string | undefined;
+  props: PaletteViewProps & {
     readonly composition: Promise<void> | undefined;
   },
 ) {
   if (props.composition) use(props.composition);
   if (props.mode === "files")
-    return <ProjectFilePicker setOpen={props.setOpen} initialQuery={props.typed} />;
+    return <ProjectFilePicker setOpen={props.setOpen} initialInput={props.initialInput} />;
   if (props.mode === "content")
-    return <ProjectContentSearchDialog onOpenChange={props.setOpen} initialQuery={props.typed} />;
+    return (
+      <ProjectContentSearchDialog onOpenChange={props.setOpen} initialInput={props.initialInput} />
+    );
   return <OpenCommandPaletteDialog {...props} />;
 }
 
-function OpenCommandPaletteDialog(props: {
-  readonly typed: string | undefined;
-  readonly openIntent: CommandPaletteOpenIntent | null;
-  readonly setOpen: (open: boolean) => void;
-  readonly openChildSearch: (
-    mode: "files" | "content",
-    context: CommandPaletteReturnContext,
-  ) => void;
-  readonly initialContext: CommandPaletteReturnContext | undefined;
-  readonly submenuEscapeRef: RefObject<(() => boolean) | null>;
-}) {
+function OpenCommandPaletteDialog(props: PaletteViewProps) {
   const gt = useGT();
   const messages = useMessages();
   const router = useRouter();
@@ -406,13 +399,16 @@ function OpenCommandPaletteDialog(props: {
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
     const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
     return view
-      ? { query: props.typed ?? "", views: [{ view, parentQuery: "" }] }
-      : createCommandPaletteSearchState(props.typed ?? initialSearch.query);
+      ? { query: props.initialInput.query ?? "", views: [{ view, parentQuery: "" }] }
+      : createCommandPaletteSearchState(props.initialInput.query ?? initialSearch.query);
   });
   const { query, views: viewStack } = searchState;
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
-  const deferredQuery = useDeferredValue(query);
+  const lazyQuery = useDeferredValue(query);
+  // Enter applies the typed text at once, so it never runs a row that older text left on screen.
+  const [enteredSearch, setEnteredSearch] = useState<typeof searchState | null>(null);
+  const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
@@ -421,7 +417,7 @@ function OpenCommandPaletteDialog(props: {
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
   // Entering or leaving browse mode remounts the input; carry the caret across it.
-  const remountSelectionRef = useRef<PendingInputSelection | null>(null);
+  const remountSelectionRef = props.initialInput.selectionRef;
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
@@ -1013,52 +1009,32 @@ function OpenCommandPaletteDialog(props: {
     true,
   );
 
+  const currentProjectEntry =
+    currentProjectId === null ? undefined : projectPickerEntries.find((entry) => entry.isPreferred);
   const openingOrderThreadItems = useOrderWhileOpen(
-    (() => {
-      const isScratch = (project: CommandPaletteProject) =>
-        isScratchProject(project, scratchWorkspaceRootFor(project.environmentId));
-      const currentEntry =
-        currentProjectId === null
-          ? undefined
-          : projectPickerEntries.find((entry) => entry.isPreferred);
-      const projectItems = buildNewThreadInProjectItems({
-        projects: pickerProjects.filter((project) => !isScratch(project)),
-        currentProjectKey: currentEntry
-          ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
-          : null,
-        projectGroupByTargetKey,
-        locationByEnvironmentId: projectEnvironmentLocationById,
-        pin: projectPin,
-        runProject: async (project) => {
-          await handleNewThread(scopeProjectRef(project.environmentId, project.id));
-        },
-      });
-      if (scratchTargetEnvironmentId === null) return projectItems;
-
-      const noProjectIndex = newThreadNoProjectIndex(
-        projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
-          isScratch: isScratchProject(
-            targetProject,
-            scratchWorkspaceRootFor(targetProject.environmentId),
-          ),
-          pinned: group.pinned,
-          isPreferred,
-        })),
-      );
-      return [
-        ...projectItems.slice(0, noProjectIndex),
-        {
-          kind: "action" as const,
-          value: NEW_THREAD_NO_PROJECT_VALUE,
-          searchTerms: ["no project", "without project", "none"],
-          title: gt`No project`,
-          icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
-          shortcutCommand: "chat.newWithoutProject" as const,
-          run: () => startScratchThread(scratchTargetEnvironmentId),
-        },
-        ...projectItems.slice(noProjectIndex),
-      ];
-    })(),
+    buildNewThreadInProjectItems({
+      entries: projectPickerEntries,
+      searchScope: "group",
+      isScratch: (project) =>
+        isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
+      currentProjectKey: currentProjectEntry
+        ? `${currentProjectEntry.targetProject.environmentId}:${currentProjectEntry.targetProject.id}`
+        : null,
+      projectGroupByTargetKey,
+      locationByEnvironmentId: projectEnvironmentLocationById,
+      pin: projectPin,
+      runProject: async (project) => {
+        await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+      },
+      noProject:
+        scratchTargetEnvironmentId === null
+          ? null
+          : {
+              title: gt`No project`,
+              shortcutCommand: "chat.newWithoutProject",
+              run: () => startScratchThread(scratchTargetEnvironmentId),
+            },
+    }),
     rowOrderKey("new-thread-in"),
     true,
   );
@@ -2022,6 +1998,17 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:wrapped",
+    searchTerms: ["wrapped", "year", "recap", "review", "2026", "stats", "share"],
+    title: gt`Open Wrapped 2026`,
+    icon: <GiftIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/wrapped" });
+    },
+  });
+
   for (const direction of [1, -1] as const) {
     const title =
       direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;
@@ -2606,7 +2593,11 @@ function OpenCommandPaletteDialog(props: {
 
       const provider = addProjectRemoteSourceProvider(addProjectCloneFlow.source);
       if (!provider) {
-        const remoteUrl = normalizePastedCloneUrl(rawRepository);
+        const remoteUrl = normalizePastedCloneUrl(rawRepository, {
+          discovery: sourceControlDiscovery.data,
+          settings: browseEnvironment?.serverConfig?.settings,
+          projects,
+        });
         const destinationPath = getDefaultCloneDestination(
           addProjectCloneFlow.environmentId,
           remoteUrl,
@@ -2988,6 +2979,13 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
+  // Stable, so Enter reads the new rows after its flushSync.
+  const findActiveItem = useStableCallback((highlightedItemValue: string | null) =>
+    findHighlightedCommandPaletteItem(
+      displayedGroups,
+      highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+    ),
+  );
 
   const inputPlaceholder =
     workspaceFolder !== null
@@ -3122,11 +3120,7 @@ function OpenCommandPaletteDialog(props: {
       context: { modelPickerOpen: false, editableFocus: true },
     });
     if (command === "thread.pin") {
-      const highlightedItem = findHighlightedCommandPaletteItem(
-        displayedGroups,
-        highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
-      );
+      const highlightedItem = findActiveItem(highlightedItemValue);
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
         event.stopPropagation();
@@ -3269,38 +3263,19 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
-    if (
-      event.key === "ArrowDown" &&
-      highlightClearedRef.current &&
-      firstItemValue &&
-      !event.nativeEvent.isComposing
-    ) {
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-      event.preventDefault();
-      highlightClearedRef.current = false;
-      highlightItem(firstItemValue);
-      markSearchInteracted();
-      scrollCommandPaletteRowIntoView(
-        resultListRef.current,
-        resultRows.rowIndexByItemIndex[0] ?? 0,
-        true,
-      );
-      return;
-    }
-
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-      const highlightedItem = findHighlightedCommandPaletteItem(
-        displayedGroups,
-        highlightedItemValue ?? firstItemValue ?? null,
-      );
-      if (highlightedItem) {
+      const rowsAreStale = deferredQuery !== query;
+      if (rowsAreStale) flushSync(() => setEnteredSearch(searchState));
+      // The new rows move the highlight to whatever took its position, so look up the row chosen before.
+      const highlightedItem =
+        findActiveItem(highlightedItemValue) ?? (rowsAreStale ? findActiveItem(null) : null);
+      if (highlightedItem || rowsAreStale) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
         event.stopPropagation();
-        executeItem(highlightedItem);
       }
+      if (highlightedItem) executeItem(highlightedItem);
     }
   }
 
@@ -3681,6 +3656,7 @@ function OpenCommandPaletteDialog(props: {
           rows={resultRows.rows}
           listRef={resultListRef}
           highlight={highlight}
+          highlightsFirstRow={autoHighlightsFirstRow}
           pendingItemValue={pendingBrowseItemValue}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}

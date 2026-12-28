@@ -4,6 +4,7 @@ import { lazy, Suspense, useRef, useState, type ReactNode, type RefObject } from
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
+  isCommandPalettePopupMounted,
   useCommandPaletteMount,
   useCommandPalettePopupMount,
   useCommandPaletteStore,
@@ -20,7 +21,7 @@ import type {
   CommandPaletteReturnContext,
   SearchOverlayMode,
 } from "./CommandPalette.logic";
-import { CommandPaletteContent } from "./CommandPaletteContent";
+import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
 import { CommandDialog, CommandDialogPopup } from "./ui/command";
 import { Spinner } from "./ui/spinner";
 
@@ -39,6 +40,21 @@ export interface CommandPaletteDialogProps {
   readonly submenuEscapeRef: RefObject<(() => boolean) | null>;
 }
 
+function isSubmenuIntent(intent: CommandPaletteOpenIntent | null) {
+  return (
+    intent?.kind === "add-project" ||
+    intent?.kind === "new-thread-in" ||
+    intent?.kind === "change-theme"
+  );
+}
+
+function popPendingSubmenu(intent: CommandPaletteOpenIntent | null): boolean {
+  if (!isSubmenuIntent(intent)) return false;
+  // A fresh root search drops the pending intent and its filter before the views mount.
+  dispatchCommandPalette({ _tag: "OpenSearch", query: "" });
+  return true;
+}
+
 // Keep the input available on the first shortcut, even on a slow remote connection.
 // Replacing it during IME composition would discard an uncommitted character.
 function PaletteSession(props: CommandPaletteDialogProps) {
@@ -47,14 +63,9 @@ function PaletteSession(props: CommandPaletteDialogProps) {
   const [composition, setComposition] = useState<PromiseWithResolvers<void>>();
   // Before a view opens, only a connected environment can be the default browse target.
   const canBrowsePaths = useConnectedEnvironmentIds().length > 0 && props.mode === "command";
-  const intent = props.openIntent;
-  // Submenus pop on Backspace and the folder picker seeds its path in the loaded view;
-  // typing there before it loads would skip both.
-  const acceptsTyping =
-    props.mode !== "command" ||
-    props.initialContext !== undefined ||
-    intent === null ||
-    intent.kind === "search";
+  const selectionRef = useRef<PendingInputSelection | null>(null);
+  const intent = props.initialContext ? null : props.openIntent;
+  const submenu = isSubmenuIntent(intent);
   const initial = props.initialContext?.query ?? (intent?.kind === "search" ? intent.query : "");
   const pending = (
     <CommandPaletteContent
@@ -65,14 +76,34 @@ function PaletteSession(props: CommandPaletteDialogProps) {
             ? gt`Search project contents`
             : gt`Command palette`
       }
-      escapeLabel={props.mode === "command" ? undefined : gt`Back`}
+      escapeLabel={props.mode === "command" && !submenu ? undefined : gt`Back`}
+      showBackHint={submenu}
+      captureSelectionRef={selectionRef}
       mode="none"
       value={typed ?? initial}
       onValueChange={(next) =>
         setTyped(canBrowsePaths ? resolvePastedPath(typed ?? initial, next) : next)
       }
       inputProps={{
-        disabled: !acceptsTyping,
+        ...(props.mode === "files" ? { dir: "ltr" } : {}),
+        // The workspace picker seeds a folder from its environment in the loaded view.
+        disabled: intent?.kind === "change-workspace-folder",
+        onKeyDown: (event) => {
+          if (
+            event.key === "Backspace" &&
+            event.currentTarget.value === "" &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            !event.repeat &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229 &&
+            popPendingSubmenu(intent)
+          ) {
+            event.preventDefault();
+          }
+        },
         onCompositionStart: () => setComposition(Promise.withResolvers<void>()),
         onCompositionEnd: (event) => {
           setTyped(event.currentTarget.value);
@@ -88,7 +119,11 @@ function PaletteSession(props: CommandPaletteDialogProps) {
   );
   return (
     <Suspense fallback={pending}>
-      <PaletteViews {...props} typed={typed} composition={composition?.promise} />
+      <PaletteViews
+        {...props}
+        initialInput={{ query: typed, selectionRef }}
+        composition={composition?.promise}
+      />
     </Suspense>
   );
 }
@@ -96,6 +131,10 @@ function PaletteSession(props: CommandPaletteDialogProps) {
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
+  const [dialogMounted, setDialogMounted] = useState(state.open);
+  if (state.open && !dialogMounted) {
+    setDialogMounted(true);
+  }
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
@@ -122,26 +161,38 @@ export function CommandPalette({ children }: { children: ReactNode }) {
             !open &&
             eventDetails.reason === "escape-key" &&
             state.mode === "command" &&
-            submenuEscapeRef.current?.()
+            (submenuEscapeRef.current?.() ?? popPendingSubmenu(state.openIntent))
           ) {
             eventDetails.cancel();
             return;
           }
+          const closedBeforePopupMounted = !open && !isCommandPalettePopupMounted();
           setOpen(open);
+          if (closedBeforePopupMounted) {
+            requestAnimationFrame(() => {
+              if (useCommandPaletteStore.getState().open || isCommandPalettePopupMounted()) return;
+              const target = getCommandPaletteReturnFocus();
+              if (target instanceof HTMLElement && target.isConnected) {
+                target.focus();
+              }
+            });
+          }
         }}
       >
         <div className="contents" inert={state.open}>
           {children}
         </div>
-        <CommandPaletteDialog
-          mode={state.mode}
-          session={state.session}
-          openIntent={state.openIntent}
-          setOpen={setOpen}
-          openChildSearch={openChildSearch}
-          initialContext={state.restoredSearch}
-          submenuEscapeRef={submenuEscapeRef}
-        />
+        {dialogMounted ? (
+          <CommandPaletteDialog
+            mode={state.mode}
+            session={state.session}
+            openIntent={state.openIntent}
+            setOpen={setOpen}
+            openChildSearch={openChildSearch}
+            initialContext={state.restoredSearch}
+            submenuEscapeRef={submenuEscapeRef}
+          />
+        ) : null}
       </CommandDialog>
     </ComposerHandleContext>
   );

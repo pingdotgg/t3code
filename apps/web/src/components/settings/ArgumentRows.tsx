@@ -11,6 +11,7 @@ import { type ClipboardEvent, type ReactNode, useState } from "react";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 /** Edits a command's arguments, one row each. The form around it places the parts. */
 export function ArgumentRows({
@@ -52,7 +53,7 @@ export function ArgumentRows({
   };
   return children({
     title: gt`Arguments`,
-    description: gt`One literal argument per row, in launch order.`,
+    description: gt`One per row, in order. Each is passed exactly as written, so leave out quotes.`,
     addButton: (
       <Button
         type="button"
@@ -96,15 +97,20 @@ export function ArgumentRows({
                 ) : (
                   <Input {...input} onChange={(event) => edit(row.id, event.target.value)} />
                 )}
-                <Button
-                  type="button"
-                  size="icon-micro"
-                  variant="ghost-destructive"
-                  onClick={() => onChange(rows.filter(({ id }) => id !== row.id))}
-                  aria-label={gt`Remove argument ${{ number: index + 1 }}`}
-                >
-                  <XIcon />
-                </Button>
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost-destructive"
+                      onClick={() => onChange(rows.filter(({ id }) => id !== row.id))}
+                      aria-label={gt`Remove argument ${{ number: index + 1 }}`}
+                    >
+                      <XIcon className="size-3.5" />
+                    </Button>
+                  }
+                  label={gt`Remove argument`}
+                />
               </div>
             );
           })}

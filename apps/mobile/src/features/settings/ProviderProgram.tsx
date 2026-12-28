@@ -51,6 +51,12 @@ function useCommandRunner(fallback: string) {
   return { pending, error, run };
 }
 
+const PROVIDER_VERSION_ICONS = {
+  update: "arrow.up.circle",
+  copy: "doc.on.doc",
+  explain: "info.circle",
+} as const;
+
 /** One row that updates a provider whose version is behind or unsupported. */
 export function ProviderVersionSection({
   environment,
@@ -105,7 +111,7 @@ export function ProviderVersionSection({
   return (
     <SettingsSection footer={row.footer ?? undefined}>
       <ListActionRow
-        icon={does.kind === "copy" ? "doc.on.doc" : "arrow.up.circle"}
+        icon={PROVIDER_VERSION_ICONS[does.kind]}
         label={does.kind === "copy" && copied === does.command ? gt`Copied` : row.label}
         loading={row.isUpdating}
         problem={failure === null || does.kind !== "update" ? undefined : gt`Update failed`}
@@ -168,7 +174,6 @@ export function ProviderProgramSection({
           megabytes,
           m,
         );
-  if (program === null && !children) return null;
   const signingIn =
     auth.data?.phase === "starting" ||
     auth.data?.phase === "waiting" ||
@@ -177,21 +182,29 @@ export function ProviderProgramSection({
   const disabled = pending || signingIn || auth.error !== null || installation.error !== null;
   const operationId = program?.running?.operationId;
   const problem = error ?? installation.error ?? program?.problem ?? null;
-  const confirmRemoval = () =>
+  const confirmRemoval = (name: string) =>
     void Dialog.confirm({
-      title: gt`Remove the downloaded ${{ provider: program!.name }} runtime from ${{ environment: environment.label }}?`,
+      title: gt`Remove the downloaded ${{ provider: name }} runtime from ${{ environment: environment.label }}?`,
       message: gt`Your sign-in and thread history are kept.`,
       confirmText: gt`Remove`,
       destructive: true,
       onConfirm: () => void run(() => remove(target!)),
     });
+  const hasRows =
+    children ||
+    problem !== null ||
+    program?.status ||
+    program?.running ||
+    program?.action ||
+    program?.canRemove;
+  if (!hasRows) return null;
   return (
     <SettingsSection
       title={gt`Runtime`}
       separated
       footer={[...(program?.notes ?? []), footer].filter(Boolean).join("\n") || undefined}
     >
-      {program === null ? null : (
+      {!program?.status ? null : (
         <ListRowLayout key="status" label={program.name} description={program.status} />
       )}
       {problem === null ? null : (
@@ -232,7 +245,7 @@ export function ProviderProgramSection({
           tone="danger"
           label={gt`Remove downloaded runtime`}
           disabled={disabled}
-          onPress={confirmRemoval}
+          onPress={() => confirmRemoval(program.name)}
         />
       ) : null}
       {children}

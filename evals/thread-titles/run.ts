@@ -113,11 +113,13 @@ await Effect.runPromise(
         });
         return { generated, linkedContextDigest };
       }).pipe(Effect.timed);
+      // A declined regeneration leaves the thread's title as it was.
+      const title = generated.declined ? fixture.previousTitle : generated.title;
       const oldTitle = previous?.title ?? fixture.previousTitle;
       const newFirst = NodeCrypto.randomInt(2) === 0;
       results.push({
         id: fixture.id,
-        title: generated.title,
+        title,
         latencyMs: Duration.toMillis(elapsed),
         needsRefinement: generated.needsRefinement ?? false,
         linkedContextDigest,
@@ -127,8 +129,8 @@ await Effect.runPromise(
         source: fixture.source,
         request: fixture.request,
         rubric: fixture.rubric,
-        A: newFirst ? generated.title : oldTitle,
-        B: newFirst ? oldTitle : generated.title,
+        A: newFirst ? title : oldTitle,
+        B: newFirst ? oldTitle : title,
         preferred: "",
         subjectAccuracy: "",
         recognitionAmongNearbyThreads: "",

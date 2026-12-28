@@ -14,7 +14,12 @@ function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMo
   const active = input.ownerDocument.activeElement;
   const dialog = input.closest<HTMLElement>('[role="dialog"]');
   const onShell = !active || active === input.ownerDocument.body || active === dialog;
-  if (onShell || active === input || (isMount && dialog?.contains(active))) {
+  // The opener may still have focus until the browser processes the workspace's inert flag.
+  if (
+    onShell ||
+    active === input ||
+    (isMount && (dialog?.contains(active) || active.closest("[inert]")))
+  ) {
     (disabled ? dialog : input)?.focus();
   }
 }
@@ -24,6 +29,11 @@ export interface PendingInputSelection {
   readonly start: number | null;
   readonly end: number | null;
   readonly direction: "forward" | "backward" | "none" | null;
+}
+
+export interface CommandPaletteInitialInput {
+  readonly query: string | undefined;
+  readonly selectionRef: RefObject<PendingInputSelection | null>;
 }
 
 function restorePendingSelection(
@@ -44,7 +54,8 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
   readonly footerTrailing?: ReactNode;
   readonly inputAccessory?: ReactNode;
   readonly inputProps: ComponentProps<typeof CommandInput>;
-  readonly pendingSelectionRef?: RefObject<PendingInputSelection | null>;
+  readonly captureSelectionRef?: RefObject<PendingInputSelection | null>;
+  readonly pendingSelectionRef?: RefObject<PendingInputSelection | null> | undefined;
   readonly panelSize?: "list" | "tall-list" | "fill";
   readonly showBackHint?: boolean;
   readonly testId?: string;
@@ -57,6 +68,7 @@ export function CommandPaletteContent({
   footerTrailing,
   inputAccessory,
   inputProps,
+  captureSelectionRef,
   pendingSelectionRef,
   panelSize = "list",
   showBackHint,
@@ -73,7 +85,19 @@ export function CommandPaletteContent({
             autoFocus={false}
             {...inputProps}
             ref={(input) => {
-              if (!input) return;
+              if (!input) {
+                // Read the old input at detachment, including caret moves that never changed its value.
+                const previous = mountedInputRef.current;
+                if (captureSelectionRef && previous) {
+                  captureSelectionRef.current = {
+                    value: previous.value,
+                    start: previous.selectionStart,
+                    end: previous.selectionEnd,
+                    direction: previous.selectionDirection,
+                  };
+                }
+                return;
+              }
               const isMount = mountedInputRef.current !== input;
               mountedInputRef.current = input;
               restorePendingSelection(input, pendingSelectionRef);
