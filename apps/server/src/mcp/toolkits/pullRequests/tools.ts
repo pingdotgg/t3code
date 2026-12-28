@@ -730,7 +730,10 @@ export const ReadPullRequestResult = Schema.Struct({
   diff: Schema.optional(
     Schema.Struct({
       patch: Schema.optional(Schema.String),
-      files: Schema.optional(Schema.String).annotate({ description: "git diff --numstat" }),
+      files: Schema.optional(Schema.String).annotate({
+        description:
+          "Additions, deletions, path and change details. - for binary, ? for unknown counts.",
+      }),
       patchFile: Schema.optional(Schema.String).annotate({
         description: "Holds the patch when it is too large to return.",
       }),
