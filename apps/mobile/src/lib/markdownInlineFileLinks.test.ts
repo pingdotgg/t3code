@@ -37,6 +37,12 @@ describe("absolute paths in prose", () => {
     expect(rewrite("see /tmp/*.log")).toBe("see /tmp/*.log");
   });
 
+  it("become links inside emphasis when no other path is in the text", () => {
+    expect(rewrite("Saved **/tmp/my_report.md**.")).toBe(
+      "Saved **[/tmp/my_report.md](</tmp/my_report.md>)**.",
+    );
+  });
+
   it("links drive paths as written, except on a host that cannot open them", () => {
     const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
