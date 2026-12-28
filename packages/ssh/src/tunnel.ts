@@ -72,6 +72,8 @@ const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
 const REMOTE_MIGRATION_GRACE_MS = 120_000;
+// A server that finishes migrating during the grace gets another full readiness wait.
+const REMOTE_MIGRATION_WAIT_MS = REMOTE_MIGRATION_GRACE_MS + REMOTE_READY_TIMEOUT_MS;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
@@ -98,16 +100,16 @@ const REMOTE_UPDATE_WAIT_MS =
 // last poll adds a reuse probe.
 const REMOTE_OWNER_WAIT_MS =
   REMOTE_READY_TIMEOUT_MS + REMOTE_REUSE_READY_TIMEOUT_MS + SSH_READY_PROBE_TIMEOUT_MS;
-// The lock covers two reuse probes, readiness, migration grace, three server exit waits,
+// The lock covers two reuse probes, readiness, the migration wait, three server exit waits,
 // the runtime record wait, the update wait and the owner wait. Each probe can overrun
 // its deadline by one request.
 const REMOTE_LAUNCH_LOCK_WAIT_SECONDS = Math.ceil(
   (REMOTE_READY_TIMEOUT_MS +
-    REMOTE_MIGRATION_GRACE_MS +
+    REMOTE_MIGRATION_WAIT_MS +
     2 * REMOTE_REUSE_READY_TIMEOUT_MS +
     3 * REMOTE_PID_EXIT_WAIT_MS +
     REMOTE_RUNTIME_RECORD_WAIT_SECONDS * 1000 +
-    5 * SSH_READY_PROBE_TIMEOUT_MS +
+    6 * SSH_READY_PROBE_TIMEOUT_MS +
     REMOTE_UPDATE_WAIT_MS +
     REMOTE_OWNER_WAIT_MS) /
     1000,
@@ -116,7 +118,7 @@ const REMOTE_LAUNCH_TIMEOUT_MS =
   REMOTE_LAUNCH_LOCK_WAIT_SECONDS * 1000 +
   REMOTE_UPDATE_WAIT_MS +
   REMOTE_OWNER_WAIT_MS +
-  REMOTE_MIGRATION_GRACE_MS +
+  REMOTE_MIGRATION_WAIT_MS +
   REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 
 export interface RemoteT3RunnerOptions {
@@ -912,9 +914,17 @@ server_migrating() {
     grep -Fq -e ${shellSingleQuote(DATABASE_MIGRATIONS_STARTED_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATION_PROGRESS_MESSAGE)} "$LOG_FILE" &&
     ! grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
 }
+server_migrated() {
+  server_running "$REMOTE_PID" &&
+    grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
+}
 wait_for_new_server() {
   wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0
-  server_migrating && wait_ready "@@T3_MIGRATION_GRACE_MS@@"
+  if server_migrating; then
+    wait_ready "@@T3_MIGRATION_GRACE_MS@@" && return 0
+  fi
+  # Migrations can use up a wait, so the server gets a full one after them.
+  server_migrated && wait_ready "@@T3_READY_TIMEOUT_MS@@"
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
@@ -1534,10 +1544,10 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: remoteLoginShellArgs(launchArgs),
       stdin: buildRemoteLaunchScript(runner),
-      // The fixed archive budget must cover migration grace for the lock holder and our launch.
+      // The fixed archive budget must cover the migration wait for the lock holder and our launch.
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS + 2 * REMOTE_MIGRATION_GRACE_MS,
+        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS + 2 * REMOTE_MIGRATION_WAIT_MS,
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
