@@ -2738,6 +2738,36 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps the safe exit hint on a failed turn without exposing extension output",
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi();
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const stderr = new TextEncoder().encode(
+        "Error: This extension ctx is stale after session replacement.\nAPI_KEY=super-secret\n",
+      );
+      const spawner = ChildProcessSpawner.make((cmd) =>
+        fake.spawner.spawn(cmd).pipe(
+          Effect.map((child) =>
+            ChildProcessSpawner.makeHandle({
+              ...child,
+              exitCode: Deferred.await(exited),
+              stderr: Stream.fromEffect(Deferred.await(exited).pipe(Effect.as(stderr))),
+            }),
+          ),
+        ),
+      );
+      const { thread } = yield* openPi({ fake, spawner });
+      const turn = yield* beginTurn(thread, fake);
+      yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+      yield* fake.closeStdout;
+      const failed = yield* turn.awaitTerminal();
+      assert.equal(failed.status, "failed");
+      assert.include(failed.failure?.message ?? "", "Pi extension");
+      assert.notInclude(failed.failure?.message ?? "", "super-secret");
+    }),
+  );
+
+  piTest(
     "does not report an unread steer as delivered when Pi exits",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -4109,15 +4139,39 @@ describe("PiRpc framing", () => {
 });
 
 describe("PiRpc early process exit", () => {
-  it.effect("reports a nonzero exit code instead of an unexplained stdout close", () =>
+  it.effect.each([
+    { name: "unknown error", chunks: ["API_KEY=super-secret\n"], expected: undefined },
+    {
+      name: "stale extension after session replacement",
+      chunks: [
+        "Error: This extension ctx is ",
+        "stale after session replacement or reload.\r\n    at /private/extension.js\nAPI_KEY=super-secret\n",
+      ],
+      expected: /extension used an outdated session/,
+    },
+    {
+      name: "a file blocking directory creation",
+      chunks: ["Error: ENOTDIR: ", "not a directory, mkdir '/private/super-secret'"],
+      expected: /could not create a directory/,
+    },
+    {
+      name: "a later unknown error",
+      chunks: [
+        "Error: This extension ctx is stale after session replacement\n",
+        "TypeError: super-secret\n",
+      ],
+      expected: undefined,
+    },
+  ])("reports the exit code for $name without copying stderr", ({ chunks, expected }) =>
     Effect.gen(function* () {
       const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(1));
+      const stderr = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const spawner = ChildProcessSpawner.make(() =>
         Effect.succeed(
           makeFakeChildHandle({
             exitCode,
             exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
-            stderr: Stream.fromIterable([new TextEncoder().encode("API_KEY=super-secret\n")]),
+            stderr: Stream.fromQueue(stderr),
           }),
         ),
       );
@@ -4128,13 +4182,17 @@ describe("PiRpc early process exit", () => {
         env: {},
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
+      for (const chunk of chunks) yield* Queue.offer(stderr, new TextEncoder().encode(chunk));
+      yield* Queue.end(stderr);
       const error = yield* Queue.take(connection.events).pipe(Effect.flip);
       assert.deepInclude(error, {
         _tag: "PiRpcError",
         operation: "read",
         detail: "pi process exited with code 1",
       });
-      for (const secret of ["API_KEY", "super-secret"]) {
+      if (expected) assert.match(error.message, expected);
+      else assert.equal(error.message, "Pi RPC read failed: pi process exited with code 1.");
+      for (const secret of ["API_KEY", "super-secret", "/private", "extension ctx"]) {
         assert.notInclude(error.detail ?? "", secret);
         assert.notInclude(error.message, secret);
       }
