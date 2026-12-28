@@ -7,6 +7,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Incidents from "./Incidents.ts";
 import * as PublicSite from "./publicSite.ts";
 import * as Resources from "./resources.ts";
+import * as Uptime from "./Uptime.ts";
 
 export class PublicWorker extends Cloudflare.Worker<PublicWorker, {}>()("Public") {}
 
@@ -22,7 +23,7 @@ export const layer = PublicWorker.make(
   Effect.gen(function* () {
     const database = yield* Cloudflare.D1.QueryDatabase(yield* Resources.Database);
     const { adminDomain } = yield* Resources.StatusDeployment;
-    const runtime = Incidents.layer.pipe(
+    const runtime = Layer.mergeAll(Incidents.layer, Uptime.layer).pipe(
       Layer.provide(Layer.effect(Incidents.Database, database.raw)),
     );
     return {

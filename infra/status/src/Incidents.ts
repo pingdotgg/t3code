@@ -21,10 +21,10 @@ export interface Incident {
 
 const PAST_INCIDENTS = 5;
 
-const CONNECT_TITLES = {
-  problems: "T3 Connect is having problems",
-  down: "T3 Connect is down",
-} satisfies Record<typeof Level.Type, string>;
+const connectTitle = (level: typeof Level.Type, resolved: boolean) =>
+  level === "down"
+    ? `T3 Connect ${resolved ? "was" : "is"} down`
+    : `T3 Connect ${resolved ? "had" : "is having"} problems`;
 
 export class IncidentsStorageError extends Schema.TaggedError<IncidentsStorageError>()(
   "IncidentsStorageError",
@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
         id: row.id,
         service: row.service,
         level: row.level,
-        title: row.title ?? CONNECT_TITLES[row.level],
+        title: row.title ?? connectTitle(row.level, row.resolved_at !== null),
         startedAt: row.started_at,
         resolvedAt: row.resolved_at,
         updates: updateRows

@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 
 import { pageHeaders } from "./html.ts";
 import * as Incidents from "./Incidents.ts";
-import { renderIncidents, renderUnknown, statusJson } from "./publicPage.ts";
+import { renderStatus, renderUnknown, statusJson } from "./publicPage.ts";
+import * as Uptime from "./Uptime.ts";
 
 /** Browsers always revalidate, so a reload is never older than the shared copy. */
 const CACHE_CONTROL = "public, max-age=0, s-maxage=15";
@@ -35,18 +36,19 @@ export const handle = Effect.fn("StatusPage.handle")(function* (
 
   const now = yield* Clock.currentTimeMillis;
   const incidents = yield* Incidents.Incidents;
-  const listed = yield* incidents.list.pipe(
+  const uptime = yield* Uptime.Uptime;
+  const read = yield* Effect.all([incidents.list, uptime.list], { concurrency: 2 }).pipe(
     Effect.tapError((error) => Effect.logError(error.message, { cause: error.cause })),
     Effect.option,
   );
-  const known = listed._tag === "Some";
+  const known = read._tag === "Some";
   const response =
     url.pathname === "/"
-      ? new Response(known ? renderIncidents(listed.value, now) : renderUnknown(now), {
+      ? new Response(known ? renderStatus(...read.value, now) : renderUnknown(now), {
           status: known ? 200 : 503,
           headers: { ...pageHeaders("'none'"), "cache-control": CACHE_CONTROL },
         })
-      : Response.json(statusJson(known ? listed.value : []), {
+      : Response.json(known ? statusJson(...read.value) : statusJson([], []), {
           status: known ? 200 : 503,
           headers: { ...jsonHeaders, "cache-control": CACHE_CONTROL },
         });

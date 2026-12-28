@@ -1,8 +1,8 @@
 # Status page
 
-`status.t3.codes` tells people when T3 Connect or another part of T3 Code is broken. Maintainers post
-to it from a phone. It shares no database, sign-in, or deploy with the relay, so it keeps working
-when T3 Connect doesn't.
+`status.t3.codes` shows whether T3 Connect, the web app and the website work, and how they did over the
+last 90 days. Maintainers post problems to it from a phone. It shares no database, sign-in, or deploy
+with the relay, so it keeps working when T3 Connect doesn't.
 
 ## Post a problem
 
@@ -15,17 +15,35 @@ when T3 Connect doesn't.
 The public page and `status.json` follow within 15 seconds. If the page itself is down, which
 includes any Cloudflare outage, pin a GitHub issue instead.
 
+## What the checks do
+
+Every minute the page requests `relay.t3.codes/health`, `app.t3.codes` and `t3.codes/download`. A
+service shows "Problems" after two bad minutes in a row, "Down" after three failing ones, and recovers
+after five good ones. T3 Connect also counts as failing when `/health` takes 4 seconds or longer: it
+mostly kept answering 200 during the outage of 27 December 2026, while connecting timed out.
+
+**The checks never announce an outage.** They change a service's row, its bar and its uptime. The
+banner and `status.json` report a problem only once a maintainer posts one.
+
+The bars and percentages count what the checks measured. A problem that only a maintainer noticed is
+listed under "Past incidents" but leaves no mark on the bars. The website check doesn't cover the
+download files, which GitHub serves.
+
+T3 Connect's history from 7 to 27 December 2026 comes from the relay's traces, judged by nearly the
+same limits (`migrations/0003_december_2026.sql`).
+
 ## How it is built
 
 Two Workers share one D1 database:
 
-- **Public** (`status.t3.codes`) serves the page and `status.json`. It has no code that writes.
-- **Admin** (`status-admin.t3.codes`) holds the forms. It is a Worker of its own so that Cloudflare
-  Access covers every address it has, instead of one path of the public site.
+- **Public** (`status.t3.codes`) serves the page and `status.json`. It only reads.
+- **Admin** (`status-admin.t3.codes`) does all the writing: the forms, and the checks. It is a Worker
+  of its own so that Cloudflare Access covers every address it has, instead of one path of the public
+  site.
 
-`status.json` is what the apps will read. `connect.state` is `problems`, `down`, or `unknown`. It
-never says "working", because nothing checks T3 Connect automatically yet. Problems outside
-T3 Connect appear only under `incidents`, so an app can't mistake them for a T3 Connect outage.
+`status.json` is what the apps will read. `connect.state` is `problems` or `down` when a maintainer
+says so, `working` when the last check was fine, and `unknown` otherwise. Problems outside T3 Connect
+appear only under `incidents`, so an app can't mistake them for a T3 Connect outage.
 
 ## Deploy
 

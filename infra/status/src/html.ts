@@ -36,50 +36,34 @@ export const html = (strings: TemplateStringsArray, ...values: ReadonlyArray<Int
 /** The same tag under the name the formatter knows. */
 export const css = html;
 
-type Mark = "problems" | "down" | "clear" | "unknown";
+type Mark = "working" | "problems" | "down" | "clear" | "unknown";
 
 // Shape as well as color tells the states apart.
 const MARKS: Record<Mark, Html> = {
-  problems: html`<path
-      d="M10 1.2 19.4 18H.6z"
-      fill="#fbb315"
-      stroke="#fbb315"
-      stroke-width="1.4"
-      stroke-linejoin="round"
-    /><path d="M10 7v5.2M10 15v.2" stroke="#000" stroke-width="2.2" stroke-linecap="round" />`,
-  down: html`<path d="M6.1.6h7.8l5.5 5.5v7.8l-5.5 5.5H6.1L.6 13.9V6.1z" fill="#dc3c3d" /><path
+  working: html`<circle cx="10" cy="10" r="9.5" fill="currentColor" /><path
+      class="cut"
+      d="m5.8 10.4 2.8 2.8 5.6-6"
+    />`,
+  problems: html`<path d="M10 .6 19.8 18.6H.2z" fill="currentColor" /><path
+      class="cut"
+      d="M10 7v5.2M10 15v.2"
+    />`,
+  down: html`<path d="M6.1.6h7.8l5.5 5.5v7.8l-5.5 5.5H6.1L.6 13.9V6.1z" fill="currentColor" /><path
+      class="cut"
       d="m6.6 6.6 6.8 6.8m0-6.8-6.8 6.8"
-      stroke="#000"
-      stroke-width="2.2"
-      stroke-linecap="round"
     />`,
-  clear: html`<circle cx="10" cy="10" r="8.6" fill="none" stroke="#a3a3a3" stroke-width="2" /><path
+  clear: html`<circle class="line" cx="10" cy="10" r="8.6" /><path
+      class="line"
       d="m6.2 10.3 2.6 2.6 5-5.4"
-      fill="none"
-      stroke="#a3a3a3"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
     />`,
-  unknown: html`<circle
-      cx="10"
-      cy="10"
-      r="8.6"
-      fill="none"
-      stroke="#a3a3a3"
-      stroke-width="2"
-      stroke-dasharray="3.4 2.6"
-    /><path
+  unknown: html`<circle class="line" cx="10" cy="10" r="8.6" stroke-dasharray="3.4 2.6" /><path
+      class="line"
       d="M7.6 7.8c.2-3 5-2.8 4.8 0-.1 1.7-2.4 1.8-2.4 3.5M10 14.2v.2"
-      fill="none"
-      stroke="#a3a3a3"
-      stroke-width="1.9"
-      stroke-linecap="round"
     />`,
 };
 
 export const mark = (name: Mark) =>
-  html`<svg class="mark" viewBox="0 0 20 20" aria-hidden="true">${MARKS[name]}</svg>`;
+  html`<svg class="mark ${name}" viewBox="0 0 20 20" aria-hidden="true">${MARKS[name]}</svg>`;
 
 const LOGO = html`<svg class="logo" viewBox="0 0 128 128" aria-hidden="true">
   <path
@@ -148,6 +132,34 @@ const STYLE = css`
     flex: none;
     margin-top: 0.08em;
   }
+  .mark path,
+  .mark circle {
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .cut,
+  .line {
+    fill: none;
+    stroke: var(--cut, #000);
+    stroke-width: 2.2;
+  }
+  .line {
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+  .mark.working {
+    color: #0aac23;
+  }
+  .mark.problems {
+    color: #fbb315;
+  }
+  .mark.down {
+    color: #dc3c3d;
+  }
+  .mark.clear,
+  .mark.unknown {
+    color: #a3a3a3;
+  }
   .now {
     display: flex;
     gap: 14px;
@@ -162,29 +174,10 @@ const STYLE = css`
   .incident {
     margin-top: 44px;
   }
-  .say {
-    margin-top: 14px;
-    font-size: 17px;
-    color: #d4d4d4;
-  }
   .quiet {
     margin-top: 8px;
     font-size: 14px;
     color: #a3a3a3;
-  }
-  h3 {
-    margin-top: 28px;
-    font-size: 15px;
-    font-weight: 600;
-  }
-  h3 + p {
-    margin-top: 6px;
-    color: #d4d4d4;
-  }
-  ul {
-    margin-top: 6px;
-    padding-left: 1.15em;
-    color: #d4d4d4;
   }
   .log {
     margin-top: 10px;
@@ -204,30 +197,6 @@ const STYLE = css`
     margin: 0;
     white-space: pre-line;
     overflow-wrap: anywhere;
-  }
-  .past {
-    margin-top: 64px;
-  }
-  .past h2 {
-    font-size: 20px;
-    letter-spacing: -0.01em;
-  }
-  .past details {
-    border-top: 1px solid #262626;
-    padding: 14px 0;
-  }
-  .past details:first-of-type {
-    margin-top: 14px;
-  }
-  summary {
-    cursor: pointer;
-    overflow-wrap: anywhere;
-  }
-  summary span {
-    display: block;
-    color: #a3a3a3;
-    font-size: 14px;
-    margin-left: 1.05em;
   }
   footer {
     margin-top: 56px;

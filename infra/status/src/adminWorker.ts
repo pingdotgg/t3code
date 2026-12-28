@@ -1,9 +1,11 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AdminSite from "./adminSite.ts";
+import * as Checks from "./Checks.ts";
 import * as Incidents from "./Incidents.ts";
 import * as Resources from "./resources.ts";
 
@@ -13,8 +15,8 @@ export class AdminWorker extends Cloudflare.Worker<AdminWorker, {}>()("Admin") {
 const MAINTAINER_DOMAINS = ["ping.gg", "t3.tools"];
 
 /**
- * A Worker of its own, so Access covers every address it has and the public Worker has no code
- * that writes.
+ * Does all the writing: the forms and the check every minute. It is a Worker of its own so that
+ * Access covers every address it has and the public Worker only ever reads.
  */
 export const layer = AdminWorker.make(
   Resources.StatusDeployment.pipe(
@@ -40,8 +42,14 @@ export const layer = AdminWorker.make(
   ),
   Effect.gen(function* () {
     const database = yield* Cloudflare.D1.QueryDatabase(yield* Resources.Database);
-    const runtime = Incidents.layer.pipe(
-      Layer.provide(Layer.effect(Incidents.Database, database.raw)),
+    const layerDatabase = Layer.effect(Incidents.Database, database.raw);
+    const runtime = Incidents.layer.pipe(Layer.provide(layerDatabase));
+    yield* Cloudflare.Workers.cron("* * * * *", ({ scheduledTime }) =>
+      Checks.Checks.pipe(
+        Effect.flatMap((checks) => checks.run(scheduledTime)),
+        Effect.tapError((error) => Effect.logError(error.message, { cause: error.cause })),
+        Effect.provide(Checks.layer.pipe(Layer.provide([layerDatabase, FetchHttpClient.layer]))),
+      ),
     );
     return {
       fetch: Effect.gen(function* () {
@@ -51,7 +59,9 @@ export const layer = AdminWorker.make(
         return HttpServerResponse.fromWeb(yield* AdminSite.handle(request, identity?.email));
       }).pipe(Effect.provide(runtime)),
     };
-  }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),
+  }).pipe(
+    Effect.provide([Cloudflare.D1.QueryDatabaseBinding, Cloudflare.Workers.CronEventSourceLive]),
+  ),
 );
 
 export default layer;
