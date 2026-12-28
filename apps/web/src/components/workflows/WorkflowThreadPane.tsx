@@ -76,13 +76,11 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   );
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
-  // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
-    openToolDiff: openFull,
     runShellCommand: openFull,
   };
-  // So does the side panel: a subagent or folder opened in it would stay out of sight here.
+  // Panel actions, including file diffs, must reveal the full thread page.
   const showPanel = useEffectEvent(openFull);
   const { environmentId, threadId } = threadRef;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this thread's page with the panel store while the run shows the thread

@@ -284,7 +284,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <DiffPanel
             key={scopedThreadKey(threadRef)}
             threadRef={props.serverThreadRef}
-            composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
             projectId={

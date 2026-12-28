@@ -224,16 +224,15 @@ describe("resolveActiveReferenceCopyTarget", () => {
     });
   });
 
-  it("copies turn file paths and commit SHAs in diff surfaces, falling back for branch diffs", () => {
+  it("copies workbench file paths and commit SHAs in diff surfaces, falling back for branch diffs", () => {
     expect(
       resolveActiveReferenceCopyTarget({
-        activeSurface: { id: "diff", kind: "diff" },
-        diffSelection: {
-          kind: "turn",
-          turnId: "run-1" as never,
-          filePath: "src/index.ts",
-          revealRequestId: 1,
+        activeSurface: {
+          id: "diff",
+          kind: "diff",
+          target: { path: "src/index.ts", mode: "review" },
         },
+        diffSelection: { kind: "commit", sha: "abc1234", baseRef: "main" },
         workspaceRoot: "/repo",
         thread,
       }),

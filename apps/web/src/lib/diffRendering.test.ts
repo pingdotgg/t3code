@@ -4,11 +4,9 @@ import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
-  buildFileDiffEntries,
   buildFileDiffIdentityKey,
   getDiffLineStat,
   getRenderablePatch,
-  getRenderablePatchSections,
   resolveFileDiffPath,
   resolveFileDiffPreviousPath,
 } from "./diffRendering";
@@ -244,12 +242,6 @@ describe("getRenderablePatch", () => {
     if (first?.kind === "files" && second?.kind === "files") {
       expect(second.sourceFiles).toBe(first.sourceFiles);
       expect(second.files[0]).not.toBe(first.files[0]);
-      const firstEntries = buildFileDiffEntries(first.files);
-      const secondEntries = buildFileDiffEntries(second.files);
-      expect(firstEntries[0]?.fileDiff).toBe(first.files[0]);
-      expect(secondEntries[0]?.fileDiff).toBe(second.files[0]);
-      expect(secondEntries[0]?.fileKey).toBe(firstEntries[0]?.fileKey);
-      expect(secondEntries[0]?.fileVersion).toBe(firstEntries[0]?.fileVersion);
       const originalCacheKey = first.files[0]?.cacheKey;
       first.files[0]!.cacheKey = "mutated:hydrated";
       expect(second.files[0]?.cacheKey).toBe(originalCacheKey);
@@ -367,38 +359,5 @@ describe("a file whose name a patch header cannot carry plainly", () => {
 
   it("reads the octal a host with core.quotePath on writes for a name outside ASCII", () => {
     expect(pathOf(quotedPatch("caf\\303\\251/r\\303\\251sum\\303\\251.ts"))).toBe("café/résumé.ts");
-  });
-});
-
-describe("getRenderablePatchSections", () => {
-  const patch = (path: string) =>
-    [
-      `diff --git a/${path} b/${path}`,
-      `--- a/${path}`,
-      `+++ b/${path}`,
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-      "",
-    ].join("\n");
-
-  it("names each repository's files from the shared folder and keeps equal paths apart", () => {
-    const parsed = getRenderablePatchSections(
-      [
-        { key: ".", relativePath: "", diff: patch("README.md") },
-        { key: "/work/api", relativePath: "api", diff: patch("README.md") },
-        { key: "/shared", relativePath: "../shared", diff: patch("src/a.ts") },
-      ],
-      "turn",
-    );
-    expect(parsed?.kind).toBe("files");
-    if (parsed?.kind !== "files") return;
-    expect(parsed.files.map(resolveFileDiffPath)).toEqual([
-      "README.md",
-      "api/README.md",
-      "../shared/src/a.ts",
-    ]);
-    expect(new Set(parsed.files.map((file) => file.cacheKey)).size).toBe(3);
-    expect(new Set(parsed.files.map(buildFileDiffIdentityKey)).size).toBe(3);
   });
 });

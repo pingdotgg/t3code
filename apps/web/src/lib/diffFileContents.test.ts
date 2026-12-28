@@ -1,9 +1,9 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createGitDiffFileContentsLoader } from "./diffFileContents";
+import { createPullRequestDiffFileContentsLoader } from "./diffFileContents";
 import { getRenderablePatch } from "./diffRendering";
 
 const originalLines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`);
@@ -42,20 +42,18 @@ function partialFileDiff(): FileDiffMetadata {
 }
 
 function loaderReturning(oldContents: string, newContents: string) {
-  return createGitDiffFileContentsLoader(
+  return createPullRequestDiffFileContentsLoader(
     async () => AsyncResult.success({ oldContents, newContents }),
     {
       environmentId: EnvironmentId.make("environment-diff-contents-test"),
-      cwd: "/repo",
-      sourceKind: "working-tree",
-      baseRef: null,
-      headRef: null,
+      reference: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
+      commit: null,
       cacheKey: "diff-hash",
     },
   );
 }
 
-describe("createGitDiffFileContentsLoader", () => {
+describe("createPullRequestDiffFileContentsLoader", () => {
   it("loads contents that still reproduce the patch", async () => {
     const loaded = await loaderReturning(
       toContents(originalLines),

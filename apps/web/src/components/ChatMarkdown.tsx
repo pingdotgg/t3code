@@ -164,7 +164,6 @@ import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
 import { FileLinkOpenerContext } from "./files/fileLinkOpener";
-import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
@@ -1237,17 +1236,23 @@ function useChatMarkdownState(
       openPanel(() => openAt(match === null ? panelPath : projectPanelPath(match)));
     })();
   };
-  // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
-  // offers no diff.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     const linkPath = fileLinkMeta.workspaceRelativePath;
-    if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
-    if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
+    if (
+      !threadRef ||
+      linkPath === null ||
+      !cwd ||
+      cwd !== threadPanelRoot(rightPanelHostRef(threadRef))
+    )
+      return null;
     const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);
     if (found === null) return null;
     return () => {
-      useDiffPanelStore.getState().selectTurn(threadRef, found.summary.runId, found.path);
-      useRightPanelStore.getState().open(threadRef, "diff");
+      useRightPanelStore.getState().openDiff(rightPanelHostRef(threadRef), {
+        path: found.path,
+        ...(fileLinkMeta.line ? { line: fileLinkMeta.line } : {}),
+        mode: "review",
+      });
     };
   };
   const fileLinkChip = (

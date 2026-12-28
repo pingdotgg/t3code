@@ -130,19 +130,6 @@ const make = Effect.gen(function* () {
     ORDER BY instr(lower(repository), lower(${query})) > 0 DESC, number DESC LIMIT 150
   `;
 
-  const readingPaths = (query: string) => sql<{
-    key: string;
-    title: string;
-    subtitle: string;
-    updatedAt: string;
-  }>`
-    SELECT target_key AS key, title, coalesce(repo_slug, head_ref) AS subtitle, updated_at AS updatedAt
-    FROM pipeline_reading_paths
-    ORDER BY (instr(lower(title), lower(${query})) > 0
-      OR instr(lower(target_key), lower(${query})) > 0) DESC, updated_at DESC
-    LIMIT 150
-  `;
-
   const localBranches = (query: string) => sql<ThreadRow>`
     SELECT ${threadColumns} FROM orchestration_v2_projection_threads
     WHERE deleted_at IS NULL AND json_extract(payload_json, '$.branch') IS NOT NULL
@@ -281,20 +268,8 @@ const make = Effect.gen(function* () {
         }));
       }
       case "review": {
-        const [saved, pullRequests, branches] = yield* Effect.all([
-          readingPaths(query),
-          reviews(query),
-          localBranches(query),
-        ]);
+        const [pullRequests, branches] = yield* Effect.all([reviews(query), localBranches(query)]);
         return [
-          ...saved.map(({ key, title, subtitle, updatedAt }) => ({
-            uri: formatReferenceUri(kind, key),
-            kind,
-            title,
-            subtitle,
-            terms: key,
-            updatedAt,
-          })),
           ...pullRequests.map(({ host, repository, number }) => {
             const id = `${host}/${repository}#${number}`;
             return {
@@ -527,38 +502,6 @@ const make = Effect.gen(function* () {
         };
       }
       case "review": {
-        const [saved] = yield* sql<{
-          title: string;
-          files: number;
-          slices: number;
-          body: string | null;
-        }>`
-          SELECT title, json_array_length(version_json, '$.version.files') AS files,
-                 json_array_length(version_json, '$.version.slices') AS slices,
-                 ${
-                   full
-                     ? sql`json_object(
-                   'base', base_ref, 'head', head_ref, 'headSha', head_sha,
-                   'files', version_json -> '$.version.files',
-                   'slices', version_json -> '$.version.slices',
-                   'outside', version_json -> '$.version.outside',
-                   'locations', (
-                     SELECT json_group_object(key, json_object(
-                       'path', value ->> '$.path', 'label', value ->> '$.label',
-                       'line', value ->> '$.line', 'end', value ->> '$.end', 'side', value ->> '$.side'
-                     )) FROM json_each(version_json, '$.version.nodes')
-                   )
-                 )`
-                     : sql`NULL`
-                 } AS body
-          FROM pipeline_reading_paths WHERE target_key = ${ref.id}
-        `;
-        if (saved)
-          return {
-            title: saved.title,
-            summary: `Reading path · ${saved.files} changed files · ${saved.slices} slices`,
-            ...(saved.body === null ? {} : { body: saved.body.slice(0, extractFullLimit) }),
-          };
         const pullRequest = positiveReview.exec(ref.id);
         if (pullRequest) {
           const [row] = yield* sql<{ body: string }>`

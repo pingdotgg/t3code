@@ -78,6 +78,20 @@ export interface DiffDestination {
   readonly mode?: DiffMode;
   readonly maximize?: boolean;
 }
+export function resolveDiffDestination(
+  data: Api.WorkspaceSnapshot,
+  destination: DiffDestination | undefined,
+) {
+  const path = destination?.path;
+  if (!path || destination.service || data.services.length < 2 || data.files.includes(path)) {
+    return destination;
+  }
+  const service = data.services.find(({ name }) => path.startsWith(name + "/"));
+  return service
+    ? { ...destination, service: service.name, path: path.slice(service.name.length + 1) }
+    : destination;
+}
+
 interface Step {
   symbol: string;
   kind: string;

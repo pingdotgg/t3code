@@ -144,7 +144,10 @@ export function useOpenChangeRequestLink(
           pullNumber: number,
           mode: "review",
           ...(linkAnchor.kind === "diff"
-            ? { digest: linkAnchor.digest, line: linkAnchor.range?.start ?? 1 }
+            ? {
+                digest: linkAnchor.digest,
+                ...(linkAnchor.range && { line: linkAnchor.range.start }),
+              }
             : {}),
         });
         return true;

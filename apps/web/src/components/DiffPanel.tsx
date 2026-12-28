@@ -1,5 +1,8 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { DiffDestination, DiffMode } from "@t3tools/client-runtime/state/pipelineReadingPath";
+import {
+  resolveDiffDestination,
+  type DiffDestination,
+  type DiffMode,
+} from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { pullRequestDiffPathMatches } from "@t3tools/shared/pullRequestAnchor";
@@ -19,12 +22,11 @@ import {
   X,
 } from "lucide-react";
 import { useGT } from "gt-react";
-import { type CSSProperties, lazy, Suspense, useEffect, useState } from "react";
+import { type CSSProperties, Suspense, useEffect, useState } from "react";
 import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useEnvironmentQuery } from "~/state/query";
-import { useDiffPanelStore } from "~/diffPanelStore";
+import { selectThreadGitRepositoryPath, useDiffPanelStore } from "~/diffPanelStore";
 import { cn } from "~/lib/utils";
-import type { DraftId } from "~/composerDraftStore";
 import { Menu, MenuTrigger, MenuPopup, MenuItem } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { codeThemes, useCodeTheme, selectCodeTheme } from "./workbench/codeThemes";
@@ -34,12 +36,10 @@ import { QuickSearch } from "./workbench/Lookup";
 import { WorkbenchDivider } from "./workbench/WorkbenchDivider";
 import { client, FileIcon, Tool, iconClass, type WorkspaceProps } from "./workbench/common";
 
-const CheckpointDiffPanel = lazy(() => import("./CheckpointDiffPanel"));
 interface Props {
   threadRef: ScopedThreadRef | null;
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
-  composerDraftTarget: ScopedThreadRef | DraftId;
   visible: boolean;
   workspaceMutationId: string | null;
   maximized: boolean;
@@ -50,22 +50,23 @@ interface Props {
 }
 export default function DiffPanel(props: Props) {
   const { threadRef, environmentId, projectId, visible, destination, reveal } = props;
-  const key = threadRef ? scopedThreadKey(threadRef) : "";
-  const selected = useDiffPanelStore((state) => state.byThreadKey[key]);
-  const checkout = useDiffPanelStore((state) => state.gitRepositoryPathByThreadKey[key]);
-  const historical =
-    !destination && selected && selected.kind !== "branch" && selected.kind !== "unstaged";
-  if (historical || !projectId)
+  const gt = useGT();
+  const checkout =
+    useDiffPanelStore((state) => selectThreadGitRepositoryPath(state, threadRef)) ?? undefined;
+  if (!projectId) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <CheckpointDiffPanel {...props} mode="embedded" />
+      <div className="flex min-h-0 flex-1 flex-col">
         {props.maximized && (
-          <div className="absolute top-1 right-1">
+          <div className="flex h-[40px] shrink-0 items-center justify-end border-b border-border px-2">
             <Restore onClick={props.onRestore} />
           </div>
         )}
+        <div className="m-auto p-4 text-center text-xs text-muted-foreground">
+          {gt`Choose a project to inspect code.`}
+        </div>
       </div>
     );
+  }
   return (
     <Repository
       key={JSON.stringify([environmentId, projectId, destination, reveal, checkout])}
@@ -114,9 +115,9 @@ function Restore({ onClick }: { onClick: () => void }) {
 }
 function Repository(props: Props & { projectId: ProjectId; checkout: string | undefined }) {
   const gt = useGT();
-  const { projectId, environmentId, threadRef, destination, workspaceMutationId } = props;
-  const [picked, setPicked] = useState<string>();
-  const service = picked ?? destination?.service ?? (!destination ? props.checkout : undefined);
+  const { projectId, environmentId, threadRef, workspaceMutationId } = props;
+  const [destination, setDestination] = useState(props.destination);
+  const service = destination ? destination.service : props.checkout;
   const query = useEnvironmentQuery(
     client.workspace({
       environmentId,
@@ -124,7 +125,7 @@ function Repository(props: Props & { projectId: ProjectId; checkout: string | un
         projectId,
         ...(threadRef?.environmentId === environmentId ? { threadId: threadRef.threadId } : {}),
         ...(service ? { service } : {}),
-        ...(destination?.pullNumber && !picked ? { pullNumber: destination.pullNumber } : {}),
+        ...(destination?.pullNumber ? { pullNumber: destination.pullNumber } : {}),
         ...(workspaceMutationId ? { revision: workspaceMutationId } : {}),
       },
     }),
@@ -147,7 +148,7 @@ function Repository(props: Props & { projectId: ProjectId; checkout: string | un
             <button
               type="button"
               onClick={() => {
-                if (service) setPicked("");
+                if (service) setDestination({});
                 else query.refresh();
               }}
             >{gt`Retry`}</button>
@@ -155,13 +156,18 @@ function Repository(props: Props & { projectId: ProjectId; checkout: string | un
         </div>
       </div>
     );
+  const resolved = resolveDiffDestination(query.data, destination);
+  if (resolved !== destination) {
+    setDestination(resolved);
+    return null;
+  }
   return (
     <Workbench
       key={query.data.active}
       {...props}
       data={query.data}
-      destination={picked === undefined ? destination : undefined}
-      onSwitch={setPicked}
+      destination={destination}
+      onSwitch={(service) => setDestination({ service })}
     />
   );
 }
@@ -174,7 +180,7 @@ const treeOptions = {
   edge: "right",
 } as const;
 
-type Position = { path: string; line: number; column: number; mode: DiffMode };
+type Position = { path: string; line: number | undefined; column: number; mode: DiffMode };
 function Workbench({
   data,
   projectId,
@@ -189,7 +195,7 @@ function Workbench({
   const gt = useGT();
   const workspace = { data, environmentId, projectId };
   const changed = new Map(data.changes.map((entry) => [entry.path, entry]));
-  function position(path: string, line = 1, column = 1, display?: DiffMode): Position {
+  function position(path: string, line?: number, column = 1, display?: DiffMode): Position {
     const item = changed.get(path);
     return {
       path,
@@ -223,7 +229,7 @@ function Workbench({
     destination?.mode,
   );
   const [tabs, setTabs] = useState<Position[]>(initial.path ? [initial] : []);
-  const [active, setActive] = useState<Position | null>(initial.path ? initial : null);
+  const [selection, setActive] = useState<Position | null>(initial.path ? initial : null);
   const [past, setPast] = useState<Position[]>([]);
   const [future, setFuture] = useState<Position[]>([]);
   const [filesTab, setFilesTab] = useState(initial.mode === "source" || !data.changes.length);
@@ -231,7 +237,7 @@ function Workbench({
   const [drawer, setDrawer] = useState(false);
   const [folded, setFolded] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
-  const path = active?.path ?? "";
+  const path = selection?.path ?? "";
   const tree = maximized ? !folded : drawer;
   const toggle = () => {
     if (maximized) setFolded(!folded);
@@ -243,6 +249,10 @@ function Workbench({
       : null,
   );
   const hunks = doc.data?.hunks ?? [];
+  const active = selection && {
+    ...selection,
+    line: selection.line ?? (selection.mode === "review" ? hunks[0]?.first : undefined) ?? 1,
+  };
   const labels: Record<DiffMode, string> = {
     review: gt`In-Editor Review`,
     unified: gt`Unified Diff`,

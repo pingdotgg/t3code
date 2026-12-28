@@ -160,15 +160,6 @@ const make = Effect.gen(function* () {
       SELECT ${crystalColumns(sql)} FROM pipeline_crystals
       WHERE stage = 'formal' ORDER BY updated_at DESC LIMIT 150
     `.pipe(NodeSqliteClient.readOnly);
-    const reviews = yield* sql<{ source: string; text: string }>`
-      SELECT r.title AS source, (
-        SELECT group_concat(json_extract(s.value, '$.name'), char(10))
-        FROM json_each(r.version_json, '$.version.slices') s
-      ) AS text
-      FROM pipeline_reading_paths r
-      WHERE r.project_id = ${projectId}
-      ORDER BY r.updated_at DESC LIMIT 80
-    `.pipe(NodeSqliteClient.readOnly);
     const guides = yield* sql<{ source: string; text: string }>`
       SELECT g.repository || '#' || g.number AS source, (
         SELECT group_concat(json_extract(s.value, '$.title') || ': ' || json_extract(s.value, '$.summary'), char(10))
@@ -181,10 +172,6 @@ const make = Effect.gen(function* () {
           AND json_extract(pr.value, '$.host') = g.host
           AND json_extract(pr.value, '$.repository') = g.repository
           AND json_extract(pr.value, '$.number') = g.number
-      ) OR EXISTS (
-        SELECT 1 FROM pipeline_reading_paths r
-        WHERE r.project_id = ${projectId} AND g.host = 'github.com'
-          AND r.kind = 'pr' AND r.repo_slug = g.repository AND r.pull_number = g.number
       )
       ORDER BY json_extract(g.guide_json, '$.generatedAt') DESC LIMIT 60
     `.pipe(NodeSqliteClient.readOnly);
@@ -194,7 +181,7 @@ const make = Effect.gen(function* () {
         text: crystalBody(crystal),
         weight: 3,
       })),
-      ...[...reviews, ...guides].map(({ source, text }) => ({
+      ...guides.map(({ source, text }) => ({
         source,
         text: text ?? "",
         weight: 2,

@@ -4,12 +4,17 @@ import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import { diffArrays, diffWordsWithSpace } from "diff";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { digest, sourceLines } from "./diffBuilder.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Snapshot keys are computed synchronously from workspace metadata.
+import * as NodeCrypto from "node:crypto";
 import { GitObject, restricted } from "./gitSource.ts";
 import type { makeTargets } from "./targets.ts";
 import { makeNavigation } from "./navigation.ts";
 
-const snapshotId = (parts: readonly unknown[]) => digest(JSON.stringify(parts));
+const snapshotId = (parts: readonly unknown[]) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const sourceLines = (content: string) =>
+  content.split("\n").filter((line, index, lines) => index !== lines.length - 1 || line !== "");
+
 const pulls = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(
@@ -105,6 +110,25 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   const { source } = targets;
   const navigation = yield* makeNavigation;
   const snapshots = new Map<string, Snapshot>();
+  const localPull = Effect.fn("DiffWorkbench.localPull")(function* (
+    repo: { cwd: string },
+    number: number,
+    head: string,
+  ) {
+    const ref = "refs/pull/" + number;
+    const tip =
+      (yield* source.commit(repo, ref + "/head")) ??
+      (yield* source.commit(repo, "refs/remotes/origin/pull/" + number + "/head"));
+    if (tip !== head) return undefined;
+    const baseRefName = ref + "/base";
+    const baseRefOid = yield* source.commit(repo, baseRefName);
+    return {
+      number,
+      title: "#" + number,
+      baseRefName: baseRefOid ? baseRefName : undefined,
+      baseRefOid,
+    };
+  });
   const workspace = Effect.fn("DiffWorkbench.workspace")(function* (
     input: typeof Api.WorkspaceRequest.Type,
   ) {
@@ -164,7 +188,10 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
                       (root !== repo || !input.pullNumber || input.pullNumber === item.number),
                   ),
                 ),
-                Effect.orElseSucceed(() => undefined),
+                Effect.catch(() => {
+                  if (root !== repo || !input.pullNumber || !head) return Effect.undefined;
+                  return localPull(repo, input.pullNumber, head);
+                }),
               )
           : Effect.undefined,
       { concurrency: 4 },
@@ -195,7 +222,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
       ]);
     const [paths, names, stats, extra] = yield* Effect.all(
       [
-        source.paths(repo, head ?? "", true),
+        source.paths(repo),
         diff("--name-status"),
         diff("--numstat"),
         source.git(repo, ["ls-files", "--others", "--exclude-standard", "-z"]),
@@ -209,7 +236,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
         untracked,
         (path, index) =>
           Effect.gen(function* () {
-            const text = index < 200 ? yield* source.sourceAt(repo, "", path, true) : null;
+            const text = index < 200 ? yield* source.worktreeFile(repo, path) : null;
             return { status: "A" as const, path, add: text ? sourceLines(text).length : 0, del: 0 };
           }),
         { concurrency: 4 },
@@ -273,13 +300,12 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     const current = yield* resolve(input);
     const { data } = current;
     const change = data.changes.find((entry) => entry.path === input.path);
-    const head =
-      change?.status === "D" ? "" : yield* source.sourceAt(current, data.head, input.path, true);
+    const head = change?.status === "D" ? "" : yield* source.worktreeFile(current, input.path);
     const base = !change
       ? head
       : change.status === "A"
         ? ""
-        : yield* source.sourceAt(current, data.mergeBase, change.oldPath ?? input.path, false);
+        : yield* source.blob(current, data.mergeBase, change.oldPath ?? input.path);
     if (base === null || head === null) return yield* new ReadingPathInvalid({ code: "file" });
     return compare(base, head);
   });

@@ -277,14 +277,10 @@ export function resolveActiveReferenceCopyTarget(
         break;
       }
       case "diff": {
-        const selection = input.diffSelection;
-        if (
-          selection?.kind === "turn" &&
-          selection.filePath &&
-          selection.filePath.trim().length > 0
-        ) {
-          return filePathCopyTarget(selection.filePath, input.workspaceRoot, resolve);
+        if (activeSurface.target?.path) {
+          return filePathCopyTarget(activeSurface.target.path, input.workspaceRoot, resolve);
         }
+        const selection = activeSurface.target ? null : input.diffSelection;
         if (selection?.kind === "commit" && selection.sha.trim().length > 0) {
           return {
             kind: "commit",

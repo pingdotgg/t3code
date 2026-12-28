@@ -604,7 +604,8 @@ export function PullRequestDetailPanel({
         }
       : null;
   const openFileInCode = (path: string, at?: PullRequestCodeReveal["at"]) => {
-    if (onOpenDiff && codeTarget) return onOpenDiff({ ...codeTarget, path, line: at?.start ?? 1 });
+    if (onOpenDiff && codeTarget)
+      return onOpenDiff({ ...codeTarget, path, ...(at && { line: at.start }) });
     selectCodeCommit(null);
     setCodeRevealRequest((previous) => ({ path, at, nonce: (previous?.nonce ?? 0) + 1 }));
     void loadCodeTab();

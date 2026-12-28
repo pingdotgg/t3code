@@ -44,7 +44,6 @@ import { ensureFeishuRelayBundle, startLocalFeishuRelay } from "./build-feishu-r
 import { run } from "./scenarios/shell.ts";
 
 const branch = "feat/coupon-ledger";
-const reviewTitle = `miniapp-client · ${branch}`;
 const threadTitle = "Coupon ledger rollout";
 const ledgerName = "优惠券账本";
 const ledgerDefinition = "wechat-v3-ledger 统一处理小程序与后台优惠券核销与分账";
@@ -629,14 +628,14 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
     await page.getByRole("menuitem", { name: "Secret…" }).click();
     await keyDialog.waitFor();
     const source = keyDialog.getByRole("combobox", { name: "Value" });
-    const search = keyDialog.getByRole("textbox", { name: "Bitwarden key" });
+    const search = keyDialog.getByRole("combobox", { name: "Bitwarden key" });
     if (!(await search.isVisible())) {
       await source.click();
       await page.getByRole("option", { name: "Bitwarden Secrets Manager (BWS)" }).click();
     }
     await search.fill(secretKey);
     await keyDialog.getByText(secretNote, { exact: true }).waitFor();
-    await keyDialog.getByRole("button", { name: new RegExp(secretNote) }).click();
+    await keyDialog.getByRole("option", { name: new RegExp(secretNote) }).click();
     await keyDialog.getByText(secretUri, { exact: true }).waitFor();
   });
   yield* shot("02-bws-secret-picker.png");
@@ -704,38 +703,21 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
     await editor.press("Escape");
     await editor.press("ControlOrMeta+a");
     await editor.press("Backspace");
-    await addPanel(page, "Reading Path");
-    const reading = page.getByRole("region", { name: "Reading Path" });
-    await reading.getByLabel("Reading target").click();
-    await page.getByRole("option", { name: /backend-api/ }).waitFor();
-    await page.getByRole("option", { name: new RegExp(branch) }).click();
-    await reading.getByText(reviewTitle, { exact: true }).last().waitFor();
-    const tree = reading.getByRole("navigation", { name: "Reading slices and outside changes" });
-    await tree
-      .getByRole("button", { name: /checkout\.ts#prepareOrder/ })
-      .first()
-      .click();
-    await tree
-      .getByRole("button", { name: /coupon\.ts#computeCouponDiscount/ })
-      .first()
-      .waitFor();
-    await tree
-      .getByRole("button", { name: /checkout\.test\.ts#verifyCheckout/ })
-      .first()
-      .waitFor();
-    await tree.getByText("Linked tests", { exact: true }).first().waitFor();
-    await tree.getByRole("heading", { name: "Outside changes" }).waitFor();
-    await tree.getByRole("button", { name: /app\.json/ }).waitFor();
-    await reading.getByRole("button", { name: "Mark file read", exact: true }).click();
-    await reading.getByText("Read 1 / 4 files", { exact: true }).waitFor();
-    const diff = reading.getByRole("region", { name: "Unified diff" });
-    await diff.getByText(/miniapp-coupon-v2/).waitFor();
-    await diff.getByText(/wechat-v3-ledger/).waitFor();
-    await diff.locator("code span[style*='color']").first().waitFor();
-    await reading.getByRole("button", { name: "Quote to composer" }).click();
-    await editor.getByText("src/checkout.ts", { exact: false }).waitFor();
+    await addPanel(page, "Diff");
+    await page.getByRole("button", { name: "Maximize panel", exact: true }).first().click();
+    const review = page.locator('[data-diff-workbench][data-service="miniapp-client"]');
+    await review.locator('[data-tree-path="src/checkout.ts"]').click();
+    const file = review.locator('[data-workbench-editor="src/checkout.ts"][data-mode="review"]');
+    await file.locator('[data-code-vision="prepareOrder"]').waitFor();
+    await file.getByRole("button", { name: "Show base at line 7", exact: true }).click();
+    await file.locator("[data-base-peek]").filter({ hasText: "miniapp-coupon-v2" }).waitFor();
+    await file.getByRole("button", { name: "Reference line 7", exact: true }).click();
+    await editor.getByText(/checkout\.ts/).waitFor();
   });
-  yield* shot("06-reading-path-review.png");
+  yield* shot("06-diff-workbench.png");
+  yield* browserStep("Restore the thread panel", async () => {
+    await page.getByRole("button", { name: "Restore panel", exact: true }).first().click();
+  });
 
   const relay = yield* startShowcaseRelay(path.join(scratch, "relay"), token);
   yield* browserStep("Connect the Mac and drain the offline Feishu ticket", async () => {

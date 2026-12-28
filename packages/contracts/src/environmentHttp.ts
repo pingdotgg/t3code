@@ -873,31 +873,6 @@ class PipelineReadingPathHttpApi extends HttpApiGroup.make("pipelineReadingPath"
       payload: ReadingPath.SearchRequest,
       success: ReadingPath.SearchResults,
     }),
-    HttpApiEndpoint.get("targets", "/api/pipeline/reading-path/targets", {
-      ...readingPathEndpoint,
-      query: ReadingPath.ReadingTargetsQuery,
-      success: Schema.Array(ReadingPath.ReadingTargetChoice),
-    }),
-    HttpApiEndpoint.post("load", "/api/pipeline/reading-path/load", {
-      ...readingPathEndpoint,
-      payload: ReadingPath.ReadingTarget,
-      success: ReadingPath.ReadingPathSnapshot,
-    }),
-    HttpApiEndpoint.post("refresh", "/api/pipeline/reading-path/refresh", {
-      ...readingPathEndpoint,
-      payload: ReadingPath.ReadingTarget,
-      success: ReadingPath.ReadingPathSnapshot,
-    }),
-    HttpApiEndpoint.post("markRead", "/api/pipeline/reading-path/mark-read", {
-      ...readingPathEndpoint,
-      payload: ReadingPath.ReadingMarkInput,
-      success: ReadingPath.ReadMap,
-    }),
-    HttpApiEndpoint.get("file", "/api/pipeline/reading-path/file", {
-      ...readingPathEndpoint,
-      query: ReadingPath.ReadingFileQuery,
-      success: ReadingPath.ReadingRows,
-    }),
   )
   .middleware(EnvironmentAuthenticatedAuth) {}
 
