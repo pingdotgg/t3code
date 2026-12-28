@@ -1322,13 +1322,12 @@ export function resolveThreadStatusPill(input: {
           : goal === true
             ? msg({ context: "thread status: working on a goal" })`Goal`
             : msg("Working"),
-      colorClass: "text-info-foreground",
-      dotClass: "bg-info",
+      colorClass: "text-sky-600 dark:text-sky-300/80",
+      dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,
     };
   }
 
-  // Unlike a failure, a limit still holds after the thread was opened.
   if (status === "limited") {
     return {
       label: msg({ context: "thread status: usage limited" })`Limited`,

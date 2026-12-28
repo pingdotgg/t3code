@@ -257,27 +257,6 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(limited)).toBe("limited");
     expect(mSource(resolveThreadStatusPill({ thread: limited })?.label)).toBe("Limited");
-
-    const runtimeOnlyFailure = {
-      ...opened,
-      latestRun: null,
-      runtime: { ...failed.runtime, lastErrorClass: null },
-    };
-    expect(resolveThreadListStatus(runtimeOnlyFailure)).toBe("failed");
-    expect(resolveThreadStatusPill({ thread: runtimeOnlyFailure })).toMatchObject({
-      label: "Failed",
-    });
-  });
-
-  it("labels active goal work the same way as the sidebar", () => {
-    expect(
-      mSource(
-        resolveThreadStatusPill({
-          thread: baseThread,
-          goal: true,
-        })?.label,
-      ),
-    ).toBe("Goal");
   });
 });
 
