@@ -53,8 +53,12 @@ export interface MatrixRow {
 /** Small text right after a plain row's name, such as a version. */
 export interface MatrixAside {
   readonly text: string;
-  /** Marks a version that can or should be replaced. */
-  readonly notice: { readonly tone: "warning" | "muted"; readonly text: string } | null;
+  /** Marks a version that can or should be replaced, or one that could not be checked. */
+  readonly notice: {
+    readonly tone: "warning" | "muted";
+    readonly text: string;
+    readonly isUpdate: boolean;
+  } | null;
 }
 
 /** The environments the filter counts, offline ones included and ones switched off left out. */

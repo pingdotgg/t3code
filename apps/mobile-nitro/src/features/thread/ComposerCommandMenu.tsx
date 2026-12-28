@@ -163,6 +163,7 @@ type CommandItem =
       readonly option: ModelOption;
       readonly label: string;
       readonly description: string;
+      readonly modelSearchText: string;
     }
   | {
       readonly id: string;
@@ -473,12 +474,13 @@ function modelItems(
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
-  ).map((option) => ({
+  ).map(({ candidate: option, searchText }) => ({
     id: `model:${option.key}`,
     type: "model",
     option,
     label: option.label,
     description: option.providerLabel,
+    modelSearchText: searchText,
   }));
 }
 

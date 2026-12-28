@@ -162,6 +162,7 @@ vi.mock(import("./UsageProviderSettings"), async (original) => ({
 vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
   ...(await original()),
   ProviderUpdatesAction: (() => null) as never,
+  UncheckedProvidersNote: (() => null) as never,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
