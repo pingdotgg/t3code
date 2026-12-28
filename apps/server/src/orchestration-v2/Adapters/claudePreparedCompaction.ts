@@ -506,9 +506,7 @@ const preservedUuids = (
   const metadata = field(boundary, "compactMetadata");
   const preserved = field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
   const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
-  const hasPreservedMessages =
-    field(metadata, "preservedMessages") !== undefined ||
-    field(metadata, "preserved_messages") !== undefined;
+  const hasPreservedMessages = preserved !== undefined && preserved !== null;
   if (hasPreservedMessages && !Array.isArray(ids)) {
     return { uuids: new Set(), unknown: true };
   }
@@ -637,7 +635,7 @@ const lastBoundaryBefore = (entries: ReadonlyArray<Entry>, cutPoint?: string) =>
     cutPoint === undefined
       ? chain.length - 1
       : chain.findIndex((entry) => uuidOf(entry) === cutPoint);
-  return end < 0 ? undefined : chain.slice(0, end + 1).findLast(isCompactBoundary);
+  return (end < 0 ? chain : chain.slice(0, end + 1)).findLast(isCompactBoundary);
 };
 
 /** Whether a prepared copy uses only the current Claude transcript shape. */
@@ -646,9 +644,10 @@ export function claudePreparedCompactionShapeIsSafe(
   cutPoint?: string,
   tail: Entries = source,
   retainedEntries?: Entries,
+  metadataEntries: Entries = source,
 ): boolean {
-  if (source === undefined || tail === undefined) return false;
-  const boundary = lastBoundaryBefore(source, cutPoint);
+  if (source === undefined || tail === undefined || metadataEntries === undefined) return false;
+  const boundary = lastBoundaryBefore(metadataEntries ?? [], cutPoint);
   const metadata = field(boundary, "compactMetadata");
   if (
     field(metadata, "preservedSegment") !== undefined ||
@@ -658,7 +657,7 @@ export function claudePreparedCompactionShapeIsSafe(
   }
   const preserved = field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
   const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
-  const available = [...source, ...(retainedEntries ?? [])];
+  const available = [...metadataEntries, ...(retainedEntries ?? [])];
   if (preserved !== undefined) {
     if (!Array.isArray(ids)) return false;
     if (
@@ -669,13 +668,13 @@ export function claudePreparedCompactionShapeIsSafe(
   }
   const selected = cutPoint === undefined ? tail : entriesLoadedThroughCut(source, cutPoint);
   if (selected === undefined || selected === null) return false;
-  const retained = preservedUuids(source, boundary);
+  const retained = preservedUuids(metadataEntries, boundary);
   if (retained.unknown) return false;
   const retainedOnly = available.filter((entry) => {
     const uuid = uuidOf(entry);
     return uuid !== undefined && retained.uuids.has(uuid);
   });
-  const relevant = [...selected, ...tail, ...retainedOnly];
+  const relevant = [...selected, ...(metadataEntries === source ? [] : tail), ...retainedOnly];
   for (const entry of relevant) {
     if (!isRootAssistant(entry)) continue;
     const content = field(field(entry, "message"), "content");

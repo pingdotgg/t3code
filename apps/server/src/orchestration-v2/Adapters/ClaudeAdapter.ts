@@ -19294,6 +19294,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 prepared.cutPoint,
                 openTail.entries,
                 openTail.retained,
+                copyEntries,
               ) ||
               (!sourceProcess?.resumesAtThinking &&
                 claudeCompactionCutIsThinkingOnly(openTail.entries, undefined, openTail.retained))
@@ -19323,6 +19324,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 prepared.cutPoint,
                 tail.entries,
                 tail.retained,
+                copyEntries,
               ) ||
               (!sourceProcess?.resumesAtThinking &&
                 claudeCompactionCutIsThinkingOnly(tail.entries, undefined, tail.retained))
