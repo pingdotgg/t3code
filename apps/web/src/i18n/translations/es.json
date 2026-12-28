@@ -8080,6 +8080,7 @@
   "deac3ea8d60804a3": "Desactivar",
   "568aae4a722512f5": "Ámbitos concedidos",
   "95e792b0c8b0121a": "Crea un enlace nuevo para compartir desde este cliente.",
+  "2dd5b32bd8fa8e0e": ["El acceso a la red está desactivado, por lo que este enlace no tiene código QR. Para emparejar a través de tu red local, activa «Acceso a la red» en «Compartir y acceso». Cuando ", { "i": 1, "v": "v" }, " se reinicie, crea un enlace nuevo."],
   "c70997735272aa6c": "Copia el token y empareja desde otro cliente usando el host accesible de este backend.",
   "13488d9b83ff07dc": "Compartir",
   "5adbfd44f824ee4e": "Acceder a esta máquina mediante",

@@ -8132,6 +8132,7 @@
   "deac3ea8d60804a3": "Désactiver",
   "568aae4a722512f5": "Portées accordées",
   "95e792b0c8b0121a": "Créez un nouveau lien à partager depuis ce client.",
+  "2dd5b32bd8fa8e0e": ["L’accès réseau est désactivé, ce lien n’a donc pas de QR code. Pour appairer via votre réseau local, activez « Accès réseau » dans « Partage et accès ». Après le redémarrage de ", { "i": 1, "v": "v" }, ", créez un nouveau lien."],
   "c70997735272aa6c": "Copiez le jeton et appairez-vous depuis un autre client avec l’hôte joignable de ce backend.",
   "13488d9b83ff07dc": "Partager",
   "5adbfd44f824ee4e": "Joindre cette machine via",
