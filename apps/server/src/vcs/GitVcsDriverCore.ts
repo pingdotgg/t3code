@@ -10686,45 +10686,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return patterns.stdout;
   });
 
-  // A refresh runs each file's clean filter, and so do the Git commands of the setup script and
-  // the first checkpoint. A filter that admits one process at a time fails whichever comes second,
-  // so only a checkout that no configured filter applies to may refresh beside them. A failed
-  // check counts as filtered.
-  const runsContentFilters = Effect.fn("runsContentFilters")(
-    function* (worktreePath: string) {
-      const operation = "GitVcsDriver.createWorktree.contentFilters";
-      // Only `git config` honors `GIT_CONFIG`; `update-index` and `add` read the full config stack.
-      const env: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
-      for (const key of Object.keys(yield* HostProcess.Environment)) {
-        if (key.toUpperCase() === "GIT_CONFIG") env[key] = undefined;
-      }
-      const configured = yield* executeGit(
-        operation,
-        worktreePath,
-        ["config", "--name-only", "--get-regexp", "^filter\\..+\\.(clean|process)$"],
-        { allowNonZeroExit: true, env },
-      );
-      // Git exits with 1 when no key matches. Installing Git LFS configures its filter for every
-      // repository, so the attributes decide whether this checkout uses one.
-      if (configured.exitCode === 1) return false;
-      if (configured.exitCode !== 0) return true;
-      const drivers = new Set(
-        configured.stdout
-          .split("\n")
-          .filter((key) => key !== "")
-          .map((key) => key.slice("filter.".length, key.lastIndexOf("."))),
-      );
-      const filtered = yield* executeGit(
-        operation,
-        worktreePath,
-        ["ls-files", "-z", "--", ...Array.from(drivers, (driver) => `:(attr:filter=${driver})`)],
-        { allowNonZeroExit: true, maxOutputBytes: 4096, appendTruncationMarker: true },
-      );
-      return filtered.exitCode !== 0 || filtered.stdout !== "";
-    },
-    Effect.orElseSucceed(() => true),
-  );
-
   // A checkout stamps most files in the second it writes the index, and Git re-reads every file
   // stamped in the index's own second or later ("racily clean") on each status, diff and add.
   // T3's own git calls never rewrite a worktree's index, so refresh it once.
@@ -10747,47 +10708,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     // Older Git (such as 2.30) skips the write when racy entries merely check out clean.
     // A refresh re-reads every checked-out file, so allow five minutes outside shared permits.
-    const refresh = (copyPath?: string) =>
+    const refresh = (env?: NodeJS.ProcessEnv) =>
       runGit(
         "GitVcsDriver.createWorktree.refreshIndex",
         worktreePath,
-        [
-          // As for a status read's copy: no fsmonitor write, and the real index keeps its shared
-          // index until the swap, which may not happen.
-          ...(copyPath === undefined
-            ? []
-            : [
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "core.untrackedCache=keep",
-                "-c",
-                "splitIndex.sharedIndexExpire=never",
-              ]),
-          "update-index",
-          "-q",
-          "--refresh",
-          "--force-write-index",
-        ],
-        {
-          timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS,
-          env: copyPath === undefined ? undefined : { GIT_INDEX_FILE: copyPath },
-        },
+        ["update-index", "-q", "--refresh", "--force-write-index"],
+        { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
       );
     const checkoutSecond = yield* indexSecond;
-    // An index written in the checkout's own second is just as racy, so a refresh waits that
-    // second out (file timestamps can trail the clock by a kernel tick). Two seconds or more means
-    // this clock does not match the file timestamps, as on a share stamped by another machine, so
-    // it cannot say when that second ends.
-    const untilSecondEnds = (second: number) =>
-      Effect.map(Clock.currentTimeMillis, (now) => (second + 1) * 1000 + 50 - now);
-    // Nothing but a refresh now is left when the clock cannot time a later one.
-    const deferred =
-      when === "later" &&
-      Option.isSome(checkoutSecond) &&
-      (yield* untilSecondEnds(checkoutSecond.value)) < 2_000;
-    if (!deferred) yield* refresh();
-    const refreshedSecond = deferred ? checkoutSecond : yield* indexSecond;
+    if (when !== "later") yield* refresh();
+    const refreshedSecond = when === "later" ? checkoutSecond : yield* indexSecond;
     if (
       Option.isNone(checkoutSecond) ||
       Option.isNone(refreshedSecond) ||
@@ -10795,11 +10725,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       return;
     }
-    // Otherwise the refresh finished within the checkout's second and has to run again.
+    // The refresh finished within the checkout's second, so its index is just as racy. Wait that
+    // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
+    // seconds or more means this clock does not match the file timestamps, as on a share stamped
+    // by another machine, so it cannot say when that second ends.
     const checkoutTime = checkoutSecond.value;
-    const delay = yield* untilSecondEnds(checkoutTime);
+    const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
     if (delay >= 2_000) return;
-    if (delay <= 0 && !deferred) return yield* refresh();
+    if (delay <= 0 && when !== "later") return yield* refresh();
     if (when === "now") {
       yield* Effect.sleep(Duration.millis(delay));
       return yield* refresh();
@@ -10822,8 +10755,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cause,
       });
     yield* Effect.gen(function* () {
-      // A file hashed and then rewritten at the same size within the checkout's second would
-      // look unchanged to an index written after it, so no file is hashed before that second ends.
       yield* Effect.sleep(Duration.millis(Math.max(0, delay)));
       const copied = yield* Effect.tryPromise({
         try: () => indexFileStamp(indexPath),
@@ -10832,7 +10763,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* fileSystem.copyFile(indexPath, copyPath);
       // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
       yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
-      yield* refresh(copyPath);
+      yield* refresh({ GIT_INDEX_FILE: copyPath });
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
       // link fails when the lock exists; once it is ours, release it on any failure.
       let heldLock: string | undefined;
@@ -11507,22 +11438,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    // The first pass over a full checkout re-reads most of its files, so it runs after the
-    // worktree is returned, on a copy of the index. One with content filters keeps that pass here.
-    const [, filtered] = yield* Effect.all(
-      [
-        updateWorktreeSubmodules(worktreePath, options),
-        cloned === null && options?.refreshIndexBeforeReturning !== true
-          ? runsContentFilters(worktreePath)
-          : Effect.succeed(false),
-      ],
-      { concurrency: "unbounded" },
-    );
+    yield* updateWorktreeSubmodules(worktreePath, options);
 
+    // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
+    // A full checkout refreshes before the worktree is returned: a refresh holds index.lock, so
+    // it would race the setup script's and the agent's own git commands.
     if (cloned?.wroteFiles !== false) {
       yield* refreshNewWorktreeIndex(
         worktreePath,
-        options?.refreshIndexBeforeReturning === true ? "now" : filtered ? "started" : "later",
+        options?.refreshIndexBeforeReturning === true ? "now" : cloned ? "later" : "started",
       ).pipe(
         Effect.catch((cause) =>
           Effect.logWarning(
