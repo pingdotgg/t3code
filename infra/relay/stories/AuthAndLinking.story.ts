@@ -681,6 +681,47 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     );
   });
 
+  it.effect("lists a request once when it is approved while the list is being read", () => {
+    const owner = Story.User.ref("user_listing", { email: "owner@example.test" });
+    return story(
+      Story.User.exists(owner),
+      Story.Host.requestEnrollment(Story.Host.ref("env-listing"), {
+        address: "owner@example.test",
+      }),
+      Story.ok(),
+      Story.do("approve it right after the waiting requests are read", ({ ctx }) =>
+        Effect.sync(() => {
+          const query = ctx.pg.query.bind(ctx.pg);
+          ctx.pg.query = async (text, ...rest) => {
+            const result = await query<never>(text, ...rest);
+            if (text.startsWith('select "request_id"') && text.includes('"address_digest" in')) {
+              ctx.pg.query = query;
+              await query(
+                `update relay_host_requests set status = 'approved', approver_user_id = $1
+                  where environment_id = 'env-listing'`,
+                [owner.userId],
+              );
+            }
+            return result;
+          };
+        }),
+      ),
+      // Above the limit the isolate can't tell who has a request, so the list makes both reads.
+      Story.do("add 2,001 other live requests", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db.execute(sql`
+            insert into relay_host_requests (request_id, environment_id, environment_public_key,
+              host_key_thumbprint, address_digest, managed_tunnels_enabled, reported_json, status,
+              created_at, last_seen_at, expires_at)
+            select 'hr_other_' || i, 'env-other-' || i, 'key', 'thumb', 'digest_' || i,
+              true, '{}', 'pending', '2026', '2026', '2099' from generate_series(1, 2001) i`),
+        ),
+      ),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ status: "approved" }] }),
+    );
+  });
+
   it.effect("finds a request among more than the shared list remembers", () => {
     const owner = Story.User.ref("user_flooded", { email: "owner@example.test" });
     const other = Story.User.ref("user_other", { email: "other@example.test" });

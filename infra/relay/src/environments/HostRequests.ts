@@ -436,7 +436,11 @@ export const layerStore = Layer.effect(
                   .limit(100)
                   .pipe(persistence("list-approved"))
               );
-        return [...approved, ...waiting].toSorted((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+        // A request approved between the two reads is in both.
+        const approvedIds = new Set(approved.map((row) => row.requestId));
+        return [...approved, ...waiting.filter((row) => !approvedIds.has(row.requestId))].toSorted(
+          (a, b) => (a.createdAt < b.createdAt ? 1 : -1),
+        );
       }),
       transition: Effect.fn("HostRequestStore.transition")(function* (input) {
         const match = input.match ?? {};
