@@ -61,3 +61,31 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     expect(result._tag).toBe("Failure");
   }).pipe(Effect.provide(layerCore)),
 );
+
+it.effect("listing schedules says why the last run failed", () =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const limited = Schedules.ScheduledTaskService.of({
+      ...schedules,
+      list: () =>
+        schedules.list().pipe(
+          Effect.map(({ tasks }) => ({
+            tasks: tasks.map((task) => ({
+              ...task,
+              lastRunStatus: "failed" as const,
+              lastRunError: "Usage limit reached",
+            })),
+          })),
+        ),
+    });
+    const { tasks } = yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) => mcp.listScheduledTasks(client, { scheduledTaskId: id })),
+      Effect.provide(Mcp.layer),
+      Effect.provideService(Schedules.ScheduledTaskService, limited),
+    );
+    expect(tasks[0]).toMatchObject({
+      lastRunStatus: "failed",
+      lastRunError: "Usage limit reached",
+    });
+  }).pipe(Effect.provide(layerCore)),
+);

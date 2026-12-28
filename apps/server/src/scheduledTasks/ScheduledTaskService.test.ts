@@ -1190,6 +1190,99 @@ it.effect("a one-time task is removed once its turn completes", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a one-time run due while its thread waits for a usage limit runs after the reset", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:limited-once");
+    const resetAt = "2026-11-01T08:00:00.000Z";
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const limitedSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    };
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      adapters: [
+        makeCapturingCodexAdapter(turns, { response: "ok", modelSelection: limitedSelection }),
+      ],
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const limitedAt = yield* DateTime.now;
+      const runId = RunId.make("run:limited");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:limited:run"),
+            type: "run.created",
+            threadId,
+            occurredAt: limitedAt,
+            payload: makeRun(threadId, runId, limitedAt, {
+              status: "failed",
+              completedAt: limitedAt,
+            }),
+          },
+          {
+            id: EventId.make("seed:limited:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: limitedAt,
+            payload: {
+              id: TurnItemId.make("item:limited"),
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 100,
+              status: "failed",
+              title: null,
+              startedAt: limitedAt,
+              completedAt: limitedAt,
+              updatedAt: limitedAt,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "Usage limit reached",
+                code: null,
+                retryable: true,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+      yield* service.upsert({
+        id: ScheduledTaskId.make("task:limited-once"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: limitedSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+
+      yield* TestClock.adjust("2 minutes");
+      yield* effectWorker.drain();
+      assert.lengthOf(yield* Ref.get(turns), 0, "sent to a provider that is out of usage");
+      yield* TestClock.adjust("1 hour");
+      yield* effectWorker.drain();
+      assert.lengthOf(yield* Ref.get(turns), 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
