@@ -413,6 +413,64 @@ describe("Spec: Captains", () => {
       );
     });
 
+    it.effect("a captain hears of a thread that waited for its subagent when it moved", () => {
+      const worker = Thread.ref("moved-worker");
+      return story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.delegate(thread, "find the cause", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.shell(captain, (shell) => {
+          assert.strictEqual(shell?.runningSubagentCount, 1);
+        }),
+        Story.emit(Provider.assistantMessage(worker, "A null token.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(thread, /A null token/),
+        Story.emit(Provider.assistantMessage(thread, "The crash is fixed.")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(captain, /The crash is fixed/),
+      );
+    });
+
+    it.effect("a provider's own subagent does not report to the captain on its own", () => {
+      const native = Thread.ref("native");
+      return story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.emit(Provider.nativeChild(thread, { child: native, status: "running" })),
+        Story.emit(Provider.assistantMessage(thread, "An agent looks for the cause.")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        // The thread's next turn, which its provider starts, is what the captain hears of.
+        Story.emit(Provider.nativeChild(thread, { child: native, status: "completed" })),
+        Story.advance("1 minute"),
+        Story.runs(captain, ["completed"]),
+      );
+    });
+
+    it.effect("a captain hears what a schedule found in a thread it took over", () => {
+      const nightly = { scheduledTaskId: ScheduledTaskId.make("scheduled-task:nightly") };
+      return story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("10 seconds"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.send(thread, "is main green?", nightly)),
+        Story.turnStarts(thread, /is main green/),
+        Story.emit(Provider.turnCompleted(thread)),
+        // A check that found nothing wakes nobody.
+        Story.runs(captain, ["completed"]),
+        Story.when(Thread.send(thread, "and now?", nightly)),
+        Story.turnStarts(thread, /and now/),
+        Story.emit(Provider.assistantMessage(thread, "The login test fails on main.")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(captain, /The login test fails on main/),
+      );
+    });
+
     it.effect(
       "Stop reaches work under a thread that was idle when the captain took it over",
       () => {
@@ -425,6 +483,8 @@ describe("Spec: Captains", () => {
           Story.emit(Provider.turnCompleted(thread)),
           Story.when(Thread.moveToCaptain(thread, captain)),
           Story.when(Thread.stop(captain)),
+          Story.call(Provider.interruptTurn, { threadId: captain }),
+          Story.succeed(Provider.interruptTurn),
           Story.call(Provider.interruptTurn, { threadId: worker }),
           Story.succeed(Provider.interruptTurn),
           Story.emit(Provider.turnInterrupted(worker)),

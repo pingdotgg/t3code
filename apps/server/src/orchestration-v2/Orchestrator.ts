@@ -1173,8 +1173,7 @@ function threadCreateInitialMessage(
 function mayStartSubagentFollowup(
   command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
 ): boolean {
-  if (command.scheduledTaskId !== undefined || command.restartContinuationOfRunId !== undefined)
-    return false;
+  if (command.restartContinuationOfRunId !== undefined) return false;
   if (isCompactionCommandMessage({ role: "user", ...command })) return false;
   if (command.notification !== undefined)
     return (
@@ -13052,6 +13051,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : (yield* projectionStore.getRun(command.threadId, answeredRunId))?.delegatedTaskId;
     const takenOver = child.takenOver != null;
+    // A schedule reports in its own thread, or to the captain that took the thread over.
+    if (command.scheduledTaskId !== undefined && !takenOver) return;
     const firstTaskId = originalTaskId(child);
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
@@ -13432,16 +13433,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitThreadLineage({ command, events, thread: child, nestedIds, now });
       yield* emitCaptainThreadNotice(command, captain.id, thread, true, now, events);
 
-      // What it does right now reports to the captain like work the captain started.
+      // What it does right now reports to the captain like work the captain started. So does a turn
+      // that is over but whose delegated tasks will start the next one, unless it was stopped. The
+      // wake of a provider's own subagent is reported as a follow-up.
+      const subagents = (yield* projectionStore
+        .getThreadRecords(thread.id, ["subagents"], { omitSettledSubagents: true })
+        .pipe(mapDispatchError(command))).subagents.filter(
+        (task) => task.origin === "app_owned" && task.completionDelivery?.state !== "disposed",
+      );
       const { runs } = yield* projectionStore
         .getThreadRecords(thread.id, ["runs"], {
-          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          stopRunIds: subagents.flatMap((task) => task.runId ?? []),
         })
         .pipe(mapDispatchError(command));
-      const live = runs.toSorted(
-        (a, b) =>
-          Number(a.status === "queued") - Number(b.status === "queued") || a.ordinal - b.ordinal,
-      );
+      const live = runs
+        .filter(
+          (run) =>
+            run.status === "queued" ||
+            isActiveRun(run) ||
+            delegatedTaskAwaitsWork([run], { subagents, providerThreads: [] }),
+        )
+        .toSorted(
+          (a, b) =>
+            Number(a.status === "queued") - Number(b.status === "queued") || a.ordinal - b.ordinal,
+        );
       if (!Arr.isReadonlyArrayNonEmpty(live)) return undefined;
       const parent = yield* projectionStore
         .getThreadRecords(captain.id, ["runs"], {
@@ -20027,6 +20042,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         settledAt !== null &&
         task.startedAt !== null &&
         DateTime.isLessThanOrEqualTo(settledAt, task.startedAt);
+      // A schedule's check that found nothing ends quietly, so it wakes no captain either.
+      const quietCheck =
+        childControls.thread.takenOver != null &&
+        isQuietRunForShell(
+          childRun,
+          yield* projectionStore.getThreadRecords(childThreadId, ["messages", "turnItems"], {
+            messageRunIds: [childRun.id],
+            turnItemRunIds: [childRun.id],
+            turnItemTypes: ["dynamic_tool"],
+            turnItemStatuses: ["completed"],
+          }),
+        );
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
@@ -20036,7 +20063,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
         ...(cancelled ? { cancelledRunId: childRun.id } : {}),
-        ...(cancelled || followedUpAfterSettle || isQuietFollowup(task, childControls.thread)
+        ...(cancelled ||
+        followedUpAfterSettle ||
+        quietCheck ||
+        isQuietFollowup(task, childControls.thread)
           ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
           : {}),
       };
