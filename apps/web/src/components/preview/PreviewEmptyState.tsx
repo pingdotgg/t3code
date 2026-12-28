@@ -19,7 +19,7 @@ interface Props {
   recentEntries: ReadonlyArray<BrowserHistoryEntry>;
   onRemoveRecent: (url: string) => void;
   onOpenUrl: (url: string) => void;
-  openDisabled?: boolean;
+  openDisabled: boolean;
 }
 
 export function PreviewEmptyState({
@@ -29,7 +29,7 @@ export function PreviewEmptyState({
   recentEntries,
   onRemoveRecent,
   onOpenUrl,
-  openDisabled = false,
+  openDisabled,
 }: Props) {
   const servers = useDiscoveredLocalServers({
     environmentId,

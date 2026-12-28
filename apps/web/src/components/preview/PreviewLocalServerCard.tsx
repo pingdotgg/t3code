@@ -10,7 +10,7 @@ import type { PreviewableServer } from "./useDiscoveredLocalServers";
 interface Props {
   threadRef: ScopedThreadRef;
   server: PreviewableServer;
-  disabled?: boolean;
+  disabled: boolean;
   onOpen: () => void;
 }
 

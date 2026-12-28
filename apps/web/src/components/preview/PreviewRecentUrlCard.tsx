@@ -11,7 +11,7 @@ import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 interface Props {
   threadRef: ScopedThreadRef;
   entry: BrowserHistoryEntry;
-  disabled?: boolean;
+  disabled: boolean;
   onOpen: () => void;
   onRemove: () => void;
 }
