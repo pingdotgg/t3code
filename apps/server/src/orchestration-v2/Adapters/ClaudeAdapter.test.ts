@@ -3682,6 +3682,16 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       shapeRejects: true,
       tailCase: "post-cut",
     },
+    {
+      name: "retained-only thinking reply",
+      version: "2.1.325",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: true,
+      tailCase: "retained-only",
+    },
   ] as const)(
     "does not retain obsolete thinking-only replies for $name Claude Code",
     ({
@@ -3801,11 +3811,16 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
               return Effect.gen(function* () {
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
                 const copied = (yield* fileSystem.readFileString(copyPath)).trim().split("\n");
-                const head = JSON.parse(copied.at(-1)!).uuid;
+                const copiedRows = copied.map((line) => JSON.parse(line));
+                const head = copiedRows.at(-1)!.uuid;
+                const retainedThinkingUuid = copiedRows.find(
+                  (row) => row.forkedFrom?.messageUuid === uuid(2),
+                )?.uuid;
+                if (tailCase === "retained-only") assert.isString(retainedThinkingUuid);
                 yield* fileSystem.writeFileString(
                   copyPath,
                   `${[
-                    ...copied.map((line) => JSON.parse(line)),
+                    ...copiedRows,
                     {
                       type: "assistant",
                       uuid: uuid(100),
@@ -3827,15 +3842,17 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                       compactMetadata:
                         tailCase === "missing-ids"
                           ? { preservedMessages: { uuids: ["missing-id"] } }
-                          : segmentOnly
-                            ? {
-                                preservedSegment: {
-                                  headUuid: uuid(1),
-                                  anchorUuid: uuid(2),
-                                  tailUuid: uuid(3),
-                                },
-                              }
-                            : {},
+                          : tailCase === "retained-only"
+                            ? { preservedMessages: { uuids: [retainedThinkingUuid] } }
+                            : segmentOnly
+                              ? {
+                                  preservedSegment: {
+                                    headUuid: uuid(1),
+                                    anchorUuid: uuid(2),
+                                    tailUuid: uuid(3),
+                                  },
+                                }
+                              : {},
                       sessionId: copyId,
                     },
                     {
@@ -3903,20 +3920,23 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         if (prepared === null) return;
         assert.equal(prepared.cutPoint, uuid(6));
 
-        const thinkingTail = [
-          entry(7, "user", "A new prompt after the prepared cut."),
-          entry(
-            8,
-            "assistant",
-            tailCase === "empty"
-              ? []
-              : tailCase === "post-cut"
-                ? [{ type: "text", text: "A sibling after the cut." }]
-                : [{ type: "thinking", thinking: "A thought after the prepared cut." }],
-            "end_turn",
-            tailCase === "post-cut" ? "msg-cut" : "msg-thinking-tail",
-          ),
-        ];
+        const thinkingTail =
+          tailCase === "retained-only"
+            ? []
+            : [
+                entry(7, "user", "A new prompt after the prepared cut."),
+                entry(
+                  8,
+                  "assistant",
+                  tailCase === "empty"
+                    ? []
+                    : tailCase === "post-cut"
+                      ? [{ type: "text", text: "A sibling after the cut." }]
+                      : [{ type: "thinking", thinking: "A thought after the prepared cut." }],
+                  "end_turn",
+                  tailCase === "post-cut" ? "msg-cut" : "msg-thinking-tail",
+                ),
+              ];
         if (resumesAtThinking) {
           yield* fileSystem.writeFileString(
             sourcePath,
@@ -3940,6 +3960,18 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             }),
           );
           assert.equal(h.claude.closeCount(), closesBeforeSegment);
+          yield* h.runtime.discardPreparedCompaction!(prepared);
+        } else if (tailCase === "retained-only") {
+          yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
+          const closesBeforeRetained = h.claude.closeCount();
+          assert.isNull(
+            yield* h.runtime.applyPreparedCompaction!({
+              providerThread: h.providerThread,
+              prepared,
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            }),
+          );
+          assert.equal(h.claude.closeCount(), closesBeforeRetained);
           yield* h.runtime.discardPreparedCompaction!(prepared);
         } else {
           tailAfterClose = thinkingTail;

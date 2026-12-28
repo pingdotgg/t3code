@@ -506,6 +506,12 @@ const preservedUuids = (
   const metadata = field(boundary, "compactMetadata");
   const preserved = field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
   const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
+  const hasPreservedMessages =
+    field(metadata, "preservedMessages") !== undefined ||
+    field(metadata, "preserved_messages") !== undefined;
+  if (hasPreservedMessages && !Array.isArray(ids)) {
+    return { uuids: new Set(), unknown: true };
+  }
   if (Array.isArray(ids)) {
     const strings = ids.filter((id): id is string => typeof id === "string");
     return {
@@ -516,7 +522,7 @@ const preservedUuids = (
     };
   }
   const segment = field(metadata, "preservedSegment") ?? field(metadata, "preserved_segment");
-  if (segment === undefined) return { uuids: new Set(), unknown: false };
+  if (segment === undefined || segment === null) return { uuids: new Set(), unknown: false };
   const head = field(segment, "headUuid") ?? field(segment, "head_uuid");
   const tail = field(segment, "tailUuid") ?? field(segment, "tail_uuid");
   if (typeof head !== "string" || typeof tail !== "string") {
@@ -596,8 +602,10 @@ export function claudeCompactionCutIsThinkingOnly(
   const selected = entriesLoadedThroughCut(entries, cutPoint);
   if (selected === null) return true;
   if (selected === undefined) return false;
+  const groupingEntries =
+    cutPoint === undefined ? [...selected, ...(retainedEntries ?? [])] : selected;
   const selectedKeys = new Set(
-    selected
+    groupingEntries
       .filter(isRootAssistant)
       .map(assistantReplyKey)
       .filter((key): key is string => key !== undefined),
