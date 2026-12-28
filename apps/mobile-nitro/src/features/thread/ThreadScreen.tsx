@@ -23,6 +23,7 @@ import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title"
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
+  atomCommandFailureMessage,
   executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -542,9 +543,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
-    if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
+    if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    if (isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
+      return;
     }
+    void showAlert(m(msg("Could not resume thread")), atomCommandFailureMessage(result, m));
   };
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
