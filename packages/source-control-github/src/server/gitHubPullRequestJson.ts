@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { GraphQL } from "effect/graphql";
+import * as GraphQL from "effect/graphql/GraphQL";
 import type {
   PullRequestStackMembership,
   PullRequestActor,
@@ -36,7 +36,7 @@ import type {
   PullRequestLabelCandidateList,
   PullRequestState,
   PullRequestThreadComment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
@@ -47,7 +47,9 @@ import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
+  PullRequestCommitRollup,
   PullRequestSummaryFieldsBase,
+  PullRequestSummaryWithStacksRepositoryPullRequestPullRequest as LinkedPullRequest,
   PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
 } from "./pullRequestBatches.graphql.ts";
 import {
@@ -66,17 +68,21 @@ import {
 import type { PullRequestActionSummaryBase } from "./pullRequestMutations.graphql.ts";
 import type {
   CheckContext,
+  DeploymentReviewers,
   LabelCandidates,
   PullRequestActivity,
   PullRequestActivityLegacy,
   PullRequestCommitStats,
+  PullRequestChecks,
   PullRequestCheckContexts,
+  PullRequestCheckContextsLegacy,
   PullRequestCore,
   PullRequestCoreLegacy,
   PullRequestFilesViewed,
   PullRequestFileStats,
   PullRequestHeads,
   PullRequestMergeRules,
+  PullRequestRefUpdateRule,
   PullRequestPreview as PullRequestPreviewQuery,
   PullRequestSubject,
   RepositoryAuthors,
@@ -86,7 +92,9 @@ import type {
   ReferenceCandidate,
   ReviewerCandidates,
   ReviewerCandidatesLegacy,
+  SubjectPermissions,
   ViewerPermissions,
+  WaitingWorkflowRuns,
 } from "./pullRequestReads.graphql.ts";
 import type {
   ConversationComment,
@@ -152,6 +160,11 @@ interface LatestReviewFields {
   readonly isMinimized?: boolean | undefined;
 }
 
+interface VerdictReviewFields {
+  readonly latestReviews: Parameters<typeof nodesOf<LatestReviewFields>>[0];
+  readonly latestOpinionatedReviews: Parameters<typeof nodesOf<LatestReviewFields>>[0];
+}
+
 /** Run numbers count up per workflow file, whatever its name; database ids exceed int32. */
 interface WorkflowRunFields {
   readonly event: string;
@@ -169,6 +182,7 @@ interface CheckFields {
   readonly description?: string | null | undefined;
   readonly detailsUrl?: string | null | undefined;
   readonly targetUrl?: string | null | undefined;
+  readonly pendingDeploymentRequest?: DeploymentReviewers | null | undefined;
   /** Empty for app-owned runs; absent for commit statuses. */
   readonly workflowName?: string | null | undefined;
   /** Absent for commit statuses and app-owned runs. */
@@ -177,6 +191,7 @@ interface CheckFields {
   readonly completedAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
+  readonly placeholder?: boolean;
 }
 
 interface PageInfoFields {
@@ -268,6 +283,7 @@ const RawWorkflowRunsSchema = Schema.Struct({
   workflow_runs: Schema.Array(
     Schema.Struct({
       id: Schema.Int,
+      node_id: Schema.optional(Schema.String),
       pull_requests: Schema.optional(Schema.Array(Schema.Struct({ number: Schema.Int }))),
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
@@ -310,7 +326,9 @@ export function toPullRequestNodeId(result: {
   return result.repository?.pullRequest?.id ?? null;
 }
 
-export function isSubjectOfPullRequest(result: PullRequestSubject.Result): boolean {
+export function isSubjectOfPullRequest(
+  result: PullRequestSubject.Result | SubjectPermissions.Result,
+): boolean {
   const expected = result.repository?.pullRequest?.id ?? null;
   const node = result.node;
   const actual =
@@ -444,6 +462,15 @@ export interface GitHubWorkflowRunApproval {
   readonly name: string;
   readonly url: string | null;
 }
+
+export type GitHubUnfinishedWorkflowRun = GitHubWorkflowRunApproval & {
+  readonly status: "pending" | "action-required";
+};
+
+/** `waitingNodeId` names a run that may only wait for an environment's reviewers. */
+export type UnfinishedWorkflowRunRead = GitHubUnfinishedWorkflowRun & {
+  readonly waitingNodeId?: string;
+};
 
 export interface GitHubPullRequestHead {
   readonly number: number;
@@ -603,6 +630,15 @@ export function toPullRequestActionSummary(
 }
 
 /**
+ * A reviewer's later comment replaces their verdict in `latestReviews`, while
+ * `latestOpinionatedReviews` leaves out reviewers without push access, so a verdict in either
+ * counts.
+ */
+function verdictReviewsOf(pr: VerdictReviewFields): ReadonlyArray<LatestReviewFields> {
+  return [...nodesOf(pr.latestReviews), ...nodesOf(pr.latestOpinionatedReviews)];
+}
+
+/**
  * Prefer GitHub's reviewDecision; only use latest reviews when it is absent (e.g. bot approvals).
  * A review a maintainer hid casts no verdict.
  */
@@ -661,8 +697,12 @@ function hasTeamReviewRequest(raw: ReadonlyArray<ReviewRequestFields> | undefine
   );
 }
 
+const hasDeploymentReviewers = (check: Pick<CheckFields, "pendingDeploymentRequest">) =>
+  (check.pendingDeploymentRequest?.reviewers.totalCount ?? 0) > 0;
+
 function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
   const status = raw.status?.trim().toUpperCase();
+  if (status === "WAITING" && hasDeploymentReviewers(raw)) return "action-required";
   if (status !== undefined && status !== "COMPLETED" && status !== "") {
     return "pending";
   }
@@ -692,6 +732,8 @@ function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
 const UNSET_TIMESTAMP = "0001-01-01T00:00:00Z";
 
 const STILL_RUNNING = "9999-12-31T23:59:59Z";
+// A reviewer hold outranks finished runs but yields to a same-named job still running.
+const STILL_HELD = "9999-12-31T23:59:58Z";
 
 function realTimestamp(value: string | null | undefined): string | null {
   const at = trimmed(value);
@@ -705,10 +747,10 @@ function isNamelessCheck(raw: CheckFields): boolean {
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 
 /**
- * Unfinished runs outrank finished runs of the same check across push/PR workflows. A newer pull
- * request run of a workflow supersedes the older one's cancelled checks, whose names can differ
- * (an unexpanded matrix). Other events can run one commit in different scopes (a branch and a
- * tag, dispatch inputs), so their runs replace nothing.
+ * Unfinished runs, reviewer-held ones included, outrank finished runs of the same check across
+ * push/PR workflows. A newer pull request run of a workflow supersedes the older one's cancelled
+ * checks, whose names can differ (an unexpanded matrix). Other events can run one commit in
+ * different scopes (a branch and a tag, dispatch inputs), so their runs replace nothing.
  */
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
   readonly check: PullRequestCheck;
@@ -746,15 +788,52 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+          ...(check.placeholder ? { placeholder: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
         at:
           status === "pending"
             ? STILL_RUNNING
-            : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
+            : check.status?.trim().toUpperCase() === "WAITING"
+              ? STILL_HELD
+              : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
       },
     ];
   });
+}
+
+type CheckRules = Partial<PullRequestRefUpdateRule> & {
+  readonly rules?: PullRequestMergeRules | null;
+};
+
+// GitHub's rollup only lists checks that reported. Compare the raw names before deduplication
+// qualifies jobs with their workflow names. A skipped matrix can leave every shard unreported.
+function missingRequiredChecks(
+  ref: CheckRules | null | undefined,
+  reported: ReadonlyArray<CheckFields>,
+): ReadonlyArray<CheckFields> {
+  const missing = new Set<string>();
+  for (const context of ref?.refUpdateRule?.requiredStatusCheckContexts ?? []) {
+    const name = trimmed(context);
+    if (name !== null) missing.add(name);
+  }
+  for (const { parameters } of nodesOf(ref?.rules)) {
+    if (parameters?.__typename !== "RequiredStatusChecksParameters") continue;
+    for (const { context } of parameters.requiredStatusChecks) {
+      const name = trimmed(context);
+      if (name !== null) missing.add(name);
+    }
+  }
+  for (const check of reported) {
+    const name = trimmed(check.name) ?? trimmed(check.context);
+    if (name !== null) missing.delete(name);
+  }
+  return Array.from(missing, (name) => ({
+    name,
+    state: "EXPECTED",
+    isRequired: true,
+    description: "Waiting for this required check to report a status.",
+  }));
 }
 
 function rollupChecksState(
@@ -1007,7 +1086,7 @@ function toRow(
       nodeId: node.id,
       ...toListItem({
         ...node,
-        latestReviews: nodesOf(node.latestReviews),
+        latestReviews: verdictReviewsOf(node),
         reviewRequests,
         labels: nodesOf(node.labels),
         statusCheckRollup: Exit.isSuccess(dotCom)
@@ -1089,15 +1168,47 @@ export interface GitHubPullRequestSummary {
   readonly deletions: number;
   readonly changedFiles: number;
   readonly reviewDecision: PullRequestReviewDecision | null;
-  readonly checksState: PullRequestChecksState | null;
+  /** Undefined when confirming an absent check requires another page. */
+  readonly checksState: PullRequestChecksState | null | undefined;
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
   readonly stack?: PullRequestStackMembership | null;
 }
 
+// GitHub evaluates the test merge commit when it has a status, otherwise the PR head.
+function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(pr: {
+  readonly state?: string;
+  readonly potentialMergeCommit?: A | null | undefined;
+}) {
+  return pr.state === "OPEN" && pr.potentialMergeCommit?.statusCheckRollup != null
+    ? pr.potentialMergeCommit
+    : null;
+}
+
+function linkedChecksState(pr: LinkedPullRequest) {
+  const source = checkedMergeCommit(pr) ?? pr;
+  const rollup = rollupChecksState(rollupStates([source]));
+  if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
+    return rollup;
+  }
+  if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
+  const contexts = source.statusCheckRollup?.contexts;
+  const reported = nodesOf(contexts).filter(
+    (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
+  );
+  if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
+  // A rollup without its contexts cannot establish which required checks reported.
+  if (source.statusCheckRollup !== null && contexts === undefined) return null;
+  return contexts?.pageInfo.hasNextPage ? undefined : "pending";
+}
+
 export function toPullRequestSummary(
-  pr: PullRequestSummaryFieldsBase & Parameters<typeof toStackMembership>[0],
+  pr:
+    | LinkedPullRequest
+    | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
 ): GitHubPullRequestSummary {
+  const checksState =
+    "commits" in pr ? rollupChecksState(commitRollupStates(pr.commits)) : linkedChecksState(pr);
   return {
     number: pr.number,
     title: pr.title,
@@ -1113,10 +1224,10 @@ export function toPullRequestSummary(
     additions: pr.additions,
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
-    reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, nodesOf(pr.latestReviews)),
-    checksState: rollupChecksState(commitRollupStates(pr.commits)),
+    reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, verdictReviewsOf(pr)),
+    checksState,
     mergeability: toMergeability(pr.mergeable),
-    ...(pr.stack === undefined ? {} : { stack: toStackMembership(pr) ?? null }),
+    ...("stack" in pr ? { stack: toStackMembership(pr) ?? null } : {}),
   };
 }
 
@@ -1177,6 +1288,14 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   };
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
+  readonly checksMergeSha?: string;
+  /** The head's workflow runs, when they came with the checks. Absent, they are still to be read. */
+  readonly workflowRuns?: GitHubHeadWorkflowRuns | undefined;
+}
+
+export interface GitHubHeadWorkflowRuns {
+  readonly awaitingApproval: boolean;
+  readonly unfinished: ReadonlyArray<UnfinishedWorkflowRunRead>;
 }
 
 type CoreResult = PullRequestCore.Result | PullRequestCoreLegacy.Result;
@@ -1214,12 +1333,22 @@ export function toRepositoryMergeCapabilities(
   };
 }
 
-export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | null {
+export function toPullRequestCore(
+  result: CoreResult,
+  all?: { readonly contexts: ReadonlyArray<GitHubCheckContext>; readonly truncated: boolean },
+): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
+  const merge = checkedMergeCommit(pr);
+  const rollup = merge?.statusCheckRollup ?? nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
+  const checksTruncated = all?.truncated ?? contexts?.pageInfo.hasNextPage === true;
+  const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
+  const missing =
+    pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
+      ? missingRequiredChecks(pr.baseRef, reported)
+      : [];
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
   return {
     ...(removal === undefined || !("id" in removal)
@@ -1260,13 +1389,15 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
           ? [
               {
                 context: "Overall check status",
-                state: rollup.state,
+                ...(missing.length > 0 && rollup.state === "SUCCESS"
+                  ? { state: null, placeholder: true }
+                  : { state: rollup.state }),
                 description:
                   "Individual checks are unavailable with the current GitHub credential.",
                 targetUrl: `${pr.url}/checks`,
               },
             ]
-          : toCheckContexts(nodesOf(contexts)),
+          : [...reported, ...missing],
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
@@ -1299,7 +1430,8 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
             behindBy: pr.baseRef.compare.behindBy,
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
-    checksTruncated: contexts?.pageInfo.hasNextPage === true,
+    checksTruncated,
+    ...(merge == null ? {} : { checksMergeSha: merge.oid }),
   };
 }
 
@@ -1333,10 +1465,13 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
   "in_progress",
 ]);
 
+export const workflowRunIdOf = (url: string | null) =>
+  url?.match(/\/actions\/runs\/(\d+)(?:\/|$)/)?.[1] ?? null;
+
 /** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
 export function decodeUnfinishedWorkflowRunsJson(
   raw: string,
-): Result.Result<ReadonlyArray<GitHubWorkflowRunApproval>, DecodeFailure> {
+): Result.Result<ReadonlyArray<UnfinishedWorkflowRunRead>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   return Result.succeed(
@@ -1347,7 +1482,88 @@ export function decodeUnfinishedWorkflowRunsJson(
         id: run.id,
         name: trimmed(run.name) ?? `Workflow run ${run.id}`,
         url: trimmed(run.html_url),
+        status: "pending" as const,
+        ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
       })),
+  );
+}
+
+/**
+ * The same runs from the check suites of the head commit. Undefined unless the suites are complete
+ * and name every run: GitHub withholds a run from a credential that cannot read Actions.
+ */
+export function toHeadWorkflowRuns(
+  result: PullRequestCheckContexts.Result,
+): GitHubHeadWorkflowRuns | undefined {
+  const suites = nodesOf(result.repository?.pullRequest?.commits)[0]?.commit.checkSuites;
+  const nodes = nodesOf(suites);
+  if (suites == null || nodes.length !== suites.totalCount) return undefined;
+  const unfinished: UnfinishedWorkflowRunRead[] = [];
+  let awaitingApproval = false;
+  for (const { status, conclusion, workflowRun: run } of nodes) {
+    if (run === null) return undefined;
+    awaitingApproval ||= conclusion === "ACTION_REQUIRED";
+    if (!UNFINISHED_WORKFLOW_RUN_STATUSES.has(status.toLowerCase())) continue;
+    const id = Number(workflowRunIdOf(run.url));
+    if (!Number.isSafeInteger(id) || id <= 0) return undefined;
+    unfinished.push({
+      pullRequestNumbers: [],
+      id,
+      name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
+      url: run.url,
+      status: "pending",
+      ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
+    });
+  }
+  return { awaitingApproval, unfinished };
+}
+
+export interface GitHubPullRequestChecksRead extends Pick<
+  GitHubPullRequestCore,
+  | "state"
+  | "headSha"
+  | "headBranch"
+  | "headRepositoryOwner"
+  | "isCrossRepository"
+  | "checks"
+  | "workflowRuns"
+  | "checksMergeSha"
+> {}
+
+/** Null when one page of checks does not tell the whole story. */
+export function toPullRequestChecksRead(
+  result: PullRequestChecks.Result,
+): GitHubPullRequestChecksRead | null {
+  const pr = result.repository?.pullRequest;
+  const page = toPullRequestCheckContextsPage(result);
+  if (pr == null || page === null || page.truncated || pr.baseRef?.rules?.pageInfo.hasNextPage)
+    return null;
+  const missing = pr.state === "OPEN" ? missingRequiredChecks(pr.baseRef, page.contexts) : [];
+  return {
+    state: toState(pr),
+    headSha: page.headSha,
+    ...(page.mergeSha === null ? {} : { checksMergeSha: page.mergeSha }),
+    headBranch: pr.headRefName,
+    headRepositoryOwner: trimmed(pr.headRepositoryOwner?.login),
+    isCrossRepository: pr.isCrossRepository,
+    checks: toChecks([...page.contexts, ...missing]),
+    workflowRuns: toHeadWorkflowRuns(result),
+  };
+}
+
+/** Jobs held for reviewers, by the node ID of each run that waits on nothing else. */
+export function toJobsAwaitingReview(result: WaitingWorkflowRuns.Result) {
+  return new Map(
+    nodesOf(result).flatMap((run) => {
+      if (run.__typename !== "WorkflowRun") return [];
+      const waiting = run.checkSuite.checkRuns;
+      const jobs = nodesOf(waiting);
+      return jobs.length > 0 &&
+        jobs.length === waiting?.totalCount &&
+        jobs.every(hasDeploymentReviewers)
+        ? [[run.id, jobs] as const]
+        : [];
+    }),
   );
 }
 
@@ -1439,27 +1655,28 @@ function toCheckContexts(nodes: ReadonlyArray<CheckContext>): ReadonlyArray<GitH
 }
 
 export function toPullRequestCheckContextsPage(
-  result: PullRequestCheckContexts.Result | CoreResult,
+  result: PullRequestCheckContexts.Result | PullRequestCheckContextsLegacy.Result | CoreResult,
 ): {
   readonly headSha: string;
+  readonly baseBranch: string;
+  readonly mergeSha: string | null;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
+  readonly truncated: boolean;
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const merge = "state" in pr ? checkedMergeCommit(pr) : null;
+  const contexts = (merge?.statusCheckRollup ?? pr.commits.nodes?.[0]?.commit.statusCheckRollup)
+    ?.contexts;
   return {
     headSha: pr.headRefOid,
+    baseBranch: pr.baseRefName,
+    mergeSha: merge?.oid ?? null,
     contexts: toCheckContexts(nodesOf(contexts)),
     nextCursor: nextCursorOf(contexts?.pageInfo),
+    truncated: contexts?.pageInfo.hasNextPage === true,
   };
-}
-
-export function pullRequestChecksFromContexts(contexts: ReadonlyArray<GitHubCheckContext>): {
-  readonly checks: ReadonlyArray<PullRequestCheck>;
-  readonly checksState: PullRequestChecksState | null;
-} {
-  return { checks: toChecks(contexts), checksState: rollupChecksState(contexts) };
 }
 
 export interface GitHubReviewThreadComments {
@@ -1969,7 +2186,9 @@ export interface GitHubViewerAccess {
   readonly headSha?: string | undefined;
 }
 
-export function toViewerPermissions(result: ViewerPermissions.Result): GitHubViewerAccess | null {
+export function toViewerPermissions(
+  result: ViewerPermissions.Result | SubjectPermissions.Result,
+): GitHubViewerAccess | null {
   const repository = result.repository;
   if (repository == null) return null;
   return {

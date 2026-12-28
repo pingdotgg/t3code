@@ -2,7 +2,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
@@ -15,10 +15,11 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
@@ -242,7 +243,7 @@ const layerConnect = (
     }),
   );
 
-const layerServeConfig = (host: string) =>
+const layerServeConfig = (host: string, servePort = 443) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -250,7 +251,7 @@ const layerServeConfig = (host: string) =>
       host,
       port: 3773,
       tailscaleServeEnabled: true,
-      tailscaleServePort: 443,
+      tailscaleServePort: servePort,
     })),
   ).pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
@@ -421,6 +422,57 @@ describe("DirectEndpoints Tailscale Serve", () => {
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
       }),
   );
+
+  effectIt.effect(
+    "omits HTTP tailnet addresses while Serve answers HTTPS on the backend port",
+    () =>
+      Effect.gen(function* () {
+        const probeStatus = yield* Ref.make<number | "refused">(200);
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", 3773),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              // Without a Tailscale IPv6 address only `tailscale status` identifies the tunnel.
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({
+                en0: INTERFACES.en0,
+                utun5: virtualInterface("100.64.1.2"),
+              })),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.flatMap(Ref.get(probeStatus), (status) =>
+                    status === "refused"
+                      ? Effect.fail(
+                          new HttpClientError.HttpClientError({
+                            reason: new HttpClientError.TransportError({ request }),
+                          }),
+                        )
+                      : Effect.succeed(serveProbeResponse(request, status)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const lan = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
+        yield* Ref.set(probeStatus, 502);
+        expect(yield* service.resolve()).toEqual([lan]);
+        yield* Ref.set(probeStatus, "refused");
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "lan", httpBaseUrl: "http://100.64.1.2:3773/" },
+        ]);
+      }),
+  );
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
@@ -471,6 +523,17 @@ describe("DirectEndpoints over T3 Connect", () => {
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
     Effect.gen(function* () {
+      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+            this: NodeNet.Socket,
+          ) {
+            return this.destroy();
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);

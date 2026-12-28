@@ -9,18 +9,21 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ThreadHistoryPage,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -29,6 +32,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -394,27 +400,45 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("searches visible rendered messages and plans in canonical item order", () =>
+  it.effect("searches visible rendered messages, visuals and plans in canonical item order", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const chart = Effect.fn("test.chart")(function* (id: string, ordinal: number, text?: string) {
+        const attachmentId = createAttachmentId(threadId, "html")!;
+        const path = `${config.attachmentsDir}/${attachmentId}.html`;
+        yield* fs.writeFileString(path, "<script>hidden.example</script>Check the build");
+        if (text) yield* fs.writeFileString(extractedTextPath(path), text);
+        return {
+          ...item(id, ordinal, ""),
+          type: "dynamic_tool" as const,
+          toolName: "mcp__t3-code__html_render",
+          input: { html: "hidden.example" },
+          output: { htmlRender: { attachmentId, title: "Report", height: 140 } },
+        };
+      });
       yield* putItems([
         item("user", 1, "Check **the build**", "user_message"),
-        item("assistant", 2, "check the build twice: check the build"),
-        item("plan-item", 3, "# Check the build\nShip it", "proposed_plan"),
-        item("url", 4, "[documentation](https://hidden.example/needle)"),
+        yield* chart("chart", 2, "Check the build. Check the build."),
+        yield* chart("older", 3),
+        item("assistant", 4, "check the build twice: check the build"),
+        item("plan-item", 5, "# Check the build\nShip it", "proposed_plan"),
+        item("url", 6, "[documentation](https://hidden.example/needle)"),
       ]);
       const matches = [];
-      for (let index = 0; index < 4; index++) {
+      for (let index = 0; index < 5; index++) {
         const result = yield* projection.searchThread({
           threadId,
           query: "CHECK THE BUILD",
           index,
         });
-        assert.equal(result.totalMatches, 4);
+        assert.equal(result.totalMatches, 5);
         matches.push(result.match);
       }
       assert.deepEqual(matches, [
         { entryId: "user", runId, occurrence: 0 },
+        { entryId: "chart", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 1 },
         { entryId: "plan-item", runId, occurrence: 0 },
@@ -425,9 +449,16 @@ describe("V2 thread find", () => {
       );
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,
-        3,
+        4,
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
   );
 
   it.effect("finds the question and same-run answer shown in an answered question card", () =>

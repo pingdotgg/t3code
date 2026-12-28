@@ -33,14 +33,20 @@ import type {
   ProjectSearchContentsInput,
   ProjectSearchContentsResult,
   ProjectSearchEntriesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
+import {
+  type IgnoreDecision,
+  type IgnoreFile,
+  globBytes,
+  parseIgnoreFile,
+} from "./IgnorePatterns.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -414,7 +420,7 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
 // (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
 function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
-  if (isLonePathSearchWord(word, wordCount) || !isGrepFilterWord(word)) return false;
+  if (wordCount === 1 || !isGrepFilterWord(word)) return false;
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
@@ -483,10 +489,22 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
-  return foldsCase(input.query)
-    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
-    : { searchQuery: input.query.toLowerCase(), regexMode: false };
+  if (!input.caseSensitive && foldsCase(input.query)) {
+    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  }
+  const lone = input.query.trim();
+  // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
+  if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
+    // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
+    const text = input.caseSensitive
+      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
+      : foldCaseForLiteralSearch(lone);
+    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
+  }
+  return {
+    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
+    regexMode: false,
+  };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
@@ -694,11 +712,18 @@ function mapContentMatchRanges(
     return byteRanges.map(([start, end]) => ({ start: clamp(start), end: clamp(end) }));
   }
   const lineBytes = rawLine ?? Buffer.from(line);
-  const toStringIndex = (byteOffset: number) =>
-    Math.min(
-      line.length,
-      lineBytes.subarray(0, Math.max(0, Math.min(lineBytes.length, byteOffset))).toString().length,
-    );
+  let decodedBytes = 0;
+  let decodedLength = 0;
+  const toStringIndex = (byteOffset: number) => {
+    const end = Math.max(0, Math.min(lineBytes.length, byteOffset));
+    // Reuse the previous prefix only at a UTF-8 boundary. A partial character decodes as U+FFFD.
+    if (end < decodedBytes || (end < lineBytes.length && (lineBytes[end]! & 0xc0) === 0x80)) {
+      return Math.min(line.length, lineBytes.toString("utf8", 0, end).length);
+    }
+    decodedLength += lineBytes.toString("utf8", decodedBytes, end).length;
+    decodedBytes = end;
+    return Math.min(line.length, decodedLength);
+  };
   return byteRanges.map(([startByte, endByte]) => ({
     start: toStringIndex(startByte),
     end: toStringIndex(endByte),
@@ -1093,9 +1118,18 @@ function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
   return total;
 }
 
-// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
-// typed glob costs its length times the path length, however many wildcards or braces it has.
+// fff's `*` and `?` cross folders, and `?` consumes one UTF-8 byte. Matching tracks every
+// reachable path offset at once, so a typed glob costs its length times the path length,
+// however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
+  if (glob.includes("?")) {
+    const match = compileGlobMatcher(globBytes(glob));
+    return (path) => match(globBytes(path));
+  }
+  return compileGlobMatcher(glob);
+}
+
+function compileGlobMatcher(glob: string): (path: string) => boolean {
   const tokens = parseGlob(glob, 0, glob.length, 0);
   if (tokens.length === 0) return (path) => path.length === 0;
   const firstToken = tokens[0]!;
@@ -1520,27 +1554,44 @@ function mergeSymlinkMatches(
   // fff's watcher indexes links created after its scan, under a kind of its own choosing, so a
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
-  const { fuzzy, matches } = parseGlobQuery(query);
-  const score = (entry: ProjectEntry) => {
-    if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
-    const lowerPath = entry.path.toLowerCase();
-    let total = 0;
-    for (const word of fuzzy) {
-      const wordScore = scoreSubsequenceMatch(lowerPath, word);
-      if (wordScore === null) return Number.POSITIVE_INFINITY;
-      total += wordScore;
-    }
-    return total;
+  const createScore = (scoredQuery: string) => {
+    const { fuzzy, matches } = parseGlobQuery(scoredQuery);
+    return (entry: ProjectEntry) => {
+      if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
+      const lowerPath = entry.path.toLowerCase();
+      let total = 0;
+      for (const word of fuzzy) {
+        const wordScore = scoreSubsequenceMatch(lowerPath, word);
+        if (wordScore === null) return Number.POSITIVE_INFINITY;
+        total += wordScore;
+      }
+      return total;
+    };
   };
+  const rankMatches = (candidates: ReadonlyArray<ProjectEntry>) =>
+    candidates
+      .flatMap((entry) => {
+        const entryScore = score(entry);
+        return Number.isFinite(entryScore) ? [{ entry, score: entryScore }] : [];
+      })
+      .toSorted((left, right) => left.score - right.score);
+  let score = createScore(query);
+  let matched = rankMatches(symlinks);
+  // Outside globs, fff ignores a `:line:column` ending the query. A filename can also hold a
+  // colon, so file links drop the position only when no entry matches the query as typed.
+  const { path: unpositionedQuery } = splitFilePathPosition(query);
+  if (
+    matched.length === 0 &&
+    unpositionedQuery &&
+    unpositionedQuery !== query &&
+    !GLOB_WORD.test(query) &&
+    !indexed.entries.some((entry) => Number.isFinite(score(entry)))
+  ) {
+    score = createScore(unpositionedQuery);
+    matched = rankMatches(symlinks.filter((entry) => entry.kind === "file"));
+  }
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
-  const pending = symlinks
-    .flatMap((entry) => {
-      const entryScore = score(entry);
-      return Number.isFinite(entryScore) && !indexedPaths.has(entry.path)
-        ? [{ entry, score: entryScore }]
-        : [];
-    })
-    .toSorted((left, right) => left.score - right.score);
+  const pending = matched.filter(({ entry }) => !indexedPaths.has(entry.path));
   const entries: ProjectEntry[] = [];
   let nextPending = 0;
   for (const indexedEntry of indexed.entries) {
@@ -2003,7 +2054,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     prefilterWholeWord: boolean,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
-    // fff. A lone word is never a filter to fff.
+    // fff. A lone word only filters in regex mode.
     const words = input.query.trim().split(/\s+/);
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
@@ -2717,6 +2768,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (mapped.entries.length === 0 && query.includes("{")) {
       const fuzzyQuery = lowercasePlainWords(query.replaceAll("{", ""));
       mapped = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+    } else if (mapped.entries.length === 0 && query.includes("?")) {
+      // fff reads a word with "?" as a glob for the whole path. A "?" also ends a question
+      // ("@src/main.ts?"), so only paths that hold one count.
+      const fuzzyQuery = lowercasePlainWords(query.replaceAll("?", ""));
+      const { entries, truncated } = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+      const named = entries.filter((entry) => entry.path.includes("?"));
+      mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
@@ -2813,6 +2871,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
+        wordQuery = undefined;
         continue;
       }
 

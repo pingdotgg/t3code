@@ -3,7 +3,7 @@ import {
   createThreadJumpHints,
   threadJumpHintLabels,
 } from "@t3tools/client-runtime/thread-jump-hints";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { useSyncExternalStore } from "react";
 
 import type { PendingNewTask } from "../../state/pending-new-tasks-model";
