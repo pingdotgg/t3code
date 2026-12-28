@@ -13,19 +13,20 @@ export async function serializeComposerImages(
   );
   const staged = await Promise.all(
     images.map(async (image) => {
+      // A stored record can hold a smaller copy than the live file; its metadata describes its bytes.
+      const existing = existingPersistedById.get(image.id);
+      if (existing) return existing;
       try {
-        const dataUrl =
-          existingPersistedById.get(image.id)?.dataUrl ?? (await readFileAsDataUrl(image.file));
         return {
           id: image.id,
           name: image.name,
           mimeType: image.mimeType,
           sizeBytes: image.sizeBytes,
-          dataUrl,
+          dataUrl: await readFileAsDataUrl(image.file),
           ...(image.source ? { source: image.source } : {}),
         };
       } catch {
-        return existingPersistedById.get(image.id);
+        return undefined;
       }
     }),
   );

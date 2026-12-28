@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { ComposerImageAttachment } from "../../composerDraftStore";
+import { type ComposerImageAttachment, hydrateImagesFromPersisted } from "../../composerDraftStore";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import { serializeComposerImages } from "./composerImagePersistence";
 
@@ -58,6 +58,35 @@ describe("serializeComposerImages", () => {
     expect(readFileAsDataUrl).toHaveBeenNthCalledWith(2, b.file);
 
     expect(await serializeComposerImages([a], second)).toEqual(first);
+    const smaller = {
+      id: "a",
+      name: "a.png",
+      mimeType: "image/webp",
+      sizeBytes: 4,
+      dataUrl: "data:image/webp;base64,UklGRg==",
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+        accessibility: {
+          format: "element-tree" as const,
+          coordinateSpace: "captured-image" as const,
+          imageSize: { width: 1000, height: 750 },
+          truncated: false,
+          root: { role: "window", bounds: null, children: [] },
+        },
+      },
+    };
+    const [resaved] = await serializeComposerImages([a], [smaller]);
+    expect(resaved).toEqual(smaller);
+    const [restored] = hydrateImagesFromPersisted([resaved!]);
+    expect(restored).toMatchObject({
+      mimeType: "image/webp",
+      sizeBytes: 4,
+      source: smaller.source,
+    });
+    expect(restored?.file).toMatchObject({ size: 4, type: "image/webp" });
     expect(await serializeComposerImages([], second)).toEqual([]);
     expect(readFileAsDataUrl).toHaveBeenCalledTimes(2);
   });
