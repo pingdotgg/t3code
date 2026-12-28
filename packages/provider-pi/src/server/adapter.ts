@@ -4405,7 +4405,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               continuation || compactCommand !== null
                 ? null
                 : runsBareCommand
-                  ? yield* resolvePromptPayload({ text: bareCommand.text, attachments: [] })
+                  ? yield* resolvePromptPayload({
+                      ...turnInput.message,
+                      text: bareCommand.text,
+                      attachments: [],
+                    })
                   : yield* resolvePromptPayload(turnInput.message);
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;

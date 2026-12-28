@@ -3645,6 +3645,7 @@ export const layer: Layer.Layer<
           // joined steer, context) needs the full prompt.
           const commandName =
             prompted &&
+            !agentRelayed &&
             !turnInput.resume &&
             !compact &&
             turnInput.message.attachments.length === 0 &&
@@ -3920,6 +3921,7 @@ export const layer: Layer.Layer<
               providerMessage,
               promptText: userText,
               attachments: promptAttachments,
+              agentRelayed,
               session,
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),

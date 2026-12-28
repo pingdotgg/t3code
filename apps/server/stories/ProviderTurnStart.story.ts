@@ -668,4 +668,32 @@ describe("Regressions: Provider turn startup", () => {
       Story.succeed(Provider.steerTurn),
     );
   });
+
+  // A turn runs what its prompt names or none of it, so these cannot share the first prompt.
+  it.effect("[#24667] an agent's early steer naming a skill keeps out of the user's prompt", () => {
+    const thread = Thread.ref("relayed-early-steer");
+    const early = Story.make({
+      name: "relayed-early-steer",
+      providers: { codex: { scriptEnsureThread: true } },
+    });
+    const { codex } = early.providers;
+    return early(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Start the release")),
+      Story.call(codex.ensureThread, { threadId: thread }),
+      Story.when(
+        Thread.steer(thread, "then $deploy it", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("early-steer-sender"),
+        }),
+      ),
+      Story.succeed(codex.ensureThread),
+      Story.call(codex.startTurn, { threadId: thread, text: "Start the release" }),
+      Story.succeed(codex.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.call(codex.steerTurn, { threadId: thread, agentRelayed: true }),
+      Story.succeed(codex.steerTurn),
+    );
+  });
 });

@@ -1249,6 +1249,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       const removed = Thread.ref("removed-command-handoff");
       const withFile = Thread.ref("grouped-command-with-file");
       const steered = Thread.ref("grouped-command-with-startup-steer");
+      const relayed = Thread.ref("grouped-command-from-an-agent");
       const dropped = Thread.ref("dropped-file-before-command");
       const switched = Thread.ref("dropped-file-before-switch");
       const withCommands = Story.make({
@@ -1287,15 +1288,17 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         options: {
           readonly attachments?: ReadonlyArray<typeof recording>;
           readonly steer?: string;
+          readonly createdBy?: "agent";
         } = {},
       ) => [
         Story.when(Thread.switchProvider(thread, claudeModel)),
         Story.when(
-          Thread.send(
-            thread,
-            text,
-            options.attachments === undefined ? {} : { attachments: options.attachments },
-          ),
+          Thread.send(thread, text, {
+            ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
+            ...(options.createdBy === undefined
+              ? {}
+              : { createdBy: options.createdBy, creationSource: "server" as const }),
+          }),
         ),
         Story.call(codex.unloadThread, { threadId: thread }),
         Story.succeed(codex.unloadThread),
@@ -1363,6 +1366,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         ...switchToClaude(steered, "/git/hello WORLD", { steer: "Also check the new files" }),
         ...turn(steered, claude, {
           text: /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD\s+Also check the new files$/,
+        }),
+
+        // An agent's message runs no command, so it takes the history like any prompt.
+        ...reviewed(relayed),
+        ...switchToClaude(relayed, "/git/hello WORLD", { createdBy: "agent" }),
+        ...turn(relayed, claude, {
+          text: /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD$/,
         }),
 
         ...droppedRecording(dropped),

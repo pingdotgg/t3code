@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
 import {
+  isAgentRelayedPrompt,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -42,6 +43,9 @@ const promptPartText = (
     : text;
 };
 
+// Anything a provider could read as a skill or command: a currency sigil, or a word opening with a slash.
+const NAMES_SKILL_OR_COMMAND = /\p{Sc}|(?<!\S)\//u;
+
 const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
   message.delegatedCompletion === undefined &&
   message.notification === undefined &&
@@ -55,6 +59,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
+    /** Whether the turn's prompt was relayed by an agent, so its provider runs nothing it names. */
+    readonly agentRelayed: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { run, session } = input;
@@ -82,6 +88,9 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
+        // A turn runs what its prompt names or none of it, so a message from the other side keeps its own.
+        (isAgentRelayedPrompt(message, false) !== input.agentRelayed &&
+          NAMES_SKILL_OR_COMMAND.test(message.text)) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(
