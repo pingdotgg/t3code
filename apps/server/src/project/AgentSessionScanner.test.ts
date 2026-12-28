@@ -661,7 +661,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("excludes home, tmp, and T3 data dir until home is added as a project", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        yield* TestClock.setTime(Date.parse("2026-01-02T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const configBaseDir = yield* makeTempDir("t3code-scanner-base-");
@@ -1224,8 +1223,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           mtimeMs: nowMs - 24 * 60 * 60 * 1000,
         });
         yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-older", "claude-older.jsonl"),
-          contents: claudeTranscript(olderWorkspace, "claude-older"),
+          filePath: path.join(piAgentDir, "sessions", "--older--", "2026-07-10_pi.jsonl"),
+          contents: encodeTranscriptRecord({ type: "session", id: "pi-old", cwd: olderWorkspace }),
           mtimeMs: nowMs - 45 * 24 * 60 * 60 * 1000,
         });
         yield* writeTranscript({

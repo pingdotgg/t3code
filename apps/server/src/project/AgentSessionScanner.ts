@@ -2456,8 +2456,8 @@ export const make = Effect.gen(function* () {
     cachedCandidates = yield* collectCandidates();
     const { candidates: collected, truncated } = cachedCandidates;
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    // Offer only what an import would bring in. Future-dated files still count, so clock skew
-    // cannot hide a project.
+    // Leave out what is too old to import. Future-dated files still count, so a clock that
+    // runs behind cannot hide a project.
     const raw = collected.flatMap((candidate) => {
       const recent = candidate.transcripts.filter(
         ({ mtimeMs }) => mtimeMs !== null && !isTooOldToImport(mtimeMs, nowMs),
