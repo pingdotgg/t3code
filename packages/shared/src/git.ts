@@ -176,8 +176,8 @@ export function canonicalRepositoryPath(path: string): string {
 /** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
-function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
-  return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
+function lowerCaseRemote(value: string): string {
+  return value.trim().replace(/\/+$/g, "").toLowerCase();
 }
 
 /** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
@@ -202,7 +202,7 @@ export function parseGitRemoteRepository(
 ): { readonly host: string; readonly path: string } | null {
   if (GIT_REMOTE_HELPER.test(value)) return null;
   const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
-  const normalized = lowerCaseRemote(value, (remote) => remote);
+  const normalized = lowerCaseRemote(value);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
@@ -258,11 +258,13 @@ export function normalizeGitRemoteUrl(value: string): string {
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = lowerCaseRemote(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return remote;
+  if (url === null) return stripGitSuffix(remote);
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
-  return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
+  return stripGitSuffix(
+    lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`),
+  ).replace(/\/+$/, "");
 }
 
 function* gitConfigLines(configText: string) {

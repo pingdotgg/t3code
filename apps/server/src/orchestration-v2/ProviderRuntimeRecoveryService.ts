@@ -12,6 +12,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RestartCancelledBackgroundWork,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
@@ -23,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -36,7 +38,11 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
-import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
+import {
+  isBufferedProviderNotification,
+  isDelegatedResultItem,
+  isUnreadSteer,
+} from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -65,6 +71,15 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 }
 
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
+const isProjectionStoreError = Schema.is(ProjectionStore.ProjectionStoreV2Error);
+
+function isUnreadableThread(error: ProviderRuntimeRecoveryError): boolean {
+  if (error.operation !== "read-projections" || !isProjectionStoreError(error.cause)) return false;
+  // Some reads wrap their failure in more than one projection error.
+  let cause: unknown = error.cause;
+  while (isProjectionStoreError(cause)) cause = cause.cause;
+  return !SqlError.isSqlError(cause);
+}
 
 const MAX_RESENDS = 3;
 // Planned Desktop/service update restarts finish within a minute; older shutdown resends come from a normal quit.
@@ -96,6 +111,28 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
   }
 >()("t3/orchestration-v2/ProviderRuntimeRecoveryService") {}
+
+type ContinueRequest = Extract<
+  EffectOutbox.PendingOrchestrationEffectV2["request"],
+  { readonly type: "provider-runtime.continue" }
+>;
+
+/** Its continuation only reports lost background work, so it never retries a compaction. */
+function isSettledRun(run: OrchestrationV2Run): boolean {
+  return run.status === "completed" || run.status === "waiting";
+}
+
+/** An earlier restart already paused its runs, so its record is the only trace that they waited. */
+function restartQueue(
+  runs: OrchestrationV2ThreadProjection["runs"],
+  previous: ContinueRequest | undefined,
+) {
+  const unheldQueuedRunIds = [
+    ...(previous?.unheldQueuedRunIds ?? []),
+    ...runs.flatMap((run) => (run.status === "queued" && run.queueHeld !== true ? [run.id] : [])),
+  ];
+  return unheldQueuedRunIds.length > 0 ? { unheldQueuedRunIds } : {};
+}
 
 function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
   return projection.runs.filter((run) => {
@@ -215,6 +252,22 @@ export const make = Effect.gen(function* () {
     }
     return [...sessions.values()];
   };
+
+  const previousContinuation = Effect.fn("ProviderRuntimeRecoveryService.previousContinuation")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.restartContinuationOfRunId === undefined) return;
+      const previous = yield* outbox
+        .get(`effect:restart-continuation:${run.restartContinuationOfRunId}`)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({ operation: "reconcile", threadId, cause }),
+          ),
+        );
+      const request = Option.getOrUndefined(previous)?.request;
+      return request?.type === "provider-runtime.continue" ? request : undefined;
+    },
+  );
 
   /**
    * A run is marked running before its provider accepts the prompt, so only a provider turn of
@@ -923,8 +976,9 @@ export const make = Effect.gen(function* () {
             // So does a feedback card, answered from what it recorded.
             candidate.type !== "feedback_request" &&
             candidate.type !== "handoff_request" &&
-            // The orchestrator queues a steer the provider never reported reading.
+            // The orchestrator sends a steer or result the provider never reported reading again.
             !isUnreadSteer(candidate) &&
+            !isDelegatedResultItem(candidate) &&
             (candidate.status === "pending" ||
               candidate.status === "running" ||
               candidate.status === "waiting"),
@@ -1177,26 +1231,12 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
       let processLossCount = 1;
-      // Normal upgrades must not exhaust an unfinished turn's crash allowance.
-      if (
-        continuationRun?.restartContinuationOfRunId !== undefined &&
-        continuationRun.status !== "completed" &&
-        continuationRun.status !== "waiting"
-      ) {
-        const previous = yield* outbox
-          .get(`effect:restart-continuation:${continuationRun.restartContinuationOfRunId}`)
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "reconcile",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          );
-        if (Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue")
-          processLossCount += previous.value.request.processLossCount ?? 0;
+      let waitingRuns: ReturnType<typeof restartQueue> = {};
+      if (continuationRun && !isSettledRun(continuationRun)) {
+        const previous = yield* previousContinuation(projection.thread.id, continuationRun);
+        // Normal upgrades must not exhaust an unfinished turn's crash allowance.
+        processLossCount += previous?.processLossCount ?? 0;
+        waitingRuns = restartQueue(queuedRuns, previous);
       }
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
@@ -1208,6 +1248,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
+                ...waitingRuns,
               },
             },
           ]
@@ -1322,21 +1363,40 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
-          const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId,
-                  cause,
-                }),
+          const reconciled = yield* Effect.gen(function* () {
+            const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId,
+                    cause,
+                  }),
+              ),
+            );
+            const enabled =
+              continueAfterRestart !== null &&
+              resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
+                .continueThreadsAfterServerUpdate;
+            const result = yield* reconcileProjection(
+              projection,
+              trigger,
+              enabled,
+              stoppedThisPass,
+            );
+            return { projection, result };
+          }).pipe(
+            // One undecodable row must not stop the other threads, or the server, from starting.
+            // A failing database still does. A thread's events are written after its last read.
+            Effect.catchIf(isUnreadableThread, (cause) =>
+              Effect.logWarning("Skipped an unreadable thread during runtime recovery", {
+                threadId,
+                cause,
+              }).pipe(Effect.as(undefined)),
             ),
           );
-          const enabled =
-            continueAfterRestart !== null &&
-            resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
-              .continueThreadsAfterServerUpdate;
-          const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
+          if (reconciled === undefined) continue;
+          const { projection, result } = reconciled;
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {
               stoppedThisPass.set(session.id, session);
@@ -1423,6 +1483,15 @@ export const make = Effect.gen(function* () {
             yield* DateTime.now,
           );
           if (!run) return;
+          const waitingRuns = isSettledRun(run)
+            ? {}
+            : restartQueue(
+                projection.runs,
+                // Without a paused run there is nothing for an earlier record to explain.
+                projection.runs.some((queued) => queued.status === "queued" && queued.queueHeld)
+                  ? yield* previousContinuation(threadId, run)
+                  : undefined,
+              );
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,
@@ -1436,6 +1505,7 @@ export const make = Effect.gen(function* () {
                   type: "provider-runtime.continue",
                   sourceRunId: run.id,
                   processLossCount: 0,
+                  ...waitingRuns,
                 },
               },
             ],

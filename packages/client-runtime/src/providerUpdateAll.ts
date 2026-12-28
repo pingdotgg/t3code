@@ -9,7 +9,11 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, msg, part, plural } from "gt-i18n";
 
 import { thrownErrorMessage } from "./errors/translatable.ts";
-import { getProviderRestartNotice, isProviderUpdateActive } from "./providerUpdate.ts";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+  providerUpdateCheckFailed,
+} from "./providerUpdate.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
   type AtomCommandResult,
@@ -259,6 +263,45 @@ export const providerUpdateMachines = (
     const candidates = online && canManage ? providerUpdateTargets(providers) : [];
     return candidates.length === 0 ? [] : [{ environmentId, label, candidates }];
   });
+
+/** Names the providers T3 Code could update here, but whose latest version it could not look up. */
+export const uncheckedProviderNames = (providers: ReadonlyArray<ServerProvider>): string => {
+  const names = providers
+    .filter(
+      (provider) =>
+        provider.enabled &&
+        provider.versionAdvisory?.canUpdate === true &&
+        providerUpdateCheckFailed(provider.versionAdvisory, provider.compatibilityAdvisory),
+    )
+    .map((provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver);
+  return Array.from(new Set(names)).join(", ");
+};
+
+/** Says which machines "Update all" may leave out because it could not check them, or null. */
+export function uncheckedProvidersNote(
+  machines: ReadonlyArray<{ readonly label: string; readonly names: string }>,
+  resolve: M = mSource,
+): string | null {
+  const unchecked = machines.filter(({ names }) => names !== "");
+  if (unchecked.length === 0) return null;
+  const list = unchecked.map(({ label, names }) => `${label} (${names})`).join(", ");
+  return resolve(msg`Could not check for provider updates: ${{ machines: list }}`);
+}
+
+/** What "Update all" says on a page: what it updates, if anything, then what it could not check. */
+export function providerUpdateFooter(
+  summary: string | null,
+  environments: ReadonlyArray<ProvidersEnvironment>,
+  resolve: M = mSource,
+): string | null {
+  const note = uncheckedProvidersNote(
+    environments.flatMap(({ label, online, canManage, providers }) =>
+      online && canManage ? [{ label, names: uncheckedProviderNames(providers) }] : [],
+    ),
+    resolve,
+  );
+  return [summary, note].filter((line) => line !== null).join("\n") || null;
+}
 
 /** Updates every machine's providers at once. */
 export async function updateProvidersOn(
