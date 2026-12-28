@@ -127,11 +127,11 @@ const makeSuccessfulHandle = (stdout: string) =>
     getOutputFd: () => Stream.empty,
   });
 
-const makeFailedHandle = (stderr: string) =>
+const makeFailedHandle = (stderr: string, exitCode = 1) =>
   ChildProcessSpawner.makeHandle({
     ...makeNonRepositoryHandle(),
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
     stderr: Stream.encodeText(Stream.make(stderr)),
   });
 
@@ -7390,6 +7390,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(cwd, "server.key", "secret\n");
           NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const recoveryExitCode = 2;
           let untrackedLists = 0;
           const spawner = ChildProcessSpawner.make((command) => {
             if (
@@ -7399,7 +7400,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             ) {
               untrackedLists++;
               if (untrackedLists === 2) {
-                return Effect.succeed(makeFailedHandle("fatal: recovery listing failed"));
+                return Effect.succeed(
+                  makeFailedHandle("fatal: recovery listing failed", recoveryExitCode),
+                );
               }
             }
             return delegate.spawn(command);
@@ -7414,6 +7417,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(untrackedLists, 2);
           assert.equal(failure.operation, "GitVcsDriver.getReviewDiffPreview.stat");
           assert.equal(failure.command, "git diff --numstat");
+          assert.equal(failure.exitCode, 128);
+          assert.notEqual(failure.exitCode, recoveryExitCode);
         }),
     );
 
@@ -7427,12 +7432,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(cwd, "new.ts", "new\n");
           NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const recoveryExitCode = 2;
           let numstatReads = 0;
           const spawner = ChildProcessSpawner.make((command) => {
             if (ChildProcess.isStandardCommand(command) && command.args.includes("--numstat")) {
               numstatReads++;
               if (numstatReads === 2) {
-                return Effect.succeed(makeFailedHandle("fatal: recovery diff failed"));
+                return Effect.succeed(
+                  makeFailedHandle("fatal: recovery diff failed", recoveryExitCode),
+                );
               }
             }
             return delegate.spawn(command);
@@ -7447,6 +7455,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(numstatReads, 2);
           assert.equal(failure.operation, "GitVcsDriver.getReviewDiffPreview.stat");
           assert.equal(failure.command, "git diff --numstat");
+          assert.equal(failure.exitCode, 128);
+          assert.notEqual(failure.exitCode, recoveryExitCode);
         }),
     );
 
