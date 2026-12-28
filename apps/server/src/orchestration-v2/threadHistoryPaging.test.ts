@@ -15,10 +15,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import {
-  buildThreadFeed,
-  deriveThreadFeedPresentation,
-} from "../../../../packages/client-runtime/src/work-log/threadFeed.ts";
-import {
   buildBoundedThreadProjection,
   deferWorkHistoryRows,
   boundedTimelineEncodedBytes,
@@ -1600,20 +1596,8 @@ describe("threadHistoryPaging", () => {
     expect(idsOf(defer(assistantRow(163, statusText, { hasAttachments: true })))).not.toContain(
       "item-161",
     );
-    // The client no longer has the build row, and must still show the answer beside the status.
-    const collapsed = deriveThreadFeedPresentation(
-      buildThreadFeed(reopened as ReadonlyArray<OrchestrationV2ProjectedTurnItem>),
-      {
-        runId: RUN,
-        status: "completed",
-        startedAt: DateTime.formatIso(NOW),
-        completedAt: DateTime.formatIso(NOW),
-      },
-      new Set(),
-    );
-    expect(
-      collapsed.flatMap((entry) => (entry.type === "message" ? [String(entry.message.id)] : [])),
-    ).toEqual(["msg-u-0", "msg-a-161", "msg-a-163"]);
+    // Clients tell from this ordinal that the build after the answer (ordinal 162) is missing.
+    expect(reopened[1]!.item.deferredWork?.lastOrdinal).toBe(163);
 
     // 2. Workflow subagents and latest-run subagents stay inline.
     const withSubagents = [

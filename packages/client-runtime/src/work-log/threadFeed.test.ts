@@ -4091,6 +4091,45 @@ describe("createWorkRowCopyCoordinator", () => {
   });
 });
 
+it("keeps a detailed answer visible when paging left out the build before its status", () => {
+  const reply = (id: string, ordinal: number, text: string): OrchestrationV2TurnItem => ({
+    ...assistantMessage(),
+    id: TurnItemId.make(id),
+    messageId: MessageId.make(id),
+    ordinal,
+    text,
+  });
+  // The rows threadHistoryPaging.test.ts expects for a reopened turn.
+  const shownReplies = (lastOrdinal: number) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        projected(
+          {
+            ...command(),
+            ordinal: 2,
+            deferredWork: { cursor: "work", itemCount: 161, lastOrdinal },
+          },
+          1,
+        ),
+        projected(reply("answer", 162, "x".repeat(1024)), 2),
+        projected(reply("status", 164, "Build finished. ".padEnd(443, "x")), 3),
+      ]),
+      {
+        runId,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: "2026-06-20T00:00:10.000Z",
+      },
+      new Set(),
+    ).flatMap((row) =>
+      row.type === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+    );
+  expect(shownReplies(163)).toEqual(["answer", "status"]);
+  // All of the missing work ran before the answer.
+  expect(shownReplies(161)).toEqual(["status"]);
+});
+
 it.each(["hideAll", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {
