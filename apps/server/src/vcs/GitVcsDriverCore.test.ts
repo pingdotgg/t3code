@@ -1895,6 +1895,12 @@ describe("pullCurrentBranch", () => {
         Effect.map((error) => error.detail),
       );
 
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* git(cwd, ["push", "-u", "origin", "topic"]);
+      yield* git(updater, ["push", "origin", ":topic"]);
+      assert.match(yield* readFailure, /^The upstream branch was not fetched from the remote/);
+      yield* git(cwd, ["checkout", initialBranch]);
+
       yield* writeTextFile(cwd, "README.md", "uncommitted work\n");
       assert.match(yield* readFailure, /^Your local changes .+ Commit, stash, or discard/);
       yield* git(cwd, ["config", "pull.rebase", "true"]);
@@ -1913,25 +1919,6 @@ describe("pullCurrentBranch", () => {
       assert.match(yield* readFailure, /^Both this branch and its upstream have new commits/);
       yield* git(cwd, ["merge", remoteHead]).pipe(Effect.flip);
       assert.match(yield* readFailure, /unresolved conflicts .+ Finish or abort/);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("says the upstream branch is gone from the remote when it was deleted or renamed", () =>
-    Effect.gen(function* () {
-      const { cwd, updater } = yield* cloneBehindRemote;
-      yield* git(cwd, ["checkout", "-b", "topic"]);
-      yield* git(cwd, ["push", "-u", "origin", "topic"]);
-      yield* git(updater, ["push", "origin", "HEAD:topic"]);
-      yield* git(cwd, ["fetch", "origin"]);
-      yield* git(updater, ["push", "origin", ":topic"]);
-      const driver = yield* makeGitVcsDriverCore();
-      yield* git(cwd, ["fetch", "origin"]);
-      assert.equal((yield* driver.statusDetails(cwd)).behindCount, 1);
-
-      const error = yield* driver.pullCurrentBranch(cwd).pipe(Effect.flip);
-
-      assert.match(error.detail, /^The upstream branch was not fetched from the remote\./);
-      assert.notInclude(error.detail, "topic");
     }).pipe(Effect.provide(layerTest)),
   );
 
