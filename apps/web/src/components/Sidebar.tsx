@@ -222,7 +222,7 @@ import {
   moveSplitDrag,
   readSidebarRightEdge,
 } from "./split/useSplitDrag";
-import { appSectionForPaneTarget } from "./split/paneTargets";
+import { appSectionForPaneTarget, hrefToPaneTarget } from "./split/paneTargets";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
@@ -1209,11 +1209,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return "code";
     },
   });
+  const routePathname = useMatches({
+    select: (matches) => matches.at(-1)?.pathname ?? "/",
+  });
   const splitColumns = useSplitViewStore((store) => store.columns);
+  const splitPanes = flattenSplitPanes(splitColumns);
   const openWorkspaceSections = new Set<AppSection>([routeSection]);
-  for (const pane of flattenSplitPanes(splitColumns)) {
-    const target = paneCurrentTarget(pane);
-    if (target !== null) openWorkspaceSections.add(appSectionForPaneTarget(target));
+  // Only count split panes when split view is active and mounted for the current route;
+  // in single-pane mode (or on a non-pane full-page route), splitColumns can hold a stale prior target.
+  const splitPanesVisible =
+    splitPanes.length > 1 &&
+    (isAppModalPage(routePathname) ||
+      routePathname === "/" ||
+      hrefToPaneTarget(routePathname) !== null);
+  if (splitPanesVisible) {
+    for (const pane of splitPanes) {
+      const target = paneCurrentTarget(pane);
+      if (target !== null) openWorkspaceSections.add(appSectionForPaneTarget(target));
+    }
   }
 
   const storedSidebarMode = useSidebarModeStore((store) => store.mode);

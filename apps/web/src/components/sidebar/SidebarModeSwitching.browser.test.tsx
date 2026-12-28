@@ -10,6 +10,7 @@ import { render } from "../../../test/render";
 import { useCommandPaletteMount } from "../../commandPaletteStore";
 import { installCommandPaletteCommands } from "../../shortcuts/commandPaletteCommands";
 import { syncSidebarModeForPath, useSidebarModeStore } from "../../sidebarModeStore";
+import { resetSplitViewStoreForTests, useSplitViewStore } from "../../splitViewStore";
 import { AppSidebarLayout } from "../AppSidebarLayout";
 import { startMainAppLocationTracking } from "./mainAppLocation";
 import {
@@ -264,5 +265,48 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     await vi.waitFor(() => expect(wrapper?.getAttribute("data-sidebar-state")).toBe("expanded"));
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
+  });
+
+  it("ignores a stale single split pane on non-pane routes, while keeping real split-view indicators", async () => {
+    using env = setup();
+    resetSplitViewStoreForTests();
+    using _cleanupSplit = {
+      [Symbol.dispose]: () => resetSplitViewStoreForTests(),
+    };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _restoreViewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+
+    // Simulate a stale single-pane entry left over from visiting Bots before a non-pane route.
+    useSplitViewStore.getState().syncFromRoute({ kind: "bot-new" });
+
+    await using screen = await render(
+      <RegistryContext value={env.registry}>
+        <AppSidebarLayout>
+          <main className="flex-1">Main workspace</main>
+        </AppSidebarLayout>
+      </RegistryContext>,
+      { router: "/all-threads" },
+    );
+
+    const bots = screen.getByRole("button", { name: /^Bots/ }).element();
+    expect(bots.getAttribute("data-open-in-workspace")).toBeNull();
+    expect(bots.querySelector("[data-active-workspace-indicator]")).toBeNull();
+
+    // Navigating to a real split layout with Agents + Bots marks Bots as open in a pane.
+    useSplitViewStore.getState().syncFromRoute({
+      kind: "thread",
+      environmentId: TEST_ENV_ID,
+      threadId: ThreadId.make("thread-1"),
+    });
+    useSplitViewStore.getState().openBeside({ kind: "bot-new" });
+    await screen.router!.navigate({ href: THREAD_PATH });
+
+    await vi.waitFor(() => {
+      expect(bots.getAttribute("data-open-in-workspace")).toBe("true");
+      expect(bots.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
+    });
   });
 });
