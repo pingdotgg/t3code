@@ -100,7 +100,9 @@ function SubscriptionUsage(
     return { provider, stale, period, windows, detail, hiddenCount };
   });
   // One column's detail line reserves the row in both, so the bars stay aligned.
-  const showDetail = usage.some(({ detail }) => detail !== text.subscriptionRemaining);
+  // Only the medium widget is too short to keep the row when it is blank.
+  const showDetail =
+    family !== "systemMedium" || usage.some(({ detail }) => detail !== text.subscriptionRemaining);
   // The medium widget cannot grow with its text, so cap the size at what still fits.
   const crowded = usage.some(
     ({ windows, hiddenCount }) => windows.length >= limit && (showDetail || hiddenCount > 0),

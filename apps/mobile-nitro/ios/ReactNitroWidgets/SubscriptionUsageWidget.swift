@@ -224,7 +224,9 @@ private struct SubscriptionUsageWidgetView: View {
       )
     }
     // One column's detail line reserves the row in both, so the bars stay aligned.
-    let showDetail = usage.contains { $0.detail != subscriptionRemainingText }
+    // Only the medium widget is too short to keep the row when it is blank.
+    let showDetail =
+      family != .systemMedium || usage.contains { $0.detail != subscriptionRemainingText }
     // The medium widget cannot grow with its text, so cap the size at what still fits.
     let crowded = usage.contains {
       $0.windows.count >= limit && (showDetail || $0.hiddenCount > 0)
