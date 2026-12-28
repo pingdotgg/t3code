@@ -53,7 +53,7 @@ const reactTests = [
   "src/features/threads/UsageLimitRecoveryCard.test.tsx",
   "src/features/threads/NewTaskDraftRouteScreen.test.tsx",
   "src/native/NativeHeaderToolbar.test.tsx",
-  "src/native/projectChipIconCapture.test.tsx",
+  "src/native/ProjectChipIconImages.test.tsx",
   "src/components/ComposerEditor.ios.test.tsx",
   "src/native/V5StackHeader.ios.test.tsx",
   "src/native/createV5StackNavigator.ios.test.tsx",
@@ -81,6 +81,35 @@ const babel: {
 } = require("@babel/core");
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
+const projectChipIconJsdomModules: Readonly<Record<string, string>> = {
+  "react-native": `
+    import * as React from "react";
+    export const Platform = { OS: ${JSON.stringify(testPlatform)} };
+    export const View = ({ children }) => React.createElement("div", null, children);
+  `,
+  "react-native-svg": `
+    import * as React from "react";
+    export default class Svg extends React.Component {
+      componentDidMount() {}
+      componentWillUnmount() {}
+      toDataURL() {}
+      render() {
+        return React.createElement("svg", null, this.props.children);
+      }
+    }
+    export const Rect = () => null;
+    export const Text = ({ children }) => React.createElement("span", null, children);
+    export const parse = () => null;
+    export const SvgAst = ({ ast, override }) =>
+      ast ? React.createElement(Svg, { ...ast.props, ...override }, ast.children) : null;
+  `,
+  "react-native-svg/css": `
+    export const inlineStyles = (ast) => ast;
+  `,
+  uniwind: `
+    export const useResolveClassNames = () => ({});
+  `,
+};
 
 // The CI package step always sets TEST_PACKAGES, including for a full run.
 // Keep local file filters on the single Vitest command.
@@ -139,6 +168,24 @@ export default defineConfig({
       {
         extends: true,
         plugins: [
+          {
+            name: "mobile-project-chip-icon-jsdom-host",
+            enforce: "pre",
+            resolveId(source, importer) {
+              if (
+                importer &&
+                normalizePath(importer).includes("/src/native/ProjectChipIconImages.") &&
+                source in projectChipIconJsdomModules
+              ) {
+                return `\0mobile-jsdom:${source}`;
+              }
+            },
+            load(id) {
+              if (id.startsWith("\0mobile-jsdom:")) {
+                return projectChipIconJsdomModules[id.slice("\0mobile-jsdom:".length)];
+              }
+            },
+          },
           {
             name: `mobile-release-react-compiler-${testPlatform}`,
             enforce: "pre",
