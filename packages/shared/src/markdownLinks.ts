@@ -1525,17 +1525,13 @@ export function absoluteFilePathMatches(
   return paths;
 }
 
-const EMPHASIS_BEFORE_ROOT = /[*_~](?:\/|file:\/\/)/;
-const EMPHASIS_BEFORE_ROOT_OR_DRIVE = /[*_~](?:\/|file:\/\/|[A-Za-z]:[\\/])/;
-
-// Whether prose may hold a path to link. Emphasis marks hugging a path (`**/tmp/a.md**`) are not
-// path boundaries in the source, so a mark before a path root also asks for a parse.
+// Whether prose may hold a path to link. Emphasis marks around a path (`**/tmp/a.md**`) are not
+// path boundaries in the source, but a `_` inside a name (`my_report.md`) is part of it.
 export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
   return (
     absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0 ||
-    (windowsDrivePaths === false ? EMPHASIS_BEFORE_ROOT : EMPHASIS_BEFORE_ROOT_OR_DRIVE).test(
-      markdown,
-    )
+    absoluteFilePathMatches(markdown.replace(/[*~]+|_+(?![\p{L}\p{N}])/gu, " "), windowsDrivePaths)
+      .length > 0
   );
 }
 
