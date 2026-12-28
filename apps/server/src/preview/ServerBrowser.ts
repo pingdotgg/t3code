@@ -3022,13 +3022,18 @@ const make = Effect.gen(function* () {
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
-      case "status":
-        return statusWithTitle(
+      case "status": {
+        const tab =
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
-            : tabs.get(tabKey(request.threadId, request.tabId)),
-          request.agentSessionId,
-        );
+            : tabs.get(tabKey(request.threadId, request.tabId));
+        // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
+        if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
+          tab?.control.assertOpen();
+          return { url: tab ? statusUrlOf(tab) : null };
+        }
+        return statusWithTitle(tab, request.agentSessionId);
+      }
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({
