@@ -1094,6 +1094,9 @@ it.effect("a step result too long to keep whole stays an object with its long fi
           withdrawn: { by: "CLI", reason: `${long.slice(0, 4_000)}…` },
         },
       );
+      let deep: Schema.Json = long;
+      for (let level = 0; level < 5_000; level++) deep = { deep };
+      assert.isObject(yield* kept("deep", { choice: "Ship it", deep }));
     }),
   ),
 );

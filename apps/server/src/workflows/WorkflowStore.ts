@@ -200,10 +200,17 @@ const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
 const stepResultCut = (text: string, kept = STEP_RESULT_KEPT) => `${graphemePrefix(text, kept)}…`;
-const cutFields = (value: Schema.Json, kept: number): Schema.Json => {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+// Deeper objects are cut as text, so a very deep result cannot overflow the stack.
+const FIELD_DEPTH_KEPT = 8;
+const cutFields = (value: Schema.Json, kept: number, depth = 0): Schema.Json => {
+  if (
+    depth < FIELD_DEPTH_KEPT &&
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  ) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, field]) => [key, cutFields(field, kept)]),
+      Object.entries(value).map(([key, field]) => [key, cutFields(field, kept, depth + 1)]),
     );
   }
   const text = typeof value === "string" ? value : jsonText(value);
