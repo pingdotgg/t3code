@@ -134,7 +134,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import {
   combinePullRequestWatchWakes,
   pullRequestWatchChecksRunning,
-  extendQueuedApproval,
+  combineQueuedCheckNotice,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
@@ -7026,6 +7026,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ...(existing.endedWatch && {
                         headSha: existing.endedWatch.headSha,
                         failedChecks: existing.endedWatch.failedChecks,
+                        failedAttemptIds: existing.endedWatch.failedAttemptIds,
                         passed: existing.endedWatch.passed,
                         passedChecks: existing.endedWatch.passedChecks,
                         conflicting: existing.endedWatch.conflicting,
@@ -9962,7 +9963,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.creationSource === "server" &&
       (noticeKind === "command" ||
         (command.notification?.source.kind === "monitor" &&
-          command.notification.source.pullRequest !== undefined));
+          command.notification.source.pullRequest !== undefined &&
+          !command.notification.source.failureBatch));
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -10259,8 +10261,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has a pending merge-back transfer; queued merge-back consumption is not implemented yet.`,
         });
       }
-      if (notification?.source.kind === "monitor" && notification.source.approvalBatch) {
-        const combined = extendQueuedApproval(projection, notification.source);
+      if (notification?.source.kind === "monitor") {
+        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
         if (
           combined &&
           expandAssistantCitationsForProvider(combined.text).length <=

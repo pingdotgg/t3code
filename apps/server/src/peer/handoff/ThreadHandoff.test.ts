@@ -12,6 +12,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   linkOriginIsFenced,
   OrchestrationV2TurnItem,
@@ -32,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -328,6 +330,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // An import argument the box is too old to know.
+  unknownImportArgument?: string,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -347,7 +351,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostImportReplies === undefined && unknownImportArgument === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -356,10 +360,20 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                  (tool.name === "t3_thread_import" &&
+                  unknownImportArgument !== undefined &&
+                  Predicate.hasProperty(input, unknownImportArgument)
+                    ? Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "invalid_request",
+                          message: `Invalid parameters for tool 't3_thread_import': Unknown argument "${unknownImportArgument}". Accepted arguments: source, messages.`,
+                        }),
+                      )
+                    : peer.call(scope, tool, environmentId, input)
+                  ).pipe(
                     Effect.result,
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      tool.name === "t3_thread_import" && lostImportReplies !== undefined
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -635,6 +649,70 @@ it.live.each([
           threadId,
           orderKey: "gm",
         });
+        const reviewComment = {
+          version: 1,
+          kind: "review-comment",
+          contextId: ComposerContextId.make("comment"),
+          label: "cart.js L2",
+          sectionId: "section",
+          sectionTitle: "Changes",
+          filePath: "cart.js",
+          startIndex: 1,
+          endIndex: 1,
+          rangeLabel: "L2",
+          text: "Rename this to grandTotal73.",
+          diff: "+const total = 0;".padEnd(30_000),
+        } as const;
+        const context = { version: 1 as const, records: [reviewComment] };
+        const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+        const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
+        const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
+        const now = yield* DateTime.now;
+        yield* a.sink.write({
+          events: [
+            // More text than a move carries; what is left over is smaller than the comment.
+            ...(lost === 0
+              ? Array.from({ length: 220 }, () => ({ text: "OLD_HISTORY ".padEnd(20_000, "a") }))
+              : []),
+            {
+              text: "Fix [cart.js L2](t3-context://v1/review-comment/comment)",
+              context,
+            },
+            ...(lost === 0
+              ? [
+                  {
+                    text: "OVERSIZED_CONTEXT",
+                    context: {
+                      version: 1 as const,
+                      records: Array.from({ length: 64 }, (_, index) => ({
+                        version: 1 as const,
+                        kind: "terminal" as const,
+                        contextId: ComposerContextId.make(`terminal-${index}`),
+                        label: "Terminal",
+                        terminalId: "terminal",
+                        terminalLabel: "Terminal",
+                        lineStart: 1,
+                        lineEnd: 1,
+                        text: "x".repeat(64_000),
+                      })),
+                    },
+                  },
+                ]
+              : []),
+          ].map((message, index) => ({
+            type: "turn-item.updated" as const,
+            id: EventId.make(`event:context:${index}`),
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...asked,
+              ...message,
+              id: TurnItemId.make(`turn-item:context:${index}`),
+              messageId: MessageId.make(`message:context:${index}`),
+              ordinal: lastOrdinal + index + 1,
+            },
+          })),
+        });
         const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
@@ -682,10 +760,27 @@ it.live.each([
         expect(pinnedAt).toBeDefined();
         expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
-          true,
+          lost > 0,
         );
+        expect(there.messages.find(({ text }) => text.includes("cart.js"))?.context).toEqual(
+          context,
+        );
+        expect(
+          there.turnItems.find(
+            (item) => item.type === "user_message" && item.text.includes("cart.js"),
+          ),
+        ).toMatchObject({ context });
+        if (lost === 0) {
+          expect(
+            there.messages.filter(({ text }) => text.startsWith("OLD_HISTORY ")).length,
+          ).toBeGreaterThan(200);
+          const oversized = there.messages.find(({ text }) => text === "OVERSIZED_CONTEXT");
+          expect(oversized).toBeDefined();
+          expect(oversized?.context).toBeUndefined();
+        }
         const [firstTurn] = yield* Ref.get(boxTurns);
-        expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+        if (lost > 0) expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+        expect(firstTurn?.text).toContain("grandTotal73");
         expect(firstTurn?.text).toContain("Continue where it left off.");
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
@@ -717,6 +812,83 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move to an older machine leaves the context behind, not the messages", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        laptopTurns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "messageContext",
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+      const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
+      const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
+      const now = yield* DateTime.now;
+      // All of the text fits in a move, but not together with the excerpt.
+      const messages = [
+        ...Array.from({ length: 207 }, (_, index) => ({
+          text: `HISTORY_${index} `.padEnd(20_000, "a"),
+        })),
+        {
+          text: "Explain [Terminal](t3-context://v1/terminal/excerpt)",
+          context: {
+            version: 1 as const,
+            records: [
+              {
+                version: 1 as const,
+                kind: "terminal" as const,
+                contextId: ComposerContextId.make("excerpt"),
+                label: "Terminal",
+                terminalId: "terminal",
+                terminalLabel: "Terminal",
+                lineStart: 1,
+                lineEnd: 1,
+                text: "x".repeat(64_000),
+              },
+            ],
+          },
+        },
+      ];
+      yield* a.sink.write({
+        events: messages.map((message, index) => ({
+          type: "turn-item.updated" as const,
+          id: EventId.make(`event:older:${index}`),
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...asked,
+            ...message,
+            id: TurnItemId.make(`turn-item:older:${index}`),
+            messageId: MessageId.make(`message:older:${index}`),
+            ordinal: lastOrdinal + index + 1,
+          },
+        })),
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const arrived = new Set(there.messages.map(({ text }) => text));
+      expect(messages.filter(({ text }) => !arrived.has(text))).toEqual([]);
+      const [firstTurn] = yield* Ref.get(boxTurns);
+      expect(firstTurn?.text).toContain("T3 Code on this machine is older");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread moves with the conversation it shows, across forks and rewinds", () =>
