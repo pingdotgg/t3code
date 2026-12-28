@@ -3084,17 +3084,20 @@ const make = Effect.gen(function* () {
     if (botProfile) managedProfiles.set(botProfile.id, botProfile);
     const input = request.input;
     switch (request.operation) {
-      case "status":
-        return statusWithTitle(
-          checkProfile(
-            request.tabId === undefined
-              ? latestThreadTab(request.threadId, request.agentSessionId)
-              : tabs.get(tabKey(request.threadId, request.tabId)),
-            botProfile,
-          ),
-          request.agentSessionId,
+      case "status": {
+        const tab = checkProfile(
+          request.tabId === undefined
+            ? latestThreadTab(request.threadId, request.agentSessionId)
+            : tabs.get(tabKey(request.threadId, request.tabId)),
           botProfile,
         );
+        // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
+        if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
+          tab?.control.assertOpen();
+          return { url: tab ? statusUrlOf(tab) : null };
+        }
+        return statusWithTitle(tab, request.agentSessionId, botProfile);
+      }
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({

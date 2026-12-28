@@ -5849,9 +5849,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(yield* read, page);
       }
       {
+        // A long tail of commands must not turn finding one message into a scan of the tail.
+        yield* sql`
+          WITH RECURSIVE tail(n) AS (VALUES(1001) UNION ALL SELECT n+1 FROM tail WHERE n < 5096)
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+          ) SELECT 'tail:' || n, ${threadId}, n, 'command_execution', 'completed', ${nowIso}, '{}'
+          FROM tail`;
+        const start = pageStatements.length;
+        const latest = yield* recordPageStatements(
+          projectionStore.getTimelinePage(threadId, {
+            view: "messages",
+            beforePosition: Number.POSITIVE_INFINITY,
+            limit: 1,
+          }),
+        );
+        assert.deepEqual(
+          latest.items.map((row) => row.position),
+          [999],
+        );
         const pagePath = "file:/history-page-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(pagePath);
         yield* sql`VACUUM INTO ${pagePath}`;
+        yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND turn_item_id LIKE 'tail:%'`;
         // Only statements that count positions may grow with the history, and those read an
         // index alone. Every other statement costs the same when the rows below the page are gone.
         const countsPositions = ([query]: readonly [string, ReadonlyArray<unknown>]) =>
@@ -5867,19 +5888,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             `${query}\n${plan.join("\n")}`,
           );
         }
-        const rowReads = pageStatements.filter((statement) => !countsPositions(statement));
-        const rowReadSteps = () =>
-          rowReads.reduce((steps, [query, params]) => {
+        const stepsFor = (reads: typeof pageStatements) =>
+          reads.reduce((steps, [query, params]) => {
             const statement = copy.prepare(query);
             statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
             return steps + statement.stat("vmStep");
           }, 0);
-        const fullSteps = rowReadSteps();
+        const counts = pageStatements.slice(start).filter(countsPositions);
+        const tailSteps = stepsFor(counts);
+        const trimTail = copy.prepare(
+          "DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND ordinal > ?",
+        );
+        trimTail.run(threadId, 3048);
+        assert.isAtMost(tailSteps, stepsFor(counts) * 1.1);
+        trimTail.run(threadId, 1000);
+        const rowReads = pageStatements
+          .slice(0, start)
+          .filter((statement) => !countsPositions(statement));
+        const fullSteps = stepsFor(rowReads);
         assert.isAbove(fullSteps, 0);
         copy.exec(
           "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 400",
         );
-        assert.isAtMost(fullSteps, rowReadSteps() * 1.1);
+        assert.isAtMost(fullSteps, stepsFor(rowReads) * 1.1);
       }
       // Rows that a rolled-back run hides below the page still shift every position above them.
       const setOldRunStatus = (status: "rolled_back" | "completed") => sql`
@@ -8186,17 +8217,42 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
       }
-      const expected = [activeThreadId, forkThreadId, childId].sort((a, b) => b.localeCompare(a));
-      for (let cursor = 0; cursor <= expected.length; cursor++) {
-        const page = yield* projectionStore.listActiveThreadPage({ projectId, cursor, limit: 1 });
-        assert.equal(page.total, expected.length);
-        assert.deepEqual(
-          page.threads.map(({ id }) => id),
-          expected.slice(cursor, cursor + 1),
-        );
+      const delegatedId = ThreadId.make("thread:sql-project-shell:delegated");
+      yield* projectionStore.apply(
+        threadCreatedEvent(
+          `event:${delegatedId}:created`,
+          makeThread(delegatedId, DateTime.makeUnsafe(now), {
+            projectId,
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("remote"),
+              threadId: activeThreadId,
+              title: "Remote task",
+            },
+          }),
+        ),
+      );
+      const expected = [activeThreadId, forkThreadId, childId, delegatedId].sort((a, b) =>
+        b.localeCompare(a),
+      );
+      for (const excludeLocalSubagents of [false, true]) {
+        const visible = excludeLocalSubagents ? expected.filter((id) => id !== childId) : expected;
+        for (let cursor = 0; cursor <= visible.length; cursor++) {
+          const page = yield* projectionStore.listActiveThreadPage({
+            projectId,
+            cursor,
+            limit: 1,
+            excludeLocalSubagents,
+          });
+          assert.equal(page.total, visible.length);
+          assert.deepEqual(
+            page.threads.map(({ id }) => id),
+            visible.slice(cursor, cursor + 1),
+          );
+        }
       }
       // Later tests in this shared store expect only listed threads in awareness snapshots.
-      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now} WHERE thread_id = ${stepId}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now}
+        WHERE thread_id IN ${sql.in([stepId, delegatedId])}`;
     }),
   );
 
