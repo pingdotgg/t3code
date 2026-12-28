@@ -24,6 +24,7 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts/vcs";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -655,6 +657,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly root: string;
       readonly folders: Ref.Ref<ReadonlyArray<WorkspaceFolders.ThreadFolder>>;
       readonly git: (cwd: string, ...args: ReadonlyArray<string>) => Effect.Effect<string>;
+      readonly gitLater: (cwd: string, ...args: ReadonlyArray<string>) => Effect.Effect<void>;
       readonly initRepository: (cwd: string) => Effect.Effect<void>;
       readonly write: (file: string, contents: string) => Effect.Effect<void>;
       /** Runs one turn: baseline, the turn's edits, then the capture. Returns what it committed. */
@@ -785,6 +788,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             Effect.map((result) => result.stdout.trim()),
             Effect.orDie,
           );
+        /** Git a second after everything so far, so the reflog and the clock agree on the order. */
+        const gitLater = (cwd: string, ...args: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            const seconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+            yield* vcsProcess.run({
+              operation: "test.git",
+              command: "git",
+              cwd,
+              args,
+              env: { GIT_COMMITTER_DATE: `@${seconds} +0000` },
+            });
+          }).pipe(Effect.orDie);
         const write = (file: string, contents: string) =>
           fileSystem
             .makeDirectory(path.dirname(file), { recursive: true })
@@ -905,6 +921,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           root,
           folders,
           git,
+          gitLater,
           initRepository,
           write,
           turn,
@@ -1217,6 +1234,53 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           saved: ["api ready", "root ready"],
           notices: [],
         });
+      }),
+    ),
+  );
+
+  it.effect("lists only the turn's edits when it switches a tracked repository's branch", () =>
+    withTrackedRepositories("capture-switch", (thread) =>
+      Effect.gen(function* () {
+        const api = `${thread.root}/api`;
+        yield* thread.initRepository(api);
+        yield* thread.git(api, "branch", "-M", "main");
+        yield* thread.git(api, "switch", "-c", "feature");
+        yield* thread.write(`${api}/feature.txt`, "already on the branch\n");
+        yield* thread.git(api, "add", ".");
+        yield* thread.git(api, "commit", "-m", "earlier work");
+        yield* Ref.set(thread.folders, [{ name: "api", path: api, isGitRepository: true }]);
+        yield* TestClock.setTime(
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2090-01-01T00:00:00Z")),
+        );
+        const listed = (ordinal: number, edits: Effect.Effect<void>) =>
+          thread
+            .turn(ordinal, edits)
+            .pipe(Effect.map((recorded) => recorded.flatMap((entry) => entry.files ?? [])));
+
+        // Each turn ends with nothing uncommitted, except the last.
+        assert.deepEqual(yield* listed(1, thread.gitLater(api, "switch", "main")), []);
+        assert.deepEqual(yield* listed(2, thread.gitLater(api, "switch", "feature")), []);
+        assert.deepEqual(
+          yield* listed(
+            3,
+            Effect.gen(function* () {
+              yield* thread.gitLater(api, "switch", "main");
+              yield* thread.write(`${api}/fix.txt`, "the turn's own work\n");
+              yield* thread.git(api, "add", ".");
+              yield* thread.gitLater(api, "commit", "-m", "the turn's commit");
+            }),
+          ),
+          ["fix.txt"],
+        );
+        assert.deepEqual(
+          yield* listed(
+            4,
+            thread
+              .gitLater(api, "switch", "feature")
+              .pipe(Effect.andThen(thread.write(`${api}/left.txt`, "left over\n"))),
+          ),
+          ["left.txt"],
+        );
       }),
     ),
   );

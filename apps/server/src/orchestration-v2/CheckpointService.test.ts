@@ -560,6 +560,17 @@ it.effect(
                     Ref.update(refs, (current) => new Set([...current, checkpointRef])),
                   ),
                 ),
+              captureCheckpoint: ({ cwd }) =>
+                record(`snapshot ${cwd}`).pipe(
+                  Effect.as({
+                    from: startHead,
+                    to: "b".repeat(40),
+                    fromCapturedAt: "0",
+                    startHead,
+                    endHead: "b".repeat(40),
+                    unchanged: false,
+                  }),
+                ),
               diffCheckpoints: ({ cwd }) =>
                 cwd === unreadableRepository
                   ? Effect.fail(
@@ -652,7 +663,7 @@ it.effect(
           (yield* Ref.get(calls)).filter((call) => call.startsWith("snapshot")),
           [changedRepository, unreadableRepository].flatMap((cwd) => [
             `snapshot ${cwd} at a`,
-            `snapshot ${cwd} at b`,
+            `snapshot ${cwd}`,
           ]),
         );
         assert.lengthOf(
