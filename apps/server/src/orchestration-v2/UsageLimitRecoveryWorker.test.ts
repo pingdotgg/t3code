@@ -209,6 +209,7 @@ describe("limitRecoveryCommand arming", () => {
   it.effect.each([
     { cancel: "after its limit", cancelStatus: "failed", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
+    { cancel: "after a long limit", cancelStatus: "failed", resumed: false },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
@@ -366,6 +367,10 @@ describe("limitRecoveryCommand arming", () => {
               event.payload.id === child.turn.runId &&
               event.payload.status === "failed",
           );
+          const longLimit = cancel === "after a long limit";
+          const resetAt = DateTime.formatIso(
+            DateTime.add(now, longLimit ? { minutes: 10 } : { minutes: 1 }),
+          );
           const hitLimit = Effect.forEach(
             [
               {
@@ -386,7 +391,7 @@ describe("limitRecoveryCommand arming", () => {
                   message: "Claude usage limit reached.",
                   code: null,
                   retryable: null,
-                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  resetAt,
                 },
                 threadDisposition: "reusable",
               },
@@ -404,7 +409,36 @@ describe("limitRecoveryCommand arming", () => {
           yield* Fiber.join(childFailed);
           yield* worker.drain();
           yield* sweep;
-          if (cancel === "after its limit") cancelled = yield* cancelTask;
+          if (cancel === "after its limit" || longLimit) cancelled = yield* cancelTask;
+          if (longLimit) {
+            // Cancelling the snoozed task doesn't refill its account. A new delegation
+            // must tell the parent why it couldn't start, without contacting the provider.
+            yield* orchestrator.dispatch({ ...delegation, commandId: CommandId.make("blocked") });
+            const sibling = (yield* orchestrator.getThreadProjection(
+              parentThreadId,
+            )).subagents.find((item) => item.id !== task.id)!;
+            yield* worker.runOnce({
+              launchSlot: { capacity: 1, release: Effect.void },
+            });
+            const blocked = yield* orchestrator.getThreadProjection(sibling.childThreadId!);
+            assert.equal(blocked.runs[0]?.status, "failed");
+            assert.isNull(blocked.runs[0]?.startedAt);
+            const error = blocked.turnItems.find((item) => item.type === "error");
+            assert.equal(error?.failure.class, "usage_limit");
+            assert.equal(error?.failure.resetAt, resetAt);
+            assert.include(error!.failure.message, resetAt);
+            yield* worker.drain();
+            const result = yield* service.taskStatus(scope, sibling.id);
+            assert.equal(result.status, "failed");
+            assert.equal(result.workState, "result_available");
+            assert.include(result.summary ?? "", resetAt);
+            assert.lengthOf(turns, 2);
+            yield* sweep;
+            yield* TestClock.adjust("10 minutes");
+            yield* sweep;
+            const retried = turns.find((entry) => entry.turn.threadId === sibling.childThreadId);
+            assert.include(retried?.turn.message.text ?? "", delegation.task);
+          }
           if (cancel === "never") {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);

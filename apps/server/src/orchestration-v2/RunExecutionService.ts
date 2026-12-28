@@ -2527,7 +2527,18 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* launches.finish(
+              input.attempt.id,
+              event.status === "completed",
+              input.attempt.startedAt && input.session.isUsageLoginCurrent
+                ? {
+                    instanceId: input.run.providerInstanceId,
+                    model: input.run.modelSelection.model,
+                    startedAt: input.attempt.startedAt,
+                    isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                  }
+                : undefined,
+            );
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
