@@ -7312,7 +7312,9 @@ const writeClaudeTaskList = Effect.fnUntraced(function* (input: {
     originalMoved = true;
   }
   yield* Effect.gen(function* () {
-    if (input.tasks.size > 0) yield* fileSystem.makeDirectory(directory, { recursive: true });
+    // Keep an intentionally empty restore visible so legacy-session adoption cannot copy the
+    // discarded session list back into this thread's destination on the next resume.
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
     yield* Effect.forEach([...input.tasks], ([id, task]) =>
       fileSystem.writeFileString(
         path.join(directory, `${id}.json`),

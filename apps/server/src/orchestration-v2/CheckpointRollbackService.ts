@@ -156,20 +156,19 @@ export const layer: Layer.Layer<
       readonly input: CheckpointRollbackInput;
       readonly commitKey: string;
       readonly providerThread: ProviderAdapter.ProviderAdapterThreadSnapshot["providerThread"];
-      readonly restoredTaskLists: ReadonlyArray<
-        Extract<
-          NonNullable<
-            ProviderAdapter.ProviderAdapterRollbackThreadInput["restoredTaskLists"]
-          >[number],
-          { kind: "todo_list" }
-        >
-      >;
       readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
       readonly expectedDriver: ProviderAdapter.ProviderAdapterSessionRuntime["driver"];
     };
     const pendingProviderRollbackCommits = new Map<ThreadId, PendingProviderRollbackCommit>();
     const rollbackCommitKey = (input: CheckpointRollbackInput) =>
       input.requestId ?? `checkpoint:${input.checkpointId}`;
+
+    const currentCommittedTaskLists = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { plans } = yield* projections.getThreadRecords(threadId, ["plans"]);
+      return plans.flatMap((plan) =>
+        plan.kind === "todo_list" && plan.status !== "superseded" ? [plan] : [],
+      );
+    });
 
     // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
     const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
@@ -253,9 +252,13 @@ export const layer: Layer.Layer<
       if (session.commitRollback === undefined) {
         return yield* Effect.die(new Error("The provider session cannot commit a rollback."));
       }
+      // A newer turn may have published a task list after the rollback projection committed.
+      // Rebuild from the current projection so retrying the old provider commit cannot restore a
+      // stale native list. The pending request's rewind target is deliberately not consulted.
+      const restoredTaskLists = yield* currentCommittedTaskLists(pending.input.threadId);
       yield* session.commitRollback({
         providerThread: pending.providerThread,
-        restoredTaskLists: pending.restoredTaskLists,
+        restoredTaskLists,
       });
       yield* clearPendingRollbackCommit({
         threadId: pending.input.threadId,
@@ -273,10 +276,18 @@ export const layer: Layer.Layer<
         yield* retryPendingProviderRollbackCommit(pending);
         if (pending.commitKey === rollbackCommitKey(input)) return;
       }
-      const pendingContext = yield* projections.getCheckpointRollbackContext(input.threadId, input);
-      const pendingProviderThread = pendingContext.providerThread;
-      if (pendingProviderThread?.pendingRollbackCommit !== undefined && pending === undefined) {
-        const thread = pendingContext.thread;
+      const pendingRecords =
+        pending === undefined
+          ? yield* projections.getThreadRecords(input.threadId, ["providerThreads"])
+          : undefined;
+      const pendingProviderThread = pendingRecords?.providerThreads.find(
+        (providerThread) =>
+          providerThread.pendingRollbackCommit !== undefined &&
+          (providerThread.id === input.providerThreadId ||
+            providerThread.id === pendingRecords.thread.activeProviderThreadId),
+      );
+      if (pendingProviderThread?.pendingRollbackCommit !== undefined) {
+        const thread = pendingRecords!.thread;
         const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
           thread,
           modelSelection: thread.modelSelection,
@@ -287,7 +298,6 @@ export const layer: Layer.Layer<
           input,
           commitKey: pendingProviderThread.pendingRollbackCommit,
           providerThread: pendingProviderThread,
-          restoredTaskLists: pendingContext.taskListSnapshot ?? [],
           runtimePolicy: resolvedRuntimePolicy,
           expectedDriver,
         };
@@ -842,7 +852,6 @@ export const layer: Layer.Layer<
           input,
           commitKey,
           providerThread: commitInput.providerThread,
-          restoredTaskLists: commitInput.restoredTaskLists,
           runtimePolicy:
             resolvedRuntimePolicy ??
             (yield* runtimePolicy.resolve({

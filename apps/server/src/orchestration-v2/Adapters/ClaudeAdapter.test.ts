@@ -9065,7 +9065,24 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         providerThread: rolledBack.providerThread,
         restoredTaskLists: [],
       });
-      assert.isFalse(yield* fs.exists(path.join(configDir, "tasks", h.threadId)));
+      assert.isTrue(yield* fs.exists(path.join(configDir, "tasks", h.threadId)));
+
+      // A legacy Claude session keeps its task list under the native session id. An empty
+      // rollback must leave the thread destination present so resume does not adopt this discarded
+      // task back into the thread.
+      const legacyTasksDir = path.join(configDir, "tasks", NATIVE_SESSION);
+      yield* fs.makeDirectory(legacyTasksDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(legacyTasksDir, "99.json"),
+        JSON.stringify({
+          id: "99",
+          subject: "Discarded legacy task",
+          status: "pending",
+          description: "Discarded.",
+          blocks: [],
+          blockedBy: [],
+        }),
+      );
 
       const beforeNextTurn = plans(h).length;
       yield* h.startTurn("Create kept task.", { providerThread: rolledBack.providerThread });

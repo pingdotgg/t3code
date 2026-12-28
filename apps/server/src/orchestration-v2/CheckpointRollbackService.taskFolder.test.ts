@@ -549,8 +549,16 @@ it.live("rewinds the project folder and every repository a discarded turn change
 it.live("retries a provider rollback commit after projection commit", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
-      const { path, folders, write, rollbackCommits, failNextRollbackCommit, rollbackThreadCalls } =
-        thread;
+      const {
+        path,
+        folders,
+        write,
+        fileSystem,
+        taskFolder,
+        rollbackCommits,
+        failNextRollbackCommit,
+        rollbackThreadCalls,
+      } = thread;
       const first = yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
       const run1 = first.runId;
       const node1 = first.nodeId;
@@ -616,13 +624,53 @@ it.live("retries a provider rollback commit after projection commit", () =>
       });
 
       failNextRollbackCommit();
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.rewind(1))));
+      const retryRequestId = CommandId.make("command:rewind:retry-provider-commit");
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.rewind(1, retryRequestId))));
       assert.equal(rollbackThreadCalls(), 1);
       assert.isEmpty(rollbackCommits);
 
-      yield* thread.rewind(0);
+      // A newer committed task list must win when the old provider-side commit is retried.
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run2,
+        nodeId: node2,
+        payload: {
+          id: PlanId.make("retry-provider-commit-active"),
+          threadId,
+          runId: run2,
+          nodeId: node2,
+          status: "superseded",
+          kind: "todo_list",
+          steps: [{ id: "task-2", text: "active", status: "pending" }],
+        },
+      });
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run2,
+        nodeId: node2,
+        payload: {
+          id: PlanId.make("retry-provider-commit-newer"),
+          threadId,
+          runId: run2,
+          nodeId: node2,
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "task-3", text: "newer", status: "pending" }],
+        },
+      });
+
+      // The next rewind must first recover the pending provider commit. Its file restore then
+      // fails, so the recovered native state must remain and the new rewind must stay retryable.
+      const last = taskFolder.repositories.at(-1)!.worktreePath;
+      const lock = path.resolve(
+        last,
+        yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
+      );
+      yield* write(lock, "");
+      const failedNewRewind = yield* thread.rewind(0).pipe(Effect.flip);
+      assert.equal(failedNewRewind.reason, "unexpected-failure");
       assert.equal(rollbackThreadCalls(), 2);
-      assert.lengthOf(rollbackCommits, 2);
+      assert.lengthOf(rollbackCommits, 1);
       const restoredTaskLists = (
         rollbackCommits[0] as {
           readonly restoredTaskLists: ReadonlyArray<{
@@ -637,15 +685,20 @@ it.live("retries a provider rollback commit after projection commit", () =>
           .toSorted((left, right) => String(left.id).localeCompare(String(right.id))),
         [
           {
-            id: PlanId.make("retry-provider-commit-active"),
-            steps: [{ id: "task-2", text: "active", status: "pending" }],
-          },
-          {
             id: PlanId.make("retry-provider-commit-kept"),
             steps: [{ id: "task-1", text: "kept", status: "running" }],
           },
+          {
+            id: PlanId.make("retry-provider-commit-newer"),
+            steps: [{ id: "task-3", text: "newer", status: "pending" }],
+          },
         ],
       );
+
+      yield* fileSystem.remove(lock, { force: true });
+      yield* thread.rewind(0);
+      assert.equal(rollbackThreadCalls(), 3);
+      assert.lengthOf(rollbackCommits, 2);
     }),
   ),
 );
