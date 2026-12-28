@@ -14,7 +14,7 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import { hubListedModel, hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -527,7 +527,12 @@ export const layerResetFallback = Layer.effect(
               (hub.unreadProviders?.length ?? 0) > 0 ||
               hub.accounts.some(
                 (account) => account.driver !== driver && account.models === undefined,
-              ),
+              ) ||
+              // hubRoutes would guess the driver's accounts, though they list only other models.
+              (hubListedModel([hub], model) === undefined &&
+                hub.accounts.some(
+                  (account) => account.driver === driver && (account.models?.length ?? 0) > 0,
+                )),
           );
           if (incomplete) return null;
           const now = DateTime.toEpochMillis(yield* DateTime.now);

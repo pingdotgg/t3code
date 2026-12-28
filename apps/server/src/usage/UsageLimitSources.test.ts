@@ -541,6 +541,9 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     expect(yield* prove(model, { ...roomLeft, unreadProviders: ["antigravity"] })).toBeNull();
     expect(yield* prove(model, withCodex())).toBeNull();
     expect(yield* prove(model, withCodex(["gpt-5.6-sol"]))).toBe(at(2));
+    const listing = (id: string) => hub([{ models: [id], windows: [spent("five_hour", 2)] }]);
+    expect(yield* prove(model, listing("claude-sonnet-5-6"))).toBeNull();
+    expect(yield* prove(`${model}(high)`, listing(model))).toBe(at(2));
     // Hubs that share an origin route apart, so the last one to refill decides.
     expect(yield* prove(model, roomLeft, later)).toBe(at(3));
 
