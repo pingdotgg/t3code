@@ -65,6 +65,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  readonly providerRollbacks: Array<ProviderThreadId>;
 }
 
 const layerFor = (state: State) => {
@@ -96,7 +97,14 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
+      makeRollbackAdapter({
+        instanceId: providerInstanceId,
+        driver,
+        onRollbackThread: ({ providerThread }) =>
+          Effect.sync(() => {
+            state.providerRollbacks.push(providerThread.id);
+          }),
+      }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -438,6 +446,8 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    rootScope,
+    providerRollbacks: state.providerRollbacks,
     recorded,
     records,
     apply,
@@ -450,7 +460,13 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    providerRollbacks: [],
+  };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state)),
@@ -638,6 +654,31 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });
+      assert.deepEqual(thread.providerRollbacks, []);
+    }),
+  ),
+);
+
+it.live("keeps the provider conversation when the target snapshot is missing", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const file = path.join(folders.shop, "a.txt");
+      yield* thread.turn(1, write(file, "1"));
+      yield* thread.turn(2, write(file, "2"));
+      const { checkpoints } = yield* thread.records;
+      const target = checkpoints.find(
+        ({ scopeId, ordinalWithinScope }) =>
+          scopeId === thread.rootScope.id && ordinalWithinScope === 1,
+      )!;
+      yield* thread.run(folders.shop, "update-ref", "-d", target.ref);
+
+      const failed = yield* thread.rewind(1).pipe(Effect.flip);
+
+      assert.equal(failed.reason, "unexpected-failure");
+      assert.equal(yield* read(file), "2");
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
+      assert.deepEqual(thread.providerRollbacks, []);
     }),
   ),
 );
