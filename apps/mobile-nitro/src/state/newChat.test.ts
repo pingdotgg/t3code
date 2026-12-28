@@ -34,7 +34,7 @@ const photo = {
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
   t3Platform: () => ({
-    readCacheFile: async () => {
+    readDocumentFile: async () => {
       if (disk.failing) throw new Error("unreadable");
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
@@ -60,7 +60,7 @@ vi.mock("../platform/native.ts", () => ({
         },
       });
     },
-    writeCacheFile: async () => {},
+    writeDocumentFile: async () => {},
   }),
 }));
 vi.mock("./composerAttachments.ts", () => ({

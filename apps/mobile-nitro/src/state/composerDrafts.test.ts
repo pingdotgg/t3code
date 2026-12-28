@@ -14,15 +14,14 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
-const { disk, writeCacheFile, removeCacheFiles, environmentClears, unreadableDraft } = vi.hoisted(
-  () => ({
+const { disk, writeDocumentFile, removeCacheFiles, environmentClears, unreadableDraft } =
+  vi.hoisted(() => ({
     disk: { failing: false },
     unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
     removeCacheFiles: vi.fn(async (_path: string) => {}),
-    writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+    writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
     environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
-  }),
-);
+  }));
 
 vi.mock("../connection/environmentOwnedData.ts", () => ({
   clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
@@ -32,7 +31,7 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readCacheFile: async () => {
+    readDocumentFile: async () => {
       if (disk.failing) throw new Error("unreadable");
       return JSON.stringify({
         version: 1,
@@ -55,7 +54,7 @@ vi.mock("../platform/native.ts", () => ({
         },
       });
     },
-    writeCacheFile,
+    writeDocumentFile,
     removeCacheFiles,
   }),
 }));
@@ -103,7 +102,7 @@ it("never overwrites saved drafts it could not read, and reads them on the next 
   setComposerDraftText("env:early", "Typed early");
   await flushComposerDrafts();
   await expect(waitForComposerDraftsLoaded()).rejects.toThrow("unreadable");
-  expect(writeCacheFile).not.toHaveBeenCalled();
+  expect(writeDocumentFile).not.toHaveBeenCalled();
   expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(false);
   const whenLoaded = vi.fn(() =>
     setComposerDraftText("env:typing", `${readComposerDraft("env:typing").text}, then answers`),
@@ -118,7 +117,7 @@ it("never overwrites saved drafts it could not read, and reads them on the next 
   expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(true);
   expect(whenLoaded).toHaveBeenCalledOnce();
   expect(readComposerDraft("gone:thread").text).toBe("");
-  const written = writeCacheFile.mock.lastCall?.[1];
+  const written = writeDocumentFile.mock.lastCall?.[1];
   expect(written).toContain("Unsent draft, then answers");
   expect(written).toContain("Typed early");
   expect(written).not.toContain("From a removed environment");
@@ -169,7 +168,7 @@ it("returns an edit left open at quit to its thread's composer only when that is
 it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
   await flushComposerDrafts();
-  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
 it("merges a draft it can read again into the new chat typed since, files included", async () => {
@@ -186,7 +185,7 @@ it("merges a draft it can read again into the new chat typed since, files includ
 it("keeps a draft it cannot read beside the one typed since, until its environment goes", async () => {
   const savedDocument = async () => {
     await flushComposerDrafts();
-    return JSON.parse(writeCacheFile.mock.lastCall![1]);
+    return JSON.parse(writeDocumentFile.mock.lastCall![1]);
   };
   setComposerDraftText("unread:thread", "Typed over it");
   expect(await savedDocument()).toMatchObject({
@@ -201,7 +200,7 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
   const savedText = async () => {
     await flushComposerDrafts();
-    return JSON.parse(writeCacheFile.mock.lastCall![1]).drafts["env:sending"].text;
+    return JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts["env:sending"].text;
   };
   setComposerDraftText("env:sending", "Fix the login");
   const firstSent = keepUnsentMessage("env:sending", "Fix the login", []);
@@ -241,15 +240,15 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   setNewChatTarget(target, { attachments: [photo] });
   keepUnsentMessage("removed:waiting", "Fix the login", []);
   await flushComposerDrafts();
-  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
-  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:waiting");
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("removed:unsent");
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("removed:waiting");
 
   for (const clear of environmentClears) await clear("removed");
   await flushComposerDrafts();
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
-  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:");
+  expect(writeDocumentFile.mock.lastCall?.[1]).not.toContain("removed:");
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
