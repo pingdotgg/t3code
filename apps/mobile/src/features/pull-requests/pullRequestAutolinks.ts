@@ -54,7 +54,7 @@ export function nativePullRequestMarkdown(
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
     if ((node.type === "link" || node.type === "linkReference") && labelled && !inLink) {
-      visitChildren(node, true, node.type === "linkReference");
+      node.children?.forEach((child) => visit(child, true, node.type === "linkReference"));
       return;
     }
     if (node.type === "image" || node.type === "imageReference") {
@@ -89,20 +89,19 @@ export function nativePullRequestMarkdown(
       for (const edit of found) {
         if (edit.start >= (edits.at(-1)?.end ?? 0)) edits.push(edit);
       }
-    } else visitChildren(node, inLink, inReference);
-  };
-  const visitChildren = (node: MarkdownNode, inLink: boolean, inReference: boolean) => {
-    let protectedHtmlDepth = 0;
-    for (const child of node.children ?? []) {
-      if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
-        const start = child.position?.start.offset;
-        const end = child.position?.end.offset;
-        const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
-        const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
-        if (match) {
-          protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
-        }
-      } else if (protectedHtmlDepth === 0) visit(child, inLink, inReference);
+    } else if (node.children !== undefined) {
+      let protectedHtmlDepth = 0;
+      for (const child of node.children) {
+        if (child.type === "html" && !HTML_BLOCK_PARENTS.has(node.type)) {
+          const start = child.position?.start.offset;
+          const end = child.position?.end.offset;
+          const tag = start === undefined || end === undefined ? "" : source.slice(start, end);
+          const match = /^<(\/)?(?:a|code|pre|script|style)(?=[\s>])/iu.exec(tag);
+          if (match) {
+            protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
+          }
+        } else if (protectedHtmlDepth === 0) visit(child, inLink, inReference);
+      }
     }
   };
   visit(parser.parse(markdown), false);
