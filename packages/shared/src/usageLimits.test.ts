@@ -391,7 +391,10 @@ describe("pools", () => {
     const consoleGo = {
       credentialFingerprint: "workspace:one",
       checkedAt: "2026-09-01T00:00:00.000Z",
-      windows: [...go.usageLimits!.windows, { ...window, id: "budget_one" }],
+      windows: [
+        { ...window, id: "go_rolling", usedPercent: 1 },
+        { ...window, id: "budget_one" },
+      ],
     };
     const fallback = { credentialFingerprint: "personal" };
     expect(accountsFor(fallback, alice)).toHaveLength(1);
@@ -402,7 +405,10 @@ describe("pools", () => {
     ]) {
       const merged = accountsFor(...reports);
       expect(merged[0]?.environments).toHaveLength(4);
-      expect(merged[0]?.limits.windows.map((w) => w.id)).toEqual(["go_rolling", "budget_one"]);
+      expect(merged[0]?.limits).toMatchObject({
+        checkedAt,
+        windows: [{ id: "go_rolling", usedPercent: 3 }, { id: "budget_one" }],
+      });
     }
     expect(
       accountsFor(
