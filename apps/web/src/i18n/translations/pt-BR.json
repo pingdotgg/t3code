@@ -571,7 +571,7 @@
   "b4dc01021faf4127": "Vincule este ambiente ao T3 Connect para ter uma URL pública.",
   "c197c95f5ed66584": "Só este computador pode acessar este endereço. Vincule o T3 Connect para ter uma URL pública.",
   "656bc2938fa43ab7": "Funciona onde o endereço deste ambiente for acessível, por exemplo pelo Tailscale ou pelo seu próprio proxy. Vincule o T3 Connect para ter uma URL pública.",
-  "d2d5eb00c9005b0e": [["count", "plural", { "one": ["Mostrar ", ["count"], " pulada"], "other": ["Mostrar puladas (", ["count"], ")"] }]],
+  "d2d5eb00c9005b0e": [["count", "plural", { "one": ["Mostrar puladas (", ["count"], ")"], "other": ["Mostrar puladas (", ["count"], ")"] }]],
   "a39bd5adbd093b60": "Precisam de você",
   "8f12754030c723ca": "Trabalhando",
   "295506a7f56f39ef": "Pausada",
