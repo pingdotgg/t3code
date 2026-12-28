@@ -1953,10 +1953,14 @@ describe("pullCurrentBranch", () => {
   it.effect("fast-forwards to the fetched upstream without contacting the remote", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
-      yield* git(cwd, ["fetch", "origin"]);
-      // Any fetch from the remote now fails, as it would hang on a stalled one.
-      yield* git(cwd, ["remote", "set-url", "origin", `${cwd}/missing-remote`]);
       const driver = yield* makeGitVcsDriverCore();
+      const status = driver
+        .statusDetailsRemote(cwd)
+        .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+      assert.equal((yield* status).behindCount, 1);
+      // Any transport now fails, as it would hang on a stalled remote.
+      yield* git(cwd, ["remote", "set-url", "origin", `${cwd}/missing-remote`]);
+      yield* git(cwd, ["config", "protocol.file.allow", "never"]);
 
       assert.deepEqual(yield* driver.fastForwardToUpstream(cwd), {
         status: "pulled",
@@ -1965,6 +1969,53 @@ describe("pullCurrentBranch", () => {
       });
       assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
       assert.equal((yield* driver.fastForwardToUpstream(cwd)).status, "skipped_up_to_date");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("fast-forwarding updates submodules under submodule.recurse as git pull does", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch } = yield* cloneBehindRemote;
+      const library = yield* makeTmpDir("git-vcs-driver-library-");
+      yield* initRepoWithCommit(library);
+      const local = (repo: string, args: ReadonlyArray<string>) =>
+        git(repo, ["-c", "protocol.file.allow=always", ...args]);
+      yield* local(updater, ["submodule", "add", library, "lib"]);
+      yield* git(updater, ["commit", "-m", "add library"]);
+      yield* git(updater, ["push", "origin", initialBranch]);
+      yield* git(cwd, ["pull", "--ff-only"]);
+      yield* local(cwd, ["submodule", "update", "--init"]);
+      yield* git(library, ["commit", "--allow-empty", "-m", "library change"]);
+      const libraryHead = yield* git(library, ["rev-parse", "HEAD"]);
+      yield* local(`${updater}/lib`, ["pull"]);
+      yield* git(updater, ["commit", "-am", "move library"]);
+      yield* git(updater, ["push", "origin", initialBranch]);
+      yield* local(`${cwd}/lib`, ["fetch"]);
+      yield* git(cwd, ["config", "submodule.recurse", "true"]);
+      const driver = yield* makeGitVcsDriverCore();
+      yield* driver
+        .statusDetailsRemote(cwd)
+        .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
+      assert.equal((yield* driver.fastForwardToUpstream(cwd)).status, "pulled");
+      assert.equal(yield* git(`${cwd}/lib`, ["rev-parse", "HEAD"]), libraryHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not fast-forward to refs the last status fetch could not refresh", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* cloneBehindRemote;
+      const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+      // The tracking ref names a commit the unreachable remote may have withdrawn since.
+      yield* git(cwd, ["fetch", "origin"]);
+      yield* git(cwd, ["remote", "set-url", "origin", `${cwd}/missing-remote`]);
+      const driver = yield* makeGitVcsDriverCore();
+      const status = yield* driver
+        .statusDetailsRemote(cwd)
+        .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+      assert.equal(status.behindCount, 1);
+
+      yield* Effect.flip(driver.fastForwardToUpstream(cwd));
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
     }).pipe(Effect.provide(layerTest)),
   );
 
