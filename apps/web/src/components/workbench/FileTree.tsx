@@ -1,5 +1,6 @@
 import { ancestors, fileTree } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type { WorkspaceSnapshot } from "@t3tools/contracts/pipelineReadingPath";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import {
   ChevronDown,
@@ -14,10 +15,12 @@ import {
   LocateFixed,
   Minus,
   MoreVertical,
+  Plus,
 } from "lucide-react";
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
+import { COMPOSER_MENTION_DRAG_TYPE } from "../chat/composerMentionDrag";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import {
   Menu,
@@ -48,6 +51,8 @@ export function FileTree({
   onHide,
   onSearch,
   onFile,
+  folder,
+  onInsert,
   resizable,
 }: {
   data: WorkspaceSnapshot;
@@ -58,11 +63,15 @@ export function FileTree({
   onHide: () => void;
   onSearch: () => void;
   onFile: (path: string) => void;
+  folder?: string | undefined;
+  onInsert?: ((text: string) => boolean) | undefined;
   resizable: boolean;
 }) {
   const gt = useGT();
   const [hideTests, setHideTests] = useHideTestFiles();
-  const [expanded, setExpanded] = useState(() => new Set(ancestors(path)));
+  const [expanded, setExpanded] = useState(
+    () => new Set(ancestors(path || (folder ? folder + "/" : ""))),
+  );
 
   const [lastPath, setLastPath] = useState(path);
   if (lastPath !== path) {
@@ -95,7 +104,7 @@ export function FileTree({
         depth: 0,
         folder: false,
       });
-  const index = rows.findIndex((item) => item.path === path);
+  const index = rows.findIndex((item) => item.path === (path || folder));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal the selected row after its ancestors mount.
   useLayoutEffect(() => {
     scrollToRow(scroll.current, index);
@@ -109,7 +118,7 @@ export function FileTree({
   }
   const tabs = [
     {
-      label: gt({ context: "changed files in the Diff workbench" })`Changes`,
+      label: gt({ context: "changed files in the Code workbench" })`Changes`,
       icon: GitCompareArrows,
       files: false,
     },
@@ -149,7 +158,12 @@ export function FileTree({
           ))}
         </div>
         <div className="flex items-center gap-0.5 @max-[212px]:gap-0 @max-[212px]:[&_button]:size-[22px]">
-          <Tool icon={LocateFixed} label={gt`Select Opened File`} onClick={reveal} />
+          <Tool
+            icon={LocateFixed}
+            label={gt`Select Opened File`}
+            onClick={reveal}
+            disabled={!path}
+          />
           <Tool
             icon={ChevronsUpDown}
             label={gt`Expand All`}
@@ -258,69 +272,102 @@ export function FileTree({
             const Icon = open ? FolderOpen : Folder;
             const label = change ? row.path + "  +" + change.add + " / −" + change.del : row.path;
             return (
-              <SharedTooltipTrigger
-                key={row.path}
-                label={label}
-                render={
-                  <button
-                    type="button"
-                    data-tree-path={row.path}
-                    aria-expanded={row.folder ? open : undefined}
-                    aria-current={row.path === path}
-                    onClick={() => {
-                      if (!row.folder) {
-                        onFile(row.path);
-                        return;
-                      }
-                      const next = new Set(expanded);
-                      if (open) next.delete(row.path);
-                      else next.add(row.path);
-                      setExpanded(next);
-                    }}
-                    style={{ paddingLeft: "min(" + (row.depth * 12 + 6) + "px, 50%)" }}
-                    className="flex h-7 w-full items-center gap-1 rounded-md pr-1.5 text-left font-mono text-2xs hover:bg-foreground/5 aria-current:bg-primary/10"
-                  >
-                    {row.folder ? (
-                      <>
-                        <ChevronRight
+              <div key={row.path} className="group relative">
+                <SharedTooltipTrigger
+                  label={label}
+                  render={
+                    <button
+                      type="button"
+                      data-tree-path={row.path}
+                      draggable={!row.folder}
+                      onDragStart={(event) => {
+                        if (row.folder) return;
+                        const link = serializeComposerFileLink(row.path);
+                        event.dataTransfer.effectAllowed = "copy";
+                        event.dataTransfer.setData("text/plain", link);
+                        event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, link);
+                      }}
+                      aria-expanded={row.folder ? open : undefined}
+                      aria-current={row.path === (path || folder)}
+                      onClick={() => {
+                        if (!row.folder) {
+                          onFile(row.path);
+                          return;
+                        }
+                        const next = new Set(expanded);
+                        if (open) next.delete(row.path);
+                        else next.add(row.path);
+                        setExpanded(next);
+                      }}
+                      style={{ paddingLeft: "min(" + (row.depth * 12 + 6) + "px, 50%)" }}
+                      className={cn(
+                        "flex h-7 w-full items-center gap-1 rounded-md text-left font-mono text-2xs group-hover:bg-foreground/5 aria-current:bg-primary/10",
+                        !row.folder && onInsert ? "pr-7" : "pr-1.5",
+                      )}
+                    >
+                      {row.folder ? (
+                        <>
+                          <ChevronRight
+                            className={cn(
+                              "size-3 shrink-0 text-muted-foreground",
+                              open && "rotate-90",
+                            )}
+                          />
+                          <Icon className="size-4 shrink-0 fill-muted-foreground/15 text-muted-foreground" />
+                        </>
+                      ) : (
+                        <FileIcon path={row.path} />
+                      )}
+                      <span dir="auto" className="min-w-6 truncate">
+                        {row.name}
+                      </span>
+                      {!filesTab && (
+                        <span
+                          className="min-w-0 flex-1 truncate text-3xs text-muted-foreground/70"
+                          dir="ltr"
+                        >
+                          {row.path.slice(0, -row.name.length - 1)}
+                        </span>
+                      )}
+                      {change && (
+                        <span
                           className={cn(
-                            "size-3 shrink-0 text-muted-foreground",
-                            open && "rotate-90",
+                            "ml-auto text-3xs font-semibold",
+                            change.status === "D"
+                              ? "text-error"
+                              : change.status === "A"
+                                ? "text-success"
+                                : "text-info",
                           )}
-                        />
-                        <Icon className="size-4 shrink-0 fill-muted-foreground/15 text-muted-foreground" />
-                      </>
-                    ) : (
-                      <FileIcon path={row.path} />
-                    )}
-                    <span dir="auto" className="min-w-6 truncate">
-                      {row.name}
-                    </span>
-                    {!filesTab && (
-                      <span
-                        className="min-w-0 flex-1 truncate text-3xs text-muted-foreground/70"
-                        dir="ltr"
-                      >
-                        {row.path.slice(0, -row.name.length - 1)}
-                      </span>
-                    )}
-                    {change && (
-                      <span
+                        >
+                          {change.status}
+                        </span>
+                      )}
+                    </button>
+                  }
+                />
+                {!row.folder && onInsert && (
+                  <SharedTooltipTrigger
+                    label={gt`Reference file`}
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Reference file`}
                         className={cn(
-                          "ml-auto text-3xs font-semibold",
-                          change.status === "D"
-                            ? "text-error"
-                            : change.status === "A"
-                              ? "text-success"
-                              : "text-info",
+                          iconClass,
+                          "absolute right-0.5 top-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                         )}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onInsert(serializeComposerFileLink(row.path));
+                        }}
                       >
-                        {change.status}
-                      </span>
-                    )}
-                  </button>
-                }
-              />
+                        <Plus className="size-3.5" />
+                      </button>
+                    }
+                  />
+                )}
+              </div>
             );
           })}
         </div>

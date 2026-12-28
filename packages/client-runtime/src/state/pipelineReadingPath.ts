@@ -74,6 +74,7 @@ export interface DiffDestination {
   readonly pullNumber?: number;
   readonly digest?: string;
   readonly path?: string;
+  readonly folder?: string;
   readonly line?: number;
   readonly mode?: DiffMode;
   readonly maximize?: boolean;
@@ -82,14 +83,24 @@ export function resolveDiffDestination(
   data: Api.WorkspaceSnapshot,
   destination: DiffDestination | undefined,
 ) {
-  const path = destination?.path;
-  if (!path || destination.service || data.services.length < 2 || data.files.includes(path)) {
+  if (!destination || destination.service || data.services.length < 2) return destination;
+  const { path, folder } = destination;
+  const target = folder === undefined ? path : folder + "/";
+  if (
+    !target ||
+    (folder === undefined
+      ? data.files.includes(target)
+      : data.files.some((file) => file.startsWith(target)))
+  )
     return destination;
-  }
-  const service = data.services.find(({ name }) => path.startsWith(name + "/"));
-  return service
-    ? { ...destination, service: service.name, path: path.slice(service.name.length + 1) }
-    : destination;
+  const service = data.services.find(({ name }) => target.startsWith(name + "/"));
+  if (!service) return destination;
+  const relative = target.slice(service.name.length + 1);
+  return {
+    ...destination,
+    service: service.name,
+    ...(folder === undefined ? { path: relative } : { folder: relative.slice(0, -1) }),
+  };
 }
 
 interface Step {

@@ -18,7 +18,7 @@ export function isPreviewFocused(doc: Document = document): boolean {
   );
 }
 
-/** Narrower than isPreviewFocused, whose panel also hosts PR, diff, files and other surfaces. */
+/** Narrower than isPreviewFocused, whose panel also hosts PR, Code, file previews and other surfaces. */
 export function isBrowserSurfaceFocused(): boolean {
   const activeElement = document.activeElement;
   if (!(activeElement instanceof HTMLElement) || !activeElement.isConnected) return false;
@@ -26,13 +26,4 @@ export function isBrowserSurfaceFocused(): boolean {
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;
   const panel = activeElement.closest("[data-preview-panel-mode]");
   return panel?.querySelector("[data-preview-view]") != null;
-}
-
-export function isPanelFindAvailable(): boolean {
-  if (isBrowserSurfaceFocused()) return true;
-  const panel = document.activeElement?.closest("[data-preview-panel-mode]");
-  if (!panel) return false;
-  return Array.from(panel.querySelectorAll("[data-panel-find-responder]")).some(
-    (responder) => responder.getClientRects().length > 0,
-  );
 }

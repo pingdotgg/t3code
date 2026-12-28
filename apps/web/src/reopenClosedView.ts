@@ -5,9 +5,7 @@ import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
   openPanelInPlace,
-  rightPanelHostRef,
   type RightPanelSurface,
-  selectThreadRightPanelState,
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -128,7 +126,8 @@ function reopenPanelTab(
   const surface = view.surface;
   if (
     !workspaceAvailable &&
-    (surface.kind === "files" || (surface.kind === "file" && !surface.attachment))
+    ((surface.kind === "diff" && surface.target?.folder !== undefined) ||
+      (surface.kind === "file" && !surface.attachment))
   )
     return false;
   switch (surface.kind) {
@@ -138,24 +137,12 @@ function reopenPanelTab(
       break;
     case "file":
       if (surface.attachment) panels.openAttachment(ref, surface.attachment);
-      else {
-        panels.openFile(ref, surface.relativePath, surface.revealLine ?? undefined);
-        if (typeof surface.folderTrail === "string") {
-          panels.navigateFolder(ref, surface.id, surface.relativePath, surface.folderTrail);
-        }
-      }
+      else panels.openFile(ref, surface.relativePath, surface.revealLine ?? undefined);
       break;
-    case "files": {
-      const rootAlreadyExists = selectThreadRightPanelState(
-        panels.byThreadKey,
-        rightPanelHostRef(ref),
-      ).surfaces.some((current) => current.kind === "files");
-      panels.open(ref, "files");
-      if (!rootAlreadyExists && typeof surface.folderTrail === "string") {
-        panels.navigateFolder(ref, surface.id, "", surface.folderTrail);
-      }
+    case "diff":
+      if (surface.target) panels.openDiff(ref, surface.target, surface.environmentId);
+      else panels.open(ref, "diff");
       break;
-    }
     case "device":
       if (surface.target) {
         panels.openDevice(ref, surface.target);

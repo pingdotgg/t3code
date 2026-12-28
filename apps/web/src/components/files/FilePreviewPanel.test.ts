@@ -12,11 +12,7 @@ import {
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
-import {
-  resolveFilePreviewPath,
-  shouldShowFileExplorer,
-  workspaceAssetResource,
-} from "./filePreviewMode";
+import { resolveFilePreviewPath, workspaceAssetResource } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
   it("restores this file's comments under their last line, without quotes", () => {
@@ -105,11 +101,6 @@ describe("resolveFilePreviewPath", () => {
   ])("opens %s in the appropriate workspace surface", (path, expected) => {
     const relativePath = resolveFilePreviewPath(path, "/repo/project");
     expect(relativePath).toBe(expected);
-    if (expected === null) {
-      expect(
-        shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
-      ).toBe(true);
-    }
   });
 });
 

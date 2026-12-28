@@ -6,6 +6,8 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { pullRequestDiffPathMatches } from "@t3tools/shared/pullRequestAnchor";
+import { isRichPreviewOnlyFilePath } from "@t3tools/client-runtime/file-preview";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import {
   ArrowDown,
@@ -47,6 +49,7 @@ interface Props {
   destination: DiffDestination | undefined;
   reveal: number | undefined;
   onInsert: ((text: string) => boolean) | undefined;
+  onOpenFile?: ((path: string) => void) | undefined;
 }
 export default function DiffPanel(props: Props) {
   const { threadRef, environmentId, projectId, visible, destination, reveal } = props;
@@ -189,6 +192,7 @@ function Workbench({
   maximized,
   onRestore,
   onInsert,
+  onOpenFile,
   onSwitch,
   destination,
 }: WorkspaceProps & Props & { onSwitch: (name: string) => void }) {
@@ -216,14 +220,17 @@ function Workbench({
         pullRequestDiffPathMatches(digest, item.path) ||
         (item.oldPath && pullRequestDiffPathMatches(digest, item.oldPath)),
     );
+  const folder = destination?.folder;
   const initial = position(
-    destination?.path ??
-      (anchored ? anchored.path : undefined) ??
-      first?.path ??
-      data.files.find((path) => /^readme\.md$/i.test(path)) ??
-      data.files.find((path) => /\.[jt]s$/.test(path)) ??
-      data.files[0] ??
-      "",
+    folder !== undefined
+      ? ""
+      : (destination?.path ??
+          (anchored ? anchored.path : undefined) ??
+          first?.path ??
+          data.files.find((path) => /^readme\.md$/i.test(path)) ??
+          data.files.find((path) => /\.[jt]s$/.test(path)) ??
+          data.files[0] ??
+          ""),
     destination?.line,
     1,
     destination?.mode,
@@ -232,9 +239,11 @@ function Workbench({
   const [selection, setActive] = useState<Position | null>(initial.path ? initial : null);
   const [past, setPast] = useState<Position[]>([]);
   const [future, setFuture] = useState<Position[]>([]);
-  const [filesTab, setFilesTab] = useState(initial.mode === "source" || !data.changes.length);
+  const [filesTab, setFilesTab] = useState(
+    folder !== undefined || initial.mode === "source" || !data.changes.length,
+  );
   const treeSize = useResizableWidth(treeOptions);
-  const [drawer, setDrawer] = useState(false);
+  const [drawer, setDrawer] = useState(folder !== undefined && !maximized);
   const [folded, setFolded] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
   const path = selection?.path ?? "";
@@ -267,6 +276,10 @@ function Workbench({
     );
   }
   function navigate(next: Position, from = active) {
+    if (onOpenFile && isRichPreviewOnlyFilePath(next.path)) {
+      onOpenFile(projectPanelPath(next.path));
+      return;
+    }
     if (from) setPast([...past.slice(-99), from]);
     setFuture([]);
     select(next);
@@ -316,6 +329,8 @@ function Workbench({
       filesTab={filesTab}
       setFilesTab={setFilesTab}
       path={path}
+      folder={folder}
+      onInsert={onInsert}
       onFile={(file) => navigate(position(file))}
       onHide={toggle}
       onSearch={() => setSearch("")}

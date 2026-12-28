@@ -42,11 +42,11 @@ const BROWSER_SURFACE: RightPanelSurface = {
   kind: "preview",
   resourceId: "tab-1",
 };
-const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
+const CODE_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
 function panel(
   activeSurface: RightPanelSurface,
-  surfaces: RightPanelSurface[] = [BROWSER_SURFACE, DIFF_SURFACE],
+  surfaces: RightPanelSurface[] = [BROWSER_SURFACE, CODE_SURFACE],
   overrides: Partial<RightPanelTabsProps> = {},
 ) {
   const noop = () => {};
@@ -78,15 +78,13 @@ function panel(
     onAddBrowser: noop,
     onAddBrowserInProfile: noop,
     onAddTerminal: noop,
-    onAddDiff: noop,
-    onAddFiles: noop,
+    onAddCode: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
     onAddDevice: noop,
     browserAvailable: true,
     terminalAvailable: true,
-    diffAvailable: true,
-    filesAvailable: true,
+    codeAvailable: true,
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
     deviceAvailable: true,
@@ -159,15 +157,15 @@ async function pressModT() {
 describe("add surface launcher", () => {
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    const onAddFiles = vi.fn();
+    const onAddCode = vi.fn();
     await using _screen = await render(
       <RightPanelTabs
-        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        {...(panel(CODE_SURFACE).props as RightPanelTabsProps)}
         open
         surfaces={[]}
         activeSurfaceId={null}
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
-        onAddFiles={onAddFiles}
+        onAddCode={onAddCode}
       >
         {null}
       </RightPanelTabs>,
@@ -186,9 +184,11 @@ describe("add surface launcher", () => {
       expect(menu.element().contains(document.activeElement)).toBe(true);
     });
 
-    await userEvent.keyboard("f");
+    await expect.element(menu.getByRole("menuitem", { name: "Code C", exact: true })).toBeVisible();
+    await expect.element(menu.getByRole("menuitem", { name: /^Files\b/ })).not.toBeInTheDocument();
+    await userEvent.keyboard("c");
     await vi.waitFor(() => {
-      expect(onAddFiles).toHaveBeenCalledTimes(1);
+      expect(onAddCode).toHaveBeenCalledTimes(1);
     });
     await expect.element(menu).not.toBeInTheDocument();
   });
@@ -198,17 +198,17 @@ describe("preview file tab context menu", () => {
   it("offers Keep open on preview file tabs and omits it on kept file tabs", async () => {
     showContextMenu.mockReset();
     const previewFile: RightPanelSurface = {
-      id: "file:src/preview.ts",
+      id: "file:src/preview.pdf",
       kind: "file",
-      relativePath: "src/preview.ts",
+      relativePath: "src/preview.pdf",
       revealLine: null,
       revealRequestId: 1,
       tabMode: "preview",
     };
     const keptFile: RightPanelSurface = {
-      id: "file:src/kept.ts",
+      id: "file:src/kept.pdf",
       kind: "file",
-      relativePath: "src/kept.ts",
+      relativePath: "src/kept.pdf",
       revealLine: null,
       revealRequestId: 2,
     };
@@ -227,12 +227,12 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce("keep-open");
     await act(async () => {
       screen
-        .getByRole("button", { name: "preview.ts" })
+        .getByRole("button", { name: "preview.pdf" })
         .element()
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => {
-      expect(onKeepFile).toHaveBeenCalledWith("src/preview.ts");
+      expect(onKeepFile).toHaveBeenCalledWith("src/preview.pdf");
     });
     const previewItems = showContextMenu.mock.calls[0]?.[0] as Array<{ id: string; label: string }>;
     expect(previewItems).toContainEqual({ id: "keep-open", label: "Keep open" });
@@ -240,7 +240,7 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce(null);
     await act(async () => {
       screen
-        .getByRole("button", { name: "kept.ts" })
+        .getByRole("button", { name: "kept.pdf" })
         .element()
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
@@ -259,7 +259,7 @@ describe("side chat tab", () => {
       kind: "thread",
       threadId: ThreadId.make("side-chat-1"),
     };
-    await using screen = await render(panel(sideChat, [sideChat, DIFF_SURFACE]));
+    await using screen = await render(panel(sideChat, [sideChat, CODE_SURFACE]));
     await screen.getByText(SIDE_CHAT_TITLE, { exact: true }).hover();
     await vi.waitFor(() => {
       expect(page.getByText(SIDE_CHAT_TITLE, { exact: true }).all()).toHaveLength(2);
@@ -278,7 +278,7 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
   await using screen = await render(
     panel(BROWSER_SURFACE, undefined, { onCloseSurface, onMoveSurfaces }),
   );
-  const close = screen.getByRole("button", { name: "Close Diff" }).element();
+  const close = screen.getByRole("button", { name: "Close Code" }).element();
   const pointer = (type: string, clientX: number) =>
     close.dispatchEvent(
       new PointerEvent(type, {
@@ -297,7 +297,7 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
     close.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   });
   expect(onMoveSurfaces).not.toHaveBeenCalled();
-  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
+  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(CODE_SURFACE);
 });
 
 // regression: #67674
@@ -307,7 +307,7 @@ it("activates the tab when a stray move interrupts a press that never left it", 
   await using screen = await render(
     panel(BROWSER_SURFACE, undefined, { onActivate, onMoveSurfaces }),
   );
-  const tab = screen.getByRole("button", { name: "Diff", exact: true }).element();
+  const tab = screen.getByRole("button", { name: "Code", exact: true }).element();
   const { x, y } = tab.getBoundingClientRect();
   const pointer = (type: string, clientX: number, clientY: number) =>
     tab.dispatchEvent(
@@ -335,7 +335,7 @@ it("activates the tab when a stray move interrupts a press that never left it", 
 it("reorders the tab when the final move already reports the button released", async () => {
   const onMoveSurfaces = vi.fn();
   await using screen = await render(panel(BROWSER_SURFACE, undefined, { onMoveSurfaces }));
-  const tab = screen.getByRole("button", { name: "Diff", exact: true }).element();
+  const tab = screen.getByRole("button", { name: "Code", exact: true }).element();
   const target = screen.getByRole("button", { name: "Browser", exact: true }).element();
   const { x, y } = tab.getBoundingClientRect();
   const end = target.getBoundingClientRect().x;
@@ -359,5 +359,5 @@ it("reorders the tab when the final move already reports the button released", a
   await pointer("pointermove", end, 1);
   await pointer("pointermove", end, 0);
   await pointer("pointerup", end, 0);
-  expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE.id], BROWSER_SURFACE.id);
+  expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith([CODE_SURFACE.id], BROWSER_SURFACE.id);
 });

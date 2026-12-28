@@ -190,7 +190,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
     ).toBeNull();
   });
 
-  it("copies file and folder paths for file and files surfaces", () => {
+  it("copies file and folder paths for previews and Code", () => {
     expect(
       resolveActiveReferenceCopyTarget({
         activeSurface: {
@@ -212,7 +212,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
 
     expect(
       resolveActiveReferenceCopyTarget({
-        activeSurface: { id: "files", kind: "files" },
+        activeSurface: { id: "diff", kind: "diff", target: { folder: "" } },
         workspaceRoot: "/repo",
         thread,
       }),

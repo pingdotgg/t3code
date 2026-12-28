@@ -1206,9 +1206,10 @@ function useChatMarkdownState(
   ) => {
     if (!threadRef) return;
     if (isDirectory) {
+      const path = resolvePanelFilePath(threadRef, panelPath, cwd);
       useRightPanelStore
         .getState()
-        .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
+        .openFile(threadRef, path === "." || /[\\/]$/.test(path) ? path : path + "/");
       return;
     }
     const openAt = (path: string) =>

@@ -14,6 +14,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
 import DiffPanel from "./DiffPanel";
+import { COMPOSER_MENTION_DRAG_TYPE } from "./chat/composerMentionDrag";
 import { client } from "./workbench/common";
 
 const environmentId = EnvironmentId.make("local");
@@ -92,7 +93,7 @@ function setup(multiple = false) {
     head: "def",
     snapshot: "a".repeat(64),
     services: roots,
-    files: [path, caller, "README.md", "api/local.ts"],
+    files: [path, caller, "README.md", "api/local.ts", "docs/guide/book.pdf"],
     changes: [{ path, status: "M", add: 2, del: 2 }],
   };
   const main = Atom.make(AsyncResult.success(workspace));
@@ -180,7 +181,17 @@ it("reviews changed files with aligned line numbers, hunk navigation, Base and c
     .element(screen.getByRole("tab", { name: "Files" }))
     .toHaveAttribute("aria-selected", "true");
   await screen.getByRole("tab", { name: "Changes" }).click();
-  await screen.getByRole("button", { name: /price\.ts/ }).click();
+  const row = screen.getByRole("button", { name: /price\.ts/ });
+  const dataTransfer = new DataTransfer();
+  row.element().dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+  const link = serializeComposerFileLink(path);
+  expect(dataTransfer.getData("text/plain")).toBe(link);
+  expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe(link);
+  await screen.getByRole("button", { name: "Reference file", exact: true }).click();
+  expect(onInsert).toHaveBeenCalledExactlyOnceWith(link);
+  onInsert.mockClear();
+  await editorAt(caller, 1);
+  await row.click();
   await editorAt(path, 2);
   await expect.element(screen.getByRole("button", { name: "In-Editor Review" })).toBeVisible();
   await screen.getByRole("button", { name: "Next change" }).click();
@@ -198,6 +209,24 @@ it("reviews changed files with aligned line numbers, hunk navigation, Base and c
   );
   await screen.getByRole("button", { name: "Reference line 2" }).click();
   expect(onInsert).toHaveBeenCalledExactlyOnceWith(serializeComposerFileLink(path + ":2"));
+});
+
+it("reveals a folder in the compact tree and sends documents to their preview", async () => {
+  using _queries = setup();
+  const onOpenFile = vi.fn();
+  await using screen = await render(
+    panel({ folder: "docs/guide" }, { maximized: false, onOpenFile }),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Files" }))
+    .toHaveAttribute("aria-selected", "true");
+  for (const name of ["docs", "guide"]) {
+    const row = screen.getByRole("button", { name, exact: true });
+    await expect.element(row).toHaveAttribute("aria-expanded", "true");
+    expect(row.element().getAttribute("draggable")).toBe("false");
+  }
+  await screen.getByRole("button", { name: /book\.pdf/ }).click();
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("docs/guide/book.pdf");
 });
 
 it("switches mounted repositories and resolves service prefixes only for missing paths", async () => {

@@ -113,10 +113,10 @@ interface RightPanelSurfaceContentProps {
     | undefined;
 }
 
-type FilePanelSurface = Extract<RightPanelSurface, { kind: "files" | "file" }>;
+type FilePanelSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
 const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
-  surface.kind === "file" && surface.attachment !== undefined;
+  surface.attachment !== undefined;
 
 /**
  * The selected tab's content, and behind it the file panels of recently selected Office
@@ -140,7 +140,7 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
     const open = props.surfaces.find((candidate) => candidate.id === id);
     return open && isOfficeDocumentSurface(open) ? [open] : [];
   });
-  const activeFile = surface?.kind === "files" || surface?.kind === "file" ? surface : null;
+  const activeFile = surface?.kind === "file" ? surface : null;
   const keptWorkspace = keptSurfaces.filter((candidate) => !isAttachmentSurface(candidate));
   // Workspace file tabs share one panel, which shows the selected one or else the last document.
   const workspaceSurface =
@@ -158,7 +158,7 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   // scroller starts over.
   const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
     .map((panel) => {
-      const attachment = panel.kind === "file" ? panel.attachment : undefined;
+      const attachment = panel.attachment;
       return {
         panel,
         attachment,
@@ -214,7 +214,7 @@ function FilePanel(
   },
 ) {
   const { surface, files, threadRef, shown } = props;
-  const attachment = surface.kind === "file" ? surface.attachment : undefined;
+  const attachment = surface.attachment;
   // A panel nobody sees does not refetch on every workspace change; it catches up when shown.
   const [workspaceMutationId, setWorkspaceMutationId] = useState(props.workspaceMutationId);
   if (shown && workspaceMutationId !== props.workspaceMutationId) {
@@ -231,21 +231,15 @@ function FilePanel(
       keybindings={props.keybindings}
       availableEditors={files.availableEditors}
       openInShortcutEnabled={props.visible && shown}
-      relativePath={surface.kind === "file" ? surface.relativePath : null}
+      relativePath={surface.relativePath}
       {...(attachment ? { attachment } : {})}
       keptDocumentPaths={props.keptDocumentPaths}
-      revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
-      revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
+      revealLine={surface.revealLine}
+      revealRequestId={surface.revealRequestId}
       onOpenFile={files.onOpenFile}
       onAttachFile={files.onAttachFile}
-      onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-        useRightPanelStore
-          .getState()
-          .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
-      }
-      folderTrail={surface.folderTrail}
       onPendingChange={files.onPendingChange}
-      selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+      selectedFilePending={files.pendingSurfaceIds.has(surface.id)}
       workspaceMutationId={shown ? props.workspaceMutationId : workspaceMutationId}
     />
   );
@@ -295,6 +289,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             destination={surface.target}
             reveal={surface.reveal}
             onInsert={props.onInsertKnowledgeReference}
+            onOpenFile={props.files.onOpenFile}
           />
         </Suspense>
       );
@@ -481,7 +476,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
-    case "files":
     case "file":
       return null;
   }

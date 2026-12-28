@@ -39,38 +39,6 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   ];
 }
 
-/** Use the crumb's path spelling so trailing or repeated separators still match. */
-export function breadcrumbPathOf(relativePath: string): string {
-  return fileBreadcrumbs("", relativePath).at(-1)?.path ?? relativePath;
-}
-
-/** UNC servers are not listable directories; their shares are. */
-export function isListableHostFolder(path: string): boolean {
-  return isHostPath(path) && !/^\\\\[^\\/]+$/.test(path);
-}
-
-function trailCrumbIndex(trail: string, path: string): number {
-  const crumbPath = breadcrumbPathOf(path);
-  return fileBreadcrumbs("", trail).findIndex((crumb) => crumb.path === crumbPath);
-}
-
-/** Retain descendant crumbs when navigating up; other navigation resets the trail to path. */
-export function retainedBreadcrumbTrail(trail: string | undefined, path: string): string {
-  return trail !== undefined && trailCrumbIndex(trail, path) >= 0 ? trail : path;
-}
-
-export function trailChildOf(folder: string, trail: string): string | null {
-  const index = trailCrumbIndex(trail, folder);
-  return index < 0 ? null : (fileBreadcrumbs("", trail)[index + 1]?.label ?? null);
-}
-
-export function joinHostPath(folder: string, relativePath: string): string {
-  const separator = isWindowsAbsolutePath(folder) ? "\\" : "/";
-  const root = separator === "/" ? folder : folder.replaceAll("/", separator);
-  const base = root.endsWith(separator) ? root : `${root}${separator}`;
-  return base + relativePath.split("/").join(separator);
-}
-
 export function fileBreadcrumbChildren(
   entries: readonly ProjectEntry[],
   directoryPath: string,

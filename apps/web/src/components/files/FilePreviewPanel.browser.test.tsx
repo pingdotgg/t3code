@@ -5,7 +5,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -138,35 +138,6 @@ vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
-vi.mock(import("./FileBrowserPanel"), () => ({
-  default: ({
-    onRefreshSelectedFile,
-    onSelectedFilesChange,
-  }: {
-    onRefreshSelectedFile?: () => void;
-    onSelectedFilesChange?: (paths: readonly string[]) => void;
-  }) => (
-    <div role="tree">
-      <button
-        type="button"
-        onClick={() => onSelectedFilesChange?.(["a.txt", "docs/b.txt", "c.txt"])}
-      >
-        Select three files
-      </button>
-      {onRefreshSelectedFile ? (
-        <button type="button" onClick={onRefreshSelectedFile}>
-          Refresh workspace files
-        </button>
-      ) : null}
-      <button type="button" role="treeitem" data-item-path="src/">
-        src
-      </button>
-      <button type="button" role="treeitem" data-item-path="server.ts">
-        server.ts
-      </button>
-    </div>
-  ),
-}));
 vi.mock(import("../DiffWorkerPoolProvider"), () => ({
   // Like the real provider, a pool that is still starting unmounts the viewer it wraps.
   DiffWorkerPoolProvider: ({ children }: { children?: ReactNode }) => (
@@ -216,7 +187,10 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
-import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import { FilePreviewDialogHost, openFileLinkFromChat } from "./FilePreviewDialog";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
@@ -225,10 +199,9 @@ import FilePreviewPanel from "./FilePreviewPanel";
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
-  const previous = keys.map((key) => localStorage.getItem(key));
-  localStorage.setItem(keys[0]!, "false");
-  localStorage.setItem(keys[1]!, "true");
+  const key = "t3code.renderMarkdown";
+  const previous = localStorage.getItem(key);
+  localStorage.setItem(key, "true");
   state.file = null;
   state.readError = null;
   state.fileRefresh.mockReset();
@@ -243,11 +216,8 @@ function setup() {
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
-      for (const [index, key] of keys.entries()) {
-        const value = previous[index];
-        if (value == null) localStorage.removeItem(key);
-        else localStorage.setItem(key, value);
-      }
+      if (previous == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
     },
   };
 }
@@ -286,8 +256,6 @@ function filePreview(
       revealLine={reveal?.line ?? null}
       revealRequestId={reveal?.requestId ?? 0}
       onOpenFile={vi.fn()}
-      onNavigateFolder={vi.fn()}
-      folderTrail={undefined}
       onPendingChange={vi.fn()}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
@@ -311,6 +279,53 @@ function deepActiveElement() {
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   return active;
 }
+
+it("keeps Markdown in a dialog until Open in panel, then reuses Code for direct links", async () => {
+  using _file = setup();
+  const settings = getClientSettings();
+  const previous = useRightPanelStore.getState();
+  using _restore = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(settings);
+      useRightPanelStore.setState(previous, true);
+    },
+  };
+  const panel = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+  __setClientSettingsForTests({ ...settings, fileLinkOpenTarget: "dialog" });
+  state.file = { relativePath: "guide.md", contents: "# Guide", truncated: false, byteLength: 7 };
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <style>{appCss}</style>
+      <FilePreviewDialogHost
+        threadRef={threadRef}
+        workspaceRoot="/workspace"
+        projectName="Project"
+        projectId={undefined}
+        composerDraftTarget={threadRef}
+        keybindings={[]}
+        availableEditors={[]}
+        pendingSurfaceIds={new Set()}
+        onPendingChange={vi.fn()}
+        workspaceMutationId={null}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  await act(() => openFileLinkFromChat(threadRef, "guide.md", undefined));
+  const dialog = page.getByRole("dialog", { name: "guide.md" });
+  await expect.element(dialog.getByRole("heading", { name: "Guide" })).toBeVisible();
+  expect(panel().isOpen).toBe(false);
+  await dialog.getByRole("button", { name: "Open in panel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(panel().surfaces).toMatchObject([{ kind: "diff", target: { path: "guide.md" } }]);
+
+  __setClientSettingsForTests({ ...settings, fileLinkOpenTarget: "panel" });
+  await act(() => openFileLinkFromChat(threadRef, "src/app.ts", 17));
+  expect(panel().surfaces).toMatchObject([
+    { kind: "diff", target: { path: "src/app.ts", line: 17 } },
+  ]);
+  expect(panel().activeSurfaceId).toBe("diff");
+});
 
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
@@ -937,7 +952,6 @@ describe("workspace document previews", () => {
 describe("workspace image previews", () => {
   it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
     state.assetUrl = {
       _tag: "Success",
       url: "/favicon-16x16.png",
@@ -952,7 +966,7 @@ describe("workspace image previews", () => {
     await screen.rerender(filePreview("diagram.png", "mutation-2"));
     expect(image(), "an unchanged image was remounted").toBe(loaded);
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh file" }));
     await vi.waitFor(() => expect(image()).not.toBe(loaded));
   });
 });
@@ -991,7 +1005,6 @@ describe("workspace browser preview refresh", () => {
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";
     const v1Url = `data:${mediaType},v1`;
@@ -1021,7 +1034,7 @@ describe("workspace browser preview refresh", () => {
       screen.container.querySelector('iframe:not([aria-hidden="true"])')?.getAttribute("src");
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v1Url)).toBe(true));
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh file" }));
 
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
     expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
@@ -1645,32 +1658,4 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
   });
-});
-
-it("saves every file selected in the explorer and carries on past one that fails", async () => {
-  using _settings = setup();
-  localStorage.setItem("t3code.fileExplorerOpen", "true");
-  state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
-  await using screen = await render(filePreview("a.txt", null, null));
-  const realFetch = globalThis.fetch;
-  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const url = String(input);
-    if (!url.startsWith("http://environment.test/api/assets/")) return realFetch(input, init);
-    return url.endsWith("/a.txt") ? new Response(null, { status: 404 }) : new Response("x");
-  });
-  const saved: string[] = [];
-  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    saved.push(this.download);
-  });
-
-  await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
-  const save = screen.getByRole("button", { name: "Save 3 files" });
-  await userEvent.dblClick(save);
-  await vi.waitFor(() => expect(saved).toContain("c.txt"));
-  await expect.element(save).not.toHaveAttribute("aria-disabled");
-  // The second click lands while the first batch is still saving.
-  expect(saved).toEqual(["b.txt", "c.txt"]);
 });

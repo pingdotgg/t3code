@@ -255,10 +255,13 @@ export function resolveActiveReferenceCopyTarget(
         }
         break;
       }
-      case "files": {
+      case "diff": {
+        const folder = activeSurface.target?.folder;
         const workspaceRoot = input.workspaceRoot?.trim() ?? "";
-        if (workspaceRoot.length > 0) {
-          const value = formatFilePathForClipboard(workspaceRoot);
+        if (folder !== undefined && workspaceRoot.length > 0) {
+          const value = formatFilePathForClipboard(
+            folder ? resolvePathLinkTarget(folder, workspaceRoot) : workspaceRoot,
+          );
           return {
             kind: "folder",
             value,
@@ -274,9 +277,6 @@ export function resolveActiveReferenceCopyTarget(
             failureTitle: resolve(msg("Failed to copy folder path")),
           };
         }
-        break;
-      }
-      case "diff": {
         if (activeSurface.target?.path) {
           return filePathCopyTarget(activeSurface.target.path, input.workspaceRoot, resolve);
         }

@@ -1919,7 +1919,7 @@ export function DiffsSettingsPanel() {
         />
         <SettingsRow
           {...setting("hide-whitespace-changes")}
-          description={gt`Set whether the diff panel ignores whitespace-only edits by default.`}
+          description={gt`Set whether the Code panel ignores whitespace-only edits by default.`}
           resetAction={
             settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace ? (
               <SettingResetButton

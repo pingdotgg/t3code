@@ -10,7 +10,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
+import { isBrowserSurfaceFocused } from "../lib/previewFocus";
 import {
   resolveScopedNewThreadProjectRef,
   shouldCreateNewThreadInCurrentProject,
@@ -224,7 +224,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       "preview.zoomOut": previewCommand("zoom-out"),
       "preview.resetZoom": previewCommand("reset-zoom"),
       "preview.find": (event) => {
-        if (!isPanelFindAvailable()) return false;
+        if (!isBrowserSurfaceFocused()) return false;
         const environmentId = readRouteEnvironmentId();
         if (!environmentId || !canOperatePreview(environmentId)) return false;
         claim(event);

@@ -70,6 +70,12 @@ describe("closedViewStore", () => {
           { kind: "browser" },
           { kind: "browser", snapshot: null },
           ...useClosedViewStore.getState().entries,
+          { ...diff(refA), id: "duplicate", surface: { id: "files", kind: "files" } },
+          {
+            ...diff({ ...refA, threadId: ThreadId.make("thread-B") }),
+            id: "files-b",
+            surface: { id: "files", kind: "files" },
+          },
         ] as ClosedViewEntry[],
       },
       version: 0,
@@ -80,8 +86,12 @@ describe("closedViewStore", () => {
       browserId,
       publicId,
       sideChatId,
+      "files-b",
     ]);
     expect(useClosedViewStore.getState().entries.at(-1)).toMatchObject({
+      surface: { id: "diff", kind: "diff", target: { folder: "" } },
+    });
+    expect(useClosedViewStore.getState().entries.at(-2)).toMatchObject({
       surface: { id: "thread:side", kind: "thread", threadId: "side" },
     });
     const saved = JSON.stringify(await storage!.getItem(name!));

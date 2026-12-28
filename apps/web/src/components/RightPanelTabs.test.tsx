@@ -20,7 +20,7 @@ function shortcutEvent(
 describe("surface shortcuts", () => {
   const actions = [
     { shortcut: "B", available: true, label: "Browser" },
-    { shortcut: "D", available: false, label: "Diff" },
+    { shortcut: "C", available: false, label: "Code" },
     { shortcut: "T", available: true, label: "Terminal" },
     { shortcut: "M", available: true, label: "Device" },
   ] as const;
@@ -42,9 +42,9 @@ describe("surface shortcuts", () => {
     expect(
       surfaceShortcutActionForKey(actions, shortcutEvent("\u0644\u0627", { code: "KeyB" })),
     ).toBe(actions[0]);
-    // Ukrainian layout: the D key types "\u0432", but the Diff surface is unavailable.
+    // Ukrainian layout: the C key types "\u0441", but the Code surface is unavailable.
     expect(
-      surfaceShortcutActionForKey(actions, shortcutEvent("\u0432", { code: "KeyD" })),
+      surfaceShortcutActionForKey(actions, shortcutEvent("\u0441", { code: "KeyC" })),
     ).toBeNull();
   });
 });

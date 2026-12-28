@@ -45,6 +45,12 @@ export const makeTargets = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     ).pipe(Effect.mapError((cause) => new ReadingPathSourceError({ code: "workspace", cause })));
+    if (!found.some(Boolean)) {
+      const cwd = yield* fs
+        .realPath(row.workspaceRoot)
+        .pipe(Effect.mapError((cause) => new ReadingPathSourceError({ code: "workspace", cause })));
+      return { cwd, name: path.basename(cwd) };
+    }
     return [
       ...new Map(found.flatMap((root) => (root ? ([[root.cwd, root]] as const) : []))).values(),
     ];
@@ -71,7 +77,7 @@ export const makeTargets = Effect.gen(function* () {
     threadId?: string;
   }) {
     const known = yield* roots(input.projectId);
-    if (!input.threadId) return known;
+    if (!Array.isArray(known) || !input.threadId) return known;
     const [thread] = yield* sql<{ cwd: string | null }>`
       SELECT json_extract(payload_json, '$.worktreePath') AS cwd
       FROM orchestration_v2_projection_threads

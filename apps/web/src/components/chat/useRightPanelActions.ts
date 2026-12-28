@@ -57,8 +57,7 @@ interface RightPanelActionsInput {
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
-  /** The thread has a diff to show: a Git folder, or turns that changed tracked repositories. */
-  readonly diffAvailable: boolean;
+  readonly codeAvailable: boolean;
   readonly browserAvailable: boolean;
   readonly canOperatePreview: boolean;
   readonly diffOpen: boolean;
@@ -84,7 +83,7 @@ export function needsDeviceSetup(
 }
 
 /**
- * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
+ * Opening, closing, and arranging the right panel's surfaces: browser, code, previews, pull
  * requests, device, and terminal tabs.
  */
 export function useRightPanelActions(input: RightPanelActionsInput) {
@@ -98,7 +97,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     threadPanelPresentation,
     isServerThread,
     embedded,
-    diffAvailable,
+    codeAvailable,
     browserAvailable,
     canOperatePreview,
     diffOpen,
@@ -120,7 +119,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
     const { open, close } = useRightPanelStore.getState();
-    if (!diffAvailable && !diffOpen) return false;
+    if (!codeAvailable && !diffOpen) return false;
     if (diffOpen) return close(activeThreadRef);
     onDiffPanelOpen?.();
     open(activeThreadRef, "diff");
@@ -154,22 +153,17 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
-  const addDiffSurface = () => {
-    if (!activeThreadRef || !diffAvailable) return;
+  const addCodeSurface = () => {
+    if (!activeThreadRef || !codeAvailable) return;
     useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
-  const addDiffSurfaceStable = useStableCallback(addDiffSurface);
+  const addCodeSurfaceStable = useStableCallback(addCodeSurface);
   const openChangesFromThreadPanel = () => {
-    addDiffSurface();
+    addCodeSurface();
   };
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
-  const addFilesSurface = () => {
-    if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().open(activeThreadRef, "files");
-  };
-  const addFilesSurfaceStable = useStableCallback(addFilesSurface);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -375,8 +369,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
-    addDiffSurfaceStable,
-    addFilesSurfaceStable,
+    addCodeSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,

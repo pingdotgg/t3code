@@ -7,6 +7,8 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import * as session from "../state/session";
+import { useRightPanelStore } from "../rightPanelStore";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPaletteHost";
@@ -19,6 +21,7 @@ const entities = vi.hoisted(() => ({
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
+vi.mock(import("../state/session"), { spy: true });
 vi.mock("./CommandPalette.logic", { spy: true });
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
@@ -247,6 +250,26 @@ describe("CommandPalette open intents", () => {
     const option = page.getByRole("option", { name: /Scratchpad investigation/ });
     await expect.element(option).toBeVisible();
     await expect.element(option.getByText("Remote")).toBeVisible();
+  });
+
+  it("finds Code by the previous Diff name and opens it on the active thread", async () => {
+    const project = makeProject("app");
+    const thread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+    });
+    setup({ projects: [project], threads: [thread], activeThread: thread });
+    using _scope = vi.spyOn(session, "useEnvironmentScope").mockReturnValue(true);
+    using open = vi.spyOn(useRightPanelStore.getState(), "open").mockImplementation(() => {});
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await userEvent.fill(page.getByRole("combobox"), "diff");
+    await page.getByRole("option", { name: /Open code/ }).click();
+    expect(open).toHaveBeenCalledWith(
+      { environmentId: project.environmentId, threadId: thread.id },
+      "diff",
+    );
   });
 
   it("preloads the linked items panel when hover after typing highlights its row", async () => {

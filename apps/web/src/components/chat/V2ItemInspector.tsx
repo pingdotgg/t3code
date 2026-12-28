@@ -394,7 +394,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     item.type === "file_change" ? (filePaths?.filePath ?? item.changes?.[0]?.path) : null;
   const hasPatch = item.type === "file_change" && Boolean(item.diffStr?.trim());
   const showDiff = hasPatch && (preview ?? item.status === "failed");
-  const canOpenDiff = hasPatch || Boolean(filePath && props.onOpenToolDiff);
+  const canOpenCode = Boolean(filePath && props.onOpenToolDiff);
+  const canOpenDiff = hasPatch || canOpenCode;
   const showFileChangeCounts =
     item.type === "file_change" && (item.additions !== undefined || item.deletions !== undefined);
   const rowNamesFile =
@@ -506,7 +507,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                     if (!opened && hasPatch) setPreview(true);
                   }}
                 >
-                  {showDiff ? gt`Hide diff` : <T>Open diff</T>}
+                  {showDiff ? gt`Hide diff` : canOpenCode ? gt`Open code` : gt`Show diff`}
                 </Button>
               ) : null}
             </div>

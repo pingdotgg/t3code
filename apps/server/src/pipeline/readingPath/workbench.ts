@@ -6,7 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Snapshot keys are computed synchronously from workspace metadata.
 import * as NodeCrypto from "node:crypto";
-import { GitObject, restricted } from "./gitSource.ts";
+import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
+import { GitObject, restricted, ReadingPathSourceError } from "./gitSource.ts";
 import type { makeTargets } from "./targets.ts";
 import { makeNavigation } from "./navigation.ts";
 
@@ -109,7 +110,31 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
 ) {
   const { source } = targets;
   const navigation = yield* makeNavigation;
+  const entries = yield* WorkspaceEntries.WorkspaceEntries;
   const snapshots = new Map<string, Snapshot>();
+  function remember(
+    input: typeof Api.WorkspaceRequest.Type,
+    cwd: string,
+    workspace: Omit<Api.WorkspaceSnapshot, "snapshot">,
+  ) {
+    const { head, branch, mergeBase, changes, files } = workspace;
+    const snapshot = snapshotId([
+      input.projectId,
+      cwd,
+      head,
+      branch,
+      mergeBase,
+      changes,
+      files,
+      input.revision,
+    ]);
+    const data = { ...workspace, snapshot };
+    snapshots.delete(snapshot);
+    snapshots.set(snapshot, { projectId: input.projectId, cwd, data, paths: new Set(files) });
+    if (snapshots.size > 24) snapshots.delete(snapshots.keys().next().value!);
+    return data;
+  }
+
   const localPull = Effect.fn("DiffWorkbench.localPull")(function* (
     repo: { cwd: string },
     number: number,
@@ -133,6 +158,27 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     input: typeof Api.WorkspaceRequest.Type,
   ) {
     const roots = yield* targets.mounted(input);
+    if (!Array.isArray(roots)) {
+      if (input.service || input.pullNumber)
+        return yield* new ReadingPathInvalid({ code: "repository" });
+      const index = yield* entries
+        .list({ cwd: roots.cwd })
+        .pipe(Effect.mapError((cause) => new ReadingPathSourceError({ code: "workspace", cause })));
+      const files = index.entries.flatMap((entry) =>
+        entry.kind === "file" && !restricted(entry.path) ? [entry.path] : [],
+      );
+      return remember(input, roots.cwd, {
+        services: [],
+        active: roots.name,
+        branch: "",
+        head: "",
+        pull: null,
+        baseRef: "",
+        mergeBase: "",
+        files,
+        changes: [],
+      });
+    }
     const repos = yield* Effect.forEach(
       roots,
       (root) =>
@@ -246,17 +292,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
       changes.filter((change) => change.status === "D").map((change) => change.path),
     );
     const files = [...paths].filter((name) => !deleted.has(name)).sort();
-    const snapshot = snapshotId([
-      input.projectId,
-      cwd,
-      head,
-      branch,
-      base.sha,
-      changes,
-      files,
-      input.revision,
-    ]);
-    const data = {
+    return remember(input, cwd, {
       services: repos.map(({ name, branch }, index) => ({
         name,
         branch,
@@ -270,12 +306,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
       mergeBase: base.sha,
       files,
       changes,
-      snapshot,
-    };
-    snapshots.delete(snapshot);
-    snapshots.set(snapshot, { projectId: input.projectId, cwd, data, paths: new Set(files) });
-    if (snapshots.size > 24) snapshots.delete(snapshots.keys().next().value!);
-    return data;
+    });
   });
 
   const resolve = Effect.fn("DiffWorkbench.resolve")(function* (
@@ -290,7 +321,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
       !data.changes.some((change) => change.path === input.path)
     )
       return yield* new ReadingPathInvalid({ code: "file" });
-    if ((yield* source.commit(current, "HEAD") ?? "") !== data.head)
+    if (data.services.length && (yield* source.commit(current, "HEAD") ?? "") !== data.head)
       return yield* new ReadingPathConflict();
     return current;
   });

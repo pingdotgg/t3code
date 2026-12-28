@@ -1313,7 +1313,7 @@ it("opening the right panel keeps the chat on screen", async () => {
 
   // The chat once rendered forever here, and the app's error screen replaced both.
   await vi.waitFor(() =>
-    expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
+    expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Code"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
@@ -2073,7 +2073,7 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
   expect(attachedReferences).toEqual([{ threadId: thread.id, reference: bwsReference }]);
 });
 
-it("opens an unchanged repository in Diff and keeps the live composer while maximizing", async () => {
+it("opens an unchanged repository in Code and keeps the live composer while maximizing", async () => {
   const history = threadWithHistory("diff-workbench", 1);
   const blocks = ["feature", "pr"].map((kind) =>
     [
@@ -2136,10 +2136,13 @@ it("opens an unchanged repository in Diff and keeps the live composer while maxi
   await expect.element(composer).toBeVisible();
   const original = composer.element();
   await page.getByRole("button", { name: "Toggle right panel", exact: true }).click();
-  await page.getByText("Diff", { exact: true }).click();
+  await page.getByText("Code", { exact: true }).click();
   await expect.element(page.getByRole("tab", { name: "index.ts" })).toBeVisible();
   await page.getByRole("button", { name: "Maximize panel", exact: true }).first().click();
   await expect.element(page.getByRole("button", { name: "Select Opened File" })).toBeVisible();
+  const file = document.querySelector<HTMLButtonElement>('[data-tree-path="index.ts"]')!;
+  await userEvent.dragAndDrop(file, composer.element());
+  await expect.element(page.getByRole("button", { name: "Preview index.ts" })).toBeVisible();
   for (const [kind, mode] of [
     ["pr", "review"],
     ["feature", "source"],

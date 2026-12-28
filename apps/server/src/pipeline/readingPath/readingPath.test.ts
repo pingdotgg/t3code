@@ -12,6 +12,8 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Projects from "../../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { layerKnowledgeTest } from "../knowledge.testkit.ts";
 import * as ReadingPath from "./service.ts";
 
@@ -29,17 +31,47 @@ const offline = Layer.succeed(VcsProcess.VcsProcess, {
     ),
 });
 const layer = ReadingPath.layer.pipe(
+  Layer.provide(WorkspaceEntries.layer),
+  Layer.provide(WorkspacePaths.layer),
   Layer.provideMerge(Projects.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provide(offline),
   Layer.provideMerge(layerKnowledgeTest),
 );
 
+const createProject = Effect.fn("ReadingPathTest.createProject")(function* (
+  workspaceRoot: string,
+  trackedFolders: { path: string; name: string }[],
+) {
+  const projects = yield* Projects.ProjectStoreV2;
+  yield* projects.apply({
+    aggregateKind: "project",
+    aggregateId: projectId,
+    sequence: 1,
+    eventId: EventId.make("reading-path-project-created"),
+    type: "project.created",
+    occurredAt: timestamp,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    payload: {
+      projectId,
+      title: "Code",
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      trackedFolders,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  });
+});
+
 const fixture = Effect.fn("ReadingPathTest.fixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const projects = yield* Projects.ProjectStoreV2;
   const root = yield* fs.realPath(
     yield* fs.makeTempDirectoryScoped({ prefix: "pipeline-reading-test-" }),
   );
@@ -69,31 +101,10 @@ const fixture = Effect.fn("ReadingPathTest.fixture")(function* () {
 
   for (const folder of [workspaceRoot, repoPath, secondary]) yield* fs.makeDirectory(folder);
   for (const folder of [repoPath, secondary]) yield* runIn(folder, "init", "-b", "main");
-  yield* projects.apply({
-    aggregateKind: "project",
-    aggregateId: projectId,
-    sequence: 1,
-    eventId: EventId.make("reading-path-project-created"),
-    type: "project.created",
-    occurredAt: timestamp,
-    commandId: null,
-    causationEventId: null,
-    correlationId: null,
-    metadata: {},
-    payload: {
-      projectId,
-      title: "Two repositories",
-      workspaceRoot,
-      defaultModelSelection: null,
-      scripts: [],
-      trackedFolders: [
-        { path: repoPath, name: "service" },
-        { path: secondary, name: "client" },
-      ],
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    },
-  });
+  yield* createProject(workspaceRoot, [
+    { path: repoPath, name: "service" },
+    { path: secondary, name: "client" },
+  ]);
 
   const writeCaller = (increment: number) =>
     write(
@@ -147,7 +158,31 @@ const fixture = Effect.fn("ReadingPathTest.fixture")(function* () {
   return { fs, path, root, repoPath, secondary, run, runIn, commit, baseSha };
 });
 
-describe("Diff workbench", () => {
+describe("Code workbench", () => {
+  it.live("browses a plain project without Git and reads its files without changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "code-folder-" });
+      yield* fs.makeDirectory(path.join(root, "src"));
+      yield* fs.writeFileString(path.join(root, "src", "a.ts"), "const a = 1;");
+      yield* fs.writeFileString(path.join(root, ".env"), "ignored");
+      yield* createProject(root, []);
+      const service = yield* ReadingPath.ReadingPathService;
+      const workspace = yield* service.workspace({ projectId });
+      assert.deepEqual(workspace.files, ["src/a.ts"]);
+      assert.isEmpty(workspace.changes);
+      const file = yield* service.document({
+        projectId,
+        snapshot: workspace.snapshot,
+        path: "src/a.ts",
+      });
+      assert.equal(file.head, "const a = 1;");
+      assert.equal(file.base, file.head);
+      assert.isEmpty(file.hunks);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live("binds full documents and language navigation to one mounted checkout", () =>
     Effect.gen(function* () {
       const repo = yield* fixture();

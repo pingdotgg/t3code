@@ -68,6 +68,7 @@ import {
   GiftIcon,
   CheckIcon,
   ChevronRightIcon,
+  Code2,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -903,13 +904,13 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
-  const previewPanelThreadRef = activeThread
+  const panelThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : activeDraftThread
       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
       : null;
   const activeThreadPreviewOpen = useRightPanelStore(
-    (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
+    (state) => selectActiveRightPanel(state.byThreadKey, panelThreadRef) === "preview",
   );
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
@@ -938,6 +939,7 @@ function OpenCommandPaletteDialog(props: {
     currentProjectId,
   );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
+  const canReadCode = useEnvironmentScope(currentProjectEnvironmentId, AuthFilesystemReadScope);
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
@@ -1858,6 +1860,20 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+
+  if (panelThreadRef && currentProject && canReadCode) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-code",
+      searchTerms: ["code", "diff", "files", "changes", "workbench"],
+      title: gt`Open code`,
+      icon: <Code2 className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "diff.toggle",
+      run: async () => {
+        useRightPanelStore.getState().open(panelThreadRef, "diff");
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",
