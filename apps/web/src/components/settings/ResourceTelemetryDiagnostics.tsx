@@ -992,8 +992,8 @@ function ResourceTelemetryDiagnosticsBody({
           telemetry.refresh();
           toastManager.add({
             type: "info",
-            title: gt`Process is no longer available for signaling`,
-            description: gt`The process is no longer a live descendant of the T3 Server and cannot be signaled.`,
+            title: gt`Process already exited`,
+            description: gt`The process is not a child of the T3 Server. It might already have exited.`,
           });
           return;
         }
