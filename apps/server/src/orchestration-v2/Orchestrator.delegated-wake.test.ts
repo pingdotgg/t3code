@@ -39,3 +39,12 @@ it("quotes a command in the line that points at task_status when the result is t
   assert.include(detail, "Run /\u2060teamwork");
   assert.include(detail, "Use task_status with taskId task-0001-abcd");
 });
+
+it("counts the bytes quoting adds against the inline budget", () => {
+  const detail = delegatedCompletionWakeDetail(
+    ["task-0001-abcd"],
+    [task({ result: "/goal status\n".repeat(1200) })],
+  );
+  assert.isAtMost(Buffer.byteLength(detail), 16_000);
+  assert.include(detail, "Use task_status with taskId task-0001-abcd");
+});

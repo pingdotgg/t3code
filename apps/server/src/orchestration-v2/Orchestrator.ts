@@ -1307,16 +1307,18 @@ export function delegatedCompletionWakeDetail(
           ? `Delegated task ${taskId} reached a terminal state`
           : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}]${thread} (…${taskId.slice(-4)})`;
       if (task?.result != null) {
-        const detail = `${label}:\n${task.result}`;
+        // Quoted before measuring: quoting adds bytes to every command.
+        const detail = quoteSlashCommands(`${label}:\n${task.result}`);
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
           return detail;
         }
       }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+      return quoteSlashCommands(
+        `${label}. Use task_status with taskId ${taskId} to read the result.`,
+      );
     })
-    .map(quoteSlashCommands)
     .join("\n\n");
 }
 
