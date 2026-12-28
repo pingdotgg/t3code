@@ -4129,6 +4129,7 @@
   "b4fec19564e34b1e": "Status dostawcy niedostępny. Otwórz ustawienia kontroli wersji i przeskanuj ponownie.",
   "0511908e0194c518": [["provider"], " nie jest uwierzytelniony. Otwórz ustawienia kontroli wersji, aby zobaczyć instrukcje konfiguracji."],
   "34edf13e0fbde802": "Podaj ścieżkę projektu.",
+  "49bebc42afdc9546": "Nazwa tego folderu kończy się białym znakiem, którego nie można zachować w ścieżce projektu. Zmień nazwę folderu i wybierz go ponownie.",
   "4959f93cc44b0b17": "Ścieżki w stylu Windows są obsługiwane tylko w środowiskach Windows.",
   "f1d1686e9329c118": "Ścieżki względne wymagają aktywnego projektu w tym środowisku.",
   "52e0f2acd8eefc92": "Załączony obraz",
