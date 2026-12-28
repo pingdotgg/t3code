@@ -3222,6 +3222,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       askingTurn: ActiveTurn | undefined,
       reason: string,
     ) {
+      yield* Effect.logWarning("Could not answer an OpenCode request; ending its turn.", {
+        reason,
+      });
       // Stop and a new prompt can replace the asking turn while a reply is in flight.
       if (askingTurn === undefined || state.active !== askingTurn) return;
       markUnsettled(state);
@@ -3232,7 +3235,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           class: "provider_error",
         }),
       });
-      yield* Effect.logWarning("Could not answer an OpenCode request; ended its turn.", { reason });
       if (state.active !== undefined) return;
       yield* client.session
         .interrupt({ sessionID: Session.ID.make(state.sessionId) })
