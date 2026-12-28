@@ -110,58 +110,82 @@ export function useComposerAttachmentActions(props: {
     ];
     if (problems.length) Dialog.alert(title, problems.join("\n\n"));
   };
-  const onPickDraftMedia = async (
-    source: ComposerMediaSource,
-    onSettled?: (success: boolean) => void,
+  const appendPicked = async (
+    key: string,
+    title: string,
+    pick: (
+      operation: ComposerDraftOperationHandle,
+      insertion: ComposerDraftInsertion,
+    ) => Promise<{
+      readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+      readonly error: string | null;
+    }>,
+    onSettled: ((success: boolean) => void) | undefined,
   ) => {
-    const key = props.draftKey;
-    if (!key || props.locked) {
-      onSettled?.(true);
-      return;
-    }
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (operation) => {
-      const result = await pickComposerMedia({
-        acceptSelection: importOnSelection(operation),
-        existingCount: countAfterSelection(key, insertion),
-        source,
-        maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
-        resizeImages: await loadResizeImageAttachments(),
-      }).catch((error: unknown) => {
+      const result = await pick(operation, insertion).catch((error: unknown) => {
         onSettled?.(false);
         throw error;
       });
       const rejected = append(key, operation, result.attachments, insertion);
       // Before any await, so the attachments replace the spinner in one render.
       onSettled?.(result.error === null && rejected === 0);
-      report(m(msg("Could not attach photo or video")), result.error, await rejected);
+      report(title, result.error, await rejected);
     });
   };
-  const onPickDraftFiles = async () => {
+  const onPickDraftMedia = async (
+    source: ComposerMediaSource,
+    onSettled?: (success: boolean) => void,
+  ) => {
     const key = props.draftKey;
-    if (!key || props.locked) return;
+    if (!key || props.locked) {
+      onSettled?.(false);
+      return;
+    }
+    await appendPicked(
+      key,
+      m(msg("Could not attach photo or video")),
+      async (operation, insertion) =>
+        pickComposerMedia({
+          acceptSelection: importOnSelection(operation),
+          existingCount: countAfterSelection(key, insertion),
+          source,
+          maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+          resizeImages: await loadResizeImageAttachments(),
+        }),
+      onSettled,
+    );
+  };
+  const onPickDraftFiles = async (onSettled?: (success: boolean) => void) => {
+    const key = props.draftKey;
+    if (!key || props.locked) {
+      onSettled?.(false);
+      return;
+    }
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     if (maxBytes === undefined) {
+      onSettled?.(false);
       Dialog.alert(
         m(msg("Could not attach file")),
         m(msg("This server does not support file attachments.")),
       );
       return;
     }
-    const insertion = captureComposerDraftInsertion(key);
-    await withDraftOperation(key, async (operation) => {
-      const result = await pickComposerFiles({
-        acceptSelection: importOnSelection(operation),
-        existingCount: countAfterSelection(key, insertion),
-        maxBytes,
-        resizeImages: await loadResizeImageAttachments(),
-      });
-      report(
-        m(msg("Could not attach file")),
-        result.error,
-        await append(key, operation, result.files, insertion),
-      );
-    });
+    await appendPicked(
+      key,
+      m(msg("Could not attach file")),
+      async (operation, insertion) => {
+        const { files, error } = await pickComposerFiles({
+          acceptSelection: importOnSelection(operation),
+          existingCount: countAfterSelection(key, insertion),
+          maxBytes,
+          resizeImages: await loadResizeImageAttachments(),
+        });
+        return { attachments: files, error };
+      },
+      onSettled,
+    );
   };
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
     const key = props.draftKey;

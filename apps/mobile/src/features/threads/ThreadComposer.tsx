@@ -223,7 +223,7 @@ export interface ThreadComposerProps {
     source: ComposerMediaSource,
     onSettled?: (success: boolean) => void,
   ) => Promise<void>;
-  readonly onPickDraftFiles: () => Promise<void>;
+  readonly onPickDraftFiles: (onSettled?: (success: boolean) => void) => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
@@ -1135,7 +1135,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 onPickMedia={(source) =>
                   props.onPickDraftMedia(source, nativePasteSubmit.beginPick())
                 }
-                onPickFiles={props.onPickDraftFiles}
+                onPickFiles={() => props.onPickDraftFiles(nativePasteSubmit.beginPick())}
                 {...(canAddSecret
                   ? {
                       onAddSecret: () =>

@@ -50,7 +50,7 @@ export interface ComposerAttachmentStripProps {
   readonly imageSize?: number;
   readonly imageBorderRadius?: number;
   readonly removeButtonPlacement?: "overlay" | "gutter";
-  /** Images still being prepared, shown as placeholders after the attachments. */
+  /** Attachments still being prepared, shown as placeholders after the attachments. */
   readonly pendingImageCount?: number;
 }
 

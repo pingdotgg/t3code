@@ -31,7 +31,10 @@ import {
   composerDraftsAtom,
   removeComposerDraftAttachment,
 } from "../../state/use-composer-drafts";
-import { questionAttachmentDraftKey } from "../../state/question-attachments";
+import {
+  questionAttachmentDraftKey,
+  questionAttachmentPreparationAtom,
+} from "../../state/question-attachments";
 import {
   pickQuestionAttachments,
   startQuestionImagePreparation,
@@ -54,6 +57,7 @@ export function QuestionAttachments(props: {
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const configs = useServerConfigs();
   const drafts = useAtomValue(composerDraftsAtom);
+  const preparations = useAtomValue(questionAttachmentPreparationAtom);
   const focusedRef = useRef(false);
   const onInputFocusChange = props.onInputFocusChange;
   // The caller keys this component by request and question, so unmounting ends any open
@@ -179,6 +183,7 @@ export function QuestionAttachments(props: {
       <ComposerAttachmentStrip
         environmentId={environmentId}
         attachments={attachments}
+        pendingImageCount={preparations[key] ?? 0}
         onRemove={(id) => {
           if (!props.disabled) removeComposerDraftAttachment(key, id);
         }}

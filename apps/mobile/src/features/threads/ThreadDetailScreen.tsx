@@ -360,7 +360,7 @@ export interface ThreadDetailScreenProps {
     source: ComposerMediaSource,
     onSettled?: (success: boolean) => void,
   ) => Promise<void>;
-  readonly onPickDraftFiles: () => Promise<void>;
+  readonly onPickDraftFiles: (onSettled?: (success: boolean) => void) => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onAttachPreviewFile?: AttachPreviewFile;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
