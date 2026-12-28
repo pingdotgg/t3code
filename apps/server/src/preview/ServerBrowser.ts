@@ -198,6 +198,7 @@ const OFFER_SELECT_MENU_SCRIPT = rawAsset("preview/offerSelectMenu.raw.js");
 const CHOOSE_SELECT_OPTION_SCRIPT = rawAsset("preview/chooseSelectOption.raw.js");
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
+const DESKTOP_SETUP_TIMEOUT_MS = 15_000;
 // Status reads run in the renderer; a busy page must not hold a status past the broker's grace.
 const STATUS_READ_MS = 250;
 const VIEWER_NAVIGATION_OPTIONS = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
@@ -1287,6 +1288,27 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // A desktop page runs its own scripts during setup, and a busy one never answers a CDP command.
+  const desktopSetupDeadline = () => {
+    const reason = "The page stopped responding while the tab was being set up.";
+    const endsAt = performance.now() + DESKTOP_SETUP_TIMEOUT_MS;
+    return <A>(step: Promise<A>): Promise<A> => {
+      const expired = Promise.withResolvers<never>();
+      const timer = setTimeout(
+        () =>
+          expired.reject(
+            new ServerBrowserPage.ServerBrowserOperationError({
+              tag: "PreviewAutomationTimeoutError",
+              message: reason,
+              detail: { timeoutMs: DESKTOP_SETUP_TIMEOUT_MS, reason },
+            }),
+          ),
+        Math.max(0, endsAt - performance.now()),
+      );
+      return Promise.race([step, expired.promise]).finally(() => clearTimeout(timer));
+    };
+  };
+
   const setUpTab = async (
     snapshot: PreviewSessionSnapshot,
     opened: Array<() => Promise<void>>,
@@ -1299,8 +1321,9 @@ const make = Effect.gen(function* () {
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
+    const answered = desktop ? desktopSetupDeadline() : <A>(step: Promise<A>) => step;
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
-    if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
+    if (desktop) await answered(desktop.page.emulateMedia({ colorScheme: null }));
     // Otherwise a desktop that attaches late, or has no channel to draw it, shows its own page.
     if (!desktop) {
       await runPromise(
@@ -1326,7 +1349,7 @@ const make = Effect.gen(function* () {
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
-    const cdp = await context.newCDPSession(page);
+    const cdp = await answered(context.newCDPSession(page));
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
     const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
@@ -1417,7 +1440,7 @@ const make = Effect.gen(function* () {
         requestAuth(tab, event.requestId, event.authChallenge),
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await answered(installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop }));
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1428,7 +1451,7 @@ const make = Effect.gen(function* () {
     if (!desktop) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
-    await applyRendering(tab, snapshot);
+    await answered(applyRendering(tab, snapshot));
     if (desktop) {
       // The desktop resizes and zooms its webview itself; viewers map input with the new size.
       const remeasure = () => {
@@ -1454,7 +1477,7 @@ const make = Effect.gen(function* () {
         if (shown) broadcastControl(tab);
         return remeasure();
       });
-      await cdp.send("Page.enable");
+      await answered(cdp.send("Page.enable"));
     }
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
