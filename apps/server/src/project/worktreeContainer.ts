@@ -136,6 +136,7 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     oldWorktreesDir: string,
     worktreesDir: string,
     worktreePath: string,
+    branch: string | null,
   ) {
     const gitFile = path.join(worktreePath, ".git");
     const oldTarget = parseGitfileTarget(yield* fileSystem.readFileString(gitFile)) ?? "";
@@ -152,27 +153,33 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     const listedPath = path.resolve(target, listed);
     if (!(yield* isGone(oldTargetPath))) return;
     if ((yield* realPath(path.dirname(listedPath))) !== (yield* realPath(worktreePath))) return;
-    const indexedAt = yield* fileSystem
-      .stat(path.join(target, "index"))
-      .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
-    const linkAt = yield* fileSystem
-      .stat(gitFile)
-      .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
-    // The new folder may hold another repository that still lists a worktree it once had at this
-    // path. Git writes the index after the link, so an index that is not newer is a leftover.
-    if (indexedAt <= linkAt) return;
+    // The new folder may hold a different repository that still lists a worktree it once had at this
+    // path. File times do not tell them apart: Git may write the link last, and a copy renews them.
+    const head = yield* processRunner.run({
+      command: "git",
+      args: ["--git-dir", target, "symbolic-ref", "--quiet", "HEAD"],
+      env,
+    });
+    if (branch === null || head.stdout.trim() !== `refs/heads/${branch}`) {
+      yield* Effect.logWarning(
+        "Left a moved project's worktree alone: its thread's branch is not checked out there",
+        { worktreePath },
+      );
+      return;
+    }
     yield* writeFileStringAtomically({
       filePath: gitFile,
       contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
-      // The next move compares this time with the index again.
-      beforeRename: (temporaryPath) => fileSystem.utimes(temporaryPath, linkAt, linkAt),
     });
   });
 
   return Effect.fn("ProjectService.relinkMovedWorktrees")(function* (
     previousRoot: string,
     workspaceRoot: string,
-    threads: ReadonlyArray<{ readonly worktreePath: string | null }>,
+    threads: ReadonlyArray<{
+      readonly worktreePath: string | null;
+      readonly branch: string | null;
+    }>,
   ) {
     // While the old folder exists, the new one is a copy or another clone.
     if (!(yield* isGone(previousRoot).pipe(Effect.timeout("10 seconds")))) return;
@@ -193,9 +200,9 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
       yield* formerRealPath(previousRoot).pipe(Effect.timeout("10 seconds")),
       path.relative(root, worktreesDir),
     );
-    for (const { worktreePath } of threads)
+    for (const { worktreePath, branch } of threads)
       if (worktreePath !== null)
-        yield* relink(oldWorktreesDir, worktreesDir, worktreePath).pipe(
+        yield* relink(oldWorktreesDir, worktreesDir, worktreePath, branch).pipe(
           Effect.timeout("10 seconds"),
           Effect.ignoreCause({ log: true }),
         );

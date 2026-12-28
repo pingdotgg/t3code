@@ -1184,6 +1184,7 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     const addProject = Effect.fnUntraced(function* (
       name: string,
       worktrees: ReadonlyArray<string>,
+      branch?: string,
     ) {
       const projectId = ProjectId.make(`project:${name}`);
       yield* service.create({
@@ -1199,7 +1200,7 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
             makeThread(
               ThreadId.make(`thread:${name}:${worktree}`),
               DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-              { projectId, worktreePath: at(worktree) },
+              { projectId, worktreePath: at(worktree), branch: branch ?? worktree },
             ),
           ),
         ),
@@ -1216,9 +1217,14 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     yield* makeRepository("app");
     for (const worktree of ["one", "two", "taken"])
       yield* git("app", "worktree", "add", "-q", "-b", worktree, at(worktree));
-    // Git writes the link before the index; keep that order on coarse file system clocks too.
-    for (const worktree of ["one", "two", "taken"])
-      yield* fileSystem.utimes(at(worktree, ".git"), 0, 0);
+    // Git can write both files in the same millisecond, and `git worktree move` rewrites the link.
+    for (const [worktree, linkedAt] of [
+      ["one", 1_000],
+      ["two", 2_000],
+    ] as const) {
+      yield* fileSystem.utimes(at("app", ".git", "worktrees", worktree, "index"), 1_000, 1_000);
+      yield* fileSystem.utimes(at(worktree, ".git"), linkedAt, linkedAt);
+    }
     yield* addProject("app", ["one", "two"]);
     // A copy of the repository took over a worktree that no thread of this project uses.
     yield* fileSystem.copy(at("app"), at("app-copy"));
@@ -1247,20 +1253,16 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
 
     // Another repository still lists a worktree it once had at the same path.
     yield* makeRepository("other");
-    yield* git("other", "worktree", "add", "-q", "-b", "reused", at("reused"));
+    yield* git("other", "worktree", "add", "-q", "-b", "leftover", at("reused"));
     yield* fileSystem.remove(at("reused"), { recursive: true });
     yield* makeRepository("gone");
     yield* git("gone", "worktree", "add", "-q", "-b", "reused", at("reused"));
     yield* addProject("gone", ["reused"]);
-    yield* addProject("other", ["reused"]);
+    yield* addProject("other", ["reused"], "leftover");
     yield* fileSystem.rename(at("gone"), at("gone-offline"));
     const orphaned = yield* link("reused");
 
-    // Copying a repository makes its leftover index newer than the link, which is not its own.
     yield* fileSystem.rename(at("other"), at("other-moved"));
-    yield* fileSystem.utimes(at("reused", ".git"), 1_000, 1_000);
-    const leftoverIndex = at("other-moved", ".git", "worktrees", "reused", "index");
-    yield* fileSystem.utimes(leftoverIndex, 2_000, 2_000);
     yield* changeFolder("other", "other-moved");
     yield* quiescence.awaitIdle;
     assert.equal(
@@ -1269,13 +1271,12 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
       "the link belongs to a repository that is offline",
     );
 
-    // Equal timestamps do not prove ownership either.
+    // The link is the project's own, but the new folder's copied entry is for another branch.
     yield* makeRepository("unrelated");
     yield* fileSystem.copy(
       at("other-moved", ".git", "worktrees"),
       at("unrelated", ".git", "worktrees"),
     );
-    yield* fileSystem.utimes(at("unrelated", ".git", "worktrees", "reused", "index"), 1_000, 1_000);
     yield* changeFolder("gone", "unrelated");
     yield* quiescence.awaitIdle;
     assert.equal(yield* link("reused"), orphaned, "a different repository was chosen");
