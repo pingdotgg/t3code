@@ -60,9 +60,21 @@ export interface AuthorizedRemoteEnvironment {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
-  /** With `socketHeaders`: goes on with a ticket for the same token, as without headers. */
-  readonly withTicket?: Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
 }
+
+/**
+ * Both ways to go on from one checked address and DPoP token, where the socket can set headers.
+ * Neither has started: whoever opens the socket decides when, and may run both.
+ */
+export interface HeadersOrTicket<A> {
+  readonly withHeaders: Effect.Effect<A, ConnectionAttemptError>;
+  /** Everything a client without headers does from here on. */
+  readonly withTicket: Effect.Effect<A, ConnectionAttemptError>;
+}
+
+export type AuthorizedSocket =
+  | AuthorizedRemoteEnvironment
+  | HeadersOrTicket<AuthorizedRemoteEnvironment>;
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
@@ -98,20 +110,14 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
        * environment's LAN or tailnet address.
        */
       readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
-      readonly socketTicket?: boolean;
-    }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
+    }) => Effect.Effect<AuthorizedSocket, ConnectionAttemptError>;
     /** A saved address paired with this device's DPoP key, which renews with the host itself. */
     readonly authorizeDirectDpop: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly connectionId: string;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
-      /**
-       * Mint a ticket even where the socket could carry the credential. The ticket
-       * request is what shows the host accepts it before any socket opens.
-       */
-      readonly socketTicket?: boolean;
-    }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
+    }) => Effect.Effect<AuthorizedSocket, ConnectionAttemptError>;
     readonly authorizeDirectDpopHttp: (
       connection: DirectDpopConnection,
       rejectedAccessToken?: string,
@@ -720,8 +726,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      let credential = yield* directDpopToken(connection);
+      const minted = yield* directDpopToken(connection);
       const authorized = (
+        credential: DpopConnectionCredential,
         socket: Pick<AuthorizedRemoteEnvironment, "socketUrl" | "socketHeaders">,
       ) => ({
         environmentId: descriptor.environmentId,
@@ -741,6 +748,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
       const withTicket = Effect.gen(function* () {
+        let credential = minted;
         let socket = yield* openSocket(credential);
         // A token the host refuses before its expiry, such as after a clock jump, renews once.
         if (
@@ -759,11 +767,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             ? failure
             : mapRemoteDpopEnvironmentError(failure, "direct");
         }
-        return authorized({ socketUrl: socket.success });
+        return authorized(credential, { socketUrl: socket.success });
       });
-      if (!dpopSocketHeaders || input.socketTicket === true) return yield* withTicket;
+      if (!dpopSocketHeaders) return yield* withTicket;
       return {
-        ...authorized(yield* dpopHeaderSocket(input.wsBaseUrl, credential.accessToken)),
+        withHeaders: dpopHeaderSocket(input.wsBaseUrl, minted.accessToken).pipe(
+          Effect.map((socket) => authorized(minted, socket)),
+        ),
         withTicket,
       };
     },
@@ -843,8 +853,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
-    let selected = yield* getDpopToken(request);
+    const minted = yield* getDpopToken(request);
     const withTicket = Effect.gen(function* () {
+      let selected = minted;
       if (selected.fromCache) {
         const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
         if (Result.isSuccess(cachedSocket)) {
@@ -879,22 +890,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
     // Only on a direct address. On a tunnel, the ticket request is what finds a retired
     // tunnel or a refused token before a socket opens, without waiting on the descriptor.
-    if (
-      endpoint === undefined ||
-      directDescriptor === undefined ||
-      !dpopSocketHeaders ||
-      input.socketTicket === true
-    ) {
+    if (endpoint === undefined || directDescriptor === undefined || !dpopSocketHeaders) {
       return yield* withTicket;
     }
-    const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, selected.token.accessToken);
-    yield* assertSession(selected.identity);
-    return {
-      ...httpAuthorization(selected.token, endpoint.httpBaseUrl),
-      ...socket,
-      descriptor: selected.descriptor ?? directDescriptor,
-      withTicket,
-    };
+    const withHeaders = Effect.gen(function* () {
+      const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, minted.token.accessToken);
+      yield* assertSession(minted.identity);
+      return {
+        ...httpAuthorization(minted.token, endpoint.httpBaseUrl),
+        ...socket,
+        descriptor: minted.descriptor ?? directDescriptor,
+      };
+    });
+    return { withHeaders, withTicket };
   });
 
   return RemoteEnvironmentAuthorization.of({
