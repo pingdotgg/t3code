@@ -48,6 +48,7 @@ import { useSelectedThreadGitState } from "../../../state/use-selected-thread-gi
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { vcsEnvironment } from "../../../state/vcs";
 import { menuItemIconName, statusSummary } from "./gitSheetComponents";
+import { SrpProjectSection } from "./SrpProjectSection";
 import { ThreadRepositoryRows } from "./ThreadRepositoryRows";
 import {
   LinkedPullRequestRow,
@@ -563,6 +564,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ) : null}
         </ListSection>
       ) : null}
+
+      <SrpProjectSection environmentId={environmentId} cwd={selectedThreadCwd ?? null} />
 
       {currentWorktreePath ? (
         <ListSection title={gt`Worktree`}>
