@@ -74,10 +74,7 @@ import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
-import {
-  commandHighlightLanguage,
-  withVisibleControlCharacters,
-} from "@t3tools/client-runtime/work-log/command-label";
+import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/command-label";
 
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { T3Wordmark } from "../../components/T3Wordmark";
@@ -1076,10 +1073,7 @@ export function CommandCodeText({
   readonly theme: "light" | "dark";
 }) {
   const code = withVisibleControlCharacters(command.trim());
-  const lines = useMemo(
-    () => highlightCommand(code, commandHighlightLanguage(code), theme),
-    [code, theme],
-  );
+  const lines = useMemo(() => highlightCommand(code, theme), [code, theme]);
   return <HighlightedCodeText code={code} lines={lines} {...textProps} />;
 }
 
