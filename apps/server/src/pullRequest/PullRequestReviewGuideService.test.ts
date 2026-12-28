@@ -9,14 +9,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import {
-  ProjectId,
-  SourceControlProviderKind,
-  TextGenerationError,
-  type PullRequestActivity,
-  type PullRequestRef,
-  type RepositoryIdentity,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type {
   ProviderChangeRequestDetail,
