@@ -368,7 +368,7 @@ const hubRowKey = (
 
 export function isLocalUsageEndpoint(endpoint: string): boolean {
   // Native URL polyfills can misparse IPv6 hosts.
-  const host = endpoint.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:[/?#]|$)/i)?.[1];
+  const host = endpoint.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d*)?(?:[/?#]|$)/i)?.[1];
   return (
     !host ||
     isLocalLoopbackHost(host) ||
