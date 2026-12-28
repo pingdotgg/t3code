@@ -298,7 +298,11 @@ describe("preview guest input", () => {
     /** Focus runs through a frame of each site to a field; `answer` may take over a command. */
     const makeFocusChain = (
       sites: ReadonlyArray<"same-site" | "cross-site">,
-      { missing = false, answer = (_method: string, _remote: Remote): unknown => undefined } = {},
+      {
+        missing = false,
+        inShadowRoot = false,
+        answer = (_method: string, _remote: Remote): unknown => undefined,
+      } = {},
     ) => {
       const commands: Array<string> = [];
       const docs = [...sites, null].map((_, index) => ({
@@ -308,7 +312,12 @@ describe("preview guest input", () => {
       }));
       // A cross-site frame's session is named after its frame, as its target is.
       const frames = sites.map((site, i) => ({ tagName: "IFRAME", site, frameId: `doc${i + 1}` }));
-      frames.forEach((frame, index) => (docs[index]!.activeElement = frame));
+      frames.forEach((frame, index) => {
+        // A document reports the shadow host as active, not the frame focused inside it.
+        docs[index]!.activeElement = inShadowRoot
+          ? { tagName: "CHAT-WIDGET", shadowRoot: { activeElement: frame } }
+          : frame;
+      });
       const docOf = (id = "doc0") => docs[Number(id.slice(3))]!;
       const context = NodeVM.createContext({});
       const run = (code: string, document: object) =>
@@ -369,6 +378,14 @@ describe("preview guest input", () => {
       expect(guest.webContents.insertText).toHaveBeenCalledTimes(outcome === "direct" ? 1 : 0);
       expect(guest.sessionInput).toEqual(outcome.startsWith("doc") ? [outcome] : []);
       expect(guest.handles.size).toBe(0);
+    });
+
+    // regression: #67661 the page looked focused, so insertText crashed its renderer
+    it("types into a cross-site frame inside a shadow root on the frame's session", async () => {
+      const guest = makeFocusChain(["cross-site"], { inShadowRoot: true });
+      await guest.send("Input.insertText", { text: "—" });
+      expect(guest.webContents.insertText).not.toHaveBeenCalled();
+      expect(guest.sessionInput).toEqual(["doc1"]);
     });
 
     it.each([
