@@ -296,11 +296,20 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
   });
 }
 
+const SUMMARY_START = /^<summary\b/i;
+const SUMMARY_END = /^<\/summary\s*>/i;
+
 // A one-line title with the space around it, as bold allows none inside its `**`. A title of several
 // lines stays as it is, since a line may start a block such as a fence. So does one that starts with
 // a picture, which would be drawn large as the first thing in its paragraph.
 const TITLE_LINE =
   /^[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?(?=\S)(?![[_~|]*!\[)([^*\r\n]*[^\s\\*])[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?$/;
+
+function trimmedTitle(title: string, onTrimmedPath: (() => void) | undefined): string {
+  const trimmed = title.replace(TITLE_LINE, "$1");
+  if (trimmed !== title && absoluteFilePathMatches(title).length > 0) onTrimmedPath?.();
+  return trimmed;
+}
 
 /**
  * Called only for parsed HTML nodes, so Markdown code examples keep their literal tags.
@@ -340,11 +349,9 @@ export function markdownHtmlContent(
       replacement = readingEnd(content, match.index + match[0].length, options.following);
     if (replacement === "[" && partsEndInBang(result))
       result[result.length - 1] = `${result.at(-1)!.slice(0, -1)}\\!`;
-    if (/^<\/summary\s*>/i.test(match[0])) {
-      const title = result.splice(titleStart).join("");
-      const trimmed = title.replace(TITLE_LINE, "$1");
-      if (trimmed !== title && absoluteFilePathMatches(title).length > 0) options.onTrimmedPath?.();
-      append(trimmed);
+    if (SUMMARY_END.test(match[0])) {
+      if (/^\s/.test(result[titleStart] ?? "") || /\s$/.test(result.at(-1)?.at(-1) ?? ""))
+        append(trimmedTitle(result.splice(titleStart).join(""), options.onTrimmedPath));
       titleStart = Infinity;
     }
     append(
@@ -358,7 +365,7 @@ export function markdownHtmlContent(
           )
         : replacement,
     );
-    if (/^<summary\b/i.test(match[0])) titleStart = result.length;
+    if (SUMMARY_START.test(match[0])) titleStart = result.length;
     end = match.index + match[0].length;
   }
   const text = content.slice(end);
@@ -406,8 +413,8 @@ function htmlTagMarkdown(
   const cellBreak = "&#10;";
   // A blank line inside an open link label would end the paragraph before its "]".
   const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? cellBreak : "\n\n";
-  if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
-  if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
+  if (SUMMARY_START.test(tag)) return `${blockBreak}**`;
+  if (SUMMARY_END.test(tag)) return `**${blockBreak}`;
   // An HTML parser reads `</br>` as `<br>`.
   if (/^<\/?br[\s/>]/i.test(tag))
     return options.inTableCell ? cellBreak : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
@@ -458,6 +465,7 @@ export function markdownWithHtml(markdown: string, onTrimmedPath?: () => void): 
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
+    let title: { readonly start: number; readonly firstEdit: number } | undefined;
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -488,7 +496,22 @@ export function markdownWithHtml(markdown: string, onTrimmedPath?: () => void): 
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
+      if (title && SUMMARY_END.test(child.value)) {
+        const { start: titleStart, firstEdit } = title;
+        const titleEdits = edits
+          .slice(firstEdit)
+          .map((edit) => ({ ...edit, start: edit.start - titleStart, end: edit.end - titleStart }));
+        const text = applyMarkdownEdits(source.slice(titleStart, start), titleEdits)
+          // The title is inside a paragraph, where `>` at a line's start only marks its quote.
+          .replace(INLINE_CODE_SOURCE_CONTINUATION, "\n");
+        const trimmed = trimmedTitle(text, onTrimmedPath);
+        if (trimmed !== text)
+          edits.splice(firstEdit, Infinity, { start: titleStart, end: start, content: trimmed });
+        title = undefined;
+      }
       edits.push({ start, end, content });
+      if (phrasing && SUMMARY_START.test(child.value))
+        title = { start: end, firstEdit: edits.length };
     }
   };
   visit(parse(markdown), false, false);

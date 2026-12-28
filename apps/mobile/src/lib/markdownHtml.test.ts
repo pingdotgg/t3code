@@ -69,6 +69,11 @@ describe("HTML in native Markdown", () => {
 
   it.each([
     ["<summary> Click to expand </summary>", "\n\n**Click to expand**\n\n"],
+    ["Note: <summary> <i>More</i> `x` </summary>Body", "Note: \n\n**More `x`**\n\nBody"],
+    [
+      "| Info |\n| --- |\n| <summary> More </summary>Body |",
+      "| Info |\n| --- |\n| &#10;**More**&#10;Body |",
+    ],
     [
       "[^1]: Note\n\n    <details>\n    <summary class='a > b'>\n    Steps\n    </summary>\n    Run it\n    </details>",
       "[^1]: Note\n\n    \n\n\n\n\n**Steps**\n\n\nRun it\n\n\n",
