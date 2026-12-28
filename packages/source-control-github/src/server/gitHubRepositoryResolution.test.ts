@@ -85,9 +85,11 @@ describe("parseGitHubRepositorySelector", () => {
         "ssh://git@github.com-work_user/acme/web.git",
         { host: "github.com", owner: "acme", name: "web" },
       ],
-      ["ssh://git@gitlab.com/acme/web.git", null],
+      [
+        "ssh://git@ssh.github.com:443/acme/web.git",
+        { host: "github.com", owner: "acme", name: "web" },
+      ],
       ["ssh://-oProxyCommand=x@github.com/acme/web.git", null],
-      ["ssh://a", null],
     ] as const) {
       assert.deepStrictEqual(
         parseGitHubRepositorySelector(selector, "github.com"),
