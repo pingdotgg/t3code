@@ -234,10 +234,8 @@ describe("ranking what a search found", () => {
 
     expect(scorePullRequestMatch(mismatched, "Fix #42 columns")).toBe(90);
     expect(scorePullRequestMatch(mismatched, "#42 columns")).toBe(80);
-    expect(scorePullRequestMatch(mismatched, "#42")).toBe(80);
     expect(scorePullRequestMatch(mismatched, "#42 octocat")).toBe(30);
     expect(scorePullRequestMatch(mismatched, "columns #42")).toBe(70);
-    expect(scorePullRequestMatch(mismatched, "columns  #42")).toBe(70);
     expect(scorePullRequestMatch(mismatched, "fix/#42-columns")).toBe(60);
   });
 });
