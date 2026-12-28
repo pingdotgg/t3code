@@ -5031,7 +5031,8 @@ const ThreadViewBase = Html.component({
                         model.citationReveal?.state === "revealed" &&
                           !hidden &&
                           h.span
-                            .key("reveal-citation")
+                            // A mount runs once, so each reveal gets its own span for its href.
+                            .key(`reveal-citation:${model.citationReveal.nonce}`)
                             .attr("hidden", "")
                             .onMount(
                               RevealCitation({ href: model.citationReveal.href }).pipe(

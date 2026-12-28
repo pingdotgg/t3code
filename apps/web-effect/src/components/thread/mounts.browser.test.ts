@@ -15,7 +15,8 @@ import { userEvent } from "vite-plus/test/browser";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import * as Router from "effect/ui/Router";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 
 import { AppNoDeps, appHostLayer } from "../App.ts";
@@ -568,6 +569,74 @@ it.live(
         );
         // The quote is in the frame, out of reach, so the jump ends at the page itself.
         const revealing = () => container.querySelector("[data-thread-timeline] > span[hidden]");
+        yield* Effect.promise(() => expectBrowser.poll(revealing).toBe(null));
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+/** "clamp" in the answer "Added clamp to src/math.ts.", or the same span of another message. */
+const clampQuote = (messageId: string): AssistantCitation => ({
+  version: 1,
+  environmentId: EnvironmentId.make("local"),
+  threadId: ThreadId.make("thread-1"),
+  messageId: MessageId.make(messageId),
+  text: "clamp",
+  start: 6,
+  end: 11,
+  prefix: "Added ",
+  suffix: " to src/math.ts.",
+});
+
+it.live(
+  "a quote opened while another is still being revealed is revealed in turn, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      // The user's message has a row but no quotable text, so its reveal keeps waiting for it.
+      const waiting = clampQuote("msg-user");
+      const answer = clampQuote("msg-answer");
+      const layer = makeBrowserApp({
+        url: citationPath(waiting),
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Clamp" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = location.href;
+            history.replaceState(history.state, "", citationPath(waiting));
+            return before;
+          }),
+          (before) => Effect.sync(() => history.replaceState(history.state, "", before)),
+        );
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        const revealing = () => container.querySelector("[data-thread-timeline] > span[hidden]");
+        yield* Effect.promise(() =>
+          expectBrowser.poll(revealing, { timeout: 20_000 }).not.toBe(null),
+        );
+        yield* Effect.promise(() =>
+          expectBrowser
+            .poll(() => container.querySelector("[data-assistant-citation-source='msg-answer']"))
+            .not.toBe(null),
+        );
+
+        history.pushState(history.state, "", citationPath(answer));
+        window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+        // The answer's quote is on screen, so its reveal finishes and lets go.
         yield* Effect.promise(() => expectBrowser.poll(revealing).toBe(null));
       }).pipe(Effect.provide(layer));
     }),
