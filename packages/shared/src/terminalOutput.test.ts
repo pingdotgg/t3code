@@ -30,6 +30,8 @@ describe("appendTerminalOutput", () => {
       "added 3 packages\nnew",
     ],
     ["status that erases the old one", "12 failed | done\rOK\u001b[7X\n", "OK        | done\n"],
+    ["status on a wide line", `${"x".repeat(300)}|\rOK\u001b[298X\n`, `OK${" ".repeat(298)}|\n`],
+    ["text between two erases", "abcdef\r\u001b[5Xxyz\u001b[1K|\n", "   | f\n"],
     ["stray return", "file.cpp\r|\nnext", "|ile.cpp\nnext"],
     ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
     ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
