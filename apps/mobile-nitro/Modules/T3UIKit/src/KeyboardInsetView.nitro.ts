@@ -32,5 +32,7 @@ export declare class KeyboardInsetView extends View {
    * is short, `editorRoom` is how tall the composer's text input may be before the composer's top
    * passes this view's top, and a change to it is reported too.
    */
-  setOnContentRoomShort(listener: ((short: boolean, editorRoom: number) => void) | undefined): void;
+  setOnContentRoomShort(
+    listener: ((isShort: boolean, editorRoom: number) => void) | undefined,
+  ): void;
 }
