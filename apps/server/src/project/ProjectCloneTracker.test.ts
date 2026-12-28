@@ -172,9 +172,43 @@ describe("ProjectCloneTracker", () => {
       expect(failed).toMatchObject({ phase: "failed", error: "fatal: repository not found" });
 
       expect(yield* tracker.retry(projectId)).toBe(true);
-      expect(harness.discarded).toEqual(["/workspace/t3code"]);
       expect((yield* awaitPhase(tracker, projectId, "done")).phase).toBe("done");
       expect(protocols).toEqual(["ssh", "ssh"]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps a repository the user put in a failed clone's folder", () => {
+    const occupied = new SourceControlRepositoryError({
+      operation: "cloneRepository",
+      provider: SourceControlProviderKind.make("unknown"),
+      detail: "Destination path already exists and is not empty.",
+    });
+    let userCloned = false;
+    const harness = makeHarness({
+      prepare: (input) =>
+        Effect.suspend(() =>
+          userCloned
+            ? Effect.fail(occupied)
+            : Effect.succeed({
+                destinationPath: input.destinationPath,
+                remoteUrl: "",
+                cloneUrl: "",
+                repository: null,
+              }),
+        ),
+      clone: () => Effect.fail(occupied),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* awaitPhase(tracker, projectId, "failed");
+      userCloned = true;
+
+      expect(yield* Effect.flip(tracker.retry(projectId))).toBe(occupied);
+      expect((yield* tracker.get(projectId))?.phase).toBe("failed");
+      yield* tracker.discard(projectId);
+      expect(yield* tracker.get(projectId)).toBeNull();
+      expect(harness.discarded).toEqual([]);
     }).pipe(Effect.provide(harness.layer));
   });
 
