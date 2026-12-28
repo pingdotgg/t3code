@@ -7381,6 +7381,75 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "preserves the first diff error when recovery cannot list untracked files",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "server.key", "secret\n");
+          NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let untrackedLists = 0;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("ls-files") &&
+              command.args.includes("--others")
+            ) {
+              untrackedLists++;
+              if (untrackedLists === 2) {
+                return Effect.succeed(makeFailedHandle("fatal: recovery listing failed"));
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          const failure = yield* driver
+            .getReviewDiffPreview({ cwd, sourceKind: "working-tree", metadataOnly: true })
+            .pipe(Effect.flip);
+          assert.equal(untrackedLists, 2);
+          assert.equal(failure.operation, "GitVcsDriver.getReviewDiffPreview.stat");
+          assert.equal(failure.command, "git diff --numstat");
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "preserves the first diff error when recovery cannot reread the diff",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "server.key", "secret\n");
+          yield* writeTextFile(cwd, "new.ts", "new\n");
+          NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let numstatReads = 0;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command) && command.args.includes("--numstat")) {
+              numstatReads++;
+              if (numstatReads === 2) {
+                return Effect.succeed(makeFailedHandle("fatal: recovery diff failed"));
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          const failure = yield* driver
+            .getReviewDiffPreview({ cwd, sourceKind: "working-tree", metadataOnly: true })
+            .pipe(Effect.flip);
+          assert.equal(numstatReads, 2);
+          assert.equal(failure.operation, "GitVcsDriver.getReviewDiffPreview.stat");
+          assert.equal(failure.command, "git diff --numstat");
+        }),
+    );
+
     it.effect("commits renamed and non-ASCII paths with the original message", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

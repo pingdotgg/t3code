@@ -9561,7 +9561,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // and list them without lines. The error stays if that gives no complete list or an empty one.
     const readWithoutUnreadable = Effect.fnUntraced(function* (error: GitCommandError) {
       if (input.file || input.trackedOnly || error.exitCode === undefined) return yield* error;
-      const listed = yield* listUntrackedReviewPaths(cwd, [], false);
+      const listed = yield* listUntrackedReviewPaths(cwd, [], false).pipe(
+        Effect.catchTags({ GitCommandError: () => Effect.fail(error) }),
+      );
       if (listed.length > REVIEW_UNTRACKED_MAX_FILES) return yield* error;
       const canOpen = Effect.fnUntraced(
         function* (file: string) {
@@ -9578,7 +9580,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const readable = new Set(yield* Effect.filter(listed, canOpen, { concurrency: 16 }));
       const unreadable = listed.filter((file) => !readable.has(file));
       if (unreadable.length === 0) return yield* error;
-      const [dirty, base] = yield* readSources([...readable]);
+      const [dirty, base] = yield* readSources([...readable]).pipe(
+        Effect.catchTags({ GitCommandError: () => Effect.fail(error) }),
+      );
       if (dirty.files === undefined || base.files === undefined) return yield* error;
       if (dirty.files.length + base.files.length === 0) return yield* error;
       const addUnreadable = (result: ReviewTrackedDiff) => {
