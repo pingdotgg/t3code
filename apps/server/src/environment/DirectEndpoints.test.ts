@@ -562,10 +562,14 @@ describe("DirectEndpoints over T3 Connect", () => {
     }),
   );
 
-  effectIt.effect("stays off a cloud network that comes up after startup", () =>
+  effectIt.effect("stays off a cloud network that comes up during the cloud check", () =>
     Effect.gen(function* () {
       const connect = yield* skipCloudProbe;
       let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {};
+      connect.mockImplementationOnce(function (this: NodeNet.Socket) {
+        interfaces = INTERFACES;
+        return this.destroy();
+      });
       const { tunnelWanted, listened } = yield* makeLinked("darwin", {}, () => interfaces);
       yield* Queue.offer(tunnelWanted, true);
       expect(yield* Queue.take(listened)).toEqual([]);
@@ -574,7 +578,6 @@ describe("DirectEndpoints over T3 Connect", () => {
         queueMicrotask(() => this.emit("data", Buffer.from("HTTP/1.0 200 OK")));
         return this;
       });
-      interfaces = INTERFACES;
       yield* TestClock.adjust("10 seconds");
       expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
     }),
