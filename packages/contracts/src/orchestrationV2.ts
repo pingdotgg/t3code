@@ -1442,6 +1442,14 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The same record for an OpenCode 1.x session, void once its newest message is another one. */
+  openCode1DeliveredAppContext: Schema.optional(
+    Schema.Struct({
+      nativeThreadId: TrimmedNonEmptyString,
+      notes: Schema.Record(Schema.String, Schema.String),
+      newestMessageId: Schema.String,
+    }),
+  ),
   /** The same record for an OpenCode 2 session. Another native session must not trust it. */
   openCodeDeliveredAppContext: Schema.optional(
     Schema.Struct({
