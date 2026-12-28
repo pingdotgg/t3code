@@ -261,6 +261,8 @@ import {
   emptyProjection,
   isSnoozed,
   threadShellFromProjection,
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
   ProjectionStoreV2,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
@@ -484,6 +486,18 @@ function runtimePolicyCeilingCause(error: unknown) {
   let current = error;
   while (isOrchestratorDispatchError(current)) current = current.cause;
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
+}
+
+const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+
+/** Planning could not read its state, which says nothing about the command itself. */
+function isPlanningReadFailure(error: unknown) {
+  let current = error;
+  while (isOrchestratorDispatchError(current)) current = current.cause;
+  return isOrchestratorProjectionError(current)
+    ? !isProjectionStoreThreadNotFoundError(current.cause)
+    : isProjectionStoreReadError(current);
 }
 
 export class OrchestratorRuntimeModeAboveCeilingError extends Schema.TaggedError<OrchestratorRuntimeModeAboveCeilingError>()(
@@ -20693,7 +20707,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // The steer was already accepted. Its pending message drives recovery until
           // a follow-up commits, so a failed plan must not consume its command ID.
-          if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
+          // LaunchNotices retries a notice under the same ID after a failed read.
+          if (
+            command.type === "message.dispatch" &&
+            (command.steerFollowUpOfRunId !== undefined ||
+              (isLaunchCompletion(command) && isPlanningReadFailure(cause)))
+          ) {
             return yield* cause;
           }
           const rejectedAt = yield* DateTime.now;
