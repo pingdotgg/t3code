@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -9282,6 +9283,82 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* fileSystem.chmod(hook, 0o755);
         yield* Effect.flip(create("hook"));
         assert.equal(adds, 3);
+      }),
+    );
+
+    it.effect("creates a worktree in a partial clone after its file download times out twice", () =>
+      Effect.gen(function* () {
+        const source = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(source);
+        yield* git(source, ["config", "uploadpack.allowFilter", "true"]);
+        yield* git(source, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let timeouts = 0;
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeHttp.createServer((request, response) => {
+              if (request.method === "POST" && timeouts > 0) {
+                timeouts -= 1;
+                request.resume().on("end", () => response.writeHead(408).end());
+                return;
+              }
+              const url = new URL(request.url!, "http://localhost");
+              const backend = NodeChildProcess.spawn("git", ["http-backend"], {
+                env: {
+                  ...process.env,
+                  GIT_PROJECT_ROOT: source,
+                  GIT_HTTP_EXPORT_ALL: "1",
+                  PATH_INFO: url.pathname,
+                  QUERY_STRING: url.search.slice(1),
+                  REQUEST_METHOD: request.method,
+                  CONTENT_TYPE: request.headers["content-type"] ?? "",
+                  HTTP_CONTENT_ENCODING: request.headers["content-encoding"] ?? "",
+                  GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
+                },
+              });
+              request.pipe(backend.stdin);
+              const chunks: Buffer[] = [];
+              backend.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+              backend.stdout.on("end", () => {
+                const output = Buffer.concat(chunks);
+                const split = output.indexOf("\r\n\r\n");
+                for (const header of output.subarray(0, split).toString().split("\r\n")) {
+                  const [name, value] = header.split(": ");
+                  response.setHeader(name!, value!);
+                }
+                response.end(output.subarray(split + 4));
+              });
+            }),
+          ),
+          (server) => Effect.sync(() => server.close()),
+        );
+        yield* Effect.promise(
+          () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") return yield* Effect.die("no port");
+        const path = yield* Path.Path;
+        const folder = yield* makeTmpDir("git-worktrees-");
+        const cwd = path.join(folder, "partial");
+        yield* git(folder, [
+          "clone",
+          "--filter=blob:none",
+          "--no-checkout",
+          `http://127.0.0.1:${address.port}/.git`,
+          cwd,
+        ]);
+
+        timeouts = 2;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const { worktree } = yield* TestClock.withLive(
+          driver.createWorktree({
+            cwd,
+            path: path.join(folder, "created"),
+            refName: initialBranch,
+            newRefName: "t3/partial",
+          }),
+        );
+        assert.equal(timeouts, 0);
+        assert.equal(yield* git(worktree.path, ["status", "--porcelain"]), "");
       }),
     );
 
