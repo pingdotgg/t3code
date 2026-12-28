@@ -1274,18 +1274,18 @@ it.live("removes a subfolder project's worktree once its ignored repositories ho
         });
       });
 
-      // Fetched like Mix does with `depth`: no branch, no tag, no remote-tracking ref.
+      // Fetched like Mix does for a locked `tag`: only FETCH_HEAD ties the commit to the remote.
       const dependency = `${worktree}/app/deps/heroicons`;
-      yield* fs.makeDirectory(dependency, { recursive: true });
-      yield* command(dependency, ["init"]);
-      yield* command(dependency, ["remote", "add", "origin", `file://${repo}/.git`]);
       const fetchDependency = Effect.gen(function* () {
         const { stdout } = yield* command(repo, ["rev-parse", "main"]);
-        yield* command(dependency, ["fetch", "--depth=1", "origin", stdout.trim()]);
-        yield* command(dependency, ["checkout", "--detach", "FETCH_HEAD"]);
+        yield* fs.makeDirectory(dependency, { recursive: true });
+        yield* command(dependency, ["init"]);
+        yield* command(dependency, ["remote", "add", "origin", `file://${repo}/.git`]);
+        yield* command(dependency, ["fetch", "--tags", "origin", stdout.trim()]);
+        yield* command(dependency, ["checkout", "--force", stdout.trim()]);
+        yield* fs.writeFileString(`${dependency}/.fetch`, "");
       });
       yield* fetchDependency;
-      yield* fs.writeFileString(`${dependency}/.fetch`, "");
       const vendored = `${worktree}/app/dist/vendored`;
       yield* command(repo, ["clone", "--no-hardlinks", repo, vendored]);
 
@@ -1337,13 +1337,15 @@ it.live("removes a subfolder project's worktree once its ignored repositories ho
       yield* command(vendored, ["branch", "-D", "patch"]);
       yield* command(vendored, ["reflog", "expire", "--expire=now", "--all"]);
 
+      // Git answers a fetch by commit id from the clone itself, and still names the remote.
       yield* command(dependency, ["config", "user.name", "Cleanup test"]);
       yield* command(dependency, ["config", "user.email", "cleanup@example.test"]);
       yield* command(dependency, ["commit", "--allow-empty", "-m", "unpushed"]);
-      yield* command(dependency, ["fetch", ".", "HEAD"]);
+      const local = (yield* command(dependency, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(dependency, ["fetch", "origin", local]);
       yield* expectKept();
+      yield* fs.remove(dependency, { recursive: true });
       yield* fetchDependency;
-      yield* command(dependency, ["reflog", "expire", "--expire=now", "--all"]);
 
       // Another checkout keeps its index and Git directory inside the clone.
       const linked = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-linked-" })}/other`;

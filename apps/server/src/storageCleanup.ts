@@ -1685,10 +1685,15 @@ const make = Effect.gen(function* () {
       }
       // Dependencies are checked out detached; the commits are checked below.
       if (hidden !== null || (moved !== false && moved !== "detached")) return false;
-      // Mix fetches a dependency with `depth` as one detached commit, which only FETCH_HEAD ties to
-      // the remote. Git writes local pulls there too, so an entry has to name the remote's URL.
+      // Mix fetches a `tag`, `branch` or `depth` dependency by commit, which only FETCH_HEAD ties to
+      // the remote. Git also writes that entry for a commit made here, so HEAD's log has to be
+      // complete and hold nothing but checkouts.
       const fetched: string[] = [];
-      if (moved === "detached" && (yield* fs.exists(path.join(gitDir, "shallow")))) {
+      if (moved === "detached") {
+        const log = yield* fs.readFileString(path.join(gitDir, "logs", "HEAD"));
+        const moves = log.trimEnd().split("\n");
+        if (!/^0+ /u.test(log) || !moves.every((move) => /^[^\t]*\tcheckout: /u.test(move)))
+          return false;
         // Git records the URL without its credentials, trailing slashes and `.git`.
         const origin = (yield* read(["remote", "get-url", "origin"])).stdout
           .trim()
