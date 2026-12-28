@@ -33,7 +33,7 @@ interface PreviewPanelShellProps {
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
-  /** Share of the window the panel takes until a width is saved. */
+  /** Share of the window the panel starts at; it follows the window down, but not back up. */
   defaultWidthFraction?: number;
   onMouseDown?: MouseEventHandler<HTMLDivElement>;
   onMouseUp?: MouseEventHandler<HTMLDivElement>;
