@@ -10,13 +10,15 @@ import { managedUpdatesDenial } from "../contractLabels.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { currentSession, requestInSession, subscribe } from "../rpc/client.ts";
 
-// Upstream hosts have no migration RPC. Only bootstrap the user unit containing
-// this session. The updater must survive the service restart that closes the PTY.
+// T3 launches terminals in their own systemd scopes. Check process ancestry
+// against the user unit instead of assuming the PTY shares its cgroup.
 const checkService = [
   "set -eu",
-  'grep -Eq "/t3code[.]service(/|$)" /proc/self/cgroup || exit 41',
-  "pid=$(systemctl --user show t3code.service -p MainPID --value)",
+  "pid=$(systemctl --user show t3code.service -p MainPID --value) || exit 41",
   'test "$pid" -gt 1 || exit 41',
+  "ancestor=$PPID",
+  'while (( ancestor > 1 && ancestor != pid )); do ancestor=$(sed -n "s/^PPid:[[:space:]]*//p" "/proc/$ancestor/status") || exit 41; done',
+  'test "$ancestor" = "$pid" || exit 41',
   'base=$(tr "\\0" "\\n" < "/proc/$pid/environ" | sed -n "s/^T3CODE_HOME=//p")',
   'test -d "$base/runtime" || exit 41',
   'exec systemd-run --user --quiet --wait --collect --unit=akcode-migration --setenv="T3CODE_HOME=$base" /bin/bash -c "$1"',
@@ -45,7 +47,8 @@ const install = [
   '"./t3-linux-$arch/t3" update "$version" --pinned --yes',
 ].join("; ");
 
-const linuxMigrationCommand = `exec /bin/bash -c '${checkService}' _ '${install}'\r`;
+// systemd expands $VAR and ${...} in service arguments before Bash sees them.
+const linuxMigrationCommand = `exec /bin/bash -c '${checkService}' _ '${install.replaceAll("$", () => "$$")}'\r`;
 
 function migrationFailure(detail: string) {
   return new ServerMigrationError({ operation: "migrate-track", detail });

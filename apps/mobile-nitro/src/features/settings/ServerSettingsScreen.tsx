@@ -8,7 +8,12 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -46,7 +51,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, confirmAlert, prompt } from "../../ui/uikit.ts";
+import { confirmAlert, prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -1021,6 +1026,7 @@ function MaintenanceSections(props: {
 }) {
   const m = useMessages();
   const [migrating, setMigrating] = useState(false);
+  const [migrationErrors, setMigrationErrors] = useState<string[]>([]);
   const linuxHosts = props.targets.filter(
     (t) =>
       t.serverConfig.environment.platform?.os === "linux" &&
@@ -1036,6 +1042,7 @@ function MaintenanceSections(props: {
       }))
     )
       return;
+    setMigrationErrors([]);
     setMigrating(true);
     const runMigration = async () => {
       for (const target of props.targets) {
@@ -1046,8 +1053,12 @@ function MaintenanceSections(props: {
             : serverEnvironment.migrateTrack,
           { environmentId: target.environmentId, input: { track: "akcode" } },
         );
-        if (result._tag === "Failure")
-          alert(target.label, m(msg("Headless runtime install failed")));
+        if (result._tag === "Failure") {
+          const message = isAtomCommandInterrupted(result)
+            ? m(msg("Headless runtime install failed"))
+            : atomCommandFailureMessage(result, m);
+          setMigrationErrors((errors) => [...errors, target.label + ": " + message]);
+        }
       }
     };
     await runMigration().finally(() => {
@@ -1120,7 +1131,10 @@ function MaintenanceSections(props: {
           <GroupedRow
             icon="arrow.triangle.2.circlepath"
             title={m(msg("Migrate to AK Code"))}
-            subtitle={m(msg("Use shared data and disable official auto-updates"))}
+            subtitle={
+              migrationErrors.join("\n") ||
+              m(msg("Use shared data and disable official auto-updates"))
+            }
             onPress={() => {
               if (migrating) return;
               void migrate();

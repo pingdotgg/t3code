@@ -1,3 +1,7 @@
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
 import { linuxMigrationConfirmation } from "@t3tools/client-runtime/contract-labels";
 import { isAkCodeServer } from "@t3tools/shared/cliRelease";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -874,17 +878,28 @@ function MobileAkCodeMigrationSection(props: { readonly targets: readonly Settin
     reportFailure: true,
   });
   const [migrating, setMigrating] = useState(false);
+  const [migrationErrors, setMigrationErrors] = useState<string[]>([]);
   const linuxHosts = props.targets.filter(
     (t) =>
       t.serverConfig.environment.platform?.os === "linux" &&
       !isAkCodeServer(t.serverConfig.environment),
   );
   const migrate = async () => {
+    setMigrationErrors([]);
     setMigrating(true);
     const runMigration = async () => {
       for (const target of props.targets) {
         const switchHost = linuxHosts.includes(target) ? installAndMigrate : migrateTrack;
-        await switchHost({ environmentId: target.environmentId, input: { track: "akcode" } });
+        const result = await switchHost({
+          environmentId: target.environmentId,
+          input: { track: "akcode" },
+        });
+        if (result._tag === "Failure") {
+          const message = isAtomCommandInterrupted(result)
+            ? gt`Headless runtime install failed`
+            : atomCommandFailureMessage(result, m);
+          setMigrationErrors((errors) => [...errors, target.label + ": " + message]);
+        }
       }
     };
     await runMigration().finally(() => {
@@ -901,7 +916,7 @@ function MobileAkCodeMigrationSection(props: { readonly targets: readonly Settin
       <SettingsRow
         icon="arrow.triangle.2.circlepath"
         label={gt`Migrate to AK Code`}
-        value={gt`Use shared data and disable official auto-updates`}
+        value={migrationErrors.join("\n") || gt`Use shared data and disable official auto-updates`}
         valuePosition="below"
         onPress={() => {
           if (migrating) return;

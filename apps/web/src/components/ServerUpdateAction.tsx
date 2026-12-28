@@ -26,6 +26,7 @@ import {
   type ServerUpdateState,
 } from "@t3tools/client-runtime/state/server";
 import {
+  atomCommandFailureMessage,
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -346,8 +347,9 @@ export function LinuxMigrationButton({
   const canMaintain = useAtomValue(
     serverEnvironment.installAndMigrate.permissionAtom(environmentId),
   );
+  const [failure, setFailure] = useState<string | null>(null);
   const canOperate = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
-  const migrate = useAtomCommand(serverEnvironment.installAndMigrate, { reportFailure: true });
+  const migrate = useAtomCommand(serverEnvironment.installAndMigrate, { reportFailure: false });
   const onClick = async () => {
     if (
       pendingUpdateEnvironmentIds.has(environmentId) ||
@@ -356,15 +358,23 @@ export function LinuxMigrationButton({
       return;
     if (pendingUpdateEnvironmentIds.has(environmentId)) return;
     pendingUpdateEnvironmentIds.add(environmentId);
+    setFailure(null);
     setBusy(true);
     const runMigration = async () => {
       const result = await migrate({ environmentId, input: { track: "akcode" } });
-      if (result._tag === "Success")
-        toastManager.add({
-          type: "success",
-          title: gt`Migrated to AK Code`,
-          description: serverLabel,
-        });
+      if (result._tag === "Failure") {
+        const message = isAtomCommandInterrupted(result)
+          ? gt`Could not switch migration track on this host.`
+          : atomCommandFailureMessage(result, m);
+        setFailure(message);
+        toastManager.add(serverUpdateErrorToast(serverLabel, message));
+        return;
+      }
+      toastManager.add({
+        type: "success",
+        title: gt`Migrated to AK Code`,
+        description: serverLabel,
+      });
     };
     await runMigration().finally(() => {
       pendingUpdateEnvironmentIds.delete(environmentId);
@@ -373,16 +383,23 @@ export function LinuxMigrationButton({
   };
   const text = busy ? gt`Installing…` : gt`Migrate to AK Code`;
   return (
-    <Button
-      size={appearance === "icon" ? "icon-xs" : size}
-      variant={variant}
-      className={className}
-      disabled={busy || !canMaintain || !canOperate}
-      aria-label={gt`${{ action: text }} for ${{ serverLabel }}`}
-      onClick={() => void onClick()}
-    >
-      {appearance === "icon" ? <CircleArrowUpIcon className="size-3.5" /> : text}
-    </Button>
+    <>
+      <Button
+        size={appearance === "icon" ? "icon-xs" : size}
+        variant={variant}
+        className={className}
+        disabled={busy || !canMaintain || !canOperate}
+        aria-label={gt`${{ action: text }} for ${{ serverLabel }}`}
+        onClick={() => void onClick()}
+      >
+        {appearance === "icon" ? <CircleArrowUpIcon className="size-3.5" /> : text}
+      </Button>
+      {failure && appearance !== "icon" ? (
+        <p role="alert" className="max-w-sm basis-full text-xs text-destructive-foreground">
+          {failure}
+        </p>
+      ) : null}
+    </>
   );
 }
 
