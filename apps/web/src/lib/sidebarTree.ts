@@ -153,7 +153,7 @@ export function installSidebarTree(root: HTMLElement) {
     if (document.activeElement !== row || !row.isConnected) return;
     const rect = row.getBoundingClientRect();
     // Like VS Code's list, suppress keydown and open on release. Reuse the row's
-    // selection-aware handler, including its Electron native menu route.
+    // selection-aware handler.
     row.dispatchEvent(
       // A PointerEvent, as Chromium sends, keeps button -1 (a MouseEvent clamps it to 0),
       // which contextMenuSourceOf reads as a keyboard-opened menu.
