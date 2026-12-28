@@ -44,7 +44,7 @@ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverride
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
-import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import { makeIsWorktreeContainer, makeRelinkMovedWorktrees } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
@@ -224,9 +224,13 @@ export const make = Effect.gen(function* () {
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
   );
+  const relinkMovedWorktrees = yield* makeRelinkMovedWorktrees.pipe(
+    Effect.provide(ProcessRunner.layer),
+  );
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  const worktreeRelinks = yield* KeyedLock.makeRunner<ProjectId>();
   let topologyRevision = 0;
 
   const toProject = (
@@ -728,6 +732,27 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  const readThreadWorktrees = Effect.fn("ProjectService.readThreadWorktrees")(function* (
+    projectId: ProjectId,
+  ) {
+    const { threads, archivedThreads } = yield* threadProjections.getShellSnapshot({ projectId });
+    return yield* Effect.forEach(
+      [...threads, ...archivedThreads].flatMap(({ id, worktreePath }) =>
+        worktreePath === null ? [] : [{ id, worktreePath }],
+      ),
+      Effect.fnUntraced(function* ({ id, worktreePath }) {
+        const { checkpoints } = yield* threadProjections.getCheckpointContext(id);
+        // One prefix per checkpoint scope: its refs differ only in their last segment.
+        const checkpointRefPrefixes = new Set(
+          checkpoints
+            .filter(({ ref }) => ref.startsWith("refs/"))
+            .map(({ ref }) => ref.slice(0, ref.lastIndexOf("/") + 1)),
+        );
+        return { worktreePath, checkpointRefPrefixes: [...checkpointRefPrefixes] };
+      }),
+    );
+  });
+
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
@@ -837,6 +862,23 @@ export const make = Effect.gen(function* () {
         }),
         saveProjectSettings(input.projectId, input),
       );
+      // `moveThreadFolders` is the No project, which is never in a Git repository and moves at
+      // startup. Any other folder change is saved by now and does not wait for its worktrees; one
+      // project's relinks run in order, so an older one cannot land after a later move.
+      if (workspaceRoot !== previousRoot && input.moveThreadFolders !== true) {
+        yield* worktreeRelinks.run(
+          input.projectId,
+          relinkMovedWorktrees(
+            previousRoot,
+            workspaceRoot,
+            readThreadWorktrees(input.projectId),
+          ).pipe(
+            Effect.ignoreCause({ log: true }),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          ),
+        );
+      }
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }

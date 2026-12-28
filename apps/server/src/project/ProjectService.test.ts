@@ -6,11 +6,22 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  CommandId,
+  EventId,
+  NodeId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,6 +36,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -34,6 +46,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -1152,4 +1165,136 @@ it.effect(
       });
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("a moved project keeps its threads' worktrees and takes nobody else's", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const processRunner = yield* ProcessRunner.ProcessRunner;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const quiescence = Quiescence.makeController();
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
+    );
+    const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-moved-project-" });
+    const at = (...names: ReadonlyArray<string>) => path.join(fixture, ...names);
+    const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      processRunner
+        .run({
+          command: "git",
+          args: ["-C", at(cwd), "-c", "user.email=t@t", "-c", "user.name=t", ...args],
+        })
+        .pipe(Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "failed")));
+    const makeRepository = Effect.fnUntraced(function* (name: string) {
+      yield* git(".", "init", "-q", "-b", "main", name);
+      yield* git(name, "commit", "-q", "--allow-empty", "-m", name);
+    });
+    // A project whose thread took a checkpoint in a worktree of its repository.
+    const addProject = Effect.fnUntraced(function* (name: string, worktree: string) {
+      const projectId = ProjectId.make(`project:${name}`);
+      const threadId = ThreadId.make(`thread:${name}`);
+      const scopeId = CheckpointScopeId.make(`scope:${name}`);
+      const nodeId = NodeId.make(`node:${name}`);
+      const ref = CheckpointRef.make(`refs/t3/orchestration-v2/checkpoints/${name}/ordinal/0`);
+      yield* git(name, "worktree", "add", "-q", "-b", "feature", at(worktree));
+      yield* git(name, "update-ref", ref, "HEAD");
+      yield* service.create({
+        commandId: CommandId.make(`create:${name}`),
+        projectId,
+        title: name,
+        workspaceRoot: at(name),
+      });
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent(
+            `created:${name}`,
+            makeThread(threadId, now, { projectId, worktreePath: at(worktree), branch: "feature" }),
+          ),
+          {
+            id: EventId.make(`scope:${name}`),
+            type: "checkpoint-scope.created",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: scopeId,
+              threadId,
+              runId: null,
+              nodeId,
+              parentScopeId: null,
+              providerThreadId: null,
+              kind: "root_run",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: true,
+              cwd: at(worktree),
+              createdAt: now,
+            },
+          },
+          {
+            id: EventId.make(`checkpoint:${name}`),
+            type: "checkpoint.captured",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: CheckpointId.make(`checkpoint:${name}`),
+              threadId,
+              scopeId,
+              runId: null,
+              nodeId,
+              parentCheckpointId: null,
+              ordinalWithinScope: 0,
+              appRunOrdinal: null,
+              ref,
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+        ],
+      });
+    });
+    const changeFolder = Effect.fnUntraced(function* (name: string, folder: string) {
+      yield* service.update({
+        commandId: CommandId.make(`move:${name}:${folder}`),
+        projectId: ProjectId.make(`project:${name}`),
+        workspaceRoot: at(folder),
+      });
+      yield* quiescence.awaitIdle;
+    });
+    const link = (worktree: string) => fileSystem.readFileString(at(worktree, ".git"));
+
+    yield* makeRepository("app");
+    yield* addProject("app", "one");
+    const original = yield* link("one");
+    yield* fileSystem.copy(at("app"), at("app-copy"));
+    yield* changeFolder("app", "app-copy");
+    assert.equal(yield* link("one"), original, "the original folder still exists");
+    yield* changeFolder("app", "app");
+
+    // Twice, because the first move rewrites the link the second one reads.
+    for (const [from, to] of [
+      ["app", "app-moved"],
+      ["app-moved", "app-again"],
+    ] as const) {
+      yield* fileSystem.rename(at(from), at(to));
+      assert.equal(yield* git("one", "branch", "--show-current"), "failed");
+      yield* changeFolder("app", to);
+      assert.equal(yield* git("one", "branch", "--show-current"), "feature");
+    }
+
+    // Another repository still lists a worktree it once had at the same path, on the same branch.
+    yield* makeRepository("stale");
+    yield* git("stale", "worktree", "add", "-q", "-b", "feature", at("reused"));
+    yield* fileSystem.rename(at("reused"), at("reused-aside"));
+    yield* makeRepository("owner");
+    yield* addProject("owner", "reused");
+    const owned = yield* link("reused");
+    yield* fileSystem.rename(at("owner"), at("owner-offline"));
+    yield* changeFolder("owner", "stale");
+    assert.equal(yield* link("reused"), owned, "the new folder is an unrelated repository");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(layerProjectServiceDependencies))),
+  ),
 );

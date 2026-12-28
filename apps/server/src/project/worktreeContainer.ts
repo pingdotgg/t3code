@@ -1,7 +1,10 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
@@ -12,6 +15,12 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
   const target = contents.slice(prefix.length).replace(/[\r\n]+$/u, "");
   return target === "" ? undefined : target;
 };
+
+/** A thread's worktree, with the ref prefixes of the checkpoints the thread took. */
+export interface MovedWorktree {
+  readonly worktreePath: string;
+  readonly checkpointRefPrefixes: ReadonlyArray<string>;
+}
 
 const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry !== "");
 
@@ -95,5 +104,117 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
       if (worktree._tag === "Some" && isInside(root.value, worktree.value)) return true;
     }
     return false;
+  });
+});
+
+/**
+ * Points a moved project's thread worktrees at its repository's new folder, as `git worktree repair`
+ * would, except that repair also takes every other worktree the repository lists. Paths and branch
+ * names repeat across repositories, so the new one must hold checkpoints the thread took.
+ */
+export const makeRelinkMovedWorktrees = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
+  const sameFolder = (left: string, right: string) =>
+    normalizeProjectPathForComparison(left) === normalizeProjectPathForComparison(right);
+  // Only a confirmed absence counts: a folder that cannot be read may still be there.
+  const isGone = (target: string) =>
+    fileSystem.stat(target).pipe(
+      Effect.as(false),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+    );
+  // Git records real paths. A folder that is gone has none, so resolve the part that still exists.
+  const formerRealPath = (target: string): Effect.Effect<string, PlatformError.PlatformError> =>
+    fileSystem.realPath(target).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound" && path.dirname(target) !== target,
+        () =>
+          Effect.map(formerRealPath(path.dirname(target)), (parent) =>
+            path.join(parent, path.basename(target)),
+          ),
+      ),
+    );
+  const git = (args: ReadonlyArray<string>) =>
+    processRunner
+      .run({ command: "git", args, env, timeout: "10 seconds", timeoutBehavior: "timedOutResult" })
+      .pipe(Effect.map((result) => (result.code === 0 && !result.timedOut ? result.stdout : null)));
+
+  // Untraced: one step of the relink below, which has the span.
+  const relink = Effect.fnUntraced(function* (
+    oldWorktreesDir: string,
+    worktreesDir: string,
+    worktree: MovedWorktree,
+  ) {
+    const gitFile = path.join(worktree.worktreePath, ".git");
+    const oldTarget = parseGitfileTarget(yield* fileSystem.readFileString(gitFile));
+    if (oldTarget === undefined) return;
+    const oldTargetPath = path.resolve(worktree.worktreePath, oldTarget);
+    // Another repository may own this path by now, and be offline rather than moved.
+    if (!sameFolder(yield* formerRealPath(path.dirname(oldTargetPath)), oldWorktreesDir)) return;
+    if (!(yield* isGone(oldTargetPath))) return;
+    const target = path.join(worktreesDir, path.basename(oldTargetPath));
+    const listed = (yield* fileSystem.readFileString(path.join(target, "gitdir"))).trim();
+    const listedWorktree = path.dirname(path.resolve(target, listed));
+    if (
+      !sameFolder(
+        yield* fileSystem.realPath(listedWorktree),
+        yield* fileSystem.realPath(worktree.worktreePath),
+      )
+    )
+      return;
+    const checkpoints =
+      worktree.checkpointRefPrefixes.length === 0
+        ? null
+        : yield* git([
+            "--git-dir",
+            target,
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            ...worktree.checkpointRefPrefixes,
+          ]);
+    if (checkpoints === null || checkpoints.trim() === "") {
+      yield* Effect.logWarning(
+        "Left a moved project's worktree alone: the repository has none of its thread's checkpoints",
+        { worktreePath: worktree.worktreePath },
+      );
+      return;
+    }
+    yield* writeFileStringAtomically({
+      filePath: gitFile,
+      contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
+    });
+  });
+
+  return Effect.fn("ProjectService.relinkMovedWorktrees")(function* <E, R>(
+    previousRoot: string,
+    workspaceRoot: string,
+    /** Read only once the folder is known to be a moved repository with linked worktrees. */
+    readWorktrees: Effect.Effect<ReadonlyArray<MovedWorktree>, E, R>,
+  ) {
+    const moved = yield* Effect.gen(function* () {
+      // While the old folder exists, the new one is a copy or another clone.
+      if (!(yield* isGone(previousRoot))) return null;
+      const root = yield* fileSystem.realPath(workspaceRoot);
+      const commonDir = yield* git(["-C", root, "rev-parse", "--git-common-dir"]);
+      if (commonDir === null) return null;
+      const worktreesDir = path.resolve(root, commonDir.replace(/\r?\n$/, ""), "worktrees");
+      if (!(yield* fileSystem.exists(worktreesDir))) return null;
+      // The project may be a subfolder of its repository, so the old Git directory is found by
+      // its position relative to the project.
+      const oldWorktreesDir = path.resolve(
+        yield* formerRealPath(previousRoot),
+        path.relative(root, worktreesDir),
+      );
+      return { worktreesDir, oldWorktreesDir };
+    }).pipe(Effect.timeout("30 seconds"));
+    if (moved === null) return;
+    for (const worktree of yield* readWorktrees)
+      yield* relink(moved.oldWorktreesDir, moved.worktreesDir, worktree).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.ignoreCause({ log: true }),
+      );
   });
 });
