@@ -1,6 +1,7 @@
 import {
   collectComposerModelMentions,
   formatComposerModelMention,
+  modelMentionLinkPattern,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
@@ -124,10 +125,7 @@ export function mentionLinkPattern(
     );
   }
   if (models.length > 0) {
-    // LRM and RLM can open a paragraph whose first word runs against the text direction.
-    patterns.push(
-      `(?<![^\\s,(\\["'\\u200E\\u200F])(?:${alternatives(models.map((model) => model.source))})(?=$|[\\s,"']|[.;:!?\\)\\]]+(?=$|[\\s,"']))`,
-    );
+    patterns.push(modelMentionLinkPattern(models.map((model) => model.source)));
   }
   return patterns.length === 0 ? null : patterns.map((pattern) => `(?:${pattern})`).join("|");
 }

@@ -73,8 +73,17 @@ export interface ComposerModelMentionOccurrence {
   readonly end: number;
 }
 
+// Shared with patterns that ICU and java.util.regex read, so only syntax all three engines know.
+const MENTION_OPENING = `\\s,(\\["'“‘`;
+const MENTION_STOP = `[\\s,"'“”‘’]`;
+// A custom slug may hold a curly quote, as in `team’s-model`: inside a word it ends nothing, unless it opens a possessive `’s`.
+const CLOSING_CURLY_QUOTE = `[“”‘’](?:(?![A-Za-z0-9\\u00C0-\\u024F])|(?=s(?:$|${MENTION_STOP}|[.;:!?\\)\\]]+(?:$|${MENTION_STOP}))))`;
+
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `opencode/anthropic/opus`.
-const MODEL_MENTION_PATTERN = /(?<![^\s,(["'“‘])model:([a-zA-Z][a-zA-Z0-9_-]*)\/([^\s,"'“”‘’]+)/gu;
+const MODEL_MENTION_PATTERN = new RegExp(
+  `(?<![^${MENTION_OPENING}])model:([a-zA-Z][a-zA-Z0-9_-]*)\\/((?:[^\\s,"'“”‘’]|(?!${CLOSING_CURLY_QUOTE})[“”‘’])+)`,
+  "gu",
+);
 const SENTENCE_PUNCTUATION = ".;:!?";
 const CLOSING_BRACKETS: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
@@ -90,6 +99,14 @@ function trimModelSlug(slug: string): string {
   }
   while (end > 0 && SENTENCE_PUNCTUATION.includes(slug[end - 1]!)) end -= 1;
   return slug.slice(0, end);
+}
+
+/** Regex source matching the known mention `sources` in message text, for native markdown renderers. */
+export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string {
+  const alternatives = [...sources].sort((a, b) => b.length - a.length).map(escapeRegExp);
+  const end = `$|[\\s,"']|${CLOSING_CURLY_QUOTE}`;
+  // LRM and RLM can open a paragraph whose first word runs against the text direction.
+  return `(?<![^${MENTION_OPENING}\\u200E\\u200F])(?:${alternatives.join("|")})(?=${end}|[.;:!?\\)\\]]+(?=${end}))`;
 }
 
 /** Finds the `model:<instance>/<model>` references that `formatComposerModelMention` writes. */

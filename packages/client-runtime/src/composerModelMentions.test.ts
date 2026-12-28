@@ -4,6 +4,7 @@ import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
   formatComposerModelMention,
+  modelMentionLinkPattern,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
 
@@ -106,6 +107,7 @@ describe("collectComposerModelMentions", () => {
     ["(model:codex/gpt-5.4)[1]", ["codex/gpt-5.4"]],
     ["“model:codex/gpt-6.1”", ["codex/gpt-6.1"]],
     ["model:codex/gpt-6.1’s answer", ["codex/gpt-6.1"]],
+    ["model:codex/team’s-model ", ["codex/team’s-model"]],
   ])("bounds the reference in %s", (text, expected) => {
     const { mentions, rescans } = (() => {
       using split = vi.spyOn(String.prototype, "split");
@@ -114,6 +116,19 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+});
+
+describe("modelMentionLinkPattern", () => {
+  it.each([
+    ["ask model:codex/team.", "model:codex/team"],
+    ["“model:codex/team”", "model:codex/team"],
+    ["“model:codex/team.”", "model:codex/team"],
+    ["model:codex/team’s answer", "model:codex/team"],
+    ["model:codex/team’s-model answer", undefined],
+  ])("links the known model in %s", (text, expected) => {
+    const pattern = new RegExp(modelMentionLinkPattern(["model:codex/team"]), "u");
+    expect(pattern.exec(text)?.[0]).toBe(expected);
   });
 });
 
