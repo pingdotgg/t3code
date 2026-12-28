@@ -35,7 +35,11 @@ import {
   PreviewAutomationUnavailableError,
 } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { PullRequestOperationError, PullRequestState } from "@t3tools/contracts/pullRequest";
+import {
+  PullRequestComment,
+  PullRequestOperationError,
+  PullRequestState,
+} from "@t3tools/contracts/pullRequest";
 import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -420,6 +424,7 @@ const PullRequestWatchWakeInput = Schema.Struct({
   baseBranch: Schema.String,
   headSha: Schema.NullOr(Schema.String),
   checksPassed: Schema.Struct({ count: Schema.Number, required: Schema.Boolean }),
+  remarks: Schema.optional(Schema.Array(PullRequestComment)),
 });
 
 /** One fake thread, one JSON object per line in a case file. */
@@ -3833,7 +3838,10 @@ const main = Effect.gen(function* () {
               baseBranch: wake.baseBranch,
               headSha: wake.headSha,
               report: {
-                changes: [{ kind: "checks-passed", ...wake.checksPassed }],
+                changes: [
+                  { kind: "checks-passed", ...wake.checksPassed },
+                  ...(wake.remarks ? [{ kind: "remarks" as const, remarks: wake.remarks }] : []),
+                ],
                 exhausted: false,
               },
             }).text;

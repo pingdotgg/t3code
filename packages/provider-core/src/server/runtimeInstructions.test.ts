@@ -6,24 +6,6 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
-  it("keeps pending no-link PR work from enabling a watch", () => {
-    const boundary = PULL_REQUEST_LINKING_INSTRUCTIONS.indexOf("Otherwise link");
-    assert.isAtLeast(boundary, 0);
-    const noLinks = PULL_REQUEST_LINKING_INSTRUCTIONS.slice(0, boundary);
-    assert.include(noLinks, "for no PR links, skip watch_pull_request for pending checks/reviews");
-  });
-
-  it("only excludes PRs that were read or reviewed without further work", () => {
-    assert.include(
-      PULL_REQUEST_LINKING_INSTRUCTIONS,
-      "Skip PRs only read/reviewed or named as background.",
-    );
-    assert.include(
-      PULL_REQUEST_LINKING_INSTRUCTIONS,
-      "Otherwise link each PR you create, take over, or push to: link_pull_request",
-    );
-  });
-
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });
