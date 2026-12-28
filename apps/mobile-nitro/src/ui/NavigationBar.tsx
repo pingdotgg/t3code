@@ -4,6 +4,7 @@ import {
   type NavigationFilter,
   type NavigationMenuItem,
 } from "app-t3uikit";
+import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -11,6 +12,7 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 
 import { useMessages } from "../i18n/messages.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
+import { useIOSChromePosture } from "./chromePosture.ts";
 import { useTheme } from "./theme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -203,6 +205,8 @@ export function NavigationBar(props: {
     readonly text: string;
     readonly subtitle?: string;
     readonly brand?: boolean;
+    /** The pane's width, so an iPhone's bar can keep room for a title among its buttons. */
+    readonly paneWidth?: number;
     readonly menu?: {
       readonly items: ReadonlyArray<NavigationFilter>;
       readonly onSelect: (id: string) => void;
@@ -222,6 +226,8 @@ export function NavigationBar(props: {
   /** Header buttons, left to right. */
   readonly actions?: {
     readonly items: ReadonlyArray<NavigationAction>;
+    /** Ids that may move into `menu` when a narrow bar has too many buttons. */
+    readonly foldable?: ReadonlyArray<string>;
     readonly onSelect: (id: string) => void;
   };
   /**
@@ -237,7 +243,10 @@ export function NavigationBar(props: {
     readonly disabled?: boolean;
     readonly busyLabel?: string | undefined;
   };
-  /** An ellipsis button after `actions` with a native menu, like apps/mobile's AppBar menus. */
+  /**
+   * An ellipsis button after `actions` with a native menu, like apps/mobile's AppBar menus. No
+   * items, no button; Android still uses the title for the overflow that `menus` merge into.
+   */
   readonly menu?: { readonly title: string; readonly items: ReadonlyArray<MenuItem> };
   /**
    * Dedicated icon menu buttons placed right of `actions` (e.g. Thread's Git and Terminal menus),
@@ -264,6 +273,7 @@ export function NavigationBar(props: {
 }) {
   const { search, filters, actions, title, menu, menus, confirm } = props;
   const inspectorPane = useInspectorPane();
+  const posture = useIOSChromePosture();
   const m = useMessages();
   const theme = useTheme();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -284,13 +294,34 @@ export function NavigationBar(props: {
         systemImage: entry.icon,
       }))
     : [];
+  const paneWidth =
+    Platform.OS === "ios" && !posture.startsWith("duo") ? title?.paneWidth : undefined;
+  const actionItems = actions?.items ?? [];
+  // Like apps/mobile's AppBar: a fourth button leaves an iPhone's title one letter wide.
+  const folds =
+    paneWidth !== undefined &&
+    paneWidth < 600 &&
+    menu !== undefined &&
+    menu.items.length > 0 &&
+    actionItems.length + visibleMenus.length + 1 > 3;
+  const isFolded = (action: NavigationAction) =>
+    folds && actions?.foldable?.includes(action.id) === true;
+  const overflowItems: ReadonlyArray<MenuItem> = [
+    ...(menu?.items ?? []),
+    ...actionItems.filter(isFolded).map((action) => ({
+      id: action.id,
+      title: action.title,
+      icon: action.systemImage,
+      onPress: () => actions?.onSelect(action.id),
+    })),
+  ];
   const hasInspectorClose =
     inspectorPane !== null &&
     !props.hideInspectorClose &&
     actions?.items.some((item) => item.id === "inspector-close") !== true;
   const effectiveActions: NavigationAction[] = [
     ...(props.menusFirst === true ? inlineMenuActions : []),
-    ...(actions === undefined ? [] : actions.items),
+    ...actionItems.filter((action) => !isFolded(action)),
     ...(props.menusFirst === true ? [] : inlineMenuActions),
     ...(confirm === undefined || confirm.disabled === true || confirm.busyLabel !== undefined
       ? []
@@ -306,7 +337,7 @@ export function NavigationBar(props: {
       : []),
   ];
   const allMenuLookup: ReadonlyArray<MenuItem> = [
-    ...(menu === undefined ? [] : menu.items),
+    ...overflowItems,
     ...visibleMenus.flatMap((entry) => entry.items),
   ];
   const toNativeMenuItem = (item: MenuItem, id = item.id): NavigationMenuItem => ({
@@ -319,7 +350,7 @@ export function NavigationBar(props: {
     on: item.selected === true,
   });
   const effectiveMenuItems: NavigationMenuItem[] = [
-    ...(menu === undefined ? [] : menu.items.map((item) => toNativeMenuItem(item))),
+    ...overflowItems.map((item) => toNativeMenuItem(item)),
     ...(encodeInlineMenus
       ? visibleMenus.flatMap((entry) =>
           entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
@@ -327,7 +358,18 @@ export function NavigationBar(props: {
       : visibleMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item)))),
   ];
   const effectiveMenuTitle =
-    menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title);
+    encodeInlineMenus && overflowItems.length === 0
+      ? undefined
+      : (menu?.title ?? visibleMenus[0]?.title);
+  const titleText =
+    title?.menu !== undefined && paneWidth !== undefined
+      ? iosThreadMenuTitle(
+          title.text,
+          title.subtitle ?? "",
+          paneWidth,
+          effectiveActions.length + Number(overflowItems.length > 0),
+        )
+      : { title: title?.text, subtitle: title?.subtitle };
   const onAction = (id: string) => {
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();
@@ -437,8 +479,8 @@ export function NavigationBar(props: {
       actions={effectiveActions}
       menuItems={effectiveMenuItems}
       {...(effectiveMenuTitle === undefined ? {} : { menuTitle: effectiveMenuTitle })}
-      {...(title === undefined ? {} : { leadingTitle: title.text })}
-      {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
+      {...(titleText.title === undefined ? {} : { leadingTitle: titleText.title })}
+      {...(titleText.subtitle === undefined ? {} : { leadingSubtitle: titleText.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}

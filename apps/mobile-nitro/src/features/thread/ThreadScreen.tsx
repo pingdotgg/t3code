@@ -19,7 +19,6 @@ import {
   subscribeThreadMessageJump,
   threadMessageJumpStep,
 } from "@t3tools/client-runtime/thread-message-jump";
-import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
@@ -141,7 +140,6 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
-import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -483,7 +481,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const theme = useTheme();
   const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
-  const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -1201,32 +1198,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [{ id: "inspector", title: m(msg("Toggle inspector")), systemImage: "sidebar.right" }]
       : []),
   ];
-  const openFiles = () => {
-    if (canUseInspector) toggleInspectorMode("files");
-    else navigation.push("ThreadFiles", { environmentId, threadId });
-  };
-  const barButtonCount =
-    headerActions.length +
-    1 +
-    Number(terminalMenuItems.length > 0) +
-    Number(activityMenuItems.length > 0);
-  // Like apps/mobile's AppBar: a fourth button leaves an iPhone's title one letter wide.
-  const foldFiles =
-    Platform.OS === "ios" &&
-    !posture.startsWith("duo") &&
-    contentSides.contentWidth < 600 &&
-    activityMenuItems.length > 0 &&
-    barButtonCount > 3 &&
-    headerActions.some((action) => action.id === "files");
-  const barActions = foldFiles
-    ? headerActions.filter((action) => action.id !== "files")
-    : headerActions;
-  const moreMenuItems = foldFiles
-    ? [
-        ...activityMenuItems,
-        { id: "thread-files", title: m(msg("Files")), icon: "folder", onPress: openFiles },
-      ]
-    : activityMenuItems;
 
   // Held while equal, so a tool call's start and finish renders the timeline pane alone.
   const selectActivity = useMemo(
@@ -1276,15 +1247,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
-  const header =
-    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
-      ? iosThreadMenuTitle(
-          title,
-          subtitle,
-          contentSides.contentWidth,
-          barButtonCount - Number(foldFiles),
-        )
-      : { title, subtitle };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
@@ -1407,14 +1369,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <NavigationBar
           minimization="automatic"
           title={{
-            text: header.title,
-            subtitle: header.subtitle,
+            text: title,
+            subtitle,
+            paneWidth: contentSides.contentWidth,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
-          // Android merges every menu into this one, so its title must not depend on activity.
-          {...(moreMenuItems.length === 0 && Platform.OS !== "android"
-            ? {}
-            : { menu: { title: m(msg("More actions")), items: moreMenuItems } })}
+          menu={{ title: m(msg("More actions")), items: activityMenuItems }}
           {...(inspectorPreview !== undefined
             ? {}
             : {
@@ -1437,11 +1397,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       ]),
                 ],
               })}
-          {...(barActions.length === 0
+          {...(headerActions.length === 0
             ? {}
             : {
                 actions: {
-                  items: barActions,
+                  items: headerActions,
+                  foldable: ["files"],
                   onSelect: (id) => {
                     if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
@@ -1462,7 +1423,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     } else if (id === "inspector") {
                       toggleInspectorMode(activeInspectorMode);
                     } else if (id === "files") {
-                      openFiles();
+                      if (canUseInspector) toggleInspectorMode("files");
+                      else navigation.push("ThreadFiles", { environmentId, threadId });
                     }
                   },
                 },
