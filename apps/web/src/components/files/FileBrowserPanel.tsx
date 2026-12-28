@@ -609,6 +609,7 @@ export default function FileBrowserPanel({
   });
 
   const trackManuallyOpenedDirectory = (path: string, togglesExpansion: boolean) => {
+    if (!model.isSearchOpen()) return;
     const directoryPath = path.replace(/\/$/, "");
     const treePath = `${directoryPath}/`;
     const item = model.getItem(treePath);
