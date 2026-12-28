@@ -118,7 +118,7 @@ import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
-import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { LargeTextPreview } from "./LargeTextPreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
@@ -1202,6 +1202,7 @@ function EditableFileSurface({
 
   const editorBaseline = uniformLineEndings(externalFile.contents);
   const handleEditChange = ({
+    changes,
     file,
     editor,
     lineAnnotations: nextLineAnnotations,
@@ -1219,10 +1220,14 @@ function EditableFileSurface({
     setEditedContents(nextContents);
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
-    if (!nextLineAnnotations) return;
-    const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+    const editedText = editor.getEditState()?.document;
+    if (!nextLineAnnotations || !editedText) return;
     // The editor hands back the array it was given until an edit moves an annotation.
-    setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+    const remapped =
+      nextLineAnnotations === lineAnnotations
+        ? lineAnnotations
+        : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
+    setLineAnnotations(remapped);
     // An edit can delete the line the draft sits on, and undoing it brings the draft back.
     if (hasOpenCommentForm) moveDraft(null);
     for (const annotation of remapped) {
@@ -2494,7 +2499,7 @@ function FilePreviewPanelContent({
                 onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
-              <DelimitedTablePreview
+              <LargeTextPreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}

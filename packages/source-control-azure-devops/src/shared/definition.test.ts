@@ -105,6 +105,7 @@ describe("Azure DevOps repository keys", () => {
   it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {
     for (const remote of [
       "git@ssh.dev.azure.com:v3/Org/My Project/My Repo",
+      "git@ssh.dev.azure.com:v3/Org/My%20Project/My%20Repo",
       "ssh.dev.azure.com:v3/Org/My Project/My Repo",
       "https://dev.azure.com/Org/My%20Project/_git/My%20Repo",
     ]) {

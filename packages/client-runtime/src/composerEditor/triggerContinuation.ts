@@ -4,6 +4,7 @@ import {
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
+import { composerModelMentionMatcher } from "../composerModelMentions.ts";
 
 export interface ComposerTriggerSnapshot {
   /** Null when only the active trigger's range is known, before the first tracked edit. */
@@ -120,14 +121,27 @@ export function composerSearchQuery(trigger: ComposerTrigger): string {
   return trigger.searchQuery ?? trigger.query;
 }
 
+// Thread and machine search match either apostrophe. Their `foldSearchQuery` also trims, and the
+// space after a finished word has to count here.
+function foldName(text: string): string {
+  return foldSearchText(text).replace(/[\u2018\u2019]/g, "'");
+}
+
 /**
  * Tells a name with spaces from prose after an unpicked `@word`. File search is fuzzy enough to
  * match almost any sentence, so past a space only results whose name or path contains the typed text
- * are offered. Results are capped, so one more word is searched before the search ends
- * (`trigger: null`) because none contains the finished words.
+ * are offered, and models by the words that find them. Results are capped, so one more word is
+ * searched before the search ends (`trigger: null`) because none contains the finished words.
  */
 export function settleComposerSearch<
-  T extends { readonly label: string; readonly path?: string },
+  T extends {
+    readonly label: string;
+    readonly path?: string;
+    /** `searchText` from `rankComposerModelMentions`. */
+    readonly modelSearchText?: string;
+    /** From `matchComposerThreadItems`. */
+    readonly matchedByTypo?: boolean;
+  },
 >(input: {
   readonly trigger: ComposerTrigger | null;
   /** Results for `composerSearchQuery(trigger)`, or earlier ones while it is pending. */
@@ -135,13 +149,21 @@ export function settleComposerSearch<
   readonly isPending: boolean;
 }): { readonly trigger: ComposerTrigger | null; readonly items: T[] } {
   const { trigger, results } = input;
-  if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
+  if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
-    const typed = foldSearchText(text);
+    const typed = foldName(text);
+    const matchesModel = composerModelMentionMatcher(text);
     return (item: T) =>
-      foldSearchText(item.label).includes(typed) ||
-      (item.path !== undefined && foldSearchText(item.path).includes(typed));
+      foldName(item.label).includes(typed) ||
+      (item.path !== undefined && foldName(item.path).includes(typed)) ||
+      (item.modelSearchText !== undefined && matchesModel(item.modelSearchText));
   };
+  if (!/\s/u.test(trigger.query)) {
+    // Threads are ranked apart from the other results, so a typo match has not yet given way to them.
+    if (!results.some((item) => item.matchedByTypo)) return { trigger, items: results };
+    const exact = results.filter((item) => !item.matchedByTypo);
+    return { trigger, items: exact.some(named(trigger.query)) ? exact : results };
+  }
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };
   const finished = finishedWords(trigger.query);

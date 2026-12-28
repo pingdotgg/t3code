@@ -14,6 +14,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -369,6 +370,27 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
+    }),
+  );
+
+  it.effect("finds an exact phrase at the widest formatting the matcher accepts", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-formatted-phrase");
+      const threadId = ThreadId.make("thread:search-formatted-phrase");
+      yield* createProject(project);
+      yield* projections.apply(thread(threadId, project));
+      const gap = "** ".padEnd(EXACT_PHRASE_GAP, "*");
+      yield* projections.apply(
+        message(threadId, "formatted-phrase", "assistant", `run${gap}the${gap}app`),
+      );
+
+      const result = yield* search.search({ query: '"run the app"' });
+      assert.deepEqual(
+        result.matches.map((match) => match.threadId),
+        [threadId],
+      );
     }),
   );
 
@@ -1571,4 +1593,14 @@ it("keeps bracketed source text intact and still resolves a trailing inline link
   assert.equal(plainSearchText(code), code);
   assert.isNull(readableSearchText(code));
   assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
+});
+
+// regression: #65867
+it.each([
+  ["code over a line break", "`a\nb\\_c\nd` e\\_f", "`a\nb\\_c\nd` e_f"],
+  ["code over CRLF", "`a\r\nb\\_c\r\nd` e\\_f", "`a\r\nb\\_c\r\nd` e_f"],
+  ["a stray backtick before a blank line", "`a\n\nb\\_c`", "`a\n\nb_c`"],
+  ["a stray backtick in a heading", "# `a\nb\\_c`", "# `a\nb_c`"],
+])("decodes escapes outside inline code only: %s", (_name, text, expected) => {
+  assert.equal(plainSearchText(text), expected);
 });
