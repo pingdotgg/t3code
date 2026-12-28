@@ -89,9 +89,17 @@ it("keeps sibling lanes, weights determinate totals, and rolls up concurrent wor
   expect(summarizeProgress(both)).toEqual({
     percent: 65,
     etaSeconds: 100,
-    resources: { cpuPercent: 120, memoryBytes: 120, threadCount: 9 },
+    resources: { cpuPercent: 100, memoryBytes: 120, threadCount: 9 },
   });
   expect(summarizeProgress(upsertProgressLane(both, { ...lane, total: null })).percent).toBe(50);
+  expect(summarizeProgress([lane, { ...b, state: "paused" }]).etaSeconds).toBeNull();
+  expect(summarizeProgress([lane, { ...b, etaSeconds: null }]).etaSeconds).toBeNull();
+  expect(
+    summarizeProgress([
+      { ...lane, pid: 123 },
+      { ...b, pid: 123 },
+    ]).resources,
+  ).toEqual(lane.resources);
   const done = upsertProgressLane(both, { ...b, state: "completed" });
   expect(summarizeProgress(done)).toEqual({
     percent: 80,

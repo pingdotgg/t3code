@@ -111,6 +111,7 @@ export class BuildProgressReporter {
       readonly state?: ProgressTaskState;
       readonly percent?: number | null;
     }>,
+    expectedSeconds?: number,
   ): void {
     for (const item of initial) {
       this.lanes.set(item.id, {
@@ -135,7 +136,7 @@ export class BuildProgressReporter {
       terminalId: this.terminalId,
       pid: process.pid,
       state: "normal",
-      detail: `${initial.length} lanes scheduled`,
+      etaSeconds: expectedSeconds ?? null,
       lanes: [...this.lanes.values()].map((lane) => ({
         id: lane.id,
         label: lane.label,
@@ -247,7 +248,7 @@ export class BuildProgressReporter {
         ...(parsed.current !== undefined ? { current: parsed.current } : {}),
         ...(parsed.total !== undefined ? { total: parsed.total } : {}),
         ...(parsed.unit !== undefined ? { unit: parsed.unit } : {}),
-        ...(parsed.etaSeconds !== undefined ? { etaSeconds: parsed.etaSeconds } : {}),
+        etaSeconds: null,
         ...(pid !== undefined ? { pid } : {}),
       });
       return;

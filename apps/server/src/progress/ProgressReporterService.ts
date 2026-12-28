@@ -33,6 +33,7 @@ const STALE_ACTIVE_TTL_MS = 10 * 60_000;
 interface Tracker {
   ewma: EwmaRateState | null;
   peak: number;
+  deadlineMs?: number | null;
 }
 
 interface InternalProgressTask {
@@ -48,8 +49,14 @@ function withPeak(usage: ProgressResourceUsage | null | undefined, tracker: Trac
   return tracker.peak ? { ...usage, peakMemoryBytes: tracker.peak } : usage;
 }
 
-function summarizeBuild(snapshot: ProgressTaskSnapshot, tracker: Tracker) {
-  const rolled = rollupProgressTask(snapshot);
+function summarizeBuild(snapshot: ProgressTaskSnapshot, tracker: Tracker, nowMs: number) {
+  const remaining =
+    tracker.deadlineMs == null ? null : Math.ceil((tracker.deadlineMs - nowMs) / 1000);
+  const rolled = rollupProgressTask(
+    remaining == null || !snapshot.etaSeconds
+      ? snapshot
+      : { ...snapshot, etaSeconds: remaining > 0 ? remaining : null },
+  );
   // Peaks of independent workers can occur at different times. Track the combined RSS as observed.
   const usage =
     !snapshot.resources && rolled.resources?.memoryBytes != null
@@ -143,9 +150,24 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
       const state =
         report.state ??
         (isExactlyDone ? "completed" : percent == null ? "indeterminate" : "normal");
+      const running = state === "normal" || state === "indeterminate";
+      const restarting =
+        running &&
+        (prev?.state === "paused" || prev?.state === "completed" || prev?.state === "error");
+      // A queued worker has no rate. Explicit null lets milestone reporters opt out of extrapolation.
       const estimate =
-        percent == null || hasLanes ? null : updateEwmaEta(tracker.ewma, percent, nowMs);
+        !running || percent == null || hasLanes || report.etaSeconds === null
+          ? null
+          : updateEwmaEta(
+              restarting || (report.total != null && report.total !== prev?.total)
+                ? null
+                : tracker.ewma,
+              percent,
+              nowMs,
+            );
       tracker.ewma = estimate?.next ?? null;
+      tracker.deadlineMs =
+        hasLanes && running && report.etaSeconds ? nowMs + report.etaSeconds * 1000 : null;
       const resources = report.resources
         ? {
             ...report.resources,
@@ -167,8 +189,13 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
         rateUnit: report.rateUnit ?? prev?.rateUnit ?? null,
         pid: report.pid === undefined ? (prev?.pid ?? null) : report.pid,
         resources: withPeak(resources, tracker),
-        etaSeconds: state === "completed" ? 0 : (report.etaSeconds ?? estimate?.etaSeconds ?? null),
-        startedAt: prev?.startedAt ?? nowIso,
+        etaSeconds:
+          state === "completed"
+            ? 0
+            : running
+              ? (report.etaSeconds ?? estimate?.etaSeconds ?? null)
+              : null,
+        startedAt: restarting ? nowIso : (prev?.startedAt ?? nowIso),
         updatedAt: nowIso,
       };
     };
@@ -215,7 +242,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
       lanes: nextLanes,
     };
     tasks.set(input.id, { snapshot, build, lanes, updatedAtMs: nowMs });
-    return summarizeBuild(snapshot, build);
+    return summarizeBuild(snapshot, build, nowMs);
   };
 
   const environmentFor: ProgressReporterShape["environmentFor"] = ({ threadId, terminalId }) => ({
@@ -258,7 +285,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
         current: parsed.clear ? (previous?.total ?? null) : (parsed.current ?? null),
         total: parsed.total ?? null,
         unit: parsed.unit ?? null,
-        etaSeconds: parsed.etaSeconds ?? null,
+        ...(parsed.etaSeconds != null ? { etaSeconds: parsed.etaSeconds } : {}),
       },
       parsed.source,
     );
@@ -303,6 +330,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
           })),
         },
         build,
+        now,
       );
     });
     return { tasks: result.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) };

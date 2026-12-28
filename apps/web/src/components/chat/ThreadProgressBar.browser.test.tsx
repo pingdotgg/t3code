@@ -79,9 +79,9 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
       "a",
       "oneios-tool · Android ROM",
       [
-        lane("Kernel", "Linking vmlinux", 84, 125, 24, 160, 3.2),
-        lane("System", "Compiling framework", 62, 520, 18, 180, 4.6),
-        lane("Vendor", "Packaging images", 70, 252, 12, 100, 1.8),
+        lane("Kernel", "Linking vmlinux", 84, 125, 24, 16, 3.2),
+        lane("System", "Compiling framework", 62, 520, 18, 18, 4.6),
+        lane("Vendor", "Packaging images", 70, 252, 12, 10, 1.8),
       ],
       420,
       11.2,
@@ -92,8 +92,8 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
       "b",
       "AK Code Release",
       [
-        lane("macOS arm64", "Signing app bundle", 78, 145, 16, 80, 1.9),
-        lane("Android Nitro", "Building native modules", 50, 410, 9, 120, 2.7),
+        lane("macOS arm64", "Signing app bundle", 78, 145, 16, 8, 1.9),
+        lane("Android Nitro", "Building native modules", 50, 410, 9, 12, 2.7),
       ],
       185,
       5.6,
@@ -106,7 +106,7 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
     <ProgressOverview tasks={tasks} environmentId={environmentId} threadId="thread" />,
   );
   const toggle = screen.getByRole("button", {
-    name: /2 builds · 5 lanes · 68% · ETA 8m 40s · 640% CPU · 14.2 GB RAM/,
+    name: /2 builds · 5 lanes · 68% · ETA 8m 40s · 64% CPU · 14.2 GB RAM/,
   });
   await toggle.click();
   expect(screen.container.querySelectorAll('[role="progressbar"]')).toHaveLength(7);
@@ -126,6 +126,28 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
     .element(screen.getByRole("progressbar", { name: "Kernel" }))
     .toHaveAttribute("aria-valuenow", "84");
 
+  const task = tasks[0]!;
+  await screen.rerender(
+    <ProgressOverview
+      tasks={[
+        {
+          ...task,
+          lanes: [
+            { ...task.lanes[0]!, state: "completed" },
+            { ...task.lanes[1]!, state: "paused" },
+            task.lanes[2]!,
+          ],
+        },
+      ]}
+      environmentId={environmentId}
+      threadId="thread"
+    />,
+  );
+  expect(
+    [...screen.container.querySelectorAll('[role="progressbar"]')]
+      .map((el) => el.getAttribute("aria-label"))
+      .slice(-3),
+  ).toEqual(["Vendor", "System", "Kernel"]);
   await screen.rerender(<ProgressOverview tasks={tasks} environmentId={environmentId} />);
   await expect
     .element(screen.getByRole("link", { name: "Open thread for AK Code Release" }))

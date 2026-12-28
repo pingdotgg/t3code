@@ -270,7 +270,14 @@ function ProgressStrip({
     .filter(Boolean)
     .join(" · ");
   const summary = single
-    ? [title, detail, display.percent, display.status, ...display.resources.slice(0, 2)]
+    ? [
+        title,
+        detail,
+        view.activity,
+        display.percent,
+        display.status,
+        ...display.resources.slice(0, 2),
+      ]
         .filter(Boolean)
         .join(" · ")
     : view.title;
@@ -287,37 +294,44 @@ function ProgressStrip({
             minHeight: 34,
             flex: 1,
             paddingHorizontal: 10,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
+            paddingVertical: 6,
+            justifyContent: "center",
+            gap: 2,
           }}
         >
-          <View layout={{ width: 6, height: 6 }} style={{ background: color, cornerRadius: 3 }} />
-          <Text
-            layout={{ flex: 1 }}
-            numberOfLines={1}
-            fontSize={12}
-            fontWeight="medium"
-            color={theme.foreground}
-          >
-            {[title, detail].filter(Boolean).join(" · ")}
-          </Text>
-          {!!stats && (
-            <Text font={monoFont} fontSize={11} color={theme.foreground}>
-              {stats}
-            </Text>
-          )}
-          {!!resources && (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View layout={{ width: 6, height: 6 }} style={{ background: color, cornerRadius: 3 }} />
             <Text
-              layout={{ flexShrink: 1, maxWidth: "35%" }}
+              layout={{ flex: 1 }}
               numberOfLines={1}
-              fontSize={11}
-              color={theme.muted}
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.foreground}
             >
-              {resources}
+              {[title, !view.activity && detail].filter(Boolean).join(" · ")}
+            </Text>
+            {!!stats && (
+              <Text font={monoFont} fontSize={11} color={theme.foreground}>
+                {stats}
+              </Text>
+            )}
+            {!!resources && (
+              <Text
+                layout={{ flexShrink: 1, maxWidth: "35%" }}
+                numberOfLines={1}
+                fontSize={11}
+                color={theme.muted}
+              >
+                {resources}
+              </Text>
+            )}
+            <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
+          </View>
+          {!expanded && !!view.activity && (
+            <Text numberOfLines={1} fontSize={11} color={theme.muted} layout={{ paddingLeft: 12 }}>
+              {view.activity}
             </Text>
           )}
-          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
         </Pressable>
         {action}
       </View>

@@ -13460,7 +13460,7 @@
   "27dfe4f9902185a2": ["Peak ", ["value"]],
   "0ce8d5cce7cef9ad": ["Disk I/O ", ["disk"]],
   "391a1aa620a6c689": ["Procs ", ["count"]],
-  "7a070ad2018c10f8": ["Threads ", ["count"]],
+  "e46784bd8942d798": ["OS threads ", ["count"]],
   "ad8c46fa0f25ad3b": [["value"], " GPU"],
   "bc2ec35b780c04f4": [["value"], " VRAM"],
   "a66b999aad7ffc17": ["ETA ", ["eta"]],

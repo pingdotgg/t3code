@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import type { ProgressResourceUsage } from "@t3tools/contracts/progress";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { aggregateProgressResources } from "@t3tools/shared/progressReporter";
@@ -10,6 +11,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Semaphore from "effect/Semaphore";
 
 const CACHE_MS = 2_000;
+
+// ps and process CPU-time deltas count one fully occupied logical processor as 100%.
+export function hostCpuPercent(processPercent: number, logicalCpus: number) {
+  return Math.min(100, Math.max(0, processPercent / Math.max(1, logicalCpus)));
+}
 
 interface Counters {
   start: string;
@@ -88,6 +94,7 @@ function parseProcessTable(output: string, windows: boolean) {
 export const makeProcessTreeSampler = Effect.fn("ProgressReporter.makeProcessTreeSampler")(
   function* () {
     const platform = yield* HostProcess.Platform;
+    const logicalCpus = NodeOS.cpus().length || NodeOS.availableParallelism();
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const lock = yield* Semaphore.make(1);
@@ -201,6 +208,9 @@ export const makeProcessTreeSampler = Effect.fn("ProgressReporter.makeProcessTre
         if (usage)
           results.set(root, {
             ...usage,
+            ...(usage.cpuPercent != null
+              ? { cpuPercent: hostCpuPercent(usage.cpuPercent, logicalCpus) }
+              : {}),
             sampledAt: DateTime.formatIso(DateTime.makeUnsafe(cache.get(root)?.at ?? now)),
             // Individual high-water marks need not have occurred simultaneously.
             peakMemoryBytes:

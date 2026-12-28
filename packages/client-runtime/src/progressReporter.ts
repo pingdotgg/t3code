@@ -25,7 +25,7 @@ function resourceLabels(usage: ProgressResourceUsage | null | undefined, m: M) {
     labels.push(m(msg`Peak ${{ value: formatBytes(usage.peakMemoryBytes) }}`));
   if (disk) labels.push(m(msg`Disk I/O ${{ disk }}`));
   if (usage.processCount != null) labels.push(m(msg`Procs ${{ count: usage.processCount }}`));
-  if (usage.threadCount != null) labels.push(m(msg`Threads ${{ count: usage.threadCount }}`));
+  if (usage.threadCount != null) labels.push(m(msg`OS threads ${{ count: usage.threadCount }}`));
   if (usage.gpuPercent != null)
     labels.push(m(msg`${{ value: formatProgressCpu(usage.gpuPercent) }} GPU`));
   if (usage.gpuMemoryBytes != null)
@@ -69,18 +69,45 @@ export function progressRow(row: ProgressLaneSnapshot, m: M) {
   };
 }
 
+function lanePriority(row: ProgressLaneSnapshot) {
+  return row.state === "completed" ? 2 : row.state === "paused" ? 1 : 0;
+}
+
 export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, threadId?: string) {
   const visible = tasks
     .filter((task) =>
       threadId ? !task.threadId || task.threadId === threadId : task.state !== "completed",
     )
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+    .map((task) =>
+      task.lanes.length < 2
+        ? task
+        : { ...task, lanes: [...task.lanes].sort((a, b) => lanePriority(a) - lanePriority(b)) },
+    )
+    .sort(
+      (a, b) =>
+        lanePriority(a) - lanePriority(b) ||
+        a.startedAt.localeCompare(b.startedAt) ||
+        a.id.localeCompare(b.id),
+    );
   const active = visible.filter((task) => task.state !== "completed");
   const count = active.length;
   const lanes = active.reduce(
     (sum, task) => sum + task.lanes.filter((lane) => lane.state !== "completed").length,
     0,
   );
+  const running = active.flatMap((task) =>
+    task.lanes.filter((lane) => lane.state === "normal" || lane.state === "indeterminate"),
+  );
+  const current = running
+    .slice(0, 2)
+    .map((lane) => lane.label)
+    .join("  /  ");
+  const activity =
+    running.length > 2
+      ? `${current}  +${running.length - 2}`
+      : running.length === 1 && running[0]?.detail
+        ? `${current} · ${running[0].detail}`
+        : current;
   const summary = summarizeProgress(active, false);
   const buildsLabel = m(
     msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
@@ -104,6 +131,7 @@ export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, t
   const multiple = visible.length > 1 || lanes > 1;
   return {
     tasks: visible,
+    activity,
     compact,
     title,
     multiple,

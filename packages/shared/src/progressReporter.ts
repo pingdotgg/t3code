@@ -355,15 +355,30 @@ export function summarizeProgress(rows: readonly ProgressLaneSnapshot[], weighte
     sum += percent * weight;
     weights += weight;
   }
+  const resourcesByPid = new Set<number>();
+  const usage = aggregateProgressResources(
+    active.map((row) => {
+      if (row.pid && row.resources) {
+        if (resourcesByPid.has(row.pid)) return null;
+        resourcesByPid.add(row.pid);
+      }
+      return row.resources;
+    }),
+  );
+  if (usage?.cpuPercent != null) usage.cpuPercent = Math.min(100, usage.cpuPercent);
   for (const row of active) {
-    if (row.etaSeconds != null) etaSeconds = Math.max(etaSeconds ?? 0, row.etaSeconds);
+    if (row.state === "paused" || row.state === "error" || !row.etaSeconds) {
+      etaSeconds = null;
+      break;
+    }
+    etaSeconds = Math.max(etaSeconds ?? 0, row.etaSeconds);
   }
   const rawPercent = hasDeterminate && weights > 0 ? clampPercent(sum / weights) : null;
   const percent = allComplete ? 100 : rawPercent == null ? null : Math.min(99.9, rawPercent);
   return {
     percent,
     etaSeconds,
-    resources: aggregateProgressResources(active.map((row) => row.resources)),
+    resources: usage,
   };
 }
 

@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../config.ts";
-import { parseProcMetrics } from "./processTreeMetrics.ts";
+import { hostCpuPercent, parseProcMetrics } from "./processTreeMetrics.ts";
 import * as ProgressReporterService from "./ProgressReporterService.ts";
 
 const report = Schema.decodeEffect(ProgressReportHttpInput);
@@ -113,6 +113,40 @@ it.effect(
       assert.strictEqual(sync.percent, 70);
       assert.strictEqual(sync.etaSeconds, 12);
     }).pipe(Effect.provide(testLayer)),
+);
+
+it("shows the share of total host CPU even with hundreds of software threads", () => {
+  assert.strictEqual(hostCpuPercent(1776, 32), 55.5);
+  assert.strictEqual(hostCpuPercent(20000, 32), 100);
+  assert.strictEqual(hostCpuPercent(100, 8), 12.5);
+});
+
+it.effect("starts estimates on dispatch and leaves milestone-only lanes untimed", () =>
+  Effect.gen(function* () {
+    const svc = yield* ProgressReporterService.ProgressReporterService;
+    const parent = { id: "release", label: "Release" };
+    const worker = { ...parent, laneId: "apk" };
+    yield* svc.reportHttp({
+      ...parent,
+      lanes: [{ id: "apk", label: "Android", percent: 0, state: "paused" }],
+    });
+    yield* TestClock.adjust("210 seconds");
+    const first = yield* svc.reportHttp({ ...worker, percent: 2 });
+    assert.isNull(first.etaSeconds);
+    assert.strictEqual(first.lanes[0]?.startedAt, first.updatedAt);
+    yield* TestClock.adjust("10 seconds");
+    assert.strictEqual((yield* svc.reportHttp({ ...worker, percent: 12 })).etaSeconds, 88);
+    yield* TestClock.adjust("15 seconds");
+    assert.isNull((yield* svc.reportHttp({ ...worker, percent: 15, etaSeconds: null })).etaSeconds);
+    yield* svc.reportHttp({ ...parent, etaSeconds: 120 });
+    yield* TestClock.adjust("30 seconds");
+    assert.strictEqual(
+      (yield* svc.reportHttp({ ...worker, percent: 16, etaSeconds: null })).etaSeconds,
+      90,
+    );
+    yield* TestClock.adjust("91 seconds");
+    assert.isNull((yield* svc.listTasks({})).tasks[0]?.etaSeconds);
+  }).pipe(Effect.provide(testLayer)),
 );
 
 it("parses proc counters even for a process name containing parentheses", () => {

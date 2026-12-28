@@ -3,11 +3,7 @@ import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import {
-  formatProgressCpu,
-  formatProgressEta,
-  summarizeProgress,
-} from "@t3tools/shared/progressReporter";
+import { formatProgressEta, summarizeProgress } from "@t3tools/shared/progressReporter";
 import { Link } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
@@ -205,7 +201,7 @@ function ProgressStrip({
   const status =
     row.state === "normal" && row.etaSeconds ? formatProgressEta(row.etaSeconds) : display.status;
   const resources = [
-    formatProgressCpu(row.resources?.cpuPercent),
+    row.resources?.cpuPercent != null ? display.resources[0] : "",
     row.resources?.memoryBytes != null ? formatBytes(row.resources.memoryBytes) : "",
   ]
     .filter(Boolean)
@@ -221,40 +217,54 @@ function ProgressStrip({
           type="button"
           aria-label={
             single
-              ? [label, detail, display.percent, display.status, ...display.resources.slice(0, 2)]
+              ? [
+                  label,
+                  detail,
+                  overview.activity,
+                  display.percent,
+                  display.status,
+                  ...display.resources.slice(0, 2),
+                ]
                   .filter(Boolean)
                   .join(" · ")
               : overview.title
           }
           aria-expanded={expanded}
           onClick={onToggle}
-          className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-xl px-3 text-start font-medium hover:bg-foreground/5"
+          className="flex min-h-[34px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-xl px-3 py-1.5 text-start font-medium hover:bg-foreground/5"
         >
-          <span className={progressTone[row.state]}>
-            <ProgressRing percent={row.percent} />
-          </span>
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <span dir="auto" className="truncate">
-              {label}
+          <span className="flex w-full min-w-0 items-center gap-2">
+            <span className={progressTone[row.state]}>
+              <ProgressRing percent={row.percent} />
             </span>
-            {detail && (
-              <span className="max-w-1/2 shrink-0 truncate font-normal text-muted-foreground">
-                · {detail}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span dir="auto" className="truncate">
+                {label}
+              </span>
+              {detail && !overview.activity && (
+                <span className="max-w-1/2 shrink-0 truncate font-normal text-muted-foreground">
+                  · {detail}
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 font-semibold tabular-nums">
+              {[display.percent, (single || count) && status].filter(Boolean).join(" · ")}
+            </span>
+            {resources && (
+              <span className="hidden font-normal text-muted-foreground tabular-nums @md:inline">
+                {resources}
               </span>
             )}
+            {expanded ? (
+              <ChevronUpIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
           </span>
-          <span className="shrink-0 font-semibold tabular-nums">
-            {[display.percent, (single || count) && status].filter(Boolean).join(" · ")}
-          </span>
-          {resources && (
-            <span className="hidden font-normal text-muted-foreground tabular-nums @md:inline">
-              {resources}
+          {!expanded && overview.activity && (
+            <span className="w-full truncate ps-5.5 text-2xs font-normal text-muted-foreground">
+              {overview.activity}
             </span>
-          )}
-          {expanded ? (
-            <ChevronUpIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           )}
         </button>
         {onDismiss && single && <DismissProgress onClick={() => onDismiss(single.id)} />}

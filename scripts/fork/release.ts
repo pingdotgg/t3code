@@ -3,6 +3,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -218,15 +219,25 @@ export const release = Effect.fn("release.personal")(function* (config: {
     groupId: "akcode-release",
     env,
   });
-  progress.registerLanes([
-    ...(needsShared ? [{ id: "shared", label: "Shared Web & Server", detail: "Queued" }] : []),
-    ...selected.map((target) => ({
-      id: target,
-      label: targetLabels[target],
-      detail: "Queued",
-    })),
-    { id: "finalize", label: "Checksums & Manifest", detail: "Waiting for targets" },
-  ]);
+  // Gradle and nested builds report individual step percentages. Use wall time for this job mix.
+  const startedAt = yield* Clock.currentTimeMillis;
+  const timingFile = path.join(cache, `duration-${jobs}-${selected.join("_")}.txt`);
+  const previousSeconds = yield* fs.readFileString(timingFile).pipe(
+    Effect.map(Number),
+    Effect.orElseSucceed(() => 0),
+  );
+  progress.registerLanes(
+    [
+      ...(needsShared ? [{ id: "shared", label: "Shared Web & Server", detail: "Queued" }] : []),
+      ...selected.map((target) => ({
+        id: target,
+        label: targetLabels[target],
+        detail: "Queued",
+      })),
+      { id: "finalize", label: "Checksums & Manifest", detail: "Waiting for targets" },
+    ],
+    Number.isFinite(previousSeconds) && previousSeconds > 0 ? previousSeconds : undefined,
+  );
   let buildSucceeded = false;
   let buildSummary = `Release ${version} interrupted`;
   yield* Effect.addFinalizer(() =>
@@ -349,7 +360,7 @@ export const release = Effect.fn("release.personal")(function* (config: {
           lane.update({
             state: "normal",
             percent: 2,
-            pid: process.pid,
+            pid: null,
             detail: "Starting",
             immediate: true,
           });
@@ -454,6 +465,10 @@ export const release = Effect.fn("release.personal")(function* (config: {
     immediate: true,
   });
   buildSucceeded = true;
+  const elapsedSeconds = Math.round(((yield* Clock.currentTimeMillis) - startedAt) / 1000);
+  yield* fs
+    .writeFileString(timingFile, String(elapsedSeconds), { mode: 0o600 })
+    .pipe(Effect.ignore);
   buildSummary = `Verified ${files.length} release artifacts in ${output}`;
   yield* Console.log(buildSummary);
 }, Effect.scoped);

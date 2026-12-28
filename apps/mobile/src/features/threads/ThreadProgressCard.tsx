@@ -230,7 +230,14 @@ function ProgressStrip({
     .filter(Boolean)
     .join(" · ");
   const summary = single
-    ? [title, detail, display.percent, display.status, ...display.resources.slice(0, 2)]
+    ? [
+        title,
+        detail,
+        view.activity,
+        display.percent,
+        display.status,
+        ...display.resources.slice(0, 2),
+      ]
         .filter(Boolean)
         .join(" · ")
     : view.title;
@@ -245,27 +252,36 @@ function ProgressStrip({
           accessibilityState={{ expanded }}
           hitSlop={5}
           onPress={onToggle}
-          className="min-h-[34px] flex-1 flex-row items-center gap-1.5 px-2.5"
+          className="min-h-[34px] flex-1 justify-center gap-0.5 px-2.5 py-1.5"
         >
-          <View className={`size-1.5 rounded-full ${tone}`} />
-          <Text className="flex-1 text-xs font-t3-medium" numberOfLines={1}>
-            {title}
-            {detail && <Text className="text-xs text-foreground-muted"> · {detail}</Text>}
-          </Text>
-          {!!stats && <Text className="font-t3-medium text-xs tabular-nums">{stats}</Text>}
-          {!!resources && (
-            <Text
-              className="max-w-[35%] shrink text-2xs text-foreground-muted tabular-nums"
-              numberOfLines={1}
-            >
-              {resources}
+          <View className="flex-row items-center gap-1.5">
+            <View className={`size-1.5 rounded-full ${tone}`} />
+            <Text className="flex-1 text-xs font-t3-medium" numberOfLines={1}>
+              {title}
+              {!view.activity && detail && (
+                <Text className="text-xs text-foreground-muted"> · {detail}</Text>
+              )}
+            </Text>
+            {!!stats && <Text className="font-t3-medium text-xs tabular-nums">{stats}</Text>}
+            {!!resources && (
+              <Text
+                className="max-w-[35%] shrink text-2xs text-foreground-muted tabular-nums"
+                numberOfLines={1}
+              >
+                {resources}
+              </Text>
+            )}
+            <SymbolView
+              name={expanded ? "chevron.up" : "chevron.down"}
+              size={12}
+              tintColorClassName="accent-foreground-muted"
+            />
+          </View>
+          {!expanded && !!view.activity && (
+            <Text className="pl-3 text-2xs text-foreground-muted" numberOfLines={1}>
+              {view.activity}
             </Text>
           )}
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={12}
-            tintColorClassName="accent-foreground-muted"
-          />
         </Pressable>
         {action}
       </View>
