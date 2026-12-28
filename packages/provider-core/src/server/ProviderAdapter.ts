@@ -946,7 +946,7 @@ export interface ProviderAdapterSessionRuntime {
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
-    options?: { readonly includeSubagents?: boolean },
+    options?: { readonly includeSubagents?: boolean; readonly forIdleUnload?: boolean },
   ) => Effect.Effect<boolean>;
   /** Snapshot of which native tasks may still be running after Stop, excluding reports in flight. */
   readonly backgroundTaskProbeAfterStop?: (

@@ -1465,6 +1465,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const id = "sh_report";
         const retried = scenario !== "reported";
+        const managed = scenario === "missing output";
         const info = shellInfo(id, { status: "exited", exit: 7 });
         const { harness, thread, session } = yield* openResumed(
           [
@@ -1509,11 +1510,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   sessionInfo({ permissions: externalT3Rules }),
                 )),
           ],
-          { version: "2.2.6", external: true },
+          { version: "2.2.6", external: !managed },
         );
         yield* thread.turn("hi");
         const providerThread = thread.currentProviderThread();
         assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        assert.equal(yield* session.hasPendingBackgroundWork!, managed);
+        assert.equal(
+          yield* session.hasPendingBackgroundWorkForThread!(providerThread, {
+            forIdleUnload: true,
+          }),
+          managed,
+        );
         if (retried) yield* TestClock.adjust("4 seconds");
         else yield* session.resumeThread({ providerThread });
         const { turnItem } = yield* harness.awaitEventOf(
@@ -1528,6 +1536,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .find((event) => event.turnItem.type === "command_execution");
         assert.equal(turnItem.id, original?.turnItem.id);
         assert.deepInclude(turnItem, { status: "failed", output: "build failed" });
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }),
   );
 
@@ -1640,7 +1649,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               {
                 kind: "shell",
                 shellID: id,
-                sessionID: SESSION,
+                sessionID: folder === "native" ? CHILD : SESSION,
                 command: info.command,
                 status: "running",
               },
