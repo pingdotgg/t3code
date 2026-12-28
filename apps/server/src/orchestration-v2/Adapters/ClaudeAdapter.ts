@@ -229,7 +229,6 @@ import {
 import {
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
-  steerInvokesClaudeSkill,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
 import {
@@ -7644,7 +7643,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       readonly providerThreadId: string;
     }) {
       const skills = runningTurnSkills.get(providerThreadId)?.skills;
-      return Effect.succeed(skills !== undefined && steerInvokesClaudeSkill(text, skills));
+      return Effect.succeed(
+        skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined,
+      );
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {
@@ -18564,7 +18565,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
               const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
-              if (steerInvokesClaudeSkill(turnInput.message.text, skills)) {
+              if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CLAUDE_PROVIDER,
                   providerThreadId: turnInput.providerThread.id,

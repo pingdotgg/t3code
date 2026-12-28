@@ -178,6 +178,22 @@ const decodeCitationComments = Schema.decodeUnknownOption(
   ),
 );
 
+/** The quote blocks of an expanded prompt, with the comments the user wrote on them. */
+export function expandedCitationBlocks(prompt: string) {
+  return [...prompt.matchAll(EXPANDED_CITATIONS)].flatMap((match) =>
+    Option.match(decodeCitationComments(match[1]!), {
+      onNone: () => [],
+      onSome: (citations) => [
+        {
+          start: match.index,
+          end: match.index + match[0].length,
+          comments: citations.map(({ citation }) => citation.comment ?? ""),
+        },
+      ],
+    }),
+  );
+}
+
 /** What the user wrote in an expanded prompt: its citations keep their comments, not their quotes. */
 export function userTextOfExpandedCitations(prompt: string): string {
   return prompt.replace(EXPANDED_CITATIONS, (source: string, data: string) =>

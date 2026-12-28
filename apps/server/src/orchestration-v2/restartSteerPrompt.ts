@@ -10,6 +10,7 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -87,7 +88,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
           run.modelSelection,
         ) ||
         // Claude expands one skill per message, so a steer naming one keeps its own turn.
-        (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
+        (session.driver === "claudeAgent" &&
+          hasClaudeSkillMention(expandAssistantCitationsForProvider(message.text)))
       )
         break;
       const text = promptPartText(

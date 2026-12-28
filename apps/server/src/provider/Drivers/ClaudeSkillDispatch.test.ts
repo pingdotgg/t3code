@@ -1,6 +1,15 @@
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import {
+  hasClaudeSkillMention,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -10,6 +19,51 @@ const skillMap = (names: Iterable<string>) =>
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
 
 describe("planClaudeSkillDispatch", () => {
+  it("runs the skill the user names around a quoted reply, never one named in the quote", () => {
+    const quote = (comment?: string) =>
+      serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("environment:cited"),
+        threadId: ThreadId.make("thread:cited"),
+        messageId: MessageId.make("message:cited"),
+        text: "I could not run $implement here.",
+        start: 0,
+        end: 32,
+        prefix: "",
+        suffix: "",
+        ...(comment === undefined ? {} : { comment }),
+      });
+
+    const question = expandAssistantCitationsForProvider(`Why? ${quote()}`);
+    expect(hasClaudeSkillMention(question)).toBe(false);
+    expect(planClaudeSkillDispatch(question, SKILLS)).toBeUndefined();
+
+    const request = expandAssistantCitationsForProvider(`$review this: ${quote()}`);
+    expect(planClaudeSkillDispatch(request, SKILLS)).toEqual({
+      leadingText: undefined,
+      commandText: request.replace("$review", "/review"),
+    });
+
+    const comment = expandAssistantCitationsForProvider(quote("$review why"));
+    expect(hasClaudeSkillMention(comment)).toBe(true);
+    expect(planClaudeSkillDispatch(comment, SKILLS)).toEqual({
+      leadingText: comment,
+      commandText: "/review why",
+    });
+
+    // Later comments and appended text are not arguments, and an earlier user-only skill keeps its note.
+    const skills = new Map([
+      ...SKILLS,
+      ["audit", { path: skillPath("audit"), userInvocationOnly: true }],
+    ]);
+    const several = expandAssistantCitationsForProvider(
+      quote("please $audit then $review why") + quote("A different point"),
+    );
+    const dispatch = planClaudeSkillDispatch(`${several}\n\nnotes.txt`, skills);
+    expect(dispatch?.commandText).toBe("/review why");
+    expect(dispatch?.leadingText).toContain(`instructions at: ${skillPath("audit")}`);
+  });
+
   // regression: #9128 skills picked from the composer did not run
   it("leaves a prompt without a known skill untouched", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();

@@ -1,5 +1,8 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import {
+  expandedCitationBlocks,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -9,7 +12,7 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
  */
 
 export function hasClaudeSkillMention(text: string): boolean {
-  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+  return !userTextOfExpandedCitations(text).matchAll(SKILL_MENTION_PATTERN).next().done;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -21,33 +24,35 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
-/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
-export function steerInvokesClaudeSkill(
-  text: string,
-  skills: ReadonlyMap<string, ClaudeSkillTarget>,
-): boolean {
-  return (
-    planClaudeSkillDispatch(text, skills) !== undefined &&
-    planClaudeSkillDispatch(userTextOfExpandedCitations(text), skills) !== undefined
-  );
-}
-
 export function planClaudeSkillDispatch(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
+  // A quoted reply is not a request, so only the text around it and its comments can name a skill.
+  const quotes = expandedCitationBlocks(prompt);
   const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
     if (!skill || start < mentionsFrom) return [];
+    if (quotes.some((quote) => start >= quote.start && start < quote.end)) return [];
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
   const last = mentions.at(-1);
   if (!last) {
-    return undefined;
+    const comments = quotes.flatMap((quote) => (quote.start < mentionsFrom ? [] : quote.comments));
+    const invoked = comments
+      .map((comment) => planClaudeSkillDispatch(comment, skills))
+      .findLast((plan) => plan !== undefined);
+    if (!invoked) return undefined;
+    // The block holds comments as JSON, so notes on earlier skills and the command use plain text.
+    const notes = planClaudeSkillDispatch(comments.join("\n\n"), skills)?.leadingText;
+    return {
+      leadingText: notes === undefined ? prompt : `${prompt}\n\n${notes}`,
+      commandText: invoked.commandText,
+    };
   }
 
   // Only the final skill gets native expansion. Earlier user-only skills need
