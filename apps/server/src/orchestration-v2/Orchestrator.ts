@@ -6879,7 +6879,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const modeChanged = prevResolvedMode !== nextResolvedMode;
           return {
             ...(targetSelection ? withTeamSelection(rest, targetSelection) : rest),
-            ...(modeChanged && rest.teamPeers ? { teamPeers: [] } : {}),
+            ...((modeChanged || members.length === 0) && rest.teamPeers ? { teamPeers: [] } : {}),
             ...(members.length
               ? {
                   teamMembers: members,

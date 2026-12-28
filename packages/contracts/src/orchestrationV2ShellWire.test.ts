@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
+import { EventId, ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   OrchestrationV2ArchivedShellSnapshot,
@@ -12,12 +12,18 @@ import {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2DomainEventJson,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellPatch,
 } from "./orchestrationV2.ts";
 import { PROJECT_SHELL_WIRE_POLICY, THREAD_SHELL_WIRE_POLICY } from "./orchestrationV2ShellWire.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
+const threadStream = Schema.toCodecJson(OrchestrationV2ThreadStreamItem);
+const encodeThreadEvent = Schema.encodeSync(threadStream);
+const decodeThreadEvent = Schema.decodeSync(threadStream);
+const encodeStoredEvent = Schema.encodeSync(OrchestrationV2DomainEventJson);
 const encodeHttp = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const decodeHttp = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
@@ -682,6 +688,26 @@ describe("compact shell wire codec", () => {
     expect(wire.thread.lineage.relationshipToParent).toBe("subagent");
     expect(wire.thread.lineage.teamPeer).toBe(true);
     expect(decodeProjection(wire).thread.lineage.relationshipToParent).toBe("peer");
+
+    for (const type of ["thread.created", "thread.metadata-updated"] as const) {
+      const event = {
+        id: EventId.make("peer-event"),
+        threadId: peerId,
+        occurredAt: t1,
+        type,
+        payload: peerProjection.thread,
+      };
+      const encoded = encodeThreadEvent({ kind: "event", sequence: 1, event });
+      expect(encoded).toMatchObject({
+        event: { payload: { lineage: { relationshipToParent: "subagent", teamPeer: true } } },
+      });
+      expect(decodeThreadEvent(encoded)).toMatchObject({
+        event: { payload: { lineage: { relationshipToParent: "peer" } } },
+      });
+      expect(encodeStoredEvent(event)).toMatchObject({
+        payload: { lineage: { relationshipToParent: "peer" } },
+      });
+    }
 
     const turnsRoom = makeFullThreadShell(parentId, {
       teamMembers: [

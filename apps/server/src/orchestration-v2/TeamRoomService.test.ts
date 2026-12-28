@@ -1,3 +1,8 @@
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Layer from "effect/Layer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -117,7 +122,27 @@ it.live.each([
     server = yield* OrchestratorV2;
     const worker = yield* OrchestrationEffectWorkerV2;
     const sink = yield* EventSinkV2;
-    const worktreePath = scenario === "partial" ? "/tmp/moved-room" : null;
+    const fs = yield* FileSystem.FileSystem;
+    const worktreePath = scenario === "partial" ? yield* fs.makeTempDirectoryScoped() : null;
+    let detachedCommit: string | undefined;
+    if (worktreePath) {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const git = (...args: string[]) =>
+        spawner.string(ChildProcess.make("git", args, { cwd: worktreePath }));
+      yield* git("init", "-q");
+      yield* git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "base",
+      );
+      yield* git("checkout", "-q", "--detach");
+      detachedCommit = (yield* git("rev-parse", "HEAD")).trim();
+    }
     const branch = scenario === "review" ? "main" : null;
     yield* server.dispatch({
       type: "thread.create",
@@ -210,8 +235,8 @@ it.live.each([
         launch.workspaceStrategy,
         branch
           ? { type: "worktree", baseRef: branch }
-          : worktreePath
-            ? { type: "existing_worktree", worktreePath }
+          : detachedCommit
+            ? { type: "worktree", baseRef: detachedCommit }
             : { type: "root" },
       );
       assert.deepEqual(launch.linkOrigin, running.thread.linkOrigin);
@@ -219,6 +244,10 @@ it.live.each([
     }
     const peers = running.thread.teamPeers!;
     assert.lengthOf(peers, 2);
+    if (worktreePath) {
+      assert.notEqual(peers[0]!.worktreePath, peers[1]!.worktreePath);
+      for (const peer of peers) assert.notEqual(peer.worktreePath, worktreePath);
+    }
     assert.deepEqual((yield* server.getThreadShell(threadId))?.teamPeers, peers);
     const items = running.turnItems.filter((i) => i.type === "assistant_message");
     assert.lengthOf(items, 2);
@@ -465,7 +494,7 @@ it.live.each([
       });
       assert.isEmpty((yield* read).thread.teamPeers);
     }
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
 });
 
 const turnsScenarios = ["converge", "max-turns", "unlimited", "stop"] as const;
@@ -742,6 +771,25 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
     assert.lengthOf(launches, 2);
     const items = final.turnItems.filter((i) => i.type === "assistant_message");
     if (scenario === "unlimited") {
+      assert.lengthOf(final.thread.teamPeers!, 2);
+      yield* server.dispatch({
+        type: "thread.team.set",
+        commandId: CommandId.make("clear-turns"),
+        threadId,
+        teamMembers: [],
+      });
+      const cleared = (yield* read).thread;
+      assert.isEmpty(cleared.teamPeers);
+      assert.deepEqual(cleared.modelSelection, final.thread.modelSelection);
+      assert.equal(cleared.activeProviderThreadId, final.thread.activeProviderThreadId);
+      yield* server.dispatch({
+        type: "thread.team.set",
+        commandId: CommandId.make("enable-team"),
+        threadId,
+        teamMembers,
+        teamMode: "team",
+      });
+      assert.isEmpty((yield* read).thread.teamPeers);
       assert.lengthOf(items, 10);
       assert.equal(items.at(-1)?.teamPeer?.verdict, "approved");
       return;

@@ -184,7 +184,7 @@ it("locks background scroll on the owning pop-out window instead of the main win
 it("wraps Turns controls below readable chips and cycles through unlimited", async () => {
   await page.viewport(420, 720);
   await using _screen = await render(<Picker turns />);
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: /^Fallback model: Original model/ }).click();
   await page.getByRole("button", { name: "Max 16" }).click();
   const unlimited = page.getByRole("button", { name: "Unlimited" });
   await expect.element(unlimited).toBeVisible();

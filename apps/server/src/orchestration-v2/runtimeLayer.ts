@@ -360,7 +360,12 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     TeamRoomServiceLive.pipe(
       Layer.provide(
-        Layer.mergeAll(layerThreadManagementProvided, layerEventSink, IdAllocator.layer),
+        Layer.mergeAll(
+          layerThreadManagementProvided,
+          layerEventSink,
+          IdAllocator.layer,
+          GitVcsDriver.layer,
+        ),
       ),
     ),
   ),

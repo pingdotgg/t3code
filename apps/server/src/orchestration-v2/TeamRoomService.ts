@@ -1,3 +1,4 @@
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -89,6 +90,7 @@ export const TeamRoomServiceLive = Layer.effect(
     const scope = yield* Effect.scope;
     const sink = yield* EventSinkV2;
     const store = yield* ProjectionStoreV2;
+    const git = yield* GitVcsDriver;
     const launch = yield* ThreadLaunchService;
     const threads = yield* ThreadManagementService;
     const ids = yield* IdAllocatorV2;
@@ -168,8 +170,17 @@ export const TeamRoomServiceLive = Layer.effect(
                 workspaceStrategy: { type: "worktree", baseRef: thread.branch },
               })
             : thread.worktreePath
-              ? { type: "existing_worktree" as const, worktreePath: thread.worktreePath }
+              ? {
+                  type: "worktree" as const,
+                  baseRef: (yield* git.resolveCommit({
+                    cwd: thread.worktreePath,
+                    revision: "HEAD",
+                  })).commitSha,
+                }
               : { type: "root" as const };
+      if (teamMode === "team" && !thread.branch && thread.worktreePath) {
+        yield* launch.checkWorktreeBase({ projectId: thread.projectId, workspaceStrategy });
+      }
       const admission = {
         threadId,
         runId,
@@ -341,6 +352,8 @@ export const TeamRoomServiceLive = Layer.effect(
               shell.linkOrigin?.access !== thread.linkOrigin?.access ||
               shell.linkOrigin?.adopted !== thread.linkOrigin?.adopted ||
               shell.worktreePath !== binding?.worktreePath ||
+              (workspaceStrategy.type === "worktree" &&
+                (!shell.worktreePath || shell.worktreePath === thread.worktreePath)) ||
               shell.lineage.relationshipToParent !== "peer" ||
               shell.lineage.parentThreadId !== threadId
             )

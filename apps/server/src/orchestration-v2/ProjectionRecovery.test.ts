@@ -1181,6 +1181,26 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
       [preparedSessionId],
     );
     assert.equal(restartContinuationRun(preparedState, yield* DateTime.now)?.id, preparedRunId);
+    const peerContinuation = (id: string) =>
+      restartContinuationRun(
+        {
+          ...preparedState,
+          thread: {
+            ...preparedState.thread,
+            lineage: {
+              ...preparedState.thread.lineage,
+              relationshipToParent: "peer",
+              parentThreadId: roster,
+            },
+          },
+          runs: preparedState.runs.map((run) => ({ ...run, userMessageId: MessageId.make(id) })),
+        },
+        now,
+      );
+    assert.equal(peerContinuation("user-message")?.id, preparedRunId);
+    for (const id of ["peer:room:1:0", "turns:room:1:0", "turns:room:3:0", "turns:room:123:1"]) {
+      assert.isUndefined(peerContinuation(id));
+    }
     assert.deepEqual(yield* projections.getUnreadableThreadIds(), []);
     const sql = yield* SqlClient.SqlClient;
     yield* sql`

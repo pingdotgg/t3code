@@ -150,10 +150,10 @@ export function restartContinuationRun(
     undefined,
   );
   if (!run) return;
-  // Only coordinator-owned dispatches use peer:<room run>:<round>:<index>.
+  // Direct user messages in a peer thread can resume independently of the room.
   if (
     projection.thread.lineage.relationshipToParent === "peer" &&
-    /^peer:.+:[12]:\d+$/.test(run.userMessageId)
+    /^(?:peer:.+:[12]|turns:.+:[1-9]\d*):\d+$/.test(run.userMessageId)
   )
     return;
   const preparedContinuation =

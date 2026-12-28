@@ -2715,42 +2715,53 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
-export const OrchestrationV2DomainEvent = Schema.Union([
-  Schema.Struct({
-    ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("thread.created"),
-    payload: OrchestrationV2AppThread,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2EventBase.fields,
-    type: Schema.Literals([
-      "thread.archived",
-      "thread.unarchived",
-      "thread.deleted",
-      "thread.settled",
-      "thread.unsettled",
-      "thread.snoozed",
-      "thread.unsnoozed",
-      "thread.pinned",
-      "thread.auto-settle-set",
-      "thread.unpinned",
-      "thread.pin-reordered",
-      "thread.active-reordered",
-      "thread.tags-updated",
-      "thread.tool-overrides-updated",
-      "thread.visited",
-      "thread.marked-unread",
-      "thread.metadata-updated",
-      "thread.pull-request-synced",
-      "thread.issue-synced",
-      "thread.runtime-mode-updated",
-      "thread.interaction-mode-updated",
-      "thread.model-selection-updated",
-      "thread.provider-switched",
-      "thread.guest-share-updated",
-    ]),
-    payload: OrchestrationV2AppThread,
-  }),
+const WireAppThread = Schema.Struct({
+  ...OrchestrationV2AppThread.fields,
+  lineage: ShellLineage,
+});
+
+const threadEventMembers = <T extends typeof OrchestrationV2AppThread | typeof WireAppThread>(
+  thread: T,
+) =>
+  [
+    Schema.Struct({
+      ...OrchestrationV2EventBase.fields,
+      type: Schema.Literal("thread.created"),
+      payload: thread,
+    }),
+    Schema.Struct({
+      ...OrchestrationV2EventBase.fields,
+      type: Schema.Literals([
+        "thread.archived",
+        "thread.unarchived",
+        "thread.deleted",
+        "thread.settled",
+        "thread.unsettled",
+        "thread.snoozed",
+        "thread.unsnoozed",
+        "thread.pinned",
+        "thread.auto-settle-set",
+        "thread.unpinned",
+        "thread.pin-reordered",
+        "thread.active-reordered",
+        "thread.tags-updated",
+        "thread.tool-overrides-updated",
+        "thread.visited",
+        "thread.marked-unread",
+        "thread.metadata-updated",
+        "thread.pull-request-synced",
+        "thread.issue-synced",
+        "thread.runtime-mode-updated",
+        "thread.interaction-mode-updated",
+        "thread.model-selection-updated",
+        "thread.provider-switched",
+        "thread.guest-share-updated",
+      ]),
+      payload: thread,
+    }),
+  ] as const;
+
+const otherEventMembers = [
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.pull-request-link-updated"),
@@ -2871,15 +2882,16 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literal("context-transfer.updated"),
     payload: OrchestrationV2ContextTransfer,
   }),
+] as const;
+
+export const OrchestrationV2DomainEvent = Schema.Union([
+  ...threadEventMembers(OrchestrationV2AppThread),
+  ...otherEventMembers,
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
-// Thread snapshots can also reach pre-Team clients when opened directly, so encode
-// peer lineage with the legacy hidden-child relationship plus the additive marker.
-const WireAppThread = Schema.Struct({
-  ...OrchestrationV2AppThread.fields,
-  lineage: ShellLineage,
-});
+// Keep persisted events native. Live events must use the same lineage encoding as snapshots.
+const WireDomainEvent = Schema.Union([...threadEventMembers(WireAppThread), ...otherEventMembers]);
 
 export const OrchestrationV2ThreadProjection = Schema.Struct({
   thread: WireAppThread,
@@ -5254,7 +5266,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("event"),
       sequence: NonNegativeInt,
-      event: OrchestrationV2DomainEvent,
+      event: WireDomainEvent,
     }),
     ...OrchestrationV2ThreadTextDelta.members,
     OrchestrationV2UnknownThreadStreamEvent,
