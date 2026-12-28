@@ -551,6 +551,40 @@ it.effect(
 );
 
 it.effect(
+  "a file past the usual cap that uploads after all keeps its place in the pick, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        environmentId: LAPTOP,
+        runtimeMode: "full-access",
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // The dump waits on its path before it uploads; the notes around it upload at once.
+      yield* play.drop(surface, {
+        files: [new File(["a"], "plan.md"), dump(), new File(["hi"], "notes.txt")],
+      });
+      yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toBeEnabled();
+      // Its tile and its chip go between the two, where it was picked.
+      assert.deepStrictEqual(
+        (yield* editorChips).map((chip) => chip.title),
+        ["plan.md", "dump.bin", "notes.txt"],
+      );
+      assert.match(yield* editorValue, /^\[plan\.md\]\(.*\) \[dump\.bin\]\(.*\) \[notes\.txt\]\(/);
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          saved: [
+            { environmentId: LAPTOP, label: "Laptop", origin: "http://127.0.0.1:4000", ...ROOMY },
+          ],
+          ...onThisComputer({ "dump.bin": "/Users/me/dump.bin" }),
+        }),
+      ),
+    ),
+);
+
+it.effect(
   "a desktop capture keeps its bytes and window details in the draft and the sent message",
   () => {
     const captures = desktopCaptures();

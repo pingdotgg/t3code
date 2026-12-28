@@ -975,6 +975,29 @@ it.effect("deleting the last stashed prompt closes the drawer, as apps/web", () 
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect("every thread's composer shows the one stash, and closes it once emptied elsewhere", () =>
+  Effect.gen(function* () {
+    // apps/web keeps one stash store: a thread left in the background reads it as it changes.
+    const here = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const away = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      threadId: ThreadId.make("thread-2"),
+    });
+    const badge = HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." });
+    yield* here.mounted(MountPromptEditor, edited("Park this idea"));
+    yield* here.press("s", { meta: true });
+    yield* here.click(badge);
+    yield* away.click(badge);
+
+    yield* away.click(HtmlLocator.role("button", { name: "Delete stashed prompt" }));
+    yield* here
+      .expect(HtmlLocator.role("button", { name: /^Restore stashed prompt/ }))
+      .toBeAbsent();
+    yield* here.expect(HtmlLocator.role("button", { name: /^Stashed prompts/ })).toBeAbsent();
+    yield* here.expect(Locator.attr("data-slot", "composer-stash-menu")).toBeAbsent();
+  }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect(
   "a large paste in a queued-message edit gets its own filename, as apps/web [#53878]",
   () =>

@@ -7,7 +7,12 @@ import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import { AppRoute } from "./routes.ts";
-import { project as projectRow, thread as threadRow } from "../testkit/FakeServer.ts";
+import {
+  CODEX_ENCODED,
+  project as projectRow,
+  provider,
+  thread as threadRow,
+} from "../testkit/FakeServer.ts";
 import { makeBrowserApp } from "../testkit/PlayApp.ts";
 
 const COUNT = 300;
@@ -133,4 +138,56 @@ it.live.each(PICKERS)(
           .toBe(picker.narrowed);
       });
     }).pipe(Effect.provide(layer)),
+);
+
+// Hundreds of skills, as a user with many installed collects them.
+const skillLayer = Layer.merge(
+  makeBrowserApp({
+    url: "/",
+    primary: {
+      shell,
+      serverConfig: {
+        providers: [
+          provider({
+            ...CODEX_ENCODED,
+            skills: Array.from({ length: 500 }, (_, index) => ({
+              name: `skill-${pad(index)}`,
+              path: `/skills/skill-${pad(index)}/SKILL.md`,
+              enabled: true,
+            })),
+          }),
+        ],
+      },
+    },
+  }),
+  appHostLayer,
+);
+
+it.live(
+  "the $ suggestions draw only the rows near view and scroll to a row the keys reach, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* mountApp(newThread);
+      yield* step(async () => {
+        const prompt = page.getByRole("textbox", { name: "Message" });
+        await expect.element(prompt, SETUP).toBeVisible();
+        await prompt.click();
+        await userEvent.keyboard("$");
+        const menu = page.getByRole("listbox", { name: /skills/i });
+        await expect.element(menu, SETUP).toBeVisible();
+        const rows = () => menu.element().querySelectorAll("[role=option]");
+        expect(rows().length).toBeGreaterThan(5);
+        expect(rows().length).toBeLessThan(60);
+        expect(rows()[0]?.getAttribute("aria-setsize")).toBe("500");
+
+        // Up from the top wraps to the last skill, far below the rows drawn.
+        await userEvent.keyboard("{ArrowUp}");
+        const last = () =>
+          menu.element().querySelector<HTMLElement>("[role=option][aria-selected=true]");
+        await expect.poll(() => last()?.getAttribute("aria-label"), SETUP).toContain("skill-499");
+        expect(last()?.getAttribute("aria-posinset")).toBe("500");
+        await expect.poll(() => inView(last()!), SETUP).toBe(true);
+        expect(rows().length).toBeLessThan(60);
+      });
+    }).pipe(Effect.provide(skillLayer)),
 );

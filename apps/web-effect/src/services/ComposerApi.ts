@@ -103,6 +103,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { PromptsSent } from "./PromptsSent.ts";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -429,6 +430,11 @@ export class ComposerApi extends Context.Service<
       draft: StoredDraft,
     ) => Effect.Effect<ReadonlyArray<string>>;
     readonly listStash: Effect.Effect<ReadonlyArray<StashEntry>>;
+    /**
+     * apps/web's promptStashStore: the stash now, then as any composer in this tab or another tab
+     * changes it, so every composer shows the one list.
+     */
+    readonly stash: Stream.Stream<ReadonlyArray<StashEntry>>;
     readonly saveStash: (input: {
       readonly text: string;
       readonly attachments: ReadonlyArray<UploadedAttachment>;
@@ -693,7 +699,7 @@ const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
  * apps/web promptStashStore's storage listener: the stash as another tab leaves it. Cleared site
  * data empties it; storage this tab can't read or decode leaves it as it is.
  */
-export const otherTabStash: Stream.Stream<ReadonlyArray<StashEntry>> = Stream.callback((queue) =>
+const otherTabStash: Stream.Stream<ReadonlyArray<StashEntry>> = Stream.callback((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       if (typeof window === "undefined") return null;
@@ -1441,11 +1447,20 @@ const make = Effect.gen(function* () {
   );
 
   const readStash = Effect.sync((): ReadonlyArray<StashEntry> => readSavedStash());
+  const stashWrites = yield* PubSub.unbounded<ReadonlyArray<StashEntry>>();
   const writeStash = (entries: ReadonlyArray<StashEntry>) =>
-    Effect.sync(() => {
-      writeSavedStash(entries);
-      return entries;
-    });
+    Effect.sync(() => writeSavedStash(entries)).pipe(
+      Effect.andThen(PubSub.publish(stashWrites, entries)),
+      Effect.as(entries),
+    );
+  const stash = Stream.unwrap(
+    Effect.map(PubSub.subscribe(stashWrites), (writes) =>
+      Stream.concat(
+        Stream.fromEffect(readStash),
+        Stream.merge(Stream.fromSubscription(writes), otherTabStash),
+      ),
+    ),
+  );
 
   /**
    * apps/web's send-time check: every attachment must still be on the server. One that expired
@@ -1580,6 +1595,7 @@ const make = Effect.gen(function* () {
         attachments: [],
         idleCompaction: "onReturn",
         modelSelection,
+        deliveryIntent: "auto",
         dispatchMode: { type: "start_immediately" },
       }).pipe(
         Effect.mapError((cause) => new ComposerRequestError({ operation: "compact", cause })),
@@ -1633,7 +1649,9 @@ const make = Effect.gen(function* () {
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       modelSelection,
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
+      // apps/web's startThreadTurn: an unqueued message names how it meets a running turn, and
+      // the host reads a missing intent as a plain start.
+      ...(queued ? {} : { deliveryIntent: input.dispatchMode === "steer" ? "steer" : "auto" }),
       // After a compaction the message waits for it instead of steering it.
       dispatchMode: queued ? { type: "queue_after_active" } : { type: "start_immediately" },
     }).pipe(
@@ -2684,6 +2702,7 @@ const make = Effect.gen(function* () {
     }),
     persistDraft,
     listStash: readStash,
+    stash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {
       // apps/web's stash names each mentioned thread's machine; a mention here leaves out its own.
       const environmentId = yield* rpc.environmentId;

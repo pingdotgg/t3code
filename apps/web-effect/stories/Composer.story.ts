@@ -653,7 +653,7 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("holding Command while a turn runs flips Send to the alternate action", () =>
+it.effect("holding Command while a turn runs flips Send to Queue, and its click queues", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, isRunning: true });
     yield* play.mounted(MountPromptEditor, edited("Also check the tests"));
@@ -662,6 +662,52 @@ it.effect("holding Command while a turn runs flips Send to the alternate action"
     const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
     yield* play.press(mac ? "Meta" : "Control", mac ? { meta: true } : { ctrl: true });
     yield* play.expect(HtmlLocator.role("button", { name: "Queue message" })).toExist();
+
+    // A click does what the button says: the message waits for the turn instead of steering it.
+    yield* play.click(HtmlLocator.role("button", { name: "Queue message" }));
+    yield* expectDraft(play, "");
+    const sent = yield* sentMessages;
+    assert.strictEqual(sent.length, 1);
+    assert.deepStrictEqual(sent[0]?.dispatchMode, { type: "queue_after_active" });
+    assert.isUndefined(sent[0]?.deliveryIntent);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a message names how it meets a running turn on the wire, as apps/web", () =>
+  Effect.gen(function* () {
+    // The host reads a missing intent as a plain start, so an automatic send says "auto".
+    const idle = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* idle.mounted(MountPromptEditor, edited("Run the tests"));
+    yield* idle.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* expectDraft(idle, "");
+
+    const running = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      isRunning: true,
+    });
+    yield* running.mounted(MountPromptEditor, edited("Also check the lint"));
+    yield* running.click(HtmlLocator.role("button", { name: "Steer message" }));
+    yield* expectDraft(running, "");
+
+    // The /compact a stale session runs first is automatic too; the message queues behind it.
+    const stale = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      compactBeforeSendTokens: 120_000,
+    });
+    yield* stale.mounted(MountPromptEditor, edited("Pick up where we left off"));
+    yield* stale.click(HtmlLocator.role("button", { name: "Compact and send" }));
+    yield* expectDraft(stale, "");
+
+    const sent = yield* sentMessages;
+    assert.deepStrictEqual(
+      sent.map((message) => [message.text, message.deliveryIntent, message.dispatchMode.type]),
+      [
+        ["Run the tests", "auto", "start_immediately"],
+        ["Also check the lint", "steer", "start_immediately"],
+        ["/compact", "auto", "start_immediately"],
+        ["Pick up where we left off", undefined, "queue_after_active"],
+      ],
+    );
   }).pipe(Effect.provide(playComposer())),
 );
 
