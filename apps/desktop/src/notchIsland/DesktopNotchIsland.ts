@@ -178,7 +178,15 @@ export const layer = Layer.effect(
             }
             if (command.type === "open") active = command.threadId;
             if (command.type === "close" || command.type === "popout") active = null;
-            if ("threadId" in command || command.type === "close") yield* notify(command);
+            if (
+              command.type === "sony" &&
+              (snapshot?.sony?.environmentId !== command.environmentId ||
+                snapshot.sony.expectedAddress !== command.expectedAddress ||
+                snapshot.sony.busy)
+            )
+              return;
+            if ("threadId" in command || command.type === "close" || command.type === "sony")
+              yield* notify(command);
           }),
         ),
       );

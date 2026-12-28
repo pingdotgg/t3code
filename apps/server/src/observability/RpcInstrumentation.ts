@@ -124,6 +124,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverAnalyzeStorage]: "server",
   [WS_METHODS.portsList]: "server",
   [WS_METHODS.portsKill]: "server",
+  [WS_METHODS.serverControlSony]: "server",
   [WS_METHODS.serverManageStorage]: "server",
   [WS_METHODS.serverGetMigrationStatus]: "server",
   [WS_METHODS.serverMigrateTrack]: "server",

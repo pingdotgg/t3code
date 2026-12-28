@@ -82,6 +82,7 @@
     "./secretReference": "./src/secretReference.ts",
     "./secretRequest": "./src/secretRequest.ts",
     "./server": "./src/server.ts",
+    "./sonyHomeTheater": "./src/sonyHomeTheater.ts",
     "./settings": "./src/settings.ts",
     "./settingsSecretValue": "./src/settingsSecretValue.ts",
     "./sourceControl": "./src/sourceControl.ts",

@@ -282,6 +282,7 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
+import * as SonyHomeTheater from "./SonyHomeTheater.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -3594,6 +3595,7 @@ const layerWsRpc = (
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
         const secretCheck = yield* SecretCheck.SecretCheck;
+        const sony = yield* SonyHomeTheater.SonyHomeTheater;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
         const textGenerators = yield* TextGenerators.TextGenerators;
         const sourceControlRepositories =
@@ -4555,6 +4557,7 @@ const layerWsRpc = (
           [WS_METHODS.serverAnalyzeStorage]: (input) => hostStorage.analyze(input),
           [WS_METHODS.portsList]: (input) => ports.list(input),
           [WS_METHODS.portsKill]: (input) => ports.killPort(input),
+          [WS_METHODS.serverControlSony]: (input) => sony.control(input),
           [WS_METHODS.serverManageStorage]: (input) => hostStorage.manage(input),
           [WS_METHODS.serverGetMigrationStatus]: () => migration.getStatus,
           [WS_METHODS.serverMigrateTrack]: (input) => migration.migrateTrack(input),
@@ -5462,7 +5465,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
-              Layer.provide(OtlpEndpointCheck.layer),
+              Layer.provide(Layer.merge(SonyHomeTheater.layer, OtlpEndpointCheck.layer)),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,

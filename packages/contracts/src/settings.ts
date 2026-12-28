@@ -1,7 +1,9 @@
+import { SonySpeakerAddress } from "./sonyHomeTheater.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
+  AuthEnvironmentMaintainScope,
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
@@ -478,6 +480,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
+  notchSonyEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   notchMediaControls: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   summarizeRunningCommands: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
@@ -1796,6 +1801,9 @@ export const ServerSettings = Schema.Struct({
   addProjectBaseDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Default parent directory for Git repository clones; falls back to addProjectBaseDirectory when empty. */
   defaultCloneDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  sonySpeakerAddress: Schema.NullOr(SonySpeakerAddress).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Refresh interval in seconds for live System Performance and Thread Details machine load. */
   systemMonitorRefreshSeconds: SystemMonitorRefreshSeconds.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS)),
@@ -2551,6 +2559,7 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   defaultCloneDirectory: Schema.optionalKey(TrimmedString),
+  sonySpeakerAddress: Schema.optionalKey(Schema.NullOr(SonySpeakerAddress)),
   systemMonitorRefreshSeconds: Schema.optionalKey(SystemMonitorRefreshSeconds),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
@@ -2698,6 +2707,7 @@ export function requiredScopesForServerSettingsPatch(
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
+    ...(patch.sonySpeakerAddress !== undefined ? [AuthEnvironmentMaintainScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),

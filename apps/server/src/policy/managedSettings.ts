@@ -34,6 +34,8 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectScriptOverrides",
   "telemetryTier",
   "telemetryTierUpdatedAt",
+  // Only the user can opt into controlling equipment on the host network.
+  "sonySpeakerAddress",
 ]);
 
 /**

@@ -48,10 +48,11 @@ struct NotchIslandListShape: Equatable {
     var sections: Int
     var subagents = 0
     var mediaControls = false
+    var sonyControls = false
 
     static let empty = NotchIslandListShape(rows: 0, sections: 0)
     /// The tallest list the island ever shows.
-    static let tallest = NotchIslandListShape(rows: 4, sections: 4, subagents: 24, mediaControls: true)
+    static let tallest = NotchIslandListShape(rows: 4, sections: 4, subagents: 24, mediaControls: true, sonyControls: true)
 }
 
 struct NotchIslandPlacement: Equatable {
@@ -83,6 +84,7 @@ enum NotchIslandGeometry {
     static let rowHeight: CGFloat = 46
     static let sectionLabelHeight: CGFloat = 26
     static let mediaHeight: CGFloat = 56
+    static let sonyHeight: CGFloat = 64
     static let maxListHeight: CGFloat = 356
     /// Outline radii. The ears flare outward past the body into the bezel.
     static let closedEarRadius: CGFloat = 6
@@ -183,7 +185,8 @@ enum NotchIslandGeometry {
 
     /// Height below the notch row of the open island for this list.
     static func expandedContentHeight(list: NotchIslandListShape) -> CGFloat {
-        contentTop + listHeight(list) + (list.mediaControls ? mediaHeight : 0) + bottomPadding
+        contentTop + listHeight(list) + (list.mediaControls ? mediaHeight : 0)
+            + (list.sonyControls ? sonyHeight : 0) + bottomPadding
     }
 
     static func islandSize(

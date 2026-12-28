@@ -42,6 +42,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ThreadBuildHistory } from "../thread/ThreadBuildHistory.tsx";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
+import { SonyHomeTheater } from "./SonyHomeTheater.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
 import { ListeningPorts } from "./ListeningPorts.tsx";
 import { ProviderLibrary } from "./ProviderLibrary.tsx";
@@ -130,6 +131,7 @@ export function SystemMonitorScreen() {
                 }
               />
             )}
+            {tab === "overview" && <SonyHomeTheater key={host[0]} environmentId={host[0]} />}
             {tab === "doctor" ? (
               <EnvironmentDoctor key={host[0]} environmentId={host[0]} />
             ) : tab === "ports" ? (

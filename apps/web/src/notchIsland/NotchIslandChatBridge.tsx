@@ -73,6 +73,7 @@ export function NotchIslandChatBridge() {
       setOpen(null);
       return;
     }
+    if (command.type === "sony") return;
     const ref = parseScopedThreadKey(command.threadId);
     if (!ref) return;
     if (command.type === "open") setOpen(ref);
@@ -174,7 +175,7 @@ function OpenChat({
     return result._tag === "Success";
   };
   const handle = useStableCallback((command: DesktopNotchIslandChatCommand) => {
-    if (command.type === "close" || command.threadId !== key || hidden || !shell) return;
+    if (!("threadId" in command) || command.threadId !== key || hidden || !shell) return;
     if (command.type === "toggle") {
       setExpanded((current) => {
         const next = new Set(current);

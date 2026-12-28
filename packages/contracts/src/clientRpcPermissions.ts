@@ -46,6 +46,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.doctorApplyFix]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverAnalyzeStorage]: AuthFilesystemReadScope,
   [WS_METHODS.portsKill]: AuthTerminalOperateScope,
+  [WS_METHODS.serverControlSony]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverManageStorage]: AuthTerminalOperateScope,
   [WS_METHODS.terminalOpen]: AuthTerminalOperateScope,
   [WS_METHODS.terminalWrite]: AuthTerminalOperateScope,

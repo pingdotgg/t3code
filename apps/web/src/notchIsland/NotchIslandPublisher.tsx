@@ -13,6 +13,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { createLocalKeepAliveEnvironmentIdsAtom, environmentThreadShells } from "../state/threads";
 import { useBroadcastModeEnabled } from "../hooks/useBroadcastMode";
 import { useClientSettings } from "../hooks/useSettings";
+import { useSonyIsland } from "./useSonyIsland";
 import { NotchIslandChatBridge } from "./NotchIslandChatBridge";
 
 const localIdsAtom = createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom);
@@ -52,6 +53,7 @@ function NotchIslandPublisher() {
   const wakeClock = useSnoozeWakeClock(threads);
   const masked = useBroadcastModeEnabled();
   const mediaControls = useClientSettings((settings) => settings.notchMediaControls);
+  const sony = useSonyIsland(masked, liveEnvironmentIds);
   const snapshot = masked
     ? null
     : {
@@ -60,6 +62,7 @@ function NotchIslandPublisher() {
           liveEnvironmentIds,
         }),
         mediaControls,
+        ...(sony ? { sony } : {}),
       };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the sidebar's visible work to the native island
   useEffect(() => {

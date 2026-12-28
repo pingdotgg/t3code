@@ -64,6 +64,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
     let failed: Int
     let rows: [Row]
     let mediaControls: Bool?
+    let sony: NotchIslandSony?
 
     static let idle = NotchIslandSnapshot(
         lead: .idle, count: 0, needsYou: 0, working: 0, done: 0, failed: 0, rows: []
@@ -78,10 +79,11 @@ struct NotchIslandSnapshot: Decodable, Equatable {
         self.failed = failed
         self.rows = rows
         mediaControls = nil
+        sony = nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case lead, count, needsYou, working, done, failed, rows, mediaControls
+        case lead, count, needsYou, working, done, failed, rows, mediaControls, sony
     }
 
     init(from decoder: Decoder) throws {
@@ -94,6 +96,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
         failed = try container.decodeIfPresent(Int.self, forKey: .failed) ?? 0
         rows = Array(try container.decode([Row].self, forKey: .rows).prefix(NotchIslandGeometry.maxRows))
         mediaControls = try container.decodeIfPresent(Bool.self, forKey: .mediaControls)
+        sony = try container.decodeIfPresent(NotchIslandSony.self, forKey: .sony)
     }
 }
 
@@ -377,6 +380,7 @@ final class NotchIslandModel: ObservableObject {
     var onOpenChat: (String) -> Void = { _ in }
     var onToggleSubagents: (String) -> Void = { _ in }
     var onOpenApp: () -> Void = {}
+    var onSony: (NotchIslandSony, String) -> Void = { _, _ in }
     var onCloseChat: () -> Void = {}
     var onShowChatList: () -> Void = {}
     var onPopOutChat: () -> Void = {}
@@ -408,7 +412,7 @@ final class NotchIslandModel: ObservableObject {
     var presence: NotchIslandPresence {
         NotchIslandGeometry.presence(
             kind: placementKind,
-            hasActivity: snapshot.lead != .idle || snapshot.mediaControls == true,
+            hasActivity: snapshot.lead != .idle || snapshot.mediaControls == true || snapshot.sony != nil,
             isExpanded: isExpanded,
             isSuppressed: isSuppressed,
             isChatDocked: isChatDocked
@@ -425,7 +429,8 @@ final class NotchIslandModel: ObservableObject {
             rows: rows.count,
             sections: Set(rows.map(\.group)).count,
             subagents: expandedParent?.subagents?.count ?? 0,
-            mediaControls: snapshot.mediaControls == true
+            mediaControls: snapshot.mediaControls == true,
+            sonyControls: snapshot.sony != nil
         )
     }
 

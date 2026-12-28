@@ -1,3 +1,4 @@
+import { SonyControlInput, SonyAudioState, SonyControlError } from "./sonyHomeTheater.ts";
 import * as AiMemory from "./aiMemory.ts";
 import {
   DoctorRunInput,
@@ -772,6 +773,7 @@ export const WS_METHODS = {
   serverAnalyzeStorage: "server.analyzeStorage",
   portsList: "ports.list",
   portsKill: "ports.kill",
+  serverControlSony: "server.controlSony",
   serverManageStorage: "server.manageStorage",
   serverGetMigrationStatus: "server.getMigrationStatus",
   serverMigrateTrack: "server.migrateTrack",
@@ -1524,6 +1526,12 @@ const WsPortsListRpc = Rpc.make(WS_METHODS.portsList, {
 const WsPortsKillRpc = Rpc.make(WS_METHODS.portsKill, {
   payload: KillPortInput,
   error: Schema.Union([ListeningPortsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerControlSonyRpc = Rpc.make(WS_METHODS.serverControlSony, {
+  payload: SonyControlInput,
+  success: SonyAudioState,
+  error: Schema.Union([SonyControlError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerManageStorageRpc = Rpc.make(WS_METHODS.serverManageStorage, {
@@ -3284,6 +3292,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerAnalyzeStorageRpc,
   WsPortsListRpc,
   WsPortsKillRpc,
+  WsServerControlSonyRpc,
   WsServerManageStorageRpc,
   WsServerGetMigrationStatusRpc,
   WsServerMigrateTrackRpc,

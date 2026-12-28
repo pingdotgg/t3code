@@ -1356,6 +1356,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("instructions AGENTS.md CLAUDE.md GEMINI.md memories Antigravity")],
   },
   {
+    id: "sony-home-theater",
+    title: msg("Sony home theater"),
+    to: "/settings/system",
+    searchTerms: [msg("Subwoofer"), msg("Rear speakers"), msg("Volume"), msg("Notch island")],
+  },
+  {
     id: "system-overview",
     title: msg("System overview"),
     to: "/settings/system",

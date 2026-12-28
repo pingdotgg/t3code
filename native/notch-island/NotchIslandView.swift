@@ -145,6 +145,11 @@ struct NotchIslandView: View {
                         NotchIslandSidebarContent(model: model)
                             .frame(height: NotchIslandGeometry.listHeight(model.listShape))
                             .padding(.top, NotchIslandGeometry.contentTop)
+                        if let sony = model.snapshot.sony {
+                            NotchIslandSonyView(sony: sony, send: model.onSony)
+                                .frame(height: NotchIslandGeometry.sonyHeight)
+                                .notchStagger(2, reduceMotion: reduceMotion)
+                        }
                         if model.snapshot.mediaControls == true {
                             NotchIslandMediaView(labels: model.labels, reduceMotion: reduceMotion)
                                 .frame(height: NotchIslandGeometry.mediaHeight)

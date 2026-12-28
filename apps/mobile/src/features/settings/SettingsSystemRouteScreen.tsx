@@ -42,6 +42,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadBuildHistory } from "../threads/ThreadBuildHistory";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
+import { SonyHomeTheater } from "./SonyHomeTheater";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ListeningPorts } from "./ListeningPorts";
 import { ProviderLibrary } from "./ProviderLibrary";
@@ -153,6 +154,9 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
                   openThread({ environmentId: host.environmentId, threadId })
                 }
               />
+            )}
+            {tab === "overview" && (
+              <SonyHomeTheater key={host.environmentId} environmentId={host.environmentId} />
             )}
             {tab === "doctor" ? (
               <EnvironmentDoctor key={host.environmentId} environmentId={host.environmentId} />

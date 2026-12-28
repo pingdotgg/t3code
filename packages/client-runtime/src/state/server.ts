@@ -1834,6 +1834,10 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverListProgressTasks>) =>
         request(WS_METHODS.serverListProgressTasks, input).pipe(Effect.timeout("4 seconds")),
     }),
+    controlSony: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:control-sony",
+      tag: WS_METHODS.serverControlSony,
+    }),
     dismissProgressTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:dismiss-progress-task",
       tag: WS_METHODS.serverDismissProgressTask,

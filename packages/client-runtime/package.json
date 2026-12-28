@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./aiMemory": "./src/aiMemory.ts",
+    "./sony-home-theater": "./src/sonyHomeTheater.ts",
     "./environment-doctor": "./src/environmentDoctor.ts",
     "./sessionImport": "./src/sessionImport.ts",
     "./issueAutoFix": "./src/issueAutoFix.ts",

@@ -641,6 +641,14 @@ describe("settings mutation authorization", () => {
             patch: { requireConnectDeviceApproval: false },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
+            patch: { sonySpeakerAddress: "192.168.1.50" },
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthEnvironmentMaintainScope });
+        expect(requiredScopeForRpcMethod(WS_METHODS.serverControlSony)).toBe(
+          AuthEnvironmentMaintainScope,
+        );
         // A reference names any secret the store holds, and the host entry names where it goes.
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({

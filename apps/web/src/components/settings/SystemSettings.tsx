@@ -28,6 +28,7 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ProviderLibrary } from "./ProviderLibrary";
+import { SonyHomeTheater } from "./SonyHomeTheater";
 import { SystemStorage } from "./SystemStorage";
 
 function systemSection(hash: string) {
@@ -204,6 +205,7 @@ function SystemSettingsBody({
             />
           </SettingsSection>
 
+          <SonyHomeTheater environmentId={environmentId} />
           {summary ? (
             <SettingsSection
               title={gt`Disks`}

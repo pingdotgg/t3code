@@ -59,6 +59,13 @@ final class NotchIslandController {
             self?.closeChat()
             self?.collapse()
         }
+        model.onSony = { [weak self] sony, action in
+            guard let self, self.model.snapshot.sony == sony, !sony.busy else { return }
+            self.emitter.emit([
+                "type": "sony", "action": action,
+                "environmentId": sony.environmentId, "expectedAddress": sony.expectedAddress,
+            ])
+        }
         model.onOpenApp = { [weak self] in
             self?.emitter.emit(["type": "island-open-app"])
             self?.collapse()

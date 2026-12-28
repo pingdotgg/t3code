@@ -8,6 +8,9 @@ const decodeLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       type: Schema.String,
+      environmentId: Schema.optionalKey(Schema.String),
+      expectedAddress: Schema.optionalKey(Schema.String),
+      action: Schema.optionalKey(Schema.String),
       threadId: Schema.optionalKey(Schema.String),
       text: Schema.optionalKey(Schema.String),
       dispatchMode: Schema.optionalKey(Schema.String),
@@ -31,6 +34,7 @@ export function parseIslandCommand(line: string, active: string | null) {
   if (
     !command ||
     command.type === "close" ||
+    command.type === "sony" ||
     command.type === "open" ||
     command.type === "navigate"
   )

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { SonyAction, SonySpeakerAddress } from "./sonyHomeTheater.ts";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
@@ -1201,6 +1202,31 @@ export const DesktopNotchIslandSnapshot = Schema.Struct({
   failed: Schema.Int,
   rows: Schema.Array(DesktopNotchIslandRow).check(Schema.isMaxLength(4)),
   mediaControls: Schema.optionalKey(Schema.Boolean),
+  sony: Schema.optionalKey(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      expectedAddress: SonySpeakerAddress,
+      title: Schema.String,
+      refresh: Schema.String,
+      busy: Schema.Boolean,
+      status: Schema.NullOr(Schema.String),
+      error: Schema.NullOr(Schema.String),
+      mute: Schema.NullOr(
+        Schema.Struct({ action: Schema.Literals(["mute", "unmute"]), label: Schema.String }),
+      ),
+      levels: Schema.Array(
+        Schema.Struct({
+          channel: Schema.Literals(["subwoofer", "rear", "volume"]),
+          value: Schema.Int,
+          down: Schema.NullOr(SonyAction),
+          up: Schema.NullOr(SonyAction),
+          decrease: Schema.String,
+          increase: Schema.String,
+          label: Schema.String,
+        }),
+      ).check(Schema.isMaxLength(3)),
+    }),
+  ),
 });
 export type DesktopNotchIslandSnapshot = typeof DesktopNotchIslandSnapshot.Type;
 export const DesktopNotchIslandChat = Schema.Struct({
@@ -1232,6 +1258,12 @@ export const DesktopNotchIslandChat = Schema.Struct({
 });
 export type DesktopNotchIslandChat = typeof DesktopNotchIslandChat.Type;
 export const DesktopNotchIslandChatCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("sony"),
+    environmentId: EnvironmentId,
+    expectedAddress: SonySpeakerAddress,
+    action: SonyAction,
+  }),
   Schema.Struct({ type: Schema.Literal("close") }),
   Schema.Struct({
     type: Schema.Literals(["open", "popout", "navigate", "stop"]),

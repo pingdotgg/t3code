@@ -149,6 +149,12 @@ On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for co
 
 ## 10. Live Progress & ETA Reporter + Companion Rust Crate (`akcode-progress`)
 
+### Sony home theater
+
+In **Settings → System → Performance**, enter the speaker’s private IPv4 address and enable control on a trusted network. The selected host connects over unencrypted HTTP. Refresh to see the controls your speaker supports. On a Mac, you can also show these controls in the notch. Disable the integration to forget the address.
+
+![Sony home theater](./screenshots/ak-dark-sony.png)
+
 <p align="center">
   <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
 </p>

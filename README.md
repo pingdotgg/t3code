@@ -120,6 +120,12 @@ On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for co
   </tr>
 </table>
 
+### Sony home theater
+
+In **Settings → System → Performance**, enter the speaker’s private IPv4 address and enable control on a trusted network. The selected host connects over unencrypted HTTP. Refresh to see the controls your speaker supports. On a Mac, you can also show these controls in the notch. Disable the integration to forget the address.
+
+![Sony home theater](./docs/screenshots/ak-dark-sony.png)
+
 ### Build history
 
 Follow current work above the composer. Open **Thread details → Build history** to review completed runs and expand their lanes.
