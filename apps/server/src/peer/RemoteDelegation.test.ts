@@ -37,7 +37,6 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -51,7 +50,6 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1088,6 +1086,7 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     const server = Context.get(here, McpServer.McpServer);
     return {
+      linking,
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
       remote: Context.get(here, RemoteDelegation.RemoteDelegation),
@@ -1778,7 +1777,13 @@ it.effect.each([
         yield* linkTo(a.links, sharedBox, "full-access");
         yield* seedParent(a);
         if (expire) {
-          yield* TestClock.adjust(Duration.days(31));
+          // Expire the stored link outright. Advancing the test clock past its lifetime replays
+          // every periodic timer on the way, which can outlast the project test timeout.
+          const sql = Context.get(a.linking, SqlClient.SqlClient);
+          yield* sql`
+            UPDATE peer_environment_links SET expires_at = linked_at
+            WHERE environment_id = ${box.environmentId}
+          `;
         }
         yield* Ref.set(privateBox.bearers, []);
         yield* Ref.set(sharedBox.bearers, []);
