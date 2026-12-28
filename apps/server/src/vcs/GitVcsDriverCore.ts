@@ -11415,11 +11415,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         {
           env: { GIT_NO_LAZY_FETCH: "1" },
+          allowNonZeroExit: true,
           maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
           appendTruncationMarker: true,
         },
       );
-      if (objects.stdoutTruncated) return false;
+      if (objects.exitCode !== 0 || objects.stdoutTruncated) return false;
       const missing = Array.from(
         objects.stdout.matchAll(/^\?([0-9a-f]{40}(?:[0-9a-f]{24})?)\r?$/gm),
         (match) => match[1]!,
@@ -11439,9 +11440,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           cause,
         });
       // Only this recovery writes here. A timeout can leave a partial pack behind.
-      const privateObjects = yield* fileSystem
-        .makeTempDirectoryScoped({ directory: objectsPath, prefix: "tmp_objdir-t3code-" })
-        .pipe(Effect.mapError(objectDirectoryError));
+      // makeTempDirectoryScoped dies when removal fails, which would discard a finished download.
+      const privateObjects = yield* Effect.acquireRelease(
+        fileSystem
+          .makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" })
+          .pipe(Effect.mapError(objectDirectoryError)),
+        (directory) =>
+          fileSystem
+            .remove(directory, { recursive: true, force: true })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not remove a worktree download's object directory", cause),
+              ),
+            ),
+      );
       const directories = yield* runGitStdout(operation, cwd, ["count-objects", "-v"]);
       const env = {
         ...(yield* upstreamRefreshEnvironment),
