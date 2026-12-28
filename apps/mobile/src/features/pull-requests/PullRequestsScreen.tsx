@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-query";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -21,7 +21,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
+import {
+  NativePrimaryColumnContext,
+  NativeWorkspaceTabActivityContext,
+} from "../../native/v5-workspace-context";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
@@ -35,7 +38,7 @@ import {
 } from "./PullRequestListFilters";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { pullRequestViewMatches } from "./pullRequestSavedViews";
-import { usePullRequestList } from "./usePullRequestList";
+import { usePullRequestList, usePullRequestListRefresh } from "./usePullRequestList";
 import { usePullRequestListControls } from "./usePullRequestListControls";
 import { usePullRequestListActions } from "./usePullRequestListActions";
 import {
@@ -50,6 +53,7 @@ import {
   withoutScratchProjectScope,
   pullRequestProjectChoices,
 } from "./pullRequestList";
+import { useAppActive } from "../../lib/appState";
 import { useDebouncedValue } from "../../state/queries";
 import {
   useWorkspaceTabControls,
@@ -193,6 +197,12 @@ export function PullRequestsScreen(
   );
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
+  const focused = useIsFocused();
+  const appActive = useAppActive();
+  // A retained tab stays mounted while another tab is shown.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  // The sidebar's route stays unfocused under the page beside it.
+  usePullRequestListRefresh(targets, (focused || sidebar) && tabActive && appActive);
   const selectedKey = props.selectedPullRequestKey ?? primaryColumn?.selectedPullRequestKey;
   const connectedKey = connectedTargets.map((target) => target.environmentId).join("\n");
   const connectedEnvironmentIds = useMemo(
@@ -435,7 +445,15 @@ export function PullRequestsScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
-          ) : readFailed ? null : (
+          ) : readFailed ? (
+            <View className="items-center py-12">
+              <Button
+                label={gt`Try again`}
+                disabled={result.refreshing}
+                onPress={result.onRefresh}
+              />
+            </View>
+          ) : (
             <View className="px-8 py-12">
               <EmptyState
                 title={
@@ -457,6 +475,9 @@ export function PullRequestsScreen(
                       ? gt`Pull requests from the selected environments' projects appear here.`
                       : gt`Add an environment in Settings to browse its pull requests.`)
                 }
+                {...(result.error && connectedTargets.length > 0
+                  ? { actionLabel: gt`Try again`, onAction: result.onRefresh }
+                  : {})}
                 variant="plain"
               />
             </View>

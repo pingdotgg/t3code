@@ -266,23 +266,23 @@ export const PullRequestRowLegacy = Schema.Struct({
 export interface PullRequestRowLegacy extends Schema.Struct.Type<typeof PullRequestRowLegacy.fields> {}
 
 /** Represents the rollup for both the check runs and status for a commit. */
-export const StatusCheckRollup = Schema.Struct({
+export const CommitStatusCheckRollupStatusCheckRollup = Schema.Struct({
   /** The combined status for the commit. */
   state: GraphQL.enumLiterals(Shared.StatusState.literals)
 })
-export interface StatusCheckRollup extends Schema.Struct.Type<typeof StatusCheckRollup.fields> {}
+export interface CommitStatusCheckRollupStatusCheckRollup extends Schema.Struct.Type<typeof CommitStatusCheckRollupStatusCheckRollup.fields> {}
 
 /** Represents a Git commit. */
-export const Commit = Schema.Struct({
+export const CommitCommit = Schema.Struct({
   /** Check and Status rollup information for this commit. */
-  statusCheckRollup: Schema.NullOr(StatusCheckRollup)
+  statusCheckRollup: Schema.NullOr(CommitStatusCheckRollupStatusCheckRollup)
 })
-export interface Commit extends Schema.Struct.Type<typeof Commit.fields> {}
+export interface CommitCommit extends Schema.Struct.Type<typeof CommitCommit.fields> {}
 
 /** Represents a Git commit part of a pull request. */
 export const PullRequestCommit = Schema.Struct({
   /** The Git commit object */
-  commit: Commit
+  commit: CommitCommit
 })
 export interface PullRequestCommit extends Schema.Struct.Type<typeof PullRequestCommit.fields> {}
 
@@ -329,7 +329,7 @@ export interface PullRequestStackEntry extends Schema.Struct.Type<typeof PullReq
  */
 export const PullRequestRowDotCom = Schema.Struct({
   /** Check and Status rollup information for the PR's head ref. */
-  statusCheckRollup: Schema.NullOr(StatusCheckRollup),
+  statusCheckRollup: Schema.NullOr(CommitStatusCheckRollupStatusCheckRollup),
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
   stack: Schema.NullOr(PullRequestStack),
   /** The stack entry for this Pull Request, or null if it is not part of a stack */
@@ -345,6 +345,45 @@ export const PageInfo = Schema.Struct({
   endCursor: Schema.NullOr(Schema.String)
 })
 export interface PageInfo extends Schema.Struct.Type<typeof PageInfo.fields> {}
+
+/** A check run. */
+export const CheckRun = Schema.Struct({
+  __typename: Schema.Literal("CheckRun"),
+  /** The name of the check for this check run. */
+  name: Schema.String
+})
+export interface CheckRun extends Schema.Struct.Type<typeof CheckRun.fields> {}
+
+/** Represents an individual commit status context */
+export const StatusContext = Schema.Struct({
+  __typename: Schema.Literal("StatusContext"),
+  /** The name of this status context. */
+  context: Schema.String
+})
+export interface StatusContext extends Schema.Struct.Type<typeof StatusContext.fields> {}
+
+/** Types that can be inside a StatusCheckRollup context. */
+export const StatusCheckRollupContextOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.StatusCheckRollupContext>()(["CheckRun", "StatusContext"])
+})
+export interface StatusCheckRollupContextOther extends Schema.Struct.Type<typeof StatusCheckRollupContextOther.fields> {}
+
+/**
+ * `fragment ReportedCheckNames on StatusCheckRollupContextConnection`
+ *
+ * The connection type for StatusCheckRollupContext.
+ */
+export const ReportedCheckNames = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    CheckRun,
+    StatusContext,
+    StatusCheckRollupContextOther
+  ])))),
+  /** Information to aid in pagination. */
+  pageInfo: PageInfo
+})
+export interface ReportedCheckNames extends Schema.Struct.Type<typeof ReportedCheckNames.fields> {}
 
 /** A repository pull request. */
 export const PullRequestSearchSearchNodesPullRequest = Schema.Struct({
@@ -753,5 +792,75 @@ export declare namespace PullRequestSearchMoved {
   export type Result = typeof PullRequestSearchMoved.result.Type
 }
 
+/** Represents the rollup for both the check runs and status for a commit. */
+export const NodesStatusCheckRollupStatusCheckRollup = Schema.Struct({
+  /** A list of status contexts and check runs for this commit. */
+  contexts: ReportedCheckNames
+})
+export interface NodesStatusCheckRollupStatusCheckRollup extends Schema.Struct.Type<typeof NodesStatusCheckRollupStatusCheckRollup.fields> {}
+
+/** Represents a Git commit. */
+export const PotentialMergeCommitCommit = Schema.Struct({
+  /** Check and Status rollup information for this commit. */
+  statusCheckRollup: Schema.NullOr(NodesStatusCheckRollupStatusCheckRollup)
+})
+export interface PotentialMergeCommitCommit extends Schema.Struct.Type<typeof PotentialMergeCommitCommit.fields> {}
+
+/** A repository pull request. */
+export const PullRequestReportedChecksNodesPullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID,
+  /** Identifies the date and time when the object was last updated. */
+  updatedAt: Shared.DateTime,
+  /** Check and Status rollup information for the PR's head ref. */
+  statusCheckRollup: Schema.NullOr(NodesStatusCheckRollupStatusCheckRollup),
+  /**
+   * The commit that GitHub automatically generated to test if this pull request
+   * could be merged. This field will not return a value if the pull request is
+   * merged, or if the test merge commit is still being generated. See the
+   * `mergeable` field for more details on the mergeability of the pull request.
+   */
+  potentialMergeCommit: Schema.NullOr(PotentialMergeCommitCommit)
+})
+export interface PullRequestReportedChecksNodesPullRequest extends Schema.Struct.Type<typeof PullRequestReportedChecksNodesPullRequest.fields> {}
+
+/** An object with an ID. */
+export const NodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["PullRequest"])
+})
+export interface NodeOther extends Schema.Struct.Type<typeof NodeOther.fields> {}
+
+/** `query PullRequestReportedChecks` */
+export const PullRequestReportedChecks = GraphQL.query("PullRequestReportedChecks", {
+  document: {
+    variables: [
+      { name: "ids", body: "[ID!]!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on PullRequest{id updatedAt statusCheckRollup{contexts(first:100 after:$", "after", "){...ReportedCheckNames}}potentialMergeCommit{statusCheckRollup{contexts(first:100){...ReportedCheckNames}}}}}"] }
+    ],
+    fragments: [
+      { name: "ReportedCheckNames", body: ["on StatusCheckRollupContextConnection{nodes{__typename...on CheckRun{name}...on StatusContext{context}}pageInfo{hasNextPage endCursor}}"] }
+    ]
+  },
+  variables: {
+    ids: Schema.Array(Shared.ID),
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** Lookup nodes by a list of IDs. */
+    nodes: Schema.Array(Schema.NullOr(Schema.Union([
+      PullRequestReportedChecksNodesPullRequest,
+      NodeOther
+    ])))
+  })
+})
+export declare namespace PullRequestReportedChecks {
+  export type Variables = typeof PullRequestReportedChecks.variables.Type
+  export type Result = typeof PullRequestReportedChecks.result.Type
+}
+
 /** Every operation in pullRequestListings.graphql. */
-export const PullRequestListingsGraphQLGroup = GraphQLGroup.make(PullRequestSearch, PullRequestSearchLegacy, PullRequestList, PullRequestListLegacy, PullRequestSearchWithStacks, PullRequestSearchMoved)
+export const PullRequestListingsGraphQLGroup = GraphQLGroup.make(PullRequestSearch, PullRequestSearchLegacy, PullRequestList, PullRequestListLegacy, PullRequestSearchWithStacks, PullRequestSearchMoved, PullRequestReportedChecks)

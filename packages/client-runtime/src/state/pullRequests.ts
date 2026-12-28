@@ -58,6 +58,7 @@ import {
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
+  isStale,
   revalidateOnMount,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
@@ -96,6 +97,27 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
+const PULL_REQUEST_LIST_REFRESH_INTERVAL_MS = 65_000;
+
+/**
+ * Keeps lists current while a screen shows them: no server event reports what changes on the host.
+ * Not an interval of the query, which a screen behind another one keeps mounted. Returns the stop.
+ */
+export function refreshPullRequestListsWhileShown(
+  registry: AtomRegistry.AtomRegistry,
+  lists: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<PullRequestListResult, unknown>>>,
+): () => void {
+  const refresh = (isDue: (result: AsyncResult.AsyncResult<unknown, unknown>) => boolean) => {
+    for (const list of lists) {
+      const result = registry.get(list);
+      if (!result.waiting && isDue(result)) registry.refresh(list);
+    }
+  };
+  refresh((result) => isStale(result, PULL_REQUEST_LIST_REFRESH_INTERVAL_MS));
+  // oxlint-disable-next-line effecttsgo/global-timers -- runs for a mounted screen, outside an Effect runtime.
+  const timer = setInterval(() => refresh(() => true), PULL_REQUEST_LIST_REFRESH_INTERVAL_MS);
+  return () => clearInterval(timer);
+}
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,

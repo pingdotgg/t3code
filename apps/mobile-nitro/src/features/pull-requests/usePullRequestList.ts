@@ -5,6 +5,7 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  refreshPullRequestListsWhileShown,
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   executeAtomQuery,
@@ -19,7 +20,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
@@ -211,6 +212,20 @@ const statsBatchFamily = Atom.family((key: string) => {
 
 const settledError = (result: AsyncResult.AsyncResult<string | null, never>) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
+
+export function usePullRequestListRefresh(
+  targets: ReadonlyArray<PullRequestListTarget>,
+  shown: boolean,
+) {
+  const scopeKey = JSON.stringify(targets);
+  useEffect(() => {
+    if (!shown) return;
+    const lists = (JSON.parse(scopeKey) as ReadonlyArray<PullRequestListTarget>).map(
+      pullRequests.list,
+    );
+    return refreshPullRequestListsWhileShown(appAtomRegistry, lists);
+  }, [scopeKey, shown]);
+}
 
 export function usePullRequestList(
   targets: ReadonlyArray<PullRequestListTarget>,

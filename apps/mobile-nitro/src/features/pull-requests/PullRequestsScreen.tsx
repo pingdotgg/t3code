@@ -37,6 +37,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -55,7 +56,7 @@ import {
   ForgeListNotice,
   ForgeListRowSkeleton,
 } from "../forge/ForgeListRow.tsx";
-import { ListMessage } from "../forge/ForgeUI.tsx";
+import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import {
@@ -72,7 +73,7 @@ import {
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
-import { usePullRequestList } from "./usePullRequestList.ts";
+import { usePullRequestList, usePullRequestListRefresh } from "./usePullRequestList.ts";
 import { usePullRequestListControls } from "./usePullRequestListControls.ts";
 
 type Rows = {
@@ -82,7 +83,13 @@ type Rows = {
     readonly selected: boolean;
   };
   notice: { readonly message: string };
-  message: { readonly icon: string; readonly title: string; readonly detail: string };
+  message: {
+    readonly icon: string;
+    readonly title: string;
+    readonly detail: string;
+    readonly retry?: boolean;
+  };
+  retry: Record<string, never>;
   skeleton: { readonly index: number };
   more: { readonly loading: boolean; readonly error: string | null };
 };
@@ -127,7 +134,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
-    left.data.detail === right.data.detail,
+    left.data.detail === right.data.detail &&
+    left.data.retry === right.data.retry,
+  retry: () => true,
   skeleton: (left, right) => left.data.index === right.data.index,
   more: (left, right) =>
     left.data.loading === right.data.loading && left.data.error === right.data.error,
@@ -149,7 +158,25 @@ function sameListItem<Key extends keyof Rows & string>(
 const LoadMoreContext = createContext<{
   readonly loadMore: () => void;
   readonly retry: () => void;
-}>({ loadMore: () => {}, retry: () => {} });
+  readonly refresh: () => void;
+}>({ loadMore: () => {}, retry: () => {}, refresh: () => {} });
+
+function MessageRow({ retry, ...message }: Rows["message"]) {
+  const m = useMessages();
+  const { refresh } = useContext(LoadMoreContext);
+  return (
+    <ListMessage
+      {...message}
+      {...(retry ? { actionLabel: m(msg("Try again")), onAction: refresh } : {})}
+    />
+  );
+}
+
+function RetryRow() {
+  const m = useMessages();
+  const { refresh } = useContext(LoadMoreContext);
+  return <TextButton label={m(msg("Try again"))} onPress={refresh} />;
+}
 
 function MoreRow(props: Rows["more"]) {
   const { loadMore, retry } = useContext(LoadMoreContext);
@@ -169,9 +196,8 @@ const renderers: ListRenderers<Rows> = {
     <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
-  message: ({ item }) => (
-    <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
-  ),
+  message: ({ item }) => <MessageRow {...item.data} />,
+  retry: () => <RetryRow />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   more: ({ item }) => <MoreRow loading={item.data.loading} error={item.data.error} />,
 };
@@ -225,6 +251,9 @@ export function PullRequestsScreen() {
     [input, serving],
   );
   const list = usePullRequestList(targets, environments);
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  usePullRequestListRefresh(targets, focused && foreground);
   const listing = list.listing;
   const coveredRepositories = useMemo(
     () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
@@ -347,6 +376,7 @@ export function PullRequestsScreen() {
                   icon: "exclamationmark.triangle",
                   title: m(msg("Couldn't load pull requests")),
                   detail: list.failures.join("\n"),
+                  retry: true,
                 }
               : {
                   icon: "arrow.triangle.pull",
@@ -393,7 +423,7 @@ export function PullRequestsScreen() {
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
           : readFailed
-            ? []
+            ? [{ type: "retry" as const, key: "retry", data: {} }]
             : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
             type: "pullRequest" as const,
@@ -448,8 +478,9 @@ export function PullRequestsScreen() {
     () => ({
       loadMore: () => loadMore(false),
       retry: () => loadMore(true),
+      refresh: onRefresh,
     }),
-    [loadMore],
+    [loadMore, onRefresh],
   );
   const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(

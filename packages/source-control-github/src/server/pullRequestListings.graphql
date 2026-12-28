@@ -280,3 +280,41 @@ query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: 
     }
   }
 }
+
+# Whether the required checks of a row reported, which its rollup leaves out. Only names, and only
+# for the rows in question: over a hundred rows this alone takes longer than the search.
+query PullRequestReportedChecks($ids: [ID!]!, $after: String) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id
+      updatedAt
+      statusCheckRollup {
+        contexts(first: 100, after: $after) {
+          ...ReportedCheckNames
+        }
+      }
+      potentialMergeCommit {
+        statusCheckRollup {
+          contexts(first: 100) {
+            ...ReportedCheckNames
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment ReportedCheckNames on StatusCheckRollupContextConnection {
+  nodes {
+    ... on CheckRun {
+      name
+    }
+    ... on StatusContext {
+      context
+    }
+  }
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+}

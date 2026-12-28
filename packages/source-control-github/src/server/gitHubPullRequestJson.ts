@@ -65,6 +65,7 @@ import {
   PullRequestSearch,
   PullRequestSearchMoved,
   PullRequestSearchWithStacks,
+  type PullRequestReportedChecksNodesPullRequest,
 } from "./pullRequestListings.graphql.ts";
 import type { PullRequestActionSummaryBase } from "./pullRequestMutations.graphql.ts";
 import type {
@@ -804,13 +805,13 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
   });
 }
 
-type CheckRules = Partial<PullRequestRefUpdateRule> & {
+export type CheckRules = Partial<PullRequestRefUpdateRule> & {
   readonly rules?: PullRequestMergeRules | null;
 };
 
 // GitHub's rollup only lists checks that reported. Compare the raw names before deduplication
 // qualifies jobs with their workflow names. A skipped matrix can leave every shard unreported.
-function missingRequiredChecks(
+export function missingRequiredChecks(
   ref: CheckRules | null | undefined,
   reported: ReadonlyArray<CheckFields>,
 ): ReadonlyArray<CheckFields> {
@@ -1115,6 +1116,32 @@ function rollupStates(nodes: ReadonlyArray<RolledUp>): ReadonlyArray<CheckFields
 const commitRollupStates = (commits: {
   readonly nodes: ReadonlyArray<{ readonly commit: RolledUp } | null> | null;
 }) => rollupStates(nodesOf(commits).map(({ commit }) => commit));
+
+/**
+ * The required checks that reported for a listed row, or null when GitHub did not say. Whether
+ * more of them follow on another page is `after`.
+ */
+export function toReportedRequiredChecks(
+  pr: PullRequestReportedChecksNodesPullRequest,
+  required: ReadonlyArray<string>,
+): { readonly names: ReadonlyArray<string>; readonly after: string | null } | null {
+  const merge = pr.potentialMergeCommit?.statusCheckRollup;
+  const contexts = (merge ?? pr.statusCheckRollup)?.contexts;
+  if (contexts == null) return null;
+  const reported = new Set(
+    nodesOf(contexts).map((node) =>
+      trimmed("name" in node ? node.name : "context" in node ? node.context : null),
+    ),
+  );
+  const names = required.filter((name) => reported.has(name));
+  if (names.length === required.length || !contexts.pageInfo.hasNextPage) {
+    return { names, after: null };
+  }
+  // Only the head's checks are paged; a merge commit with this many cannot be judged here.
+  return merge == null && contexts.pageInfo.endCursor !== null
+    ? { names, after: contexts.pageInfo.endCursor }
+    : null;
+}
 
 export interface GitHubPullRequestSearchItem extends GitHubPullRequestListItem {
   readonly repository: string;

@@ -73,6 +73,7 @@ import {
   PullRequestBatchesGraphQLGroup,
   type NodesPullRequest,
 } from "./pullRequestBatches.graphql.ts";
+import { PullRequestReportedChecks } from "./pullRequestListings.graphql.ts";
 import {
   PullRequestMutationsGraphQLGroup,
   type PullRequestActionSummaryBase,
@@ -160,6 +161,9 @@ import {
   type GitHubWorkflowRunPage,
   type GitHubPullRequestListItem,
   type GitHubPullRequestSearchItem,
+  type CheckRules,
+  missingRequiredChecks,
+  toReportedRequiredChecks,
   type GitHubPullRequestStack,
   type GitHubReviewThreadComments,
   type GitHubWorkflowRunApproval,
@@ -625,6 +629,11 @@ export interface GitHubPullRequestStat {
 
 /** Four parallel batches of 25 took ~2.1s; one batch of 100 took ~5.2s. */
 const STAT_ALIASES_PER_REQUEST = 25;
+/** GitHub resolves the rows of a request in turn: 80 take 2s together and 0.8s in tens. */
+const REPORTED_CHECKS_ROWS = 10;
+const REPORTED_CHECKS_MAX_PAGES = 10;
+/** `updatedAt` has whole seconds, so a push can follow in the second a row was read. */
+const REPORTED_CHECKS_SETTLE_MS = 30_000;
 // Cache checks stagger reads across scheduler ticks; allow time to batch.
 const SUMMARY_BATCH_WINDOW = "10 millis";
 
@@ -1290,7 +1299,7 @@ function resolveGitHubMergeMethod(
 
 interface MergeRuleRef {
   readonly rules?: PullRequestMergeRules | null | undefined;
-  readonly refUpdateRule?: { readonly requiresLinearHistory: boolean } | null | undefined;
+  readonly refUpdateRule?: CheckRules["refUpdateRule"] | undefined;
 }
 
 // graphqlgen omits introspection fields. GHES 3.12 added this type alongside review
@@ -1311,6 +1320,7 @@ const PullRequestGraphQLGroup = GraphQLGroup.merge(
     LenientPullRequestSearchWithStacks,
     LenientPullRequestList,
     LenientPullRequestListLegacy,
+    PullRequestReportedChecks,
   ),
   PullRequestReadsGraphQLGroup,
   PullRequestReviewsGraphQLGroup,
@@ -2741,6 +2751,136 @@ export const make = Effect.gen(function* () {
   }).pipe(RequestResolver.batchN(FILES_VIEWED_PER_REQUEST));
   const lists = yield* GitHubPullRequestLists.make;
 
+  const requiredChecksByBranch = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "5 minutes",
+    lookup: (_key: string) => Effect.succeed<ReadonlyArray<string>>([]),
+  });
+  // Checks never leave a commit, and a push moves `updatedAt`.
+  const reportedChecksByRow = yield* Cache.make({
+    capacity: 2048,
+    lookup: (_key: string) => Effect.succeed<ReadonlyArray<string>>([]),
+  });
+
+  const readRequiredChecks = Effect.fn("GitHubPullRequestApi.readRequiredChecks")(function* (
+    target: Parameters<typeof readBranchRules>[0],
+    branch: string,
+  ) {
+    const key = `${yield* refusalKey(target)}\0${branch}`;
+    const held = yield* Cache.getOption(requiredChecksByBranch, key);
+    if (Option.isSome(held)) return held.value;
+    const { ref, rules } = yield* readBranchRules(target, branch);
+    const required = missingRequiredChecks(
+      { refUpdateRule: ref?.refUpdateRule ?? null, rules },
+      [],
+    ).flatMap(({ name }) => (name == null ? [] : [name]));
+    yield* Cache.set(requiredChecksByBranch, key, required);
+    return required;
+  });
+
+  /**
+   * GitHub's rollup counts only checks that reported, so a green row can still wait for a required
+   * one. Reads the names only for green rows whose base branch requires checks, and never again
+   * once all of those reported. A row that GitHub does not answer for has no known state.
+   */
+  const withMissingRequiredChecks = Effect.fn("GitHubPullRequestApi.withMissingRequiredChecks")(
+    function* <Item extends GitHubPullRequestListItem>(
+      target: { readonly cwd: string; readonly host: string; readonly operation: string },
+      items: ReadonlyArray<Item>,
+      repositoryOf: (item: Item) => string,
+    ) {
+      if (target.host.toLowerCase() !== "github.com") return items;
+      const green = items.filter((item) => item.state === "open" && item.checksState === "passing");
+      const branchOf = (item: Item) =>
+        `${repositoryOf(item).trim().toLowerCase()}\0${item.baseBranch}`;
+      const branches = new Map(green.map((item) => [branchOf(item), item]));
+      const requiredByBranch = new Map(
+        yield* Effect.forEach(
+          branches,
+          ([branch, item]) =>
+            readRequiredChecks({ ...target, repository: repositoryOf(item) }, item.baseBranch).pipe(
+              // Nothing says that a check is missing, so the rollup stands.
+              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+              Effect.map((required) => [branch, required] as const),
+            ),
+          { concurrency: 8 },
+        ),
+      );
+      const rowKey = (item: Item) => `${item.nodeId}\0${item.updatedAt}`;
+      const waiting = new Map<string, { readonly item: Item; readonly required: Array<string> }>();
+      for (const item of green) {
+        const required = requiredByBranch.get(branchOf(item)) ?? [];
+        if (required.length === 0 || !item.nodeId) continue;
+        const held = yield* Cache.getOption(reportedChecksByRow, rowKey(item));
+        const missing = required.filter(
+          (name) => !Option.exists(held, (reported) => reported.includes(name)),
+        );
+        if (missing.length > 0) waiting.set(item.nodeId, { item, required: missing });
+      }
+      if (waiting.size === 0) return items;
+
+      const states = new Map<string, "passing" | "pending">();
+      const readNames = (
+        ids: ReadonlyArray<string>,
+        after: string | null,
+        page: number,
+      ): Effect.Effect<void> =>
+        client.PullRequestReportedChecks({ ids, after }, { partial: true }).pipe(
+          graphql(target),
+          Effect.flatMap(({ data }) =>
+            Effect.forEach(
+              data.nodes,
+              Effect.fnUntraced(function* (node) {
+                const row = node?.__typename === "PullRequest" ? waiting.get(node.id) : undefined;
+                if (node?.__typename !== "PullRequest" || row === undefined) return;
+                const reported = toReportedRequiredChecks(node, row.required);
+                if (reported === null) return;
+                const missing = row.required.filter((name) => !reported.names.includes(name));
+                if (missing.length > 0 && reported.after !== null) {
+                  waiting.set(node.id, { ...row, required: missing });
+                  if (page < REPORTED_CHECKS_MAX_PAGES) {
+                    yield* readNames([node.id], reported.after, page + 1);
+                  }
+                  return;
+                }
+                states.set(node.id, missing.length > 0 ? "pending" : "passing");
+                const now = yield* Clock.currentTimeMillis;
+                if (
+                  missing.length === 0 &&
+                  node.updatedAt === row.item.updatedAt &&
+                  now >= Date.parse(node.updatedAt) + REPORTED_CHECKS_SETTLE_MS
+                ) {
+                  yield* Cache.set(
+                    reportedChecksByRow,
+                    rowKey(row.item),
+                    requiredByBranch.get(branchOf(row.item)) ?? [],
+                  );
+                }
+              }),
+              { concurrency: "unbounded", discard: true },
+            ),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("Pull request required checks could not be read", {
+              operation: target.operation,
+              host: target.host,
+              error: error._tag,
+            }),
+          ),
+        );
+      yield* Effect.forEach(
+        Arr.chunksOf([...waiting.keys()], REPORTED_CHECKS_ROWS),
+        (ids) => readNames(ids, null, 1),
+        { concurrency: "unbounded", discard: true },
+      );
+      return items.map((item) =>
+        item.nodeId && waiting.has(item.nodeId)
+          ? { ...item, checksState: states.get(item.nodeId) ?? null }
+          : item,
+      );
+    },
+  );
+
   return GitHubPullRequestApi.of({
     withVerifiedCredential,
     revalidateChecks,
@@ -2872,7 +3012,17 @@ export const make = Effect.gen(function* () {
                 host: input.host,
                 operation: "listPullRequestStackMemberships",
               }),
-              Effect.map((items) => ({ ...batch, items })),
+              Effect.zipWith(
+                withMissingRequiredChecks(target, batch.items, () => input.repository),
+                (stacked, checked) => ({
+                  ...batch,
+                  items: stacked.map((item, index) => ({
+                    ...item,
+                    checksState: checked[index]?.checksState ?? null,
+                  })),
+                }),
+                { concurrent: true },
+              ),
             ),
         ),
       );
@@ -2964,7 +3114,11 @@ export const make = Effect.gen(function* () {
           !seenAt.has(`${item.repository.trim().toLowerCase()}#${item.number}`),
       );
       return {
-        items: items.slice(0, input.limit),
+        items: yield* withMissingRequiredChecks(
+          { cwd: input.cwd, host: input.host, operation: "searchPullRequests" },
+          items.slice(0, input.limit),
+          (item) => item.repository,
+        ),
         truncated:
           truncated || endedShort || rawCount - (rawItems.length - items.length) > input.limit,
       };

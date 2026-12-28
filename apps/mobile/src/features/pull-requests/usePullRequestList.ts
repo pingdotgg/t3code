@@ -4,6 +4,7 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  refreshPullRequestListsWhileShown,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
@@ -20,7 +21,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, getMessages, msg, useMessages } from "gt-react-native";
-import { use, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   composerPullRequests,
@@ -197,6 +198,17 @@ const sessionsFamily = Atom.family((scopeKey: string) =>
 
 const settledError = (result: AsyncResult.AsyncResult<string | null, never>) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
+
+export function usePullRequestListRefresh(targets: readonly ListTarget[], shown: boolean) {
+  const registry = use(RegistryContext);
+  const scopeKey = JSON.stringify(targets);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer that re-reads the lists while the screen is shown
+  useEffect(() => {
+    if (!shown) return;
+    const lists = (JSON.parse(scopeKey) as readonly ListTarget[]).map(composerPullRequests.list);
+    return refreshPullRequestListsWhileShown(registry, lists);
+  }, [registry, scopeKey, shown]);
+}
 
 export function usePullRequestList(targets: readonly ListTarget[]) {
   const messages = useMessages();
