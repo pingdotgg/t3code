@@ -85,8 +85,8 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
-// How long a socket with headers has for itself before the ticket path starts beside it. This is
-// also the most that a host which does not open one can add to a connect.
+// How long a socket with headers has for itself before the ticket path starts beside it. This and
+// a second look at the address are the most that a host which does not open one adds to a connect.
 const HEADER_SOCKET_HEAD_START = "1 second";
 
 export interface ConnectionConnectOptions {
@@ -489,14 +489,12 @@ export const make = Effect.gen(function* () {
         yield* reportProgress({ stage: "preparing" });
         const routed = routeEntry(entry, route);
         const address = routeHttpBaseUrl(route);
-        const first = yield* resolver.prepare(
+        const { withTicket, ...first } = yield* resolver.prepare(
           routed,
           address !== null && (yield* needsTicket(address)) ? { socketTicket: true } : undefined,
         );
-        const sentHeaders = first.socketHeaders !== undefined;
-        const headerDpopToken = sentHeaders ? dpopToken(first) : undefined;
         const directBearerToken =
-          sentHeaders && first.httpAuthorization?._tag === "Bearer"
+          first.socketHeaders !== undefined && first.httpAuthorization?._tag === "Bearer"
             ? first.httpAuthorization.token
             : undefined;
         const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
@@ -513,10 +511,12 @@ export const make = Effect.gen(function* () {
           if (address !== null) ticketAddresses.delete(address);
           return opened;
         }).pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
-        const openWithTicket = Effect.gen(function* () {
-          const prepared = yield* resolver.prepare(routed, { socketTicket: true });
+        const openWithTicket = Effect.fnUntraced(function* (
+          ticketed: Effect.Effect<PreparedConnection, ConnectionAttemptError>,
+        ) {
+          const prepared = yield* ticketed;
           // A token that had to be replaced was the reason, not the headers.
-          if (address !== null && dpopToken(prepared) !== headerDpopToken) {
+          if (address !== null && dpopToken(prepared) !== dpopToken(first)) {
             ticketAddresses.delete(address);
           }
           const session = yield* sessions.connect(prepared);
@@ -525,8 +525,10 @@ export const make = Effect.gen(function* () {
         });
         // No request has shown that the host accepts a DPoP credential before an upgrade carries
         // it, and a refused upgrade does not say why. So whatever keeps it from opening, the ticket
-        // path decides how the connect ends, as it does without headers.
-        const openDpop = Effect.gen(function* () {
+        // path goes on from the same preparation and decides how the connect ends.
+        const openDpop = Effect.fnUntraced(function* (
+          ticketed: Effect.Effect<PreparedConnection, ConnectionAttemptError>,
+        ) {
           const scope = yield* Scope.Scope;
           const headerScope = yield* Scope.fork(scope);
           const ticketScope = yield* Scope.fork(scope);
@@ -544,7 +546,7 @@ export const make = Effect.gen(function* () {
             ),
             headersFailed.pipe(
               Effect.timeoutOption(HEADER_SOCKET_HEAD_START),
-              Effect.andThen(openWithTicket),
+              Effect.andThen(openWithTicket(ticketed)),
               Scope.provide(ticketScope),
               Effect.map((opened) => ({ opened, loser: headerScope })),
             ),
@@ -555,7 +557,7 @@ export const make = Effect.gen(function* () {
           return opened;
         });
         const { prepared, session } = yield* Effect.gen(function* () {
-          const opened = headerDpopToken === undefined ? yield* open(first) : yield* openDpop;
+          const opened = yield* withTicket === undefined ? open(first) : openDpop(withTicket);
           yield* opened.session.ready;
           return opened;
         }).pipe(

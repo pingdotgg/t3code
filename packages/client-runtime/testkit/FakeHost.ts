@@ -356,6 +356,7 @@ export interface FakeHost {
     fault:
       | null
       | { readonly status: 503; readonly once?: boolean }
+      | { readonly status: "slow"; readonly delay: Duration.Input }
       | {
           readonly status: 401;
           readonly reason?: string;
@@ -592,17 +593,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     | { readonly mode: "silent" }
     | { readonly mode: "fail"; readonly message?: string } = { mode: "ok" };
 
-  let wsTicketFault:
-    | null
-    | { readonly status: 503; readonly once?: boolean }
-    | {
-        readonly status: 401;
-        readonly reason?: string;
-        readonly dpopFailureReason?: string;
-        readonly credentialFailureReason?: string;
-        readonly traceId?: string;
-        readonly once?: boolean;
-      } = null;
+  let wsTicketFault: Parameters<FakeHost["setWebSocketTicketFault"]>[0] = null;
 
   let tokenExchangeBehavior: Parameters<FakeHost["setTokenExchangeBehavior"]>[0] = null;
 
@@ -694,7 +685,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         url.pathname === "/api/auth/websocket-ticket/rpc" ||
         url.pathname === "/api/auth/websocket-ticket"
       ) {
-        if (wsTicketFault !== null) {
+        if (wsTicketFault?.status === "slow") {
+          yield* Effect.sleep(wsTicketFault.delay);
+        } else if (wsTicketFault !== null) {
           const fault = wsTicketFault;
           if (fault.once) wsTicketFault = null;
           if (fault.status === 503) {

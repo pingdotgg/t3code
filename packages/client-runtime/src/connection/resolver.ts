@@ -56,7 +56,7 @@ export class ConnectionResolver extends Context.Service<
     readonly prepare: (
       entry: ConnectionCatalogEntry,
       options?: PrepareOptions,
-    ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
+    ) => Effect.Effect<PreparedSocket, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
      * too old to connect normally. Only update RPCs may run over it.
@@ -70,6 +70,14 @@ export class ConnectionResolver extends Context.Service<
     >;
   }
 >()("@t3tools/client-runtime/connection/resolver/ConnectionResolver") {}
+
+/** With `socketHeaders`, `withTicket` prepares a socket for the same connection with a ticket. */
+export interface PreparedSocket extends PreparedConnection {
+  readonly withTicket?: Effect.Effect<PreparedConnection, ConnectionAttemptError>;
+}
+
+type AuthorizedConnection = PreparedConnection &
+  Pick<RemoteEnvironmentAuthorization.AuthorizedRemoteEnvironment, "withTicket">;
 
 export interface PrepareOptions {
   /**
@@ -281,29 +289,10 @@ export const make = Effect.gen(function* () {
   const ssh = yield* makeSshBroker();
   const httpClient = yield* HttpClient.HttpClient;
 
-  const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
-    entry: ConnectionCatalogEntry,
-    options?: PrepareOptions,
+  const complete = Effect.fnUntraced(function* (
+    target: ConnectionTarget,
+    authorized: Omit<PreparedConnection, "target">,
   ) {
-    const target: ConnectionTarget = entry.target;
-    yield* Effect.annotateCurrentSpan({
-      "connection.environment.id": target.environmentId,
-      "connection.target.kind": target._tag,
-    });
-    const authorized: PreparedConnection & {
-      readonly descriptor?: ExecutionEnvironmentDescriptor;
-    } = yield* (() => {
-      switch (target._tag) {
-        case "PrimaryConnectionTarget":
-          return primary(target);
-        case "BearerConnectionTarget":
-          return bearer({ ...entry, target }, options);
-        case "RelayConnectionTarget":
-          return relay(target);
-        case "SshConnectionTarget":
-          return ssh({ ...entry, target });
-      }
-    })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
@@ -321,14 +310,37 @@ export const make = Effect.gen(function* () {
     }
     // The descriptor fetch takes time, and the user can turn telemetry off during it.
     const socketUrl = yield* currentClientAnalyticsParams(prepared.socketUrl);
-    return { prepared: { ...prepared, socketUrl }, descriptor };
+    return { prepared: { ...prepared, target, socketUrl }, descriptor };
   });
 
-  const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
+  const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
     options?: PrepareOptions,
   ) {
-    const { prepared, descriptor } = yield* authorize(entry, options);
+    const target: ConnectionTarget = entry.target;
+    yield* Effect.annotateCurrentSpan({
+      "connection.environment.id": target.environmentId,
+      "connection.target.kind": target._tag,
+    });
+    const { withTicket, ...authorized }: AuthorizedConnection = yield* (() => {
+      switch (target._tag) {
+        case "PrimaryConnectionTarget":
+          return primary(target);
+        case "BearerConnectionTarget":
+          return bearer({ ...entry, target }, options);
+        case "RelayConnectionTarget":
+          return relay(target);
+        case "SshConnectionTarget":
+          return ssh({ ...entry, target });
+      }
+    })();
+    return { ...(yield* complete(target, authorized)), withTicket };
+  });
+
+  const forOrchestration = Effect.fnUntraced(function* ({
+    prepared,
+    descriptor,
+  }: Effect.Success<ReturnType<typeof complete>>) {
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
       return yield* compatibilityError;
@@ -338,6 +350,23 @@ export const make = Effect.gen(function* () {
       descriptor,
       socketUrl: appendOrchestrationProtocol(prepared.socketUrl),
     };
+  });
+
+  const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
+    entry: ConnectionCatalogEntry,
+    options?: PrepareOptions,
+  ) {
+    const { withTicket, ...authorized } = yield* authorize(entry, options);
+    const prepared = yield* forOrchestration(authorized);
+    return withTicket === undefined
+      ? prepared
+      : {
+          ...prepared,
+          withTicket: withTicket.pipe(
+            Effect.flatMap((ticketed) => complete(entry.target, ticketed)),
+            Effect.flatMap(forOrchestration),
+          ),
+        };
   });
 
   return ConnectionResolver.of({
