@@ -1200,6 +1200,7 @@ export const DesktopNotchIslandSnapshot = Schema.Struct({
   done: Schema.Int,
   failed: Schema.Int,
   rows: Schema.Array(DesktopNotchIslandRow).check(Schema.isMaxLength(4)),
+  mediaControls: Schema.optionalKey(Schema.Boolean),
 });
 export type DesktopNotchIslandSnapshot = typeof DesktopNotchIslandSnapshot.Type;
 export const DesktopNotchIslandChat = Schema.Struct({

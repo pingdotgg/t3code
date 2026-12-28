@@ -141,6 +141,10 @@ struct NotchIslandView: View {
                         NotchIslandSidebarContent(model: model)
                             .frame(height: NotchIslandGeometry.listHeight(model.listShape))
                             .padding(.top, NotchIslandGeometry.contentTop)
+                        if model.snapshot.mediaControls == true {
+                            NotchIslandMediaView(labels: model.labels)
+                                .frame(height: NotchIslandGeometry.mediaHeight)
+                        }
                     }
                     .padding(.bottom, NotchIslandGeometry.bottomPadding)
                     .padding(.horizontal, NotchIslandGeometry.contentInset)

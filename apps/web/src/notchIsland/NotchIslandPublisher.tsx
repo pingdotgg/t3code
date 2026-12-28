@@ -10,6 +10,7 @@ import { accessEnvironmentsAtom } from "../components/settings/accessEnvironment
 import { environmentCatalog } from "../connection/catalog";
 import { createLocalKeepAliveEnvironmentIdsAtom, environmentThreadShells } from "../state/threads";
 import { useBroadcastModeEnabled } from "../hooks/useBroadcastMode";
+import { useClientSettings } from "../hooks/useSettings";
 import { NotchIslandChatBridge } from "./NotchIslandChatBridge";
 
 const localIdsAtom = createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom);
@@ -46,7 +47,10 @@ export function NotchIslandPublisher() {
   const threads = useQuietThreadShells();
   const projects = useProjects();
   const masked = useBroadcastModeEnabled();
-  const snapshot = masked ? null : buildNotchIslandSnapshot(threads, projects);
+  const mediaControls = useClientSettings((settings) => settings.notchMediaControls);
+  const snapshot = masked
+    ? null
+    : { ...buildNotchIslandSnapshot(threads, projects), mediaControls };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the sidebar's visible work to the native island
   useEffect(() => {
     void window.desktopBridge?.notchIsland?.publishSnapshot(snapshot);

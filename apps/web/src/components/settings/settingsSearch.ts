@@ -1152,6 +1152,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Dynamic Island macOS chats")],
   },
   {
+    id: "notch-media-controls",
+    title: msg("Notch media controls"),
+    to: "/settings/general",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("Music Spotify volume playback")],
+  },
+  {
     id: "keep-awake-on-ac",
     title: msg("Keep awake on AC power"),
     to: "/settings/general",

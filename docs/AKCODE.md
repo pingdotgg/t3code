@@ -252,6 +252,14 @@ The **AI CLIs** filter separates regenerable caches from session archives, file 
 
 The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/XcodesCleanupKit) and [dev-cleaner](https://github.com/jemishavasoya/dev-cleaner), both MIT licensed.
 
+### macOS notch
+
+Enable **Notch island** in **Settings → General → Desktop**. Select a thread or expand **Subagents** to open a child chat. **Queue** sends a follow-up after the current run. **Steer** gives the active run new instructions when the provider supports it. Provider-managed subagents are read-only.
+
+Turn on **Notch media controls** to control Music, Spotify and the system output volume from the expanded notch. This option is off by default. If macOS asks, allow playback control under **Privacy & Security → Automation**.
+
+![Desktop settings with the optional media controls enabled in a simulated Mac profile](./screenshots/ak-notch-settings.png)
+
 ### Live command summaries
 
 Open **Settings → Appearance** and enable **Summarize running commands** to replace the current command with a short description. This option is off by default. AK Code generates the description on your device. Select the current command or summary to see its output and earlier calls. Scroll up to pause live following. Select **Tool calls** to collapse the history.

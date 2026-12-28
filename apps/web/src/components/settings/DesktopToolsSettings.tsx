@@ -2,6 +2,7 @@ import { useState } from "react";
 import { T, useGT } from "gt-react";
 import { DEFAULT_QUICK_CHAT_SHORTCUT, quickChatShortcut } from "@t3tools/shared/quickChat";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { useDesktopTools } from "../../desktopTools";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -12,6 +13,7 @@ export function DesktopToolsSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
   const { quick, awake, island, failed } = useDesktopTools();
+  const mediaControls = useClientSettings((settings) => settings.notchMediaControls);
   const [recording, setRecording] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const mac = isMacPlatform(navigator.platform);
@@ -96,6 +98,22 @@ export function DesktopToolsSettings() {
                 void bridge?.notchIsland
                   ?.setEnabled(enabled)
                   .then((value) => useDesktopTools.setState({ island: value, failed: false }), fail)
+              }
+            />
+          }
+        />
+      ) : null}
+      {island?.supported ? (
+        <SettingsRow
+          {...setting("notch-media-controls")}
+          description={gt`Control Music, Spotify and system volume in the expanded notch. macOS may ask for permission to control playback.`}
+          control={
+            <Switch
+              aria-label={gt`Notch media controls`}
+              checked={mediaControls}
+              disabled={!island.enabled}
+              onCheckedChange={(enabled) =>
+                void updateClientSettings({ notchMediaControls: enabled }).catch(fail)
               }
             />
           }

@@ -63,6 +63,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
     let done: Int
     let failed: Int
     let rows: [Row]
+    let mediaControls: Bool?
 
     static let idle = NotchIslandSnapshot(
         lead: .idle, count: 0, needsYou: 0, working: 0, done: 0, failed: 0, rows: []
@@ -76,10 +77,11 @@ struct NotchIslandSnapshot: Decodable, Equatable {
         self.done = done
         self.failed = failed
         self.rows = rows
+        mediaControls = nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case lead, count, needsYou, working, done, failed, rows
+        case lead, count, needsYou, working, done, failed, rows, mediaControls
     }
 
     init(from decoder: Decoder) throws {
@@ -91,6 +93,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
         done = try container.decodeIfPresent(Int.self, forKey: .done) ?? 0
         failed = try container.decodeIfPresent(Int.self, forKey: .failed) ?? 0
         rows = Array(try container.decode([Row].self, forKey: .rows).prefix(NotchIslandGeometry.maxRows))
+        mediaControls = try container.decodeIfPresent(Bool.self, forKey: .mediaControls)
     }
 }
 
@@ -239,12 +242,21 @@ struct NotchIslandLabels: Decodable, Equatable {
     var loadingChat = "Loading chat"
     var send = "Send"
     var stop = "Stop"
+    var mediaIdle = "Play music in Music or Spotify"
+    var mediaPermission = "Allow access in System Settings → Privacy & Security → Automation"
+    var mediaPrevious = "Previous track"
+    var mediaNext = "Next track"
+    var mediaPlay = "Play"
+    var mediaPause = "Pause"
+    var mediaVolume = "System volume"
+    var mediaFixedVolume = "Adjust volume on the output device"
 
     static let fallback = NotchIslandLabels()
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case mediaIdle, mediaPermission, mediaPrevious, mediaNext, mediaPlay, mediaPause, mediaVolume, mediaFixedVolume
         case empty, openApp, needYou, working, approval, input, plan
         case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
         case chats, reply, queue, steer, sendFailed, allow, deny, popOut, loadingChat, send, stop
@@ -283,6 +295,14 @@ struct NotchIslandLabels: Decodable, Equatable {
         loadingChat = try read(.loadingChat, base.loadingChat)
         send = try read(.send, base.send)
         stop = try read(.stop, base.stop)
+        mediaIdle = try read(.mediaIdle, base.mediaIdle)
+        mediaPermission = try read(.mediaPermission, base.mediaPermission)
+        mediaPrevious = try read(.mediaPrevious, base.mediaPrevious)
+        mediaNext = try read(.mediaNext, base.mediaNext)
+        mediaPlay = try read(.mediaPlay, base.mediaPlay)
+        mediaPause = try read(.mediaPause, base.mediaPause)
+        mediaVolume = try read(.mediaVolume, base.mediaVolume)
+        mediaFixedVolume = try read(.mediaFixedVolume, base.mediaFixedVolume)
     }
 
     func status(_ state: NotchIslandSnapshot.RowState) -> String {
@@ -369,7 +389,7 @@ final class NotchIslandModel: ObservableObject {
     var presence: NotchIslandPresence {
         NotchIslandGeometry.presence(
             kind: placementKind,
-            hasActivity: snapshot.lead != .idle,
+            hasActivity: snapshot.lead != .idle || snapshot.mediaControls == true,
             isExpanded: isExpanded,
             isSuppressed: isSuppressed,
             isChatDocked: isChatDocked
@@ -385,7 +405,8 @@ final class NotchIslandModel: ObservableObject {
         return NotchIslandListShape(
             rows: rows.count,
             sections: Set(rows.map(\.group)).count,
-            subagents: expandedParent?.subagents?.count ?? 0
+            subagents: expandedParent?.subagents?.count ?? 0,
+            mediaControls: snapshot.mediaControls == true
         )
     }
 
