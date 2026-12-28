@@ -6,8 +6,7 @@ import {
   MessageId,
   ThreadId,
   ProjectId,
-  type EnvironmentId,
-  type RunId,
+  trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -25,7 +24,6 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as ServerConfig from "../../../config.ts";
 import {
@@ -36,7 +34,6 @@ import {
 } from "../../botOrchestrationAccess.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
-import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -49,6 +46,7 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -65,6 +63,7 @@ import {
   refuseAgentModePick,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
+import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
@@ -83,9 +82,14 @@ import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isMissingFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotExistsError);
+const isNotFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotDirectoryError);
 
 function projectFailure(error: Project.ProjectServiceError) {
-  if (error._tag === "ProjectOperationError") return unavailable();
+  if (error._tag === "ProjectOperationError")
+    return isMissingFolderError(error.cause) || isNotFolderError(error.cause)
+      ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.cause.message })
+      : unavailable();
   const message =
     error._tag === "ProjectInvalidError"
       ? error.detail
@@ -187,6 +191,8 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
       cwd: workspaceRoot,
       // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
       args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+      // NON_REPOSITORY_FATAL reads English.
+      env: { LANGUAGE: "C" },
       allowNonZeroExit: true,
       timeoutMs: 5_000,
     })
@@ -206,7 +212,7 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
     })
     .pipe(Effect.orElseSucceed(() => null));
   if (head?.exitCode === 1) return undefined;
-  const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
+  const branch = head?.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
   if (branch.length === 0) return yield* unreadable;
   return { type: "worktree" as const, baseRef: branch };
 });
@@ -336,99 +342,6 @@ const agentProjectRow = ({
   ...(pinnedAt == null ? {} : { pinnedAt }),
   ...(archivedAt == null ? {} : { archivedAt }),
 });
-
-const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
-
-/**
- * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
- * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
- * any error drops it. Stable ids make a launch retry's second notice a replay.
- */
-const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
-  function* (
-    launched: {
-      readonly callerId: ThreadId;
-      readonly threadId: ThreadId;
-      readonly projectId: ProjectId;
-      readonly runId: RunId;
-      readonly link: string | undefined;
-    },
-    environmentId?: EnvironmentId,
-  ) {
-    const { scope, threads } = yield* loadCaller();
-    const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-    const wait = { threadId: launched.threadId, runId: launched.runId };
-    const status =
-      environmentId === undefined
-        ? yield* threads
-            .waitForThread({
-              ...wait,
-              projectId: launched.projectId,
-              timeoutMs: NOTICE_WAIT_MS,
-              untilDelegatedWorkSettled: true,
-            })
-            .pipe(
-              Effect.map((result) => {
-                const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
-                return run == null ? undefined : runOutcome(run);
-              }),
-            )
-        : Option.isNone(forwarding)
-          ? undefined
-          : yield* forwarding.value
-              .waitForThread(scope, environmentId, {
-                ...wait,
-                timeoutMs: 45_000,
-                untilDelegatedWorkSettled: true,
-              })
-              .pipe(
-                Effect.repeat({
-                  while: (result) => result.timedOut,
-                  schedule: Schedule.spaced("1 second"),
-                }),
-                Effect.timeoutOption(NOTICE_WAIT_MS),
-                Effect.map(
-                  Option.match({
-                    onNone: () => undefined,
-                    onSome: (result) => result.resultRun?.status ?? result.status,
-                  }),
-                ),
-              );
-    // An archived or deleted caller is not woken; loadCaller refuses a deleted one.
-    const { caller } = yield* loadCaller();
-    if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
-    const key = `${environmentId ?? "here"}:${launched.threadId}:${launched.runId}`;
-    const where = environmentId === undefined ? "" : ` environmentId ${environmentId}`;
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`server:launch-notice:${key}`),
-      threadId: launched.callerId,
-      messageId: MessageId.make(`message:launch-notice:${key}`),
-      text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
-      notification: {
-        source: { kind: "system", launchedThreadId: launched.threadId },
-        threads: [
-          {
-            threadId: launched.threadId,
-            ...(environmentId === undefined ? {} : { environmentId }),
-          },
-        ],
-        outcome:
-          status === "completed" || status === "failed"
-            ? status
-            : status === "cancelled" || status === "interrupted"
-              ? "cancelled"
-              : "unknown",
-        summary: `Launched thread ${status}`,
-      },
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
-  },
-  (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-);
 
 interface CapturedLocalFs {
   readonly serverConfig: Option.Option<ServerConfig.ServerConfig["Service"]>;
@@ -695,12 +608,8 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
             if (optionCatalogModel === undefined) {
               yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
             }
-            // A task delegated over a link takes this environment's saved options, as a local one does.
             const savedOptions =
-              requestedSelection.options === undefined &&
-              linkOrigin !== undefined &&
-              input.delegatedFrom !== undefined &&
-              projectSettings !== undefined
+              requestedSelection.options === undefined && projectSettings !== undefined
                 ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
                 : undefined;
             if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };
@@ -895,12 +804,13 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
           );
         const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
         if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
-          yield* notifyWhenLaunchEnds({
+          yield* (yield* LaunchNotices.LaunchNotices).watch({
             callerId: caller.id,
+            environmentId: null,
             threadId: thread.id,
             projectId: thread.projectId,
             runId: run.id,
-            link,
+            link: link ?? null,
           });
         return {
           threadId: thread.id,
@@ -936,16 +846,14 @@ export const layer = McpToolAccess.toLayer(
               caller !== undefined &&
               launched.runId !== null
             )
-              yield* notifyWhenLaunchEnds(
-                {
-                  callerId: caller.id,
-                  threadId: launched.threadId,
-                  projectId: launched.projectId,
-                  runId: launched.runId,
-                  link: launched.link,
-                },
+              yield* (yield* LaunchNotices.LaunchNotices).watch({
+                callerId: caller.id,
                 environmentId,
-              );
+                threadId: launched.threadId,
+                projectId: launched.projectId,
+                runId: launched.runId,
+                link: launched.link ?? null,
+              });
             // A task or a workflow step there belongs to its run here, not to a group.
             if (
               caller === undefined ||
