@@ -216,6 +216,44 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("saves uploads and their thread copies read-only", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const issued = yield* issueAttachmentUploadUrl({
+        type: "file",
+        name: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 6,
+      });
+      const claims = yield* validateAttachmentUploadToken(
+        issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
+      );
+      if (!claims) throw new Error("Expected upload claims");
+      expect(yield* storeAttachmentUpload(claims, new Uint8Array(6))).toEqual({ ok: true });
+      const claimed = yield* claimPendingAttachments({
+        threadId: "video-thread",
+        attachments: [
+          {
+            type: "file",
+            id: ChatAttachmentId.make(issued.attachmentId),
+            name: claims.name,
+            mimeType: claims.mimeType,
+            sizeBytes: 6,
+          },
+        ],
+      });
+
+      const writeBits = (file: string) =>
+        fileSystem.stat(file).pipe(Effect.map((info) => info.mode & 0o222));
+      expect({
+        upload: yield* writeBits(path.join(config.attachmentsDir, `${issued.attachmentId}.mp4`)),
+        threadCopy: yield* writeBits(claimed.claimedPaths[0]!),
+      }).toEqual({ upload: 0, threadCopy: 0 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("deletes pending uploads without deleting thread-owned copies", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
