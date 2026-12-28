@@ -194,39 +194,38 @@ export function resolveUsageLimitsAfterProbe(input: {
   )
     return probed;
   if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (!probed || probed.unavailable || probed.needsUsageAccess) return probed;
+  const ticked = Date.parse(published.checkedAt) > Date.parse(probed.checkedAt);
   if (
-    probed &&
-    !probed.unavailable &&
-    !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    // A tick during a probe only supersedes the windows it updated.
-    if (
-      previous !== undefined &&
-      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
-    ) {
-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
-      for (const window of published.windows) {
-        const updatedAt = updateTimes.get(window);
-        if (!updatedAt || updatedAt <= probed.checkedAt) continue;
-        const overageAt = liveOverageTimes.get(window);
-        if (overageAt && overageAt > probed.checkedAt) {
-          merged.set(window.id, window);
-          continue;
-        }
-        const overageAllowed = merged.get(window.id)?.overageAllowed;
-        const { overageAllowed: _prior, ...usage } = window;
-        const next = overageAllowed === undefined ? usage : { ...usage, overageAllowed };
-        updateTimes.set(next, updatedAt);
-        merged.set(window.id, next);
-      }
-      const windows = sortWindows(merged.values());
-      probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
-    }
+    ticked &&
+    (previous === undefined ||
+      (previous && !previous.unavailable && previous.checkedAt >= probed.checkedAt))
+  )
     return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+  // A tick during a probe only supersedes the windows it updated. A repeated overage
+  // decision supersedes the probe's too, though it left the published snapshot alone.
+  let checkedAt = ticked ? published.checkedAt : probed.checkedAt;
+  const merged = new Map(probed.windows.map((window) => [window.id, window]));
+  for (const window of published.windows) {
+    const probedWindow = merged.get(window.id);
+    const updatedAt = updateTimes.get(window) ?? "";
+    const overageAt = liveOverageTimes.get(window) ?? "";
+    const base = updatedAt > probed.checkedAt ? window : probedWindow;
+    const decided = overageAt > probed.checkedAt;
+    if (!base || (base === probedWindow && !decided)) continue;
+    const { overageAllowed: _prior, ...usage } = base;
+    const overageAllowed = (decided ? window : probedWindow)?.overageAllowed;
+    const next = overageAllowed === undefined ? usage : { ...usage, overageAllowed };
+    const at = overageAt > updatedAt ? overageAt : updatedAt;
+    updateTimes.set(next, at);
+    if (decided) liveOverageTimes.set(next, overageAt);
+    if (at > checkedAt) checkedAt = at;
+    merged.set(window.id, next);
   }
-  return probed;
+  if (checkedAt === probed.checkedAt) return probed;
+  const windows = sortWindows(merged.values());
+  probes.set(windows, probed);
+  return { ...probed, checkedAt, windows };
 }
 
 /** What a provider reports when its limits need the user's usage access first. */

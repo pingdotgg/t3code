@@ -133,7 +133,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
     ).toStrictEqual([{ ...weekly, usedPercent: 100 }]);
   });
 
-  it("keeps the time of a repeated overage denial through a later usage tick", () => {
+  it("keeps a repeated overage denial over an older probe, with or without a later tick", () => {
     const denied = { ...weekly, overageAllowed: false };
     const repeated = applyUsageLimitsUpdate({
       previous: { checkedAt, windows: [denied] },
@@ -146,13 +146,14 @@ describe("resolveUsageLimitsAfterProbe", () => {
       checkedAt: "2026-09-03T12:00:04.000Z",
       update: { windows: [{ ...weekly, usedPercent: 100 }] },
     });
-    const probeAt = (checkedAt: string) =>
+    const probeAt = (checkedAt: string, published = tick) =>
       resolveUsageLimitsAfterProbe({
-        published: tick,
+        published,
         probed: { checkedAt, windows: [{ ...weekly, overageAllowed: true }] },
       })?.windows[0]?.overageAllowed;
     expect(probeAt("2026-09-03T12:00:01.000Z")).toBe(false);
     expect(probeAt("2026-09-03T12:00:03.000Z")).toBe(true);
+    expect(probeAt("2026-09-03T12:00:01.000Z", repeated)).toBe(false);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
