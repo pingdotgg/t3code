@@ -46,6 +46,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Platform } from "nitro-ui-core";
 import {
   ListDataSource,
   List,
@@ -58,7 +59,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -987,7 +988,8 @@ export function openCommandPalette(): void {
   }
   uikit().presentSheet(
     paletteController,
-    "",
+    // iOS leads with the search field alone.
+    Platform.OS === "android" ? mNow(msg("Search")) : "",
     "",
     () => {},
     () => {

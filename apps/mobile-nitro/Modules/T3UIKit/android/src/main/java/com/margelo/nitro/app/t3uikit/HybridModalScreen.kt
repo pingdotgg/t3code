@@ -11,8 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.activity.ComponentDialog
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnNextLayout
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
@@ -209,10 +207,7 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     val sheet = sheetDialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return
     // Material keeps an expanded sheet below the status bar, so heights are fractions of the space
     // under it; measured from the whole window, the sheet's bottom would hang off the screen.
-    val decor = requireActivity().window.decorView
-    val statusBar = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
-    val gap = (12 * decor.resources.displayMetrics.density).toInt()
-    val screenHeight = decor.height - statusBar - gap
+    val screenHeight = AndroidNavigationChrome.fullSheetHeight(requireActivity())
     val detents = modal.detents
     val maxFraction = detents.maxOrNull()?.coerceIn(0.45, 1.0) ?: 1.0
     val initialFraction = detents.minOrNull()?.coerceIn(0.45, maxFraction) ?: maxFraction

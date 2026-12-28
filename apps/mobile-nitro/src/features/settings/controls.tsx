@@ -498,8 +498,8 @@ export function FieldRow(props: {
           alignItems: "center",
           paddingLeft: 18,
           paddingRight: 18,
-          paddingTop: 6,
-          paddingBottom: 6,
+          paddingTop: multiline ? 12 : 6,
+          paddingBottom: multiline ? 12 : 6,
         }}
       >
         <View layout={{ flex: 1 }}>{input}</View>
