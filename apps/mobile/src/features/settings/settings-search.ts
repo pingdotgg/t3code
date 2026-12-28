@@ -293,6 +293,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`answers on screen`,
     msg({ context: "settings search keyword" })`tandem memory`,
     msg({ context: "settings search keyword" })`what Tandem remembers`,
+    msg({ context: "settings search keyword" })`task ledger`,
+    msg({ context: "settings search keyword" })`reader card`,
     msg({ context: "settings search keyword" })`actor model`,
     msg({ context: "settings search keyword" })`planner model`,
     msg({ context: "settings search keyword" })`click finder URL`,

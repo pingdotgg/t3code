@@ -35,6 +35,7 @@ if (hostPlatform !== "darwin") {
     "InkEngine.swift",
     "BlossomView.swift",
     "ConfirmPill.swift",
+    "ReaderPanel.swift",
     "Launcher.swift",
     "VoiceEndpointing.swift",
   ].map((file) => NodePath.resolve(root, file));

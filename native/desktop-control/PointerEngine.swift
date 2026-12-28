@@ -323,6 +323,9 @@ final class Pointer {
 
   var isHeld: Bool { lock.withLock { held } }
 
+  /// Where the user's own mouse is: parked while the agent borrows the pointer.
+  var userLocation: CGPoint { lock.withLock { held ? parked : nil } ?? pointerLocation() }
+
   /// Persistent agent cursor position across steps and turns, so glides never teleport back to the user's mouse.
   var agentLocation: CGPoint {
     get { lock.withLock { _agentLocation } ?? pointerLocation() }
@@ -533,8 +536,11 @@ final class PointerPassthrough {
         passthroughActive = true
         launcher.setPointerPassthrough(true)
         inkEngine.setPointerPassthrough(true)
+        readerPanel.setPointerPassthrough(true)
       }
-      return Set(launcher.ownWindowNumbers + inkEngine.interactiveWindowNumbers)
+      return Set(
+        launcher.ownWindowNumbers + inkEngine.interactiveWindowNumbers
+          + readerPanel.interactiveWindowNumbers)
     }
     guard !ownIDs.isEmpty else { return }
     let cocoa = cocoaPoint(point)
@@ -552,6 +558,7 @@ final class PointerPassthrough {
       passthroughActive = false
       launcher.setPointerPassthrough(false)
       inkEngine.setPointerPassthrough(false)
+      readerPanel.setPointerPassthrough(false)
     }
   }
 

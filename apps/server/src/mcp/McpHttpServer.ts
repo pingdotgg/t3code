@@ -107,10 +107,12 @@ import {
   DesktopStepToolkit,
   DesktopObserveTool,
   DesktopObserveToolkit,
+  TandemTaskToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
+import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -399,6 +401,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
+      tandemTaskLedger: settings.tandemTaskLedgerEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
     })),
@@ -408,6 +411,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       bots: false,
       tandemMemory: false,
+      tandemTaskLedger: false,
       tandemActor: false,
       studio: false,
     })),
@@ -555,8 +559,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor, studio } =
-      yield* settingsFlags;
+    const {
+      agentFeedback,
+      workflows,
+      threadGroups,
+      bots,
+      tandemMemory,
+      tandemTaskLedger,
+      tandemActor,
+      studio,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -576,6 +588,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemTaskLedger,
       tandemActor,
       studio,
       origin,
@@ -1975,10 +1988,16 @@ const layerDesktopToolkit = Layer.unwrap(
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
+          toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
         ).pipe(
           Layer.provide(
-            Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+            Layer.mergeAll(
+              DesktopControl.layer,
+              TandemMemory.layer,
+              TandemTaskLedger.layer,
+              DesktopActor.layer,
+            ),
           ),
         )
       : Layer.empty,

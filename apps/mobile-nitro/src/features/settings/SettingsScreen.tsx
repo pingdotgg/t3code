@@ -541,6 +541,8 @@ function settingsSections(input: {
                   msg("Answers on screen"),
                   msg("Tandem memory"),
                   msg("What Tandem remembers"),
+                  msg({ context: "settings search keyword" })`task ledger`,
+                  msg({ context: "settings search keyword" })`reader card`,
                   msg("Click finder URL"),
                   msg("Click finder key"),
                   msg("Actor model"),

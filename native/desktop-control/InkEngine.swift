@@ -833,6 +833,9 @@ final class LocalAnnotationBoard {
 
     let node = buildNode(for: mark)
     nodes.append(node)
+    // Typing and tracing run on rootView's display link, which only fires while this panel is on
+    // screen. Ordered before a card's own panel, so the card stays on top.
+    panel.orderFrontRegardless()
     if let platterPanel = node.platterPanel {
       platterPanel.ignoresMouseEvents = pointerPassthroughActive
       platterPanel.orderFrontRegardless()
@@ -846,7 +849,6 @@ final class LocalAnnotationBoard {
       }
     } else {
       rootView.layer?.insertSublayer(node.layer, below: inkCursor.root)
-      panel.orderFrontRegardless()
     }
 
     // Start InkCursor nib tracing if the mark has an animated stroke or label.

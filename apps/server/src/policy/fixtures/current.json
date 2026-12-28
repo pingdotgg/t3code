@@ -149,6 +149,7 @@
     "tandemCursorColor": { "value": "#6366f1", "locked": true },
     "tandemCursorStyle": { "value": "named", "locked": true },
     "tandemMemoryEnabled": { "value": true, "locked": true },
+    "tandemTaskLedgerEnabled": { "value": false, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },
     "teamRelayUrl": { "value": "", "locked": true },

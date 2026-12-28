@@ -11,9 +11,16 @@ import {
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
   type TandemCursorStyle,
+  type TandemShowInput,
+  type TandemShowResult,
 } from "@t3tools/contracts/desktopControl";
-import { type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2RunStatus,
+} from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
@@ -40,7 +47,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
-import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
+import { ANSWER_CALLOUT, capPillReply, PILL_REPLY_MAX_CHARS, pillTitle } from "./PillAnswer.ts";
+import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -309,6 +317,12 @@ export class MacHelper extends Context.Service<
      * pill, grown in place as words arrive. Empty takes it away.
      */
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The scrollable reader card on the active display; empty text takes it away. */
+    readonly reader: (input: {
+      readonly id: string;
+      readonly title: string;
+      readonly text: string;
+    }) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Whether the pill waits for finished sentences before it sends speech. */
     readonly voice: (
       careful: boolean,
@@ -333,6 +347,65 @@ export interface Delivery {
   readonly messageId: MessageId;
   readonly dispatchedAt: number;
 }
+
+/** Something a task ledger thread or pull request did that the pill's agent should hear about. */
+export type TaskPingEvent =
+  | {
+      readonly kind: "run";
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly status: "completed" | "failed" | "interrupted" | "cancelled";
+    }
+  | { readonly kind: "request"; readonly threadId: ThreadId; readonly requestId: string }
+  | {
+      readonly kind: "pr";
+      readonly threadId: ThreadId;
+      readonly url: string;
+      readonly state: PullRequestState;
+      readonly checks: PullRequestChecksState | null;
+      readonly updatedAt: string | null;
+    };
+
+const prPings = (threadId: ThreadId, links: ReadonlyArray<ThreadPullRequestLink>) =>
+  links.flatMap((link): ReadonlyArray<TaskPingEvent> =>
+    link.snapshot === null || link.source === "stack-dismissed"
+      ? []
+      : [
+          {
+            kind: "pr",
+            threadId,
+            url: link.url,
+            state: link.snapshot.state,
+            checks: link.snapshot.checksState ?? null,
+            updatedAt: link.snapshot.updatedAt,
+          },
+        ],
+  );
+
+const pingsOf = (event: OrchestrationV2DomainEvent): ReadonlyArray<TaskPingEvent> => {
+  switch (event.type) {
+    case "run.updated": {
+      const { status, threadId, id } = event.payload;
+      return status === "completed" ||
+        status === "failed" ||
+        status === "interrupted" ||
+        status === "cancelled"
+        ? [{ kind: "run", threadId, runId: id, status }]
+        : [];
+    }
+    case "runtime-request.updated":
+      return event.payload.status === "pending"
+        ? [{ kind: "request", threadId: event.threadId, requestId: event.payload.id }]
+        : [];
+    case "thread.pull-request-synced":
+    case "thread.metadata-updated":
+      return prPings(event.threadId, event.payload.pullRequests ?? []);
+    case "thread.pull-request-link-updated":
+      return prPings(event.threadId, [event.payload]);
+    default:
+      return [];
+  }
+};
 
 /** A thread's turns, as desktop control needs them: which run is current, and ending it. */
 export class Turns extends Context.Service<
@@ -365,6 +438,10 @@ export class Turns extends Context.Service<
       like: ThreadId | undefined,
       utterance?: UtteranceRevision,
     ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
+    /** A system note to a thread: it steers the running turn, or starts the next one. */
+    readonly ping: (threadId: ThreadId, text: string) => Effect.Effect<void>;
+    /** Finished runs, pending requests and pull request changes, on every thread. */
+    readonly pings: Stream.Stream<TaskPingEvent>;
     /** Every change of every run's status. */
     readonly runs: Stream.Stream<{
       readonly threadId: ThreadId;
@@ -390,14 +467,26 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // context gets them back), never with every utterance: copies grow the conversation and blur with speech.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
 
-const pillRules = (patient: boolean, answerOnScreen: boolean, realtime = false) =>
+const LEDGER_RULES = ` Keep pill replies under ${PILL_REPLY_MAX_CHARS} characters ("Done." or a short title). Send any longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
+
+const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;
+
+/** `ledger` is set while the task ledger is on, with its open tasks if there are any. */
+const pillRules = (
+  patient: boolean,
+  answerOnScreen: boolean,
+  realtime = false,
+  ledger?: { readonly summary: string | undefined },
+) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     realtime
       ? ` I speak into the pill live: read past likely transcription errors and fillers. Speech arrives as drafts ([Tandem <id> · draft N]) until a message with the same id says finished. Start reads, looks, and reversible navigation or prep right away on drafts, and adjust if the finished words change. Never send messages, delete, buy, or change roles until the finished message arrives. Keep replies quiet: reply "Done." or a title of at most 5 words; never narrate.`
       : patient
         ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
         : ""
-  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}]`;
+  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
+    ledger === undefined ? "" : LEDGER_RULES
+  }]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
 const fromPill = (text: string, rules: string | undefined) =>
   `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
@@ -440,6 +529,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
+  const ledger = yield* TandemTaskLedger.TandemTaskLedger;
   const shellOf = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
@@ -466,6 +556,36 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         ),
       );
   });
+  const notify = Effect.fn("Turns.notify")(function* (
+    threadId: ThreadId,
+    text: string,
+    kind: "tandem-nudge" | "tandem-ping",
+  ) {
+    const shell = yield* shellOf(threadId);
+    if (shell === null) return;
+    const id = yield* random.uuidV4().pipe(Effect.orDie);
+    yield* threads
+      .sendToThread({
+        projectId: shell.projectId,
+        commandId: CommandId.make(`${kind}:${id}`),
+        threadId,
+        messageId: MessageId.make(`${kind}:${id}`),
+        text,
+        attachments: [],
+        mode: "auto",
+        createdBy: kind === "tandem-ping" ? "system" : "user",
+        creationSource: "server",
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Desktop control could not send a note to the pill's thread", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
+    yield* snooze(threadId);
+  });
   return Turns.of({
     current: Effect.fn("Turns.current")(function* (threadId) {
       const shell = yield* shellOf(threadId);
@@ -486,17 +606,19 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           utterance === undefined
             ? CommandId.make(`desktop-pill:${id}`)
             : utteranceCommandId(utterance);
+        const summary = yield* ledger.summaryForPrompt;
+        const body =
+          utterance !== undefined
+            ? utteranceFromPill(text, utterance, undefined)
+            : revises === true
+              ? revisedFromPill(text, undefined)
+              : fromPill(text, undefined);
         yield* threads.sendToThread({
           projectId: shell.projectId,
           commandId,
           threadId,
           messageId,
-          text:
-            utterance !== undefined
-              ? utteranceFromPill(text, utterance, undefined)
-              : revises === true
-                ? revisedFromPill(text, undefined)
-                : fromPill(text, undefined),
+          text: summary === undefined ? body : `${openTasks(summary)}\n\n${body}`,
           attachments: [],
           mode,
           createdBy: "user",
@@ -576,7 +698,14 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       const id = yield* random.uuidV4();
       const careful = yield* patient;
       const realtime = current?.desktopControlRealtimeVoice === true;
-      const rules = pillRules(careful, current?.tandemAnswerOnScreen === true, realtime);
+      const rules = pillRules(
+        careful,
+        current?.tandemAnswerOnScreen === true,
+        realtime,
+        current?.tandemTaskLedgerEnabled === true
+          ? { summary: yield* ledger.summaryForPrompt }
+          : undefined,
+      );
       const messageId =
         utterance === undefined
           ? MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`)
@@ -648,31 +777,15 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         );
     }),
     nudge: Effect.fn("Turns.nudge")(function* (threadId) {
-      const shell = yield* shellOf(threadId);
-      if (shell === null) return;
-      const id = yield* random.uuidV4();
-      yield* threads
-        .sendToThread({
-          projectId: shell.projectId,
-          commandId: CommandId.make(`tandem-nudge:${id}`),
-          threadId,
-          messageId: MessageId.make(`tandem-nudge:${id}`),
-          text: CLARIFY,
-          attachments: [],
-          mode: "auto",
-          createdBy: "user",
-          creationSource: "server",
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Desktop control could not ask the pill's thread to clarify", {
-              threadId,
-              cause,
-            }),
-          ),
-        );
-      yield* snooze(threadId);
+      yield* notify(threadId, CLARIFY, "tandem-nudge");
     }),
+    ping: Effect.fn("Turns.ping")(function* (threadId, text) {
+      yield* notify(threadId, text, "tandem-ping");
+    }),
+    pings: orchestrator.streamReactorEvents("lifecycle").pipe(
+      Stream.flatMap((event) => Stream.fromIterable(pingsOf(event))),
+      Stream.catchCause(() => Stream.empty),
+    ),
   });
 });
 
@@ -694,10 +807,26 @@ export class DesktopControl extends Context.Service<
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
+    /** Puts a long answer in the reader card; empty text dismisses it. */
+    readonly show: (
+      input: TandemShowInput,
+      caller: Caller,
+    ) => Effect.Effect<TandemShowResult, DesktopControlError>;
   }
 >()("t3/desktopControl/DesktopControl") {}
 
 const unavailable = (reason: string) => new DesktopControlUnavailableError({ reason });
+
+/** The reader card's limit, as the tool's input describes it. */
+const READER_MAX_CHARS = 16_000;
+/** How many delivered pings and watched pull requests are remembered. */
+const PING_MEMORY = 500;
+
+const bounded = <K, V>(all: ReadonlyMap<K, V>, key: K, value: V) => {
+  const next = new Map(all).set(key, value);
+  if (next.size > PING_MEMORY) next.delete(next.keys().next().value!);
+  return next;
+};
 
 const imageSize = (display: { readonly width: number; readonly height: number }) => {
   const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(display.width, display.height));
@@ -792,6 +921,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const settings = yield* ServerSettingsService;
   const platform = yield* HostProcess.Platform;
   const config = yield* ServerConfig.ServerConfig;
+  const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+  const ledgerOn = settings.getSettings.pipe(
+    Effect.map((current) => current.tandemTaskLedgerEnabled),
+    Effect.orElseSucceed(() => false),
+  );
+  // Per thread, the run that last used the reader card.
+  const readerRuns = yield* Ref.make(new Map<ThreadId, RunId | null>());
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
@@ -823,7 +959,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   const pendingUtterances = yield* Ref.make(new Map<string, UtteranceEvent>());
   const inFlightUtterances = yield* Ref.make(new Set<string>());
-  const latestAnswers = yield* Ref.make(new Map<ThreadId, string>());
+  const latestAnswers = yield* Ref.make(
+    new Map<ThreadId, { readonly runId: RunId | null; readonly text: string }>(),
+  );
   const resetGenerations = Ref.set(routed, 0).pipe(
     Effect.andThen(Ref.set(requests, new Map())),
     Effect.andThen(Ref.set(utterances, new Map())),
@@ -929,6 +1067,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current?.desktopControlCarefulVoice === true,
         current?.tandemAnswerOnScreen === true,
         current?.desktopControlRealtimeVoice === true,
+        current?.tandemTaskLedgerEnabled === true
+          ? { summary: yield* ledger.summaryForPrompt }
+          : undefined,
       ),
     };
   });
@@ -968,6 +1109,25 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => current.desktopControlRealtimeVoice === true),
     Effect.orElseSucceed(() => false),
   );
+  // A final reply too long for the bubble, not already in the reader card, opens there.
+  const readLongReply = Effect.fn("DesktopControl.readLongReply")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    if (threadId !== (yield* Ref.get(session)) || !(yield* ledgerOn) || !(yield* wanted)) return;
+    // Real-time runs that only saw drafts stay quiet.
+    if ((yield* isRealtime) && (yield* Ref.get(delivered)).get(threadId)?.final === false) return;
+    const reply = (yield* Ref.get(latestAnswers)).get(threadId);
+    if (reply?.runId !== runId || reply.text.length <= PILL_REPLY_MAX_CHARS) return;
+    if ((yield* Ref.get(readerRuns)).get(threadId) === runId) return;
+    yield* helper
+      .reader({
+        id: "reply",
+        title: (yield* Ref.get(title)) || "Tandem",
+        text: reply.text.slice(0, READER_MAX_CHARS),
+      })
+      .pipe(Effect.ignore);
+  });
   yield* turns.runs.pipe(
     Stream.runForEach(({ threadId, runId, status }) =>
       Effect.gen(function* () {
@@ -976,6 +1136,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         if (word !== undefined) {
           yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
         }
+        if (status === "completed") yield* readLongReply(threadId, runId);
         if (threadId !== (yield* Ref.get(owner))) return;
         const realtime = yield* isRealtime;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
@@ -988,9 +1149,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           }
           yield* show(false, word);
           if (word === "Done") {
-            const replyText = (yield* Ref.get(latestAnswers)).get(threadId) ?? "";
+            const replyText = (yield* Ref.get(latestAnswers)).get(threadId)?.text ?? "";
             if (wordCount(replyText) > QUIET_REPLY_WORDS) {
-              const short = truncateWords(replyText, REALTIME_QUIET_MAX_WORDS);
+              const words = truncateWords(replyText, REALTIME_QUIET_MAX_WORDS);
+              const short = (yield* ledgerOn) ? capPillReply(words) : words;
               if ((yield* Ref.getAndSet(answered, short)) !== short) {
                 yield* helper.answer(short).pipe(Effect.ignore);
               }
@@ -1015,7 +1177,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Stream.tap(({ threadId, runId, text }) =>
       Effect.gen(function* () {
         const plain = plainAnswer(text);
-        yield* Ref.update(latestAnswers, (all) => new Map(all).set(threadId, plain));
+        yield* Ref.update(latestAnswers, (all) =>
+          new Map(all).set(threadId, { runId, text: plain }),
+        );
         if (yield* isRealtime) return;
         yield* setWait(threadId, (wait) =>
           mayWait(text) || (isWaiting(text) && wait?.run === runId)
@@ -1036,12 +1200,94 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         const text = plainAnswer(batch.at(-1)?.text ?? "");
         // "Done." and the like say nothing the action and the pill's status don't already.
         if (isWaiting(text) || wordCount(text) <= QUIET_REPLY_WORDS) return;
-        if ((yield* Ref.getAndSet(answered, text)) === text) return;
-        yield* helper.answer(text).pipe(Effect.ignore);
+        const bubble = (yield* ledgerOn) ? capPillReply(text) : text;
+        if ((yield* Ref.getAndSet(answered, bubble)) === bubble) return;
+        yield* helper.answer(bubble).pipe(Effect.ignore);
       }),
     ),
     Effect.forkScoped,
   );
+  // Completion pings: what the ledger's threads and pull requests do reaches the pill's thread.
+  const pinged = yield* Ref.make(new Map<string, true>());
+  const pullRequests = yield* Ref.make(new Map<string, string>());
+  const onPing = Effect.fn("DesktopControl.onPing")(function* (event: TaskPingEvent) {
+    const target = yield* Ref.get(session);
+    if (target === undefined || event.threadId === target || !(yield* wanted)) return;
+    const byThread = yield* ledger.tasksForThread(event.threadId);
+    const byUrl = event.kind === "pr" ? yield* ledger.tasksForPrUrl(event.url) : [];
+    const tasks = [...new Map([...byThread, ...byUrl].map((task) => [task.id, task])).values()];
+    if (tasks.length === 0) return;
+    let key: string;
+    let what: string;
+    if (event.kind === "run") {
+      key = `run:${event.runId}:${event.status}`;
+      what = `thread ${event.threadId} ${event.status === "completed" ? "finished" : event.status}`;
+    } else if (event.kind === "request") {
+      key = `request:${event.requestId}`;
+      what = `thread ${event.threadId} is waiting for an answer or approval`;
+    } else {
+      const now = `${event.state}:${event.checks ?? "none"}`;
+      const before = (yield* Ref.get(pullRequests)).get(event.url);
+      yield* Ref.update(pullRequests, (all) => bounded(all, event.url, now));
+      // A first sighting is news only if the pull request already needs attention.
+      if (before === now) return;
+      if (before === undefined && event.state === "open" && event.checks !== "failing") return;
+      key = `pr:${event.url}:${now}:${event.updatedAt ?? ""}`;
+      what = `pull request ${event.url} is ${event.state}${
+        event.checks === null ? "" : `, checks ${event.checks}`
+      }`;
+    }
+    const fresh: Array<string> = [];
+    for (const task of tasks) {
+      const delivery = `${task.id}|${key}`;
+      if ((yield* Ref.get(pinged)).has(delivery)) continue;
+      yield* Ref.update(pinged, (all) => bounded(all, delivery, true as const));
+      fresh.push(task.id);
+    }
+    if (fresh.length === 0) return;
+    yield* turns.ping(
+      target,
+      `[Tandem task ping] ${what}. Tasks: ${fresh.join(", ")}. Check it, update the task with tandem_update_task, and tell me briefly.`,
+    );
+  });
+  yield* turns.pings.pipe(Stream.runForEach(onPing), Effect.forkScoped);
+
+  const showAnswer = Effect.fn("DesktopControl.showAnswer")(function* (
+    input: TandemShowInput,
+    caller: Caller,
+  ) {
+    if (!(yield* ledgerOn)) {
+      return yield* unavailable(
+        "The reader card is turned off with the Tandem task ledger. Ask the user to turn it on in The Hub's Settings → Tandem, or give the answer as your reply.",
+      );
+    }
+    if (input.text.length > READER_MAX_CHARS) {
+      return yield* unavailable(
+        `The text is ${input.text.length} characters and the reader card holds ${READER_MAX_CHARS}. Summarize or shorten it, then call tandem_show_answer again.`,
+      );
+    }
+    const dismiss = input.text.trim() === "";
+    const heading = input.title.trim();
+    if (!dismiss && heading === "") {
+      return yield* unavailable(
+        "The reader card needs a title. Call tandem_show_answer again with a short, non-empty title.",
+      );
+    }
+    yield* ready;
+    const id =
+      input.id ??
+      (input.idempotencyKey === undefined
+        ? `answer-${yield* Clock.currentTimeMillis}`
+        : `answer-${input.idempotencyKey}`);
+    yield* helper.reader({ id, title: heading, text: dismiss ? "" : input.text });
+    const threadId = caller.threadId;
+    if (threadId !== undefined && !dismiss) {
+      const run = (yield* turns.current(threadId))?.run ?? null;
+      yield* Ref.update(readerRuns, (all) => bounded(all, threadId, run));
+    }
+    return { shown: !dismiss, id };
+  }, TandemTaskLedger.logged("tandem_show_answer"));
+
   const generationOf = Effect.fn("DesktopControl.generationOf")(function* (caller: Caller) {
     const newest = yield* Ref.get(routed);
     if (caller.threadId === undefined) return newest;
@@ -1792,7 +2038,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
-  return DesktopControl.of({ observe, act, openLauncher });
+  return DesktopControl.of({
+    observe,
+    act,
+    openLauncher,
+    show: showAnswer,
+  });
 });
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
@@ -2039,6 +2290,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
+  // `card`, not `id`: a request's `id` numbers the helper's replies.
+  const reader = (input: { readonly id: string; readonly title: string; readonly text: string }) =>
+    request(
+      { op: "reader", card: input.id, title: input.title, text: input.text },
+      Duration.seconds(10),
+    ).pipe(Effect.flatMap(done));
   const voice = (careful: boolean, realtime: boolean) =>
     request({ op: "voice", careful, realtime }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const cursor = (style: TandemCursorStyle, color: string) =>
@@ -2058,6 +2315,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     status,
     reply,
     answer,
+    reader,
     voice,
     cursor,
     ack,
@@ -2068,6 +2326,7 @@ export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
   Layer.provide(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
+  Layer.provide(TandemTaskLedger.layer),
 );
 
 /** Opens the pill from The Hub's own interface; refuses while the `desktop_control` flag is off. */

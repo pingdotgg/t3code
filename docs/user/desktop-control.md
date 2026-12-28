@@ -59,6 +59,12 @@ The actor must be a model API you add in **Settings → Providers**, such as Cla
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, waits for your finished utterance before sending, deleting, buying, or changing roles, and keeps pill replies quiet. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
+## Task ledger and reader card (experimental)
+
+Turn on **Settings → Tandem → Task ledger & reader card (experimental)** to have Tandem keep a to-do list across conversations. It's off by default. When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
+
+To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
+
 ## What to know
 
 - **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.

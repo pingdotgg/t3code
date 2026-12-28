@@ -193,6 +193,7 @@ import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
+import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -1321,6 +1322,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
   WS_METHODS.desktopOpenLauncher,
+  WS_METHODS.desktopTandemTasksList,
+  WS_METHODS.desktopTandemTasksUpdate,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2368,6 +2371,7 @@ export const layerServerConfigWsRpc = (options: {
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const desktopLauncher = yield* Effect.serviceOption(DesktopControl.DesktopLauncher);
+      const tandemTasks = yield* Effect.serviceOption(TandemTaskLedger.TandemTaskLedger);
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2615,6 +2619,10 @@ export const layerServerConfigWsRpc = (options: {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
         [WS_METHODS.desktopOpenLauncher]: () => DesktopControl.openLauncher(desktopLauncher),
+        [WS_METHODS.desktopTandemTasksList]: (input) =>
+          TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.list(input)),
+        [WS_METHODS.desktopTandemTasksUpdate]: (input) =>
+          TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.update(input)),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {

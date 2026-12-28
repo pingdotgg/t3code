@@ -62,6 +62,7 @@ export function TandemSettingsPanel() {
       </SettingsSection>
       <SettingsSection {...subsection("tandem-answers")}>
         <TandemMemorySettings />
+        <TaskLedgerRow />
       </SettingsSection>
       <SettingsSection {...subsection("tandem-models")}>
         <TandemModelSettings />
@@ -121,6 +122,31 @@ function VoiceRows() {
         }
       />
     </>
+  );
+}
+
+function TaskLedgerRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-task-ledger")}
+      settingKeys={["tandemTaskLedgerEnabled"]}
+      description={gt`Tandem keeps a task list that survives across conversations and hears when the threads it dispatched finish. Pill replies stay under 100 characters, and longer answers open in a scrollable reader card.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemTaskLedgerEnabled"]}
+          checked={settings.tandemTaskLedgerEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ tandemTaskLedgerEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Task ledger & reader card (experimental)`}
+        />
+      }
+    />
   );
 }
 

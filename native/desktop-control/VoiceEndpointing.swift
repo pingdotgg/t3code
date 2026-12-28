@@ -1,5 +1,10 @@
 import Foundation
 
+/// The speech engine reports a breath or a click as "." or "…", which is not something said.
+func isMeaningfulUtterance(_ text: String) -> Bool {
+  text.contains { !$0.isWhitespace && !$0.isPunctuation }
+}
+
 /// Decides when something said into the pill is over and should go to the agent. It has no clock
 /// and no AppKit: the launcher feeds it the microphone level and the speech engine's results with
 /// their times, calls `tick` often, and does what it returns.
@@ -72,6 +77,11 @@ struct VoiceEndpointer {
     if let until = dropFinalUntil {
       dropFinalUntil = nil
       if final, now <= until { return }
+    }
+    if !text.isEmpty, !isMeaningfulUtterance(text) {
+      // A final still settles (to nothing) the volatile words it covers.
+      if final { volatile = "" }
+      return
     }
     if started == nil { started = now }
     // New volatile words mean the person is still talking; a final only settles words already heard.
@@ -150,7 +160,7 @@ struct VoiceEndpointer {
       dropFinalUntil = now + 3
     }
     reset()
-    guard !combined.isEmpty else { return nil }
+    guard isMeaningfulUtterance(combined) else { return nil }
     guard careful else { return .send(combined, revises: false) }
     let resumedSoon = resumed.map { at in lastSent.map { at - $0.quietFrom <= Self.resumeWithin } ?? false } ?? false
     resumed = nil
@@ -276,6 +286,13 @@ struct RealtimeVoiceEndpointer {
 
   mutating func heard(_ text: String, final: Bool, at now: TimeInterval) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty, !isMeaningfulUtterance(trimmed) {
+      if final {
+        volatileRaw = ""
+        volatileWords = []
+      }
+      return
+    }
     if final {
       if !trimmed.isEmpty {
         if firstVoice == nil { markVoice(at: now) }
@@ -310,7 +327,7 @@ struct RealtimeVoiceEndpointer {
 
   mutating func tick(at now: TimeInterval) -> Action? {
     let current = shown
-    guard !current.isEmpty else { return nil }
+    guard isMeaningfulUtterance(current) else { return nil }
     let quiet = now - lastVoice
     let hitCap = lastLoud.map { now - $0 >= Self.maxQuietCap } ?? false
     let hitEnd = quiet >= Self.endPause(after: current) || hitCap
@@ -351,7 +368,7 @@ struct RealtimeVoiceEndpointer {
 
   mutating func flush(at now: TimeInterval) -> Action? {
     let current = shown
-    guard !current.isEmpty else {
+    guard isMeaningfulUtterance(current) else {
       reset()
       return nil
     }

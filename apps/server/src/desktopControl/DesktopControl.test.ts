@@ -16,6 +16,8 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
+import { capPillReply } from "./PillAnswer.ts";
+import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const info: DesktopControl.HelperInfo = {
   displays: [
@@ -30,6 +32,10 @@ const info: DesktopControl.HelperInfo = {
 };
 
 const thread = { threadId: ThreadId.make("thread-a") };
+
+/** Waits for the service to make this call on its helper or its threads. */
+const called = (calls: Queue.Queue<string>, name: string): Effect.Effect<void> =>
+  Effect.flatMap(Queue.take(calls), (call) => (call === name ? Effect.void : called(calls, name)));
 
 const setup = (options: {
   readonly enabled?: boolean;
@@ -47,6 +53,10 @@ const setup = (options: {
     readonly status: OrchestrationV2RunStatus;
   }>;
   readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
+  readonly ledger?: boolean;
+  readonly pings?: Queue.Queue<DesktopControl.TaskPingEvent>;
+  /** Hears the name of each status, reader and ping call. */
+  readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
 }) => {
@@ -80,6 +90,10 @@ const setup = (options: {
   const cursors: Array<{ style: string; color: string }> = [];
   const acks: Array<{ id: string; rev: number; outcome: DesktopControl.UtteranceAckOutcome }> = [];
   const nudged: Array<string> = [];
+  const pinged: Array<{ threadId: string; text: string }> = [];
+  const readers: Array<{ id: string; title: string; text: string }> = [];
+  const call = (name: string) =>
+    options.calls === undefined ? Effect.void : Queue.offer(options.calls, name);
   const launched: Array<{
     text: string;
     like: string | undefined;
@@ -103,9 +117,12 @@ const setup = (options: {
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
     openLauncher: Effect.void,
-    status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
+    status: (working, text) =>
+      Effect.sync(() => void statuses.push({ working, text })).pipe(Effect.andThen(call("status"))),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
+    reader: (input) =>
+      Effect.sync(() => void readers.push(input)).pipe(Effect.andThen(call("reader"))),
     voice: (careful, realtime) => Effect.sync(() => void voices.push({ careful, realtime })),
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
@@ -125,6 +142,9 @@ const setup = (options: {
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
+    ping: (threadId, text) =>
+      Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
+    pings: options.pings === undefined ? Stream.never : Stream.fromQueue(options.pings),
     send: (threadId, text, revises, utterance) =>
       Effect.gen(function* () {
         sentTo.push({
@@ -161,18 +181,17 @@ const setup = (options: {
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
     Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
+    Layer.provideMerge(TandemTaskLedger.layer),
     Layer.provideMerge(
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
         desktopControlRealtimeVoice: options.realtimeVoice ?? false,
+        tandemTaskLedgerEnabled: options.ledger ?? false,
       }),
     ),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" })),
+    Layer.provide(NodeServices.layer),
   );
   return {
     sent,
@@ -190,6 +209,8 @@ const setup = (options: {
     cursors,
     acks,
     nudged,
+    pinged,
+    readers,
     layer,
   };
 };
@@ -1065,4 +1086,100 @@ describe("DesktopControl", () => {
       expect(linux.sent).toEqual([]);
     });
   });
+
+  it.effect("pings the pill's thread once when a task's thread finishes, fails or asks", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const pings = yield* Queue.unbounded<DesktopControl.TaskPingEvent>();
+      const calls = yield* Queue.unbounded<string>();
+      const { pinged, layer } = setup({ prompts, pings, calls, ledger: true });
+      const worker = ThreadId.make("thread-worker");
+      const session = ThreadId.make("thread-new");
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+        yield* ledger.add({ title: "Ship it", threadIds: [worker, session] });
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Watch that thread" });
+        // The pill's thread exists once it shows as working.
+        yield* called(calls, "status");
+        const run = { kind: "run", threadId: worker, runId: RunId.make("run-9") } as const;
+        yield* Queue.offerAll(pings, [
+          // The pill's own thread never pings itself; an untracked thread has no task.
+          { ...run, threadId: session, status: "completed" },
+          { ...run, threadId: ThreadId.make("thread-other"), status: "completed" },
+          { ...run, status: "completed" },
+          { ...run, status: "completed" },
+          { ...run, runId: RunId.make("run-10"), status: "failed" },
+          { kind: "request", threadId: worker, requestId: "request-1" },
+          { kind: "request", threadId: worker, requestId: "request-1" },
+          // Pings are taken in order, so once this one arrives the repeats have been dropped.
+          { kind: "request", threadId: worker, requestId: "request-2" },
+        ]);
+        for (let count = 0; count < 4; count += 1) yield* called(calls, "ping");
+        expect(pinged.map((ping) => ping.threadId)).toEqual([session, session, session, session]);
+        expect(pinged.map((ping) => ping.text.split(". Tasks:")[0])).toEqual([
+          "[Tandem task ping] thread thread-worker finished",
+          "[Tandem task ping] thread thread-worker failed",
+          "[Tandem task ping] thread thread-worker is waiting for an answer or approval",
+          "[Tandem task ping] thread thread-worker is waiting for an answer or approval",
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("caps a long pill reply and opens it in the reader card, unless already shown", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const answers = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly text: string;
+      }>();
+      const calls = yield* Queue.unbounded<string>();
+      const { answered, readers, shell, layer } = setup({
+        prompts,
+        runs,
+        answers,
+        calls,
+        ledger: true,
+      });
+      const session = ThreadId.make("thread-new");
+      const long = "word ".repeat(40).trim();
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Summarize this" });
+        yield* called(calls, "status");
+        yield* Queue.offer(answers, { threadId: session, text: long });
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("500 millis");
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* called(calls, "reader");
+        expect(answered).toEqual([capPillReply(long)]);
+        expect(readers).toEqual([{ id: "reply", title: "Summarize this", text: long }]);
+        yield* called(calls, "status");
+
+        shell.run = RunId.make("run-2");
+        const shown = yield* desktop.show(
+          { title: "Summary", text: long, idempotencyKey: "k1" },
+          { threadId: session },
+        );
+        expect(shown).toEqual({ shown: true, id: "answer-k1" });
+        yield* Queue.offer(answers, { threadId: session, text: long });
+        yield* Effect.yieldNow;
+        // The second run's end changes the pill's word, so the first one has been handled by then.
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* Queue.offer(runs, { threadId: session, status: "failed" });
+        yield* called(calls, "status");
+        expect(readers.map((card) => card.id)).toEqual(["reply", "answer-k1"]);
+
+        const tooLong = yield* desktop
+          .show({ title: "Summary", text: "x".repeat(16_001) }, thread)
+          .pipe(Effect.flip);
+        expect(tooLong.message).toContain("shorten");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

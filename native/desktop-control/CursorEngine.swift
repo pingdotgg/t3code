@@ -73,6 +73,9 @@ final class SkydiveCursorMotion {
     position = p
     velocity = .zero
     curve = .stationary
+    // A board that docked before still holds its arrival, which would hide the cursor on the next frame.
+    crossing = .none
+    reveal = 1
   }
 
   /// Launches out of the pill's Blossom orb to `target` with EdgeTiming dilation.

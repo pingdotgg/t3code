@@ -376,6 +376,40 @@ if case .send(let corrected)? = rt.tick(at: 11.5), corrected.final, !corrected.c
   print("FAIL - contradictory final did not clear continuation")
 }
 
+// Punctuation on its own is a breath or a click to the speech engine, never a request.
+func check(_ passed: Bool, _ name: String) {
+  if passed {
+    print("ok - \(name)")
+  } else {
+    failures += 1
+    print("FAIL - \(name)")
+  }
+}
+for noise in ["", " ", ".", "..", "...", " . , ", ",", "?", "!", "…"] {
+  check(!isMeaningfulUtterance(noise), "\"\(noise)\" is not an utterance")
+}
+for words in ["ok", "1", "open Slack"] {
+  check(isMeaningfulUtterance(words), "\"\(words)\" is an utterance")
+}
+for noise in [".", ".."] {
+  for careful in [false, true] {
+    for final in [false, true] {
+      let replay = Replay(speaking: [0...0.5], results: [Result(at: 0.6, text: noise, final: final)], until: 12)
+      expect(
+        run(replay, careful: careful), [],
+        "\(careful ? "careful" : "quick") endpointer drops \(final ? "final" : "volatile") \"\(noise)\"")
+    }
+  }
+  var realtime = RealtimeVoiceEndpointer()
+  realtime.level(0.4, at: 0)
+  realtime.heard(noise, final: false, at: 0.2)
+  let early = realtime.tick(at: 2)
+  realtime.heard(noise, final: true, at: 2.1)
+  check(
+    early == nil && realtime.tick(at: 5) == nil && realtime.flush(at: 6) == nil,
+    "real-time endpointer drops \"\(noise)\"")
+}
+
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

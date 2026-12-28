@@ -12,6 +12,16 @@ const desktopOpenLauncher = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.desktopOpenLauncher,
 });
 
+export const desktopTandemTasksList = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:desktop:tandem-tasks-list",
+  tag: WS_METHODS.desktopTandemTasksList,
+});
+
+export const desktopTandemTasksUpdate = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:desktop:tandem-tasks-update",
+  tag: WS_METHODS.desktopTandemTasksUpdate,
+});
+
 /** Opens desktop control's pill on this Mac; null unless its server runs with desktop control. */
 export function useDesktopLauncher(): (() => void) | null {
   const environmentId = usePrimaryEnvironmentId();

@@ -1,4 +1,10 @@
-import { DesktopControlUnavailableError } from "./desktopControl.ts";
+import {
+  DesktopControlUnavailableError,
+  TandemTaskListInput,
+  TandemTaskListResult,
+  TandemTaskUpdateInput,
+  TandemTaskUpdateResult,
+} from "./desktopControl.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -789,6 +795,8 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopTandemTasksList: "desktop.tandemTasksList",
+  desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
@@ -1233,6 +1241,18 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
 /** Opens desktop control's pill on the Mac the server runs on, ready to type to. */
 const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   payload: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, {
+  payload: TandemTaskListInput,
+  success: TandemTaskListResult,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopTandemTasksUpdateRpc = Rpc.make(WS_METHODS.desktopTandemTasksUpdate, {
+  payload: TandemTaskUpdateInput,
+  success: TandemTaskUpdateResult,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -3523,6 +3543,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopTandemTasksListRpc,
+  WsDesktopTandemTasksUpdateRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
   WsServerRunStorageCleanupRpc,
