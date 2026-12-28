@@ -25,6 +25,7 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveThreadSendFailure } from "@t3tools/client-runtime/state/thread-deletion";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -1517,9 +1518,18 @@ export const Composer = memo(function Composer(props: {
     });
     const failure =
       result === null
-        ? appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) === null
-          ? "This thread is still loading."
-          : m(msg("Could not load conversation"))
+        ? (() => {
+            const failureKind = resolveThreadSendFailure({
+              status: appAtomRegistry.get(environmentThreadDetails.statusAtom(props.threadRef)),
+              hasThreadError:
+                appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) !== null,
+            });
+            return failureKind === "deleted"
+              ? m(msg("This thread was deleted."))
+              : failureKind === "load-error"
+                ? m(msg("Could not load conversation"))
+                : m(msg("This thread is still loading."));
+          })()
         : result._tag === "Failure"
           ? atomCommandFailureMessage(result, m)
           : null;

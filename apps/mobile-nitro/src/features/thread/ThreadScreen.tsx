@@ -44,6 +44,10 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  isConfirmedThreadDeletion,
+  resolveThreadPlaceholder,
+} from "@t3tools/client-runtime/state/thread-deletion";
+import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
@@ -231,8 +235,6 @@ import {
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
-import { isConfirmedThreadDeletion } from "./threadDeletion.ts";
-
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
 // every native view (markdown text views included) on the main thread.
@@ -506,6 +508,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const threadStatus = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
   const pendingFirstMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const [threadWasLoaded, setThreadWasLoaded] = useState(() => thread !== null);
+  if (thread !== null && !threadWasLoaded) setThreadWasLoaded(true);
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const [heldFirstMessage, setHeldFirstMessage] = useState<PendingThreadMessage | null>(null);
@@ -518,8 +522,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   if (nextHeldFirstMessage !== heldFirstMessage) setHeldFirstMessage(nextHeldFirstMessage);
   const threadDeleted = isConfirmedThreadDeletion({
     status: threadStatus,
+    hasLoadedThread: threadWasLoaded,
     hasPendingOrHeldFirstMessage: pendingFirstMessage !== null || heldFirstMessage !== null,
-    hasThreadShell: shell !== null,
+    hasPreparingWorktree: shell?.runtime?.status === "preparing",
+    hasWorktreeSetup: shell?.source.status === "preparing",
   });
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -2254,11 +2260,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingEntry === null &&
     !historyLoading &&
     !hasMoreHistory;
+  const placeholderKind = resolveThreadPlaceholder({
+    loadError,
+    hasPendingEntry: pendingEntry !== null,
+    threadDeleted,
+    showEmptyPlaceholder,
+  });
 
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
-      {loadError !== null && !threadDeleted && pendingEntry === null ? (
+      {placeholderKind === "load-error" && loadError !== null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
           detail={loadError}
@@ -2266,18 +2278,19 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           right={contentSidesRight}
         />
       ) : null}
-      {threadDeleted || showEmptyPlaceholder ? (
+      {placeholderKind === "deleted" ? (
         <ThreadPlaceholder
-          title={threadDeleted ? m(msg("This thread was deleted.")) : m(msg("No conversation yet"))}
-          detail={
-            threadDeleted
-              ? undefined
-              : m(
-                  msg(
-                    "Ask the agent to inspect the repo, run a command, or continue the active thread.",
-                  ),
-                )
-          }
+          title={m(msg("This thread was deleted."))}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
+      ) : null}
+      {placeholderKind === "empty" ? (
+        <ThreadPlaceholder
+          title={m(msg("No conversation yet"))}
+          detail={m(
+            msg("Ask the agent to inspect the repo, run a command, or continue the active thread."),
+          )}
           left={contentSidesLeft}
           right={contentSidesRight}
         />

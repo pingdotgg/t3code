@@ -1,33 +1,27 @@
 import { expect, it } from "vite-plus/test";
 
-import { isConfirmedThreadDeletion } from "./threadDeletion.ts";
+import { isConfirmedThreadDeletion } from "@t3tools/client-runtime/state/thread-deletion";
 
-it("keeps a delayed new-thread creation open while its first message is pending", () => {
+it("keeps a never-loaded Nitro launch open while its first message is pending", () => {
   expect(
     isConfirmedThreadDeletion({
       status: "deleted",
+      hasLoadedThread: false,
       hasPendingOrHeldFirstMessage: true,
-      hasThreadShell: false,
+      hasPreparingWorktree: false,
+      hasWorktreeSetup: false,
     }),
   ).toBe(false);
 });
 
-it("keeps a newly created thread open while its shell still exists", () => {
+it("confirms a loaded Nitro thread even while its first-message stand-in remains", () => {
   expect(
     isConfirmedThreadDeletion({
       status: "deleted",
-      hasPendingOrHeldFirstMessage: false,
-      hasThreadShell: true,
-    }),
-  ).toBe(false);
-});
-
-it("confirms a remote deletion after creation evidence is gone", () => {
-  expect(
-    isConfirmedThreadDeletion({
-      status: "deleted",
-      hasPendingOrHeldFirstMessage: false,
-      hasThreadShell: false,
+      hasLoadedThread: true,
+      hasPendingOrHeldFirstMessage: true,
+      hasPreparingWorktree: true,
+      hasWorktreeSetup: true,
     }),
   ).toBe(true);
 });
