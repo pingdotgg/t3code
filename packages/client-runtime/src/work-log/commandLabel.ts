@@ -18,6 +18,7 @@ type ParsedProgram = {
   readonly name: string;
   readonly tokens?: readonly string[];
   readonly index?: number;
+  readonly pipe?: string;
 };
 type CommandProgram = ParsedProgram | typeof GENERIC_COMMAND | null;
 
@@ -1783,7 +1784,17 @@ function parseCommandProgramName(
       if (next && next !== GENERIC_COMMAND && !LEAD_IN_PROGRAMS.has(next.name.toLowerCase()))
         return next;
     }
-    return programForSegment({ name: tokenProgram, tokens, index }, commandSplit.remainingCommand);
+    return programForSegment(
+      {
+        name: tokenProgram,
+        tokens,
+        index,
+        ...(commandSplit.separator === "|" && commandSplit.remainingCommand
+          ? { pipe: commandSplit.remainingCommand }
+          : {}),
+      },
+      commandSplit.remainingCommand,
+    );
   }
 
   if ((sawAssignment || sawRedirection) && wrapper === null && commandSplit.remainingCommand) {
@@ -1830,41 +1841,163 @@ export function commandProgramName(command: string, windowsHost = false): string
   return parseProgram(command, windowsHost)?.name ?? null;
 }
 
-export function summarizeRunningCommand(code: string, resolve: M = mSource): string {
+// Only show short, literal subjects. Shell expressions, credentials and payloads belong in the disclosure.
+function summarySubject(input: string | undefined) {
+  if (
+    !input ||
+    input.length > 80 ||
+    /(?:password|secret|token|api[_-]?key|bearer|authorization|[\w-]{32})/iu.test(input)
+  )
+    return undefined;
+  return /^[\p{L}\p{N}_.*][\p{L}\p{N}_.+* ,/@|-]*$/u.test(input) ? input : undefined;
+}
+
+function summaryPath(input: string | undefined) {
+  if (!input || input === "." || input.startsWith("-")) return undefined;
+  const path = input.replaceAll("\\", "/").replace(/^\.\//u, "").replace(/\/$/u, "");
+  return summarySubject(
+    path.startsWith("/") || path.includes(":/") || path.startsWith("~/")
+      ? path.split("/").at(-1)
+      : path,
+  );
+}
+
+function searchSubjects(args: readonly string[]) {
+  let pattern: string | undefined;
+  let glob: string | undefined;
+  let literal = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!literal && arg === "--") {
+      literal = true;
+      continue;
+    }
+    if (!literal && arg.startsWith("-")) {
+      if (/^-(?:g|-glob|-iglob)$/u.test(arg)) glob = args[++i];
+      else if (/^-(?:e|-regexp)$/u.test(arg)) {
+        pattern ??= args[i + 1];
+        i++;
+      } else if (
+        /^-(?:[ABCmMt]|-(?:type|type-not|context|max-count|max-depth|include|exclude|exclude-dir|color|sort|sortr))$/u.test(
+          arg,
+        )
+      )
+        i++;
+      else if (/^-(?:f|-file)$/u.test(arg)) return {};
+      continue;
+    }
+    if (pattern !== undefined)
+      return { query: summarySubject(pattern), path: summaryPath(arg) ?? summaryPath(glob) };
+    pattern = arg;
+  }
+  return { query: summarySubject(pattern), path: summaryPath(glob) };
+}
+
+function pipeSearch(pipe: string | undefined) {
+  if (!pipe) return undefined;
+  const tokens = tokenizeShellCommand(splitFirstShellCommand(pipe).firstCommand);
+  if (!tokens || !["grep", "rg", "ag"].includes(tokens[0] ?? "") || tokens.includes("-v"))
+    return undefined;
+  return searchSubjects(tokens.slice(1)).query;
+}
+
+export function summarizeRunningCommand(
+  code: string,
+  resolve: M = mSource,
+  description?: string,
+): string {
+  const intent = description?.trim();
+  if (
+    intent &&
+    intent.length <= 140 &&
+    intent !== code.trim() &&
+    intent !== commandDisplayText(code) &&
+    /\p{L}/u.test(intent) &&
+    !/^(?:searching files|running (?:command|ps)|reading files|listing files|command)$/iu.test(
+      intent,
+    ) &&
+    !/[\p{Cc}\p{Cf}{}`$|;<>]|(?:^|\s)--?\w|(?:password|secret|token|api[_-]?key|bearer|authorization)\s*[:= ]|[\w-]{32}/iu.test(
+      intent,
+    )
+  )
+    return intent;
   const parsed = parseProgram(code);
   if (!parsed || !/^[\w.+-]{1,48}$/u.test(parsed.name)) return resolve(msg("Running command"));
 
   const { name: program, tokens, index = 0 } = parsed;
   const tool = program.toLowerCase().replace(/\.(?:exe|cmd)$/u, "");
-  const first = tokens?.[index + 1];
-  const second = tokens?.[index + 2];
+  const args = tokens?.slice(index + 1) ?? [];
+  const [first, second] = args;
+  const detail = (label: string, target: string | undefined) =>
+    target ? `${label} · ${target}` : label;
+  if (tool === "ps" || tool === "pgrep" || tool === "tasklist" || tool === "get-process") {
+    const selector = args.findIndex((arg) => ["-C", "-p", "--pid", "-Name", "-Id"].includes(arg));
+    const target =
+      pipeSearch(parsed.pipe) ??
+      summarySubject(
+        selector >= 0 ? args[selector + 1] : tool === "pgrep" ? args.at(-1) : undefined,
+      );
+    if (target) return resolve(msg`Checking processes matching “${{ target }}”`);
+    return /(?:%?cpu|%?mem|rss|vsz)/iu.test(args.join(" ")) || args.includes("aux")
+      ? resolve(msg("Checking process resource usage"))
+      : resolve(msg("Checking running processes"));
+  }
+  if (tool === "df" || tool === "du")
+    return detail(resolve(msg("Checking disk usage")), summaryPath(args.at(-1)));
+  if (tool === "systemctl" && args.includes("status"))
+    return detail(resolve(msg("Checking service status")), summaryPath(args.at(-1)));
+  if (tool === "ss" || tool === "netstat")
+    return detail(resolve(msg("Checking network connections")), pipeSearch(parsed.pipe));
   if (tool === "git") {
     const action = first === "-C" ? tokens?.[index + 3] : first;
     if (action === "status") return resolve(msg("Checking Git status"));
     if (action === "diff") return resolve(msg("Reviewing changes"));
     if (action === "log") return resolve(msg("Reading commit history"));
   }
-  if (tool === "ls" || tool === "find" || tool === "fd" || (tool === "rg" && first === "--files")) {
-    return resolve(msg("Listing files"));
+  if (
+    tool === "ls" ||
+    tool === "find" ||
+    tool === "fd" ||
+    (tool === "rg" && args.includes("--files"))
+  ) {
+    const filter = args.findIndex((arg) => ["-name", "-iname", "-g", "--glob"].includes(arg));
+    const target =
+      pipeSearch(parsed.pipe) ?? summarySubject(filter >= 0 ? args[filter + 1] : undefined);
+    if (target) return resolve(msg`Finding files matching “${{ target }}”`);
+    return detail(
+      resolve(msg("Listing files")),
+      summaryPath(args.find((arg) => !arg.startsWith("-"))),
+    );
   }
-  if (tool === "rg" || tool === "grep" || tool === "ag") return resolve(msg("Searching files"));
+  if (tool === "rg" || tool === "grep" || tool === "ag") {
+    const { query, path } = searchSubjects(args);
+    if (query && path) return resolve(msg`Searching ${{ path }} for “${{ query }}”`);
+    if (query) return resolve(msg`Searching for ${{ label: query }}`);
+    return detail(resolve(msg("Searching files")), path);
+  }
   if (tool === "cat" || tool === "head" || tool === "tail" || (tool === "sed" && first === "-n")) {
+    const target = summaryPath(args.at(-1));
+    const lines = tool === "sed" ? second?.match(/^(\d+),(\d+)p$/u) : null;
+    if (target && lines)
+      return resolve(msg`Reading lines ${{ range: lines[1] + "–" + lines[2] }} of ${{ target }}`);
+    if (target) return resolve(msg`Reading ${{ target }}`);
     return resolve(msg("Reading files"));
   }
+  const testTarget = args.find((arg) => /\.(?:spec|test)\.|\.py$|\//u.test(arg));
   if (
     tool === "pytest" ||
     tool === "vitest" ||
     tool === "jest" ||
     (tool === "playwright" && first === "test")
   ) {
-    return resolve(msg("Running tests"));
+    return detail(resolve(msg("Running tests")), summaryPath(testTarget));
   }
   if (/^(?:npm|pnpm|yarn|bun|vp|cargo|go|make)$/u.test(tool)) {
     const task = first === "run" ? second : first;
-    if (task === "test") return resolve(msg("Running tests"));
+    if (task === "test") return detail(resolve(msg("Running tests")), summaryPath(testTarget));
     if (task === "build") return resolve(msg("Building project"));
     if (task === "check" || task === "lint" || task === "typecheck")
-      return resolve(msg("Running checks"));
+      return detail(resolve(msg("Running checks")), summaryPath(args[first === "run" ? 2 : 1]));
   }
   return resolve(msg`Running ${{ program }}`);
 }

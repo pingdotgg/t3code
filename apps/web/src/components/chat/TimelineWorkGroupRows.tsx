@@ -800,7 +800,11 @@ export function LiveWorkEntryTimelineRow({
         label={
           command ? (
             summarize && row.active && !failed ? (
-              summarizeRunningCommand(command, m)
+              summarizeRunningCommand(
+                command,
+                m,
+                item?.type === "command_execution" ? item.description : undefined,
+              )
             ) : (
               <bdi dir="ltr" className="font-mono">
                 {commandDisplayText(command)}

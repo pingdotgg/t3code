@@ -12,13 +12,15 @@ describe("summarizeRunningCommand", () => {
     ["bash -lc 'cd app && env CI=1 pnpm run test --watch'", "Running tests"],
     ["git -C '/tmp/my project' diff --stat | head", "Reviewing changes"],
     ['pwsh -Command "git.exe status --short"', "Checking Git status"],
-    ["rg --files src", "Listing files"],
-    ["rg -n 'git status' src", "Searching files"],
-    ["sed -n '1,20p' src/index.ts", "Reading files"],
-    ["vp run check src", "Running checks"],
+    ["rg --files src", "Listing files · src"],
+    ["rg -n 'git status' src", "Searching src for “git status”"],
+    ["sed -n '1,20p' src/index.ts", "Reading lines 1–20 of src/index.ts"],
+    ["vp run check src", "Running checks · src"],
+    ["ps aux | grep -i gradle", "Checking processes matching “gradle”"],
+    ["rg -n --glob '*.ts' 'Authorization: Bearer private' src", "Searching files · src"],
     ["/opt/bin/deploy --token private", "Running deploy"],
     ["sleep 1 && git status", "Running command"],
-  ])("summarizes the selected program without exposing arguments in %s", (code, expected) => {
+  ])("summarizes the selected program and its subject in %s", (code, expected) => {
     expect(summarizeRunningCommand(code)).toBe(expected);
   });
 });

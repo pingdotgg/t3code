@@ -3439,7 +3439,13 @@ function appendToolGroupRows(
       : undefined;
   const summary = command
     ? summarizeRunningCommands
-      ? summarizeRunningCommand(command, resolve)
+      ? summarizeRunningCommand(
+          command,
+          resolve,
+          latestActivity.projectedItem.item.type === "command_execution"
+            ? latestActivity.projectedItem.item.description
+            : undefined,
+        )
       : commandPreview(command)
     : live
       ? (expanded || thought || streamingThoughtItemId !== undefined) &&
