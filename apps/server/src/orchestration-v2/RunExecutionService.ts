@@ -2367,14 +2367,14 @@ export const layer: Layer.Layer<
           const { isUsageLoginCurrent } = input.session;
           // A command the adapter answers itself has no native turn, so its
           // success says nothing about the account's quota.
-          const reachedProvider = (yield* Ref.get(latestRootProviderTurn))?.nativeTurnRef != null;
+          const rootTurn = yield* Ref.get(latestRootProviderTurn);
           yield* launches.finish(
             input.attempt.id,
             succeeded,
-            startedAt && isUsageLoginCurrent && reachedProvider
+            startedAt && isUsageLoginCurrent && rootTurn?.nativeTurnRef != null
               ? {
                   instanceId: input.run.providerInstanceId,
-                  model: input.run.modelSelection.model,
+                  model: rootTurn.model ?? input.run.modelSelection.model,
                   startedAt,
                   isUsageLoginCurrent,
                 }

@@ -234,7 +234,13 @@ describe("limitRecoveryCommand arming", () => {
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
           prefix: "t3-task-cancel-usage-limit-",
           name: "task-cancel-usage-limit",
-          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          adapterRegistry: ProviderAdapterRegistry.layerSingle({
+            ...adapter,
+            openSession: (input) =>
+              adapter
+                .openSession(input)
+                .pipe(Effect.map((session) => ({ ...session, isUsageLoginCurrent: () => true }))),
+          }),
           settings: { autoResumeLimitedThreads: true },
           environmentDescriptor: descriptorOf(
             EnvironmentId.make("environment:task-cancel-limit"),
@@ -284,7 +290,7 @@ describe("limitRecoveryCommand arming", () => {
               (event) =>
                 event.type === "provider-turn.updated" && event.payload.status === "running",
             );
-          yield* orchestrator.dispatch({
+          const createParent = {
             type: "thread.create",
             commandId: CommandId.make("create-parent"),
             threadId: parentThreadId,
@@ -297,9 +303,10 @@ describe("limitRecoveryCommand arming", () => {
             worktreePath: cwd,
             createdBy: "user",
             creationSource: "web",
-          });
+          } as const;
+          yield* orchestrator.dispatch(createParent);
           const parentRunning = yield* turnRunning();
-          yield* orchestrator.dispatch({
+          const startParent = {
             type: "message.dispatch",
             commandId: CommandId.make("start-parent"),
             threadId: parentThreadId,
@@ -309,7 +316,8 @@ describe("limitRecoveryCommand arming", () => {
             dispatchMode: { type: "start_immediately" },
             createdBy: "user",
             creationSource: "web",
-          });
+          } as const;
+          yield* orchestrator.dispatch(startParent);
           yield* worker.drain();
           yield* Fiber.join(parentRunning);
           const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
@@ -411,6 +419,55 @@ describe("limitRecoveryCommand arming", () => {
           yield* sweep;
           if (cancel === "after its limit" || longLimit) cancelled = yield* cancelTask;
           if (longLimit) {
+            // A newer foreground turn was routed to a different model. Its
+            // successful completion cannot establish recovery of the requested one.
+            yield* TestClock.adjust(1);
+            const threadId = ThreadId.make("foreground");
+            yield* orchestrator.dispatch({
+              ...createParent,
+              threadId,
+              commandId: CommandId.make("create-foreground"),
+            });
+            const running = yield* turnRunning();
+            yield* orchestrator.dispatch({
+              ...startParent,
+              threadId,
+              commandId: CommandId.make("start-foreground"),
+              messageId: MessageId.make("foreground"),
+            });
+            yield* worker.drain();
+            yield* Fiber.join(running);
+            const foreground = turns.find((entry) => entry.turn.threadId === threadId)!;
+            const root = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+            const done = yield* watch(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === foreground.turn.runId &&
+                event.payload.status === "completed",
+            );
+            yield* Queue.offer(foreground.events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: {
+                ...root,
+                status: "completed",
+                completedAt: yield* DateTime.now,
+                model: "rerouted-model",
+                nativeTurnRef: { driver, nativeId: "native-foreground", strength: "strong" },
+              },
+            });
+            yield* Queue.offer(foreground.events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: root.providerThreadId,
+              providerTurnId: root.id,
+              runOrdinal: foreground.turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+            yield* Fiber.join(done);
+            yield* worker.drain();
             // Cancelling the snoozed task doesn't refill its account. A new delegation
             // must tell the parent why it couldn't start, without contacting the provider.
             yield* orchestrator.dispatch({ ...delegation, commandId: CommandId.make("blocked") });
@@ -432,7 +489,7 @@ describe("limitRecoveryCommand arming", () => {
             assert.equal(result.status, "failed");
             assert.equal(result.workState, "result_available");
             assert.include(result.summary ?? "", resetAt);
-            assert.lengthOf(turns, 2);
+            assert.lengthOf(turns, 3);
             yield* sweep;
             yield* TestClock.adjust("10 minutes");
             yield* sweep;
