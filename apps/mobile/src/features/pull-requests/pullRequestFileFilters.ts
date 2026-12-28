@@ -1,4 +1,4 @@
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { isHiddenTestFile } from "@t3tools/client-runtime/diff-file-order";
 import type { ReviewParsedDiff } from "../review/reviewModel";
 
 function keepFiles(parsed: ReviewParsedDiff, keep: (path: string) => boolean): ReviewParsedDiff {
@@ -20,7 +20,7 @@ export function filterPullRequestTestFiles(
   includePath?: string,
 ): ReviewParsedDiff {
   if (!hideTestFiles) return parsed;
-  return keepFiles(parsed, (path) => path === includePath || !isTestChangedFile(path));
+  return keepFiles(parsed, (path) => !isHiddenTestFile(path, includePath));
 }
 
 /** Viewed files among `parsed`, and those the filter hides: every one not kept on screen. */
@@ -50,7 +50,7 @@ export function shownPatchIndices(
 ): ReadonlyArray<number> {
   const isShown = (position: number) => {
     const file = files[position];
-    return file !== undefined && !(hideTestFiles && isTestChangedFile(file.path));
+    return file !== undefined && !(hideTestFiles && isHiddenTestFile(file.path));
   };
   if (index !== null && !isShown(index)) return [index];
   const shown: number[] = [];

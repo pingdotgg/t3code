@@ -1,4 +1,8 @@
-import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
+import { classifyChangedFile, isTestChangedFile } from "@t3tools/shared/changedFileKind";
+
+export function isHiddenTestFile(path: string, includePath?: string): boolean {
+  return path !== includePath && isTestChangedFile(path);
+}
 
 /** Source files, then tests, then generated files. */
 function reviewTier(path: string): number {

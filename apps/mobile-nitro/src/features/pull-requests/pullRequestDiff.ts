@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isHiddenTestFile } from "@t3tools/client-runtime/diff-file-order";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useCallback, useMemo, useState } from "react";
 
@@ -167,9 +167,13 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   );
 }
 
-export function withoutTestFiles(parsed: ReviewParsedDiff, hide: boolean): ReviewParsedDiff {
+export function withoutTestFiles(
+  parsed: ReviewParsedDiff,
+  hide: boolean,
+  includePath?: string,
+): ReviewParsedDiff {
   if (!hide || parsed.kind !== "files") return parsed;
-  const files = parsed.files.filter((file) => !isTestChangedFile(file.path));
+  const files = parsed.files.filter((file) => !isHiddenTestFile(file.path, includePath));
   if (files.length === parsed.files.length) return parsed;
   return {
     ...parsed,

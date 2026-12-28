@@ -4,7 +4,6 @@ import {
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -74,7 +73,7 @@ export function PullRequestDiffScreen() {
   if (diffHead.scopeKey !== scopeKey || (diffHead.sha === null && detail?.headSha))
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
   const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
-  const parsed = withoutTestFiles(diff.parsed, hideTests);
+  const parsed = withoutTestFiles(diff.parsed, hideTests, params.path);
   const baseData = useMemo(
     () => getCachedNativeReviewDiffData({ parsedDiff: parsed, locale, resolve: m }),
     [parsed, locale, m],
@@ -165,8 +164,7 @@ export function PullRequestDiffScreen() {
 
   const targetPath = params.path || null;
   const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
-  const needsTargetPage =
-    targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
+  const needsTargetPage = targetPath !== null && target === undefined;
   const { loadMore } = diff;
   // The opened file may sit on a later page. With no file shown (every loaded file is a hidden
   // test), the empty state has no scroll to load more from.
@@ -249,7 +247,7 @@ export function PullRequestDiffScreen() {
               <PullRequestFilesScreen
                 inspector={{
                   params,
-                  diff: { ...diff, refresh: reload },
+                  diff: { ...diff, parsed, refresh: reload },
                   selectedPath:
                     data.files.find((file) => file.id === selectedFileId)?.path ??
                     target?.path ??
