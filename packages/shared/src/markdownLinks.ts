@@ -1530,8 +1530,10 @@ export function absoluteFilePathMatches(
 export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
   return (
     absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0 ||
-    absoluteFilePathMatches(markdown.replace(/[*~]+|_+(?![\p{L}\p{N}])/gu, " "), windowsDrivePaths)
-      .length > 0
+    absoluteFilePathMatches(
+      markdown.replace(/[*~]+|_+(?!\.?[\p{L}\p{N}_])/gu, " "),
+      windowsDrivePaths,
+    ).length > 0
   );
 }
 

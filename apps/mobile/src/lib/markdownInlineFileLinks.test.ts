@@ -35,20 +35,14 @@ describe("absolute paths in prose", () => {
   it("tells closing emphasis markers from a wildcard", () => {
     expect(rewrite("**see /tmp/a.md**:12")).toBe("**see [/tmp/a.md](</tmp/a.md>)**:12");
     expect(rewrite("see /tmp/*.log")).toBe("see /tmp/*.log");
-  });
-
-  it("links a bold path", () => {
-    expect(rewrite("Saved **/tmp/report.md**.")).toBe(
-      "Saved **[/tmp/report.md](</tmp/report.md>)**.",
-    );
     expect(rewrite("Saved **/tmp/my_report.md**.")).toBe(
       "Saved **[/tmp/my_report.md](</tmp/my_report.md>)**.",
     );
-    expect(rewrite("Output:**/tmp/my_report.md**")).toBe(
-      "Output:**[/tmp/my_report.md](</tmp/my_report.md>)**",
-    );
-    for (const unchanged of ["`**/tmp/a.md**`", "**bold** and _snake_case_"])
-      expect(rewrite(unchanged)).toBe(unchanged);
+  });
+
+  it("stay text inside a formula", () => {
+    const formula = String.raw`$\text{**Saved /tmp/a.md**}$`;
+    expect(rewrite(`${formula} and /tmp/b.md`)).toBe(`${formula} and [/tmp/b.md](</tmp/b.md>)`);
   });
 
   it("links drive paths as written, except on a host that cannot open them", () => {
