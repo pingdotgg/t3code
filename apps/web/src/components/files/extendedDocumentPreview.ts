@@ -834,6 +834,7 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      data["text/latex"] ??
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
