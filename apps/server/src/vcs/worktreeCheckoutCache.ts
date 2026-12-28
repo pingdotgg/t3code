@@ -61,6 +61,7 @@ export const runPostCheckoutHook = Effect.fn("runPostCheckoutHook")(function* (
     operation: "GitVcsDriver.createWorktree.postCheckout",
     cwd: input.worktreePath,
     args: ["hook", "run", "--ignore-missing", "post-checkout", "--", nullOid, input.commit, "1"],
+    env: { LANGUAGE: "C" },
     allowNonZeroExit: true,
     // Hooks may print without bound.
     appendTruncationMarker: true,

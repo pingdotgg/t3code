@@ -574,6 +574,7 @@ const make = Effect.gen(function* () {
         operation: "ManagedProjectFolders.commit",
         cwd,
         args: ["commit", "--message", "Initial commit"],
+        env: { LANGUAGE: "C" },
         allowNonZeroExit: true,
         timeoutMs: 30_000,
       })

@@ -894,7 +894,7 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
   config_locked:
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
   identity_unknown:
-    "Git has no name or email on this machine. Set user.name and user.email, or clear empty GIT_AUTHOR_NAME and GIT_COMMITTER_NAME overrides that can mask valid identity settings, then commit.",
+    "Git has no name or email on this machine. Set user.name and user.email, then commit.",
 };
 
 // Hook output reaches stderr unprefixed or as its own `error:` lines, so only Git's Trace2 exit
@@ -2324,10 +2324,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...options,
       env: {
         ...options.env,
-        // LC_ALL wins over an inherited non-C locale and suppresses LANGUAGE for Git diagnostics.
-        // Commands that run hooks use the non-stable execute path so hooks retain the host locale.
-        LC_ALL: "C",
-        LC_MESSAGES: "C",
+        // English diagnostics without overriding LC_CTYPE, which hooks inherit.
         LANGUAGE: "C",
       },
     });
@@ -6685,50 +6682,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     options.progress?.onOutputLine?.({ stream: "stderr", text: line }) ??
                     Effect.void,
                 };
-          // Check identity without running hooks so a localized Git diagnostic cannot hide the
-          // actionable identity guidance, while the real commit below retains the host locale.
-          const cherryPickHead = yield* executeGitWithStableDiagnostics(
-            "GitVcsDriver.commit.cherryPickHead",
+          const result = yield* executeGitWithStableDiagnostics(
+            "GitVcsDriver.commit.commit",
             cwd,
-            [
-              "-c",
-              "core.warnAmbiguousRefs=false",
-              "rev-parse",
-              "--verify",
-              "--quiet",
-              "--symbolic-full-name",
-              "CHERRY_PICK_HEAD",
-            ],
-            { allowNonZeroExit: true },
+            args,
+            {
+              maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+              stdin: selection?.stdin,
+              ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+              ...(progress ? { progress } : {}),
+            },
           );
-          let authorIdentityEnv: NodeJS.ProcessEnv | undefined;
-          if (cherryPickHead.stdout.trim() === "CHERRY_PICK_HEAD") {
-            const cherryPickAuthor = yield* executeGitWithStableDiagnostics(
-              "GitVcsDriver.commit.cherryPickAuthor",
-              cwd,
-              ["show", "-s", "--encoding=UTF-8", "--format=%an%x00%ae", "CHERRY_PICK_HEAD", "--"],
-            );
-            const [name, email] = cherryPickAuthor.stdout.replace(/\r?\n$/u, "").split("\0");
-            if (name !== undefined && email !== undefined) {
-              authorIdentityEnv = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email };
-            }
-          }
-          yield* executeGitWithStableDiagnostics(
-            "GitVcsDriver.commit.authorIdentity",
-            cwd,
-            ["var", "GIT_AUTHOR_IDENT"],
-            authorIdentityEnv === undefined ? {} : { env: authorIdentityEnv },
-          );
-          yield* executeGitWithStableDiagnostics("GitVcsDriver.commit.committerIdentity", cwd, [
-            "var",
-            "GIT_COMMITTER_IDENT",
-          ]);
-          const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            stdin: selection?.stdin,
-            ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-            ...(progress ? { progress } : {}),
-          });
           return { selection, result };
         }).pipe(Effect.onError(() => snapshot?.restore ?? Effect.void));
       }),
@@ -7033,7 +6997,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const requestedRemoteName = options?.remoteName || null;
     if (requestedRemoteName) {
       const publishBranch = resolvePublishBranchName(branch, requestedRemoteName);
-      yield* executeGit(
+      yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
         cwd,
         ["push", "--", requestedRemoteName, `${source}:refs/heads/${publishBranch}`],
@@ -7153,7 +7117,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }
       }
-      yield* executeGit(
+      yield* executeGitWithStableDiagnostics(
         upstream
           ? "GitVcsDriver.pushCurrentBranch.pushOwnBranch"
           : "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
@@ -7170,7 +7134,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     if (destination?.upstream) {
-      yield* executeGit(
+      yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
         ["push", "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
@@ -7200,7 +7164,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: `Could not resolve where to push ${options.expectedBranch}. Nothing was pushed.`,
       });
     }
-    yield* executeGit("GitVcsDriver.pushCurrentBranch.push", cwd, ["push"], {
+    yield* executeGitWithStableDiagnostics("GitVcsDriver.pushCurrentBranch.push", cwd, ["push"], {
       timeoutMs: null,
       pushes: true,
     });
@@ -7298,7 +7262,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
     };
     let args = ["pull", "--ff-only"];
-    let result = yield* executeGit("GitVcsDriver.pullCurrentBranch.pull", cwd, args, options);
+    let result = yield* executeGitWithStableDiagnostics(
+      "GitVcsDriver.pullCurrentBranch.pull",
+      cwd,
+      args,
+      options,
+    );
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
         readConfigValue(cwd, `branch.${refName}.remote`),
@@ -7330,7 +7299,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ) {
         args = ["pull", "--ff-only", "--", remote, mergeRef];
         fetchedUpstreamOnly = true;
-        result = yield* executeGit("GitVcsDriver.pullCurrentBranch.pull", cwd, args, options);
+        result = yield* executeGitWithStableDiagnostics(
+          "GitVcsDriver.pullCurrentBranch.pull",
+          cwd,
+          args,
+          options,
+        );
       }
     }
     if (result.exitCode !== 0) {
@@ -11343,7 +11317,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (commitSha === early.commitSha && (yield* taken))
             return { worktreePath, cloned: null };
         }
-        const stockCheckout = executeGit(
+        const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
           [
@@ -11380,7 +11354,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ["sparse-checkout", "set", "--no-cone", "--stdin"],
                   { stdin: sparsePatterns, writesSharedConfig: true },
                 );
-                yield* executeGit(
+                yield* executeGitWithStableDiagnostics(
                   "GitVcsDriver.createWorktree.checkout",
                   worktreePath,
                   ["-c", `checkout.workers=${checkoutWorkers}`, "checkout"],
@@ -11921,7 +11895,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
     const runFetch = (fetchArgs: readonly string[]) => {
       const run = (env: NodeJS.ProcessEnv) =>
-        executeGit("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {
+        executeGitWithStableDiagnostics("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {
           ...options,
           env,
           allowNonZeroExit: true,
@@ -12121,10 +12095,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         input.remoteName,
         `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
       ];
-      const result = yield* executeGit("GitVcsDriver.fetchRemoteTrackingBranch", input.cwd, args, {
-        timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
-        allowNonZeroExit: true,
-      });
+      const result = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.fetchRemoteTrackingBranch",
+        input.cwd,
+        args,
+        { timeoutMs: FETCH_REMOTE_TIMEOUT_MS, allowNonZeroExit: true },
+      );
       if (result.exitCode === 0) return;
       const reason = classifyGitFailure(result.stderr);
       return yield* new GitCommandError({
@@ -12524,7 +12500,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
 
       // A stale ref must not turn into a path checkout that discards local edits.
-      const checkoutResult = yield* executeGit(
+      const checkoutResult = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.switchRef.checkout",
         input.cwd,
         [...checkoutArgs, "--"],

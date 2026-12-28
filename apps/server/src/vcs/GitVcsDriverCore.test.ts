@@ -738,38 +738,6 @@ it.effect.each(["origin"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("preserves the inherited locale for branch switch hooks", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["branch", "other"]);
-    const hook = NodePath.join(cwd, ".git", "hooks", "post-checkout");
-    NodeFS.writeFileSync(
-      hook,
-      '#!/bin/sh\nprintf "%s|%s|%s|%s|%s" "${LANGUAGE-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LANG-}" "${LC_CTYPE-}" > "$(git rev-parse --git-dir)/hook-language"\n',
-      { mode: 0o755 },
-    );
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    const hostEnv = yield* HostProcess.Environment;
-
-    yield* driver.switchRef({ cwd, refName: "other" }).pipe(
-      Effect.provideService(HostProcess.Environment, {
-        ...hostEnv,
-        LANGUAGE: "de",
-        LC_ALL: "en_US.utf8",
-        LC_MESSAGES: "en_US.utf8",
-        LANG: "en_US.utf8",
-        LC_CTYPE: "en_US.utf8",
-      }),
-    );
-
-    assert.equal(
-      NodeFS.readFileSync(NodePath.join(cwd, ".git", "hook-language"), "utf8"),
-      "de|en_US.utf8|en_US.utf8|en_US.utf8|en_US.utf8",
-    );
-  }).pipe(Effect.provide(layerTest)),
-);
-
 it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
   "invalidates sibling worktree refs and status after checkout hook exit $hookExitCode with common-dir failure $commonDirFailure",
   ({ hookExitCode, commonDirFailure }) =>
@@ -2653,9 +2621,7 @@ it.effect.each([
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
         assert.deepEqual(command.args, ["fetch", "--quiet", "--", "origin"]);
-        assert.equal(command.options.env?.LC_ALL, "en_US.utf8");
-        assert.equal(command.options.env?.LC_MESSAGES, "en_US.utf8");
-        assert.equal(command.options.env?.LANGUAGE, "de");
+        assert.equal(command.options.env?.LANGUAGE, "C");
         assert.equal(command.options.env?.GIT_TERMINAL_PROMPT, "0");
         yield* Ref.update(attempts, (count) => count + 1);
         return ChildProcessSpawner.makeHandle({
@@ -2694,56 +2660,6 @@ it.effect.each([
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
-    Effect.provideService(HostProcess.Environment, {
-      ...process.env,
-      LC_ALL: "en_US.utf8",
-      LC_MESSAGES: "en_US.utf8",
-      LANG: "en_US.utf8",
-      LANGUAGE: "de",
-    }),
-  ),
-);
-
-it.effect("pins stable Git diagnostics to the C locale", () =>
-  Effect.gen(function* () {
-    const commandEnvironments = yield* Ref.make<Array<Record<string, unknown>>>([]);
-    const spawner = ChildProcessSpawner.make((command) =>
-      Effect.gen(function* () {
-        if (!ChildProcess.isStandardCommand(command)) {
-          return yield* Effect.die("expected a standard Git command");
-        }
-        yield* Ref.update(commandEnvironments, (environments) => [
-          ...environments,
-          command.options.env ?? {},
-        ]);
-        return makeSuccessfulHandle("");
-      }),
-    );
-    const driver = yield* makeGitVcsDriverCore().pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
-    const cwd = yield* makeTmpDir();
-    yield* driver.writeConfigValue({ cwd, key: "user.name", value: "Test" });
-
-    const [env] = yield* Ref.get(commandEnvironments);
-    assert.deepInclude(env, {
-      LC_ALL: "C",
-      LC_MESSAGES: "C",
-      LANGUAGE: "C",
-    });
-  }).pipe(
-    Effect.provide(
-      layerServerConfig.pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-    Effect.provideService(HostProcess.Environment, {
-      ...process.env,
-      LC_ALL: "en_US.utf8",
-      LC_MESSAGES: "en_US.utf8",
-      LANG: "en_US.utf8",
-      LANGUAGE: "de",
-    }),
   ),
 );
 
@@ -3310,7 +3226,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 command.args[0] === "branch" ||
                 command.args[0] === "checkout")
             ) {
-              locales.push(command.options.env?.LC_MESSAGES);
+              locales.push(command.options.env?.LANGUAGE);
             }
             return delegate.spawn(command);
           });
@@ -11427,127 +11343,34 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("preserves the inherited locale for commit hooks", () =>
+    it.effect("says what to set when Git has no identity to commit with", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
-        yield* writeTextFile(
-          cwd,
-          ".git/hooks/pre-commit",
-          '#!/bin/sh\nprintf "%s|%s|%s|%s|%s" "${LANGUAGE-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LANG-}" "${LC_CTYPE-}" > "$(git rev-parse --git-dir)/hook-language"\n',
-        );
-        yield* (yield* FileSystem.FileSystem).chmod(
-          (yield* Path.Path).join(cwd, ".git/hooks/pre-commit"),
-          0o755,
-        );
-        yield* writeTextFile(cwd, "hooked.txt", "hooked\n");
+        yield* git(cwd, ["config", "--remove-section", "user"]);
+        yield* git(cwd, ["config", "user.useConfigOnly", "true"]);
+        yield* writeTextFile(cwd, "new.txt", "new\n");
         const driver = yield* GitVcsDriver.GitVcsDriver;
+        const {
+          GIT_AUTHOR_NAME: _authorName,
+          GIT_AUTHOR_EMAIL: _authorEmail,
+          GIT_COMMITTER_NAME: _committerName,
+          GIT_COMMITTER_EMAIL: _committerEmail,
+          EMAIL: _email,
+          ...hostEnv
+        } = yield* HostProcess.Environment;
 
-        yield* driver.commit(cwd, "Preserve hook locale", "", { stage: {} });
-
-        assert.equal(
-          yield* (yield* FileSystem.FileSystem).readFileString(
-            (yield* Path.Path).join(cwd, ".git/hook-language"),
-          ),
-          "de|en_US.utf8|en_US.utf8|en_US.utf8|en_US.utf8",
-        );
-      }).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          ...process.env,
-          LANGUAGE: "de",
-          LC_ALL: "en_US.utf8",
-          LC_MESSAGES: "en_US.utf8",
-          LANG: "en_US.utf8",
-          LC_CTYPE: "en_US.utf8",
-        }),
-      ),
-    );
-
-    it.effect("mentions empty identity environment overrides", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        yield* writeTextFile(cwd, "override.txt", "override\n");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const hostEnv = yield* HostProcess.Environment;
-        const error = yield* driver.commit(cwd, "Empty override", "", { stage: {} }).pipe(
+        const error = yield* driver.commit(cwd, "No identity", "", { stage: {} }).pipe(
           Effect.provideService(HostProcess.Environment, {
             ...hostEnv,
-            GIT_AUTHOR_NAME: "",
-            GIT_COMMITTER_NAME: "",
+            GIT_CONFIG_GLOBAL: NodePath.join(cwd, "no-global-config"),
+            GIT_CONFIG_NOSYSTEM: "1",
           }),
           Effect.flip,
         );
 
-        if (error._tag !== "GitCommandError") throw new Error(`Unexpected error: ${error._tag}`);
-        assert.equal(error.reason, "identity_unknown");
-        assert.include(error.detail, "GIT_AUTHOR_NAME");
-        assert.include(error.detail, "GIT_COMMITTER_NAME");
-      }),
-    );
-
-    it.effect("uses the picked commit author when resolving a cherry-pick", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        yield* git(cwd, ["switch", "-c", "picked"]);
-        yield* writeTextFile(cwd, "README.md", "picked\n");
-        yield* git(cwd, ["add", "README.md"]);
-        yield* git(cwd, [
-          "-c",
-          "user.name=Příliš Žluťoučký",
-          "-c",
-          "user.email=picked@example.com",
-          "commit",
-          "-m",
-          "picked",
-        ]);
-        const pickedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["switch", initialBranch]);
-        yield* writeTextFile(cwd, "README.md", "main\n");
-        yield* git(cwd, ["commit", "-am", "main"]);
-        yield* git(cwd, ["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
-        const setupDriver = yield* GitVcsDriver.GitVcsDriver;
-        const cherryPick = yield* setupDriver.execute({
-          operation: "GitVcsDriver.test.cherryPick",
-          cwd,
-          args: ["cherry-pick", pickedHead],
-          allowNonZeroExit: true,
-        });
-        assert.equal(cherryPick.exitCode, 1);
-        yield* writeTextFile(cwd, "README.md", "resolved\n");
-        yield* writeTextFile(cwd, "CHERRY_PICK_HEAD", "worktree file\n");
-        yield* git(cwd, ["add", "README.md"]);
-        const hostEnv = yield* HostProcess.Environment;
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawnedArgs: Array<ReadonlyArray<string>> = [];
-        const spawner = ChildProcessSpawner.make((command) => {
-          if (ChildProcess.isStandardCommand(command)) {
-            const args = command.args.map(String);
-            if (args[0] === "show") spawnedArgs.push(args);
-          }
-          return delegate.spawn(command);
-        });
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
-
-        yield* driver.commit(cwd, "Resolve cherry-pick", "", { stage: {} }).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            ...hostEnv,
-            GIT_AUTHOR_NAME: "",
-          }),
-        );
-
-        assert.equal(
-          yield* git(cwd, ["show", "-s", "--format=%an <%ae>|%cn <%ce>|%s", "HEAD"]),
-          "Příliš Žluťoučký <picked@example.com>|Test <test@test.com>|Resolve cherry-pick",
-        );
-        const authorShow = spawnedArgs.find((args) => args.includes("--format=%an%x00%ae"));
-        assert.isDefined(authorShow);
-        assert.include(authorShow!, "--encoding=UTF-8");
-        assert.equal(authorShow![authorShow!.indexOf("CHERRY_PICK_HEAD") + 1], "--");
+        assert.deepInclude(error, { reason: "identity_unknown" });
+        assert.include(error.message, "Set user.name and user.email");
       }),
     );
 
@@ -12400,38 +12223,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       const hooksRun = () => (NodeFS.existsSync(ran) ? NodeFS.readFileSync(ran, "utf8") : "");
       return { cwd: NodeFS.realpathSync(cwd), driver, ran, push, hooksRun };
     });
-
-    it.effect("preserves the inherited locale for push hooks", () =>
-      Effect.gen(function* () {
-        const repo = yield* repoToPush();
-        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
-        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
-        NodeFS.writeFileSync(
-          hook,
-          '#!/bin/sh\nprintf "%s|%s|%s|%s|%s" "${LANGUAGE-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LANG-}" "${LC_CTYPE-}" > "$(git rev-parse --git-dir)/hook-language"\n',
-          { mode: 0o755 },
-        );
-        const approved = yield* repo.driver.pushHooks(repo.cwd);
-        assert.isNotNull(approved);
-        const hostEnv = yield* HostProcess.Environment;
-
-        yield* repo.push(approved!.digest).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            ...hostEnv,
-            LANGUAGE: "de",
-            LC_ALL: "en_US.utf8",
-            LC_MESSAGES: "en_US.utf8",
-            LANG: "en_US.utf8",
-            LC_CTYPE: "en_US.utf8",
-          }),
-        );
-
-        assert.equal(
-          NodeFS.readFileSync(NodePath.join(repo.cwd, ".git", "hook-language"), "utf8"),
-          "de|en_US.utf8|en_US.utf8|en_US.utf8|en_US.utf8",
-        );
-      }),
-    );
 
     it.effect("turns hooks off for a Git that reads no configuration from the environment", () =>
       Effect.gen(function* () {
