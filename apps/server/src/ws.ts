@@ -3441,6 +3441,7 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  serverScope: Scope.Scope,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
@@ -3462,6 +3463,10 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        // Closing a tab right after a click interrupts its request. The work goes on, and only a
+        // stopping server cuts it short.
+        const outliveConnection = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.forkIn(effect, serverScope).pipe(Effect.flatMap(Fiber.join));
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -4066,13 +4071,16 @@ const layerWsRpc = (
                 ),
               ),
               Effect.mapError(toWorkflowRequestError),
+              outliveConnection,
             ),
           [WS_METHODS.workflowsResume]: (input) =>
-            workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+            workflows
+              .resume(input.runId)
+              .pipe(Effect.mapError(toWorkflowRequestError), outliveConnection),
           [WS_METHODS.workflowsCancel]: (input) =>
             workflows
               .cancel(input.runId, input.reason)
-              .pipe(Effect.mapError(toWorkflowRequestError)),
+              .pipe(Effect.mapError(toWorkflowRequestError), outliveConnection),
           [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
           [WS_METHODS.workflowsSaveDefinition]: (input) =>
             workflowDefinitions.save(input.name, input.source),
@@ -5315,6 +5323,7 @@ export const makeWsRoute = <E, R>(
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const serverScope = yield* Effect.scope;
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const refusedUpdates = yield* ServerSelfUpdate.RefusedUpdates;
@@ -5344,6 +5353,7 @@ export const layer = Layer.unwrap(
                   serverBrowser,
                   reportProfiles,
                   connection.settingsClient,
+                  serverScope,
                   connection.directFileAttachments,
                 ),
               ),
