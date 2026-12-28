@@ -314,7 +314,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
       error: result?._tag === "Failure" ? workflowQueryError(result.cause, m) : null,
     };
   });
-  const { status, withRuns, errors } = classifyWorkflowSections(sections);
+  const { withRuns, errors, isEmpty } = classifyWorkflowSections(sections);
   const opening =
     TAB_ORDER.find((candidate) =>
       withRuns.some(
@@ -338,7 +338,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
-      {status === "empty" ? (
+      {isEmpty ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"
           title={m(msg("No workflow runs yet"))}

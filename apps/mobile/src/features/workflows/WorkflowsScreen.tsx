@@ -253,7 +253,7 @@ export function WorkflowsScreen() {
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
-  const { status, withRuns, errors } = classifyWorkflowSections(sections);
+  const { withRuns, errors, isEmpty } = classifyWorkflowSections(sections);
   // Open on the most pressing list any environment has.
   const opening =
     TAB_ORDER.find((candidate) =>
@@ -292,7 +292,7 @@ export function WorkflowsScreen() {
           {environments.length > 1 ? `${environment.label}: ${error}` : error}
         </Text>
       ))}
-      {status === "empty" ? (
+      {isEmpty ? (
         <EmptyState
           variant="plain"
           title={gt`No workflow runs yet`}

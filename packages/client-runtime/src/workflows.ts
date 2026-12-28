@@ -385,10 +385,7 @@ export interface WorkflowEnvironmentSection<TEnvironment = unknown> {
   readonly error: string | null;
 }
 
-export type WorkflowSectionsStatus = "loading" | "empty" | "error" | "partial-error" | "runs";
-
 export interface WorkflowSectionsState<TEnvironment> {
-  readonly status: WorkflowSectionsStatus;
   readonly withRuns: ReadonlyArray<{
     readonly environment: TEnvironment;
     readonly snapshot: WorkflowRunsSnapshot;
@@ -397,6 +394,7 @@ export interface WorkflowSectionsState<TEnvironment> {
     readonly environment: TEnvironment;
     readonly error: string;
   }>;
+  readonly isEmpty: boolean;
 }
 
 /**
@@ -417,17 +415,11 @@ export function classifyWorkflowSections<TEnvironment>(
     if (error !== null) errors.push({ environment, error });
     if (snapshot === null && error === null) settled = false;
   }
-  const status: WorkflowSectionsStatus =
-    withRuns.length > 0
-      ? errors.length > 0
-        ? "partial-error"
-        : "runs"
-      : errors.length > 0
-        ? "error"
-        : settled
-          ? "empty"
-          : "loading";
-  return { status, withRuns, errors };
+  return {
+    withRuns,
+    errors,
+    isEmpty: settled && withRuns.length === 0 && errors.length === 0,
+  };
 }
 
 const CHIP_TONES = 5;
