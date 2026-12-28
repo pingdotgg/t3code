@@ -218,64 +218,69 @@ function claimSources(
   const sessionsByFingerprint = new Map<string, number>();
   const duplicates: string[] = [];
 
-  const ordered = [...environments].sort(
-    (a, b) =>
-      (Date.parse(b.summary.readAt) || 0) - (Date.parse(a.summary.readAt) || 0) ||
-      a.environmentId.localeCompare(b.environmentId),
-  );
+  const scanTime = (environment: EnvironmentUsage, source: UsageSource) =>
+    Date.parse(source.checkedAt ?? environment.summary.readAt) || 0;
+  const ordered = environments
+    .flatMap((environment) =>
+      environment.summary.sources.map((source) => ({
+        environment,
+        source,
+        time: scanTime(environment, source),
+      })),
+    )
+    .sort(
+      (a, b) =>
+        b.time - a.time || a.environment.environmentId.localeCompare(b.environment.environmentId),
+    );
 
   for (const status of ["ok", "partial", "failed"] as const) {
-    for (const environment of ordered) {
-      for (const source of environment.summary.sources) {
-        if (source.status !== status) continue;
-        const key = sourceKey(source.fingerprint);
-        if (ownerScanByFingerprint.has(key)) {
-          duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
-          continue;
-        }
-        ownerScanByFingerprint.set(key, { environment, source });
-        sessionsByFingerprint.set(key, source.distinctSessions);
+    for (const { environment, source } of ordered) {
+      if (source.status !== status) continue;
+      const key = sourceKey(source.fingerprint);
+      if (ownerScanByFingerprint.has(key)) {
+        duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+        continue;
       }
+      ownerScanByFingerprint.set(key, { environment, source });
+      sessionsByFingerprint.set(key, source.distinctSessions);
     }
   }
 
   // Keep cells unique to newer partial scans; aggregates cannot reconcile overlapping records without double-counting.
-  for (const environment of ordered) {
-    for (const source of environment.summary.sources) {
-      if (source.status !== "partial") continue;
-      const key = sourceKey(source.fingerprint);
-      const owner = ownerScanByFingerprint.get(key);
-      // A scan under another model filter counts different records, so its cells are not missing ones.
-      if (
-        owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
-        JSON.stringify(environment.summary.modelFilter) !==
-          JSON.stringify(owner.environment.summary.modelFilter)
-      ) {
-        continue;
-      }
-      let seen = seenBucketKeysByFingerprint.get(key);
-      if (seen === undefined) {
-        seen = new Set(bucketsForSource(owner.environment.summary, owner.source).map(bucketKey));
-        seenBucketKeysByFingerprint.set(key, seen);
-      }
-      const supplemental =
-        supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
-      let added = false;
-      for (const bucket of bucketsForSource(environment.summary, source)) {
-        const cell = bucketKey(bucket);
-        if (seen.has(cell)) continue;
-        seen.add(cell);
-        supplemental.add(bucket);
-        added = true;
-      }
-      if (!added) continue;
-      supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
-      sessionsByFingerprint.set(
-        key,
-        Math.max(sessionsByFingerprint.get(key) ?? 0, source.distinctSessions),
-      );
+  for (const { environment, source, time } of ordered) {
+    if (source.status !== "partial") continue;
+    const key = sourceKey(source.fingerprint);
+    const owner = ownerScanByFingerprint.get(key);
+    // A scan under another model filter counts different records, so its cells are not missing ones.
+    if (
+      owner?.source.status !== "ok" ||
+      time <= scanTime(owner.environment, owner.source) ||
+      JSON.stringify(environment.summary.modelFilter) !==
+        JSON.stringify(owner.environment.summary.modelFilter)
+    ) {
+      continue;
     }
+    let seen = seenBucketKeysByFingerprint.get(key);
+    if (seen === undefined) {
+      seen = new Set(bucketsForSource(owner.environment.summary, owner.source).map(bucketKey));
+      seenBucketKeysByFingerprint.set(key, seen);
+    }
+    const supplemental =
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
+    let added = false;
+    for (const bucket of bucketsForSource(environment.summary, source)) {
+      const cell = bucketKey(bucket);
+      if (seen.has(cell)) continue;
+      seen.add(cell);
+      supplemental.add(bucket);
+      added = true;
+    }
+    if (!added) continue;
+    supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
+    sessionsByFingerprint.set(
+      key,
+      Math.max(sessionsByFingerprint.get(key) ?? 0, source.distinctSessions),
+    );
   }
 
   return {
@@ -384,10 +389,12 @@ export function usageByComputer(
     const read = environment.summary.sources.filter(({ status }) => status !== "failed");
     const computer = {
       environmentIds: [environment.environmentId],
-      // Cursor's usage belongs to an account, which several computers can share.
+      // Accounts and HTTP datasets can be shared by unrelated computers.
       folders: new Set(
         read.flatMap(({ fingerprint }) =>
-          fingerprint.provider === "cursor" ? [] : [sourceKey(fingerprint)],
+          fingerprint.provider === "cursor" || fingerprint.provider === "external"
+            ? []
+            : [sourceKey(fingerprint)],
         ),
       ),
       spend: new Map<UsageProviderKind, ProviderSpend>(

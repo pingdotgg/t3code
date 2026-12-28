@@ -20,6 +20,7 @@ import {
   UsageSummary,
   UsageReadError,
 } from "@t3tools/contracts/usage";
+import type { PolledUsageHistory } from "./UsageLimitSources.ts";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -349,7 +350,10 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 export class UsageService extends Context.Service<
   UsageService,
   {
-    readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly readSummary: (
+      input: UsageSummaryInput,
+      histories?: readonly PolledUsageHistory[],
+    ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
@@ -1926,6 +1930,11 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const retentionStart = (settings: ServerSettingsValue, now: number) =>
+    settings.usageHistoryRetentionDays === "unlimited"
+      ? 0
+      : Math.max(0, now - settings.usageHistoryRetentionDays * 86400000);
+
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
@@ -2034,10 +2043,7 @@ export const make = Effect.gen(function* () {
     const windowStartMs =
       (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
 
-    const retentionCutoffMs =
-      settings.usageHistoryRetentionDays === "unlimited"
-        ? 0
-        : Math.max(0, startedAtMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
+    const retentionCutoffMs = retentionStart(settings, startedAtMs);
 
     const inWindow = usageTimestampFilter({ ...input, ...hourlyWindow });
     const windowEndMs =
@@ -2718,6 +2724,7 @@ export const make = Effect.gen(function* () {
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
+    histories: readonly PolledUsageHistory[] = [],
   ) {
     const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
@@ -2747,7 +2754,81 @@ export const make = Effect.gen(function* () {
         return created;
       }),
     );
-    const summary = yield* Deferred.await(deferred);
+    // Keep snapshots out of persisted transcript scans so removing a source takes effect immediately.
+    let summary = yield* Deferred.await(deferred);
+    if (histories.length > 0) {
+      yield* loadSavedRates;
+      const aggregator = new UsageAggregator({
+        timeZone: input.timeZone,
+        sinceDay: input.sinceDay,
+        untilDay: input.untilDay,
+        resolution: input.resolution ?? "day",
+        ...(modelFilter === undefined ? {} : { modelFilter }),
+        ...(input.resolution === "hour"
+          ? {
+              sinceTimeMs: Date.parse(input.sinceTime ?? ""),
+              untilTimeMs: Date.parse(input.untilTime ?? ""),
+            }
+          : {}),
+        rates,
+        priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
+        modelAliases: resolveModelAliases(settings.usageModelAliases),
+      });
+      const sources = [...summary.sources];
+      const cutoff = retentionStart(settings, yield* Clock.currentTimeMillis);
+      const datasets = new Map<string, PolledUsageHistory>();
+      for (const history of histories) {
+        const previous = datasets.get(history.datasetId);
+        if (!previous || previous.checkedAt < history.checkedAt)
+          datasets.set(history.datasetId, history);
+      }
+      for (const { datasetId, records, checkedAt } of datasets.values()) {
+        const sourcePath = "http-usage/" + hashCacheDiscriminator(datasetId);
+        const sessions = new Set<string>();
+        for (const record of records) {
+          if (record.timestampMs < cutoff) continue;
+          if (
+            aggregator.add(
+              {
+                provider: "external",
+                timestampMs: record.timestampMs,
+                model: record.model,
+                sessionId: record.sessionId,
+                totals: record.totals,
+                reportedCostUsd: record.costUsd ?? null,
+                speed: "standard",
+                dedupeKey: null,
+              },
+              sourcePath,
+            )
+          )
+            sessions.add(record.sessionId);
+        }
+        sources.push({
+          fingerprint: {
+            hostId,
+            provider: "external",
+            resolvedHomePath: sourcePath,
+            volumeId: "",
+            physicalSourceId: sourcePath,
+          },
+          checkedAt,
+          status: "ok",
+          scannedFiles: 0,
+          skippedFiles: 0,
+          malformedRecords: 0,
+          distinctSessions: sessions.size,
+          message: null,
+        });
+      }
+      const buckets = [...summary.buckets, ...aggregator.finish().buckets];
+      summary = {
+        ...summary,
+        buckets,
+        sources,
+        revision: computeUsageSummaryRevision(input, buckets),
+      };
+    }
     if (
       ifRevision !== undefined &&
       summary.revision !== undefined &&

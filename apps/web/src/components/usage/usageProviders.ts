@@ -51,6 +51,11 @@ export const PROVIDER_PRESENTATION = {
     color: "#be62bb",
     driverKind: ProviderDriverKind.make("githubCopilot"),
   },
+  external: {
+    label: "HTTP",
+    color: "#b38b39",
+    driverKind: ProviderDriverKind.make("external"),
+  },
   muse: {
     label: "Muse Code",
     color: "#0866ff",

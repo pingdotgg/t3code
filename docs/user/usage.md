@@ -101,3 +101,36 @@ Open **Settings → Providers → Usage sources → Add source → HTTP quota so
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+### Include tokens and costs
+
+An HTTP source can add an optional `usageHistory` field alongside `version` and `accounts`. For example, this response reports one request with no quota windows.
+
+```json
+{
+  "version": 1,
+  "accounts": [],
+  "usageHistory": {
+    "datasetId": "example-gateway/work",
+    "records": [
+      {
+        "timestampMs": 1796169600000,
+        "model": "example-model",
+        "sessionId": "session-1",
+        "totals": {
+          "uncachedInputTokens": 100,
+          "cachedInputTokens": 50,
+          "cacheCreationTokens": 0,
+          "outputTokens": 20,
+          "reasoningTokens": 5
+        },
+        "costUsd": 0.002
+      }
+    ]
+  }
+}
+```
+
+The Tokens and Cost views group these records under **HTTP**. Use Unix milliseconds and non-negative token counts. Output includes reasoning tokens. Omit `costUsd` to use model pricing. A reported zero means the request was free. Custom prices still take precedence.
+
+Each refresh replaces the snapshot, including on failure or removal. Include every record once, up to 5,000 records and 1 MiB for the entire response. For larger histories, group by session, model and time interval before sending. Use the same stable, globally unique `datasetId` on machines reporting the same data and different IDs for independent feeds. Keep IDs opaque and omit prompts and credentials. Do not also report requests already counted by a built-in reader.

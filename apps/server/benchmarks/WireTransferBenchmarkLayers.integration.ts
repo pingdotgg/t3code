@@ -352,6 +352,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     Layer.succeed(
       UsageLimitSources.UsageLimitSources,
       UsageLimitSources.UsageLimitSources.of({
+        histories: Effect.succeed([]),
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
         refresh: Effect.void,

@@ -4203,6 +4203,39 @@ describe("UsageService", () => {
           assert.isUndefined(first.notModified);
           assert.isAbove(first.buckets.length, 0);
 
+          const record = {
+            timestampMs: Date.parse("2026-08-01T10:15:00Z"),
+            model: "example-model",
+            sessionId: "example-session",
+            costUsd: 0.25,
+            totals: {
+              uncachedInputTokens: 10,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 5,
+              reasoningTokens: 1,
+            },
+          };
+          const history = {
+            datasetId: "example",
+            checkedAt: "2026-08-02T14:00:00Z",
+            records: [record, { ...record, timestampMs: Date.parse("2026-08-01T11:00:00Z") }],
+          };
+          const withHistory = yield* service.readSummary(
+            { ...WINDOW, ifRevision: first.revision },
+            [history, history],
+          );
+          const external = withHistory.buckets.filter((b) => b.provider === "external");
+          assert.lengthOf(external, 1);
+          assert.strictEqual(external[0]?.costUsd, 0.5);
+          assert.strictEqual(external[0]?.totals.outputTokens, 10);
+          assert.strictEqual(external[0]?.sessions, 1);
+          const hourlyExternal = yield* service.readSummary(HOURLY, [history]);
+          assert.strictEqual(
+            hourlyExternal.buckets.find((b) => b.provider === "external")?.costUsd,
+            0.25,
+          );
+
           const unchanged = yield* service.readSummary({
             ...WINDOW,
             ifRevision: first.revision,

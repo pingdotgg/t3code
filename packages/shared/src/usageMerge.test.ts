@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { mergeUsage, usageByComputer, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -111,6 +111,25 @@ describe("mergeUsage", () => {
     // An older server's mixed bucket: model-priced records split by category beside an unsplit charge.
     const mixed = bucket({ categoryCostUsd: { ...split, output: 1 } });
     expect(costs(mixed).cacheSavingsStatus).toBe("partial");
+  });
+
+  it("uses the newest HTTP snapshot without grouping different computers by their shared feed", () => {
+    const snapshot = (id: string, readAt: string, checkedAt: string, costUsd: number) => {
+      const base = summary(
+        [bucket({ provider: "external", costUsd })],
+        [{ provider: "external", hostId: id, homePath: "usage", physicalSourceId: "same-feed" }],
+      );
+      return environment(id, {
+        ...base,
+        readAt,
+        sources: base.sources.map((source) => ({ ...source, checkedAt })),
+      });
+    };
+    const earlier = "2026-08-07T01:00:00Z";
+    const later = "2026-08-07T02:00:00Z";
+    const feeds = [snapshot("a", later, earlier, 1), snapshot("b", earlier, later, 2)];
+    expect(mergeUsage(feeds, USAGE_CONTRACT_VERSION).costUsd).toBe(2);
+    expect(usageByComputer(feeds, USAGE_CONTRACT_VERSION)).toHaveLength(2);
   });
 
   it("counts a shared transcript directory once", () => {

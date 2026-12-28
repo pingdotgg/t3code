@@ -146,6 +146,23 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
   const accounts = [
     { id: "account", label: "External plan", providerInstanceId: "work-codex", windows: [window] },
   ];
+  const usageHistory = {
+    datasetId: "example",
+    records: [
+      {
+        timestampMs: 123,
+        model: "example-model",
+        sessionId: "session",
+        totals: {
+          uncachedInputTokens: 1,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 2,
+          reasoningTokens: 0,
+        },
+      },
+    ],
+  };
   let usedPercent = 35;
   let oversized = false;
   const client = HttpClient.make((request, url) =>
@@ -161,6 +178,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
                 new TextEncoder().encode(
                   JSON.stringify({
                     version: 1,
+                    usageHistory,
                     accounts: [{ ...accounts[0], windows: [{ ...window, usedPercent }] }],
                   }),
                 ),
@@ -178,6 +196,8 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     yield* sources.refresh;
     const [snapshot] = yield* sources.current;
     expect(snapshot).toMatchObject({ kind: "http", accounts: [], quotaAccounts: accounts });
+    expect(snapshot).not.toHaveProperty("usageHistory");
+    expect(yield* sources.histories).toEqual([{ ...usageHistory, checkedAt: snapshot?.checkedAt }]);
     expect(snapshot?.origin).toBeUndefined();
     // The token may scope the dataset, so this source is never shared across environments.
     expect(snapshot?.endpoint).toBeUndefined();
@@ -186,6 +206,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     const [failed] = yield* sources.current;
     expect(failed).toMatchObject({ accounts: [], error: "Could not read the HTTP quota source." });
     expect(failed?.quotaAccounts).toBeUndefined();
+    expect(yield* sources.histories).toEqual([]);
     usedPercent = 35;
     oversized = true;
     yield* sources.refresh;
@@ -504,6 +525,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
             Layer.succeed(
               UsageLimitSources.UsageLimitSources,
               UsageLimitSources.UsageLimitSources.of({
+                histories: Effect.succeed([]),
                 current: Effect.sync(() => current),
                 refresh: Effect.suspend(() => refresh),
                 streamChanges: Stream.empty,
