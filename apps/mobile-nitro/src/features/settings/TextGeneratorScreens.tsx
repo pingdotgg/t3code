@@ -3,6 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environment-form";
 import {
   environmentWriteFailure,
+  followMatrixRow,
+  matrixPage,
   matrixState,
   matrixStateLabel,
   sortMatrixEnvironments,
@@ -167,7 +169,7 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const { environments } = useProviderAccounts();
-  const { targets, secretSources, problems, asksBaseUrl, needsKey, storedKey, generator } =
+  const { targets, secretSources, problems, asksBaseUrl, needsKey, storedKey, keyNote, generator } =
     textGeneratorView(form, environments, m);
   const { editing } = form;
   const { fixed } = targets;
@@ -307,7 +309,8 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
           title: keyLabel,
           setting: {
             label: keyLabel,
-            description: m(msg("Stored on the environment and never returned to the app.")),
+            description:
+              keyNote ?? m(msg("Stored on the environment and never returned to the app.")),
             placeholder: undefined,
             secret: true,
             stored: storedKey,
@@ -330,23 +333,9 @@ export function TextGeneratorScreen() {
   const navigation = useSettingsNavigation();
   const { generatorKey } = useRoute().params as SettingsRoutes["TextGenerator"];
   const { environments, online } = useProviderAccounts();
-  const rows = buildTextGeneratorRows(environments, m);
-  // An edit changes the key, so the page then follows the generator by its first place.
-  const [page, setPage] = useState({ key: generatorKey, place: "", name: "" });
-  const placeOf = (row: (typeof rows)[number]) =>
-    `${row.cells[0]!.environment.environmentId}:${row.cells[0]!.id}`;
-  const row =
-    rows.find(({ key }) => key === page.key) ??
-    rows.find(({ cells }) =>
-      cells.some(({ environment, id }) => `${environment.environmentId}:${id}` === page.place),
-    );
-  // Keeps the title while the page slides away after Remove.
-  if (
-    row !== undefined &&
-    (row.key !== page.key || row.name !== page.name || page.place !== placeOf(row))
-  ) {
-    setPage({ key: row.key, name: row.name, place: placeOf(row) });
-  }
+  const [page, setPage] = useState(() => matrixPage(generatorKey));
+  const { row, page: shown } = followMatrixRow(buildTextGeneratorRows(environments, m), page);
+  if (shown !== page) setPage(shown);
   const [busy, setBusy] = useState<"test" | "remove" | null>(null);
   const [tested, setTested] = useState<{ readonly problem: string | null } | null>(null);
   const cells = row?.cells ?? [];
