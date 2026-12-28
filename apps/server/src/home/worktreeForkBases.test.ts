@@ -26,6 +26,7 @@ import {
   pickBase,
   rebuildDue,
   refreshDue,
+  sourceAfterBuild,
   withoutBase,
 } from "./worktreeForkBases.ts";
 import {
@@ -343,6 +344,26 @@ const linkedWorktree = ({ checkout }: ReturnType<typeof setup>) => {
   return { ...checkout, root: linked, cwd: linked, branch: "feature" } satisfies Checkout;
 };
 
+const clone = ({ upstream, checkout }: ReturnType<typeof setup>, dir = tempDir("scratchpad")) => {
+  const root = NodePath.join(dir, "copy");
+  git(dir, "clone", "-q", upstream, root);
+  return { ...checkout, root, cwd: root };
+};
+
+it("a scratchpad cannot displace a live checkout or become the source of a failed first build", () => {
+  const main = "/Users/andrew/code/widgets";
+  for (const scratch of [
+    "/private/tmp/claude-501/scratchpad/copy",
+    "/tmp/copy",
+    "/var/tmp/copy",
+    "/private/var/tmp/copy",
+  ]) {
+    expect(sourceAfterBuild(main, scratch, "built")).toBe(main);
+    expect(sourceAfterBuild(undefined, scratch, "failed")).toBeUndefined();
+  }
+  expect(sourceAfterBuild(undefined, "/tmp2/widgets", "failed")).toBe("/tmp2/widgets");
+});
+
 it.effect("a build from a linked worktree ships the ignored files only the main checkout has", () =>
   Effect.gen(function* () {
     const fixture = setup();
@@ -360,16 +381,81 @@ it.effect("a build from a linked worktree ships the ignored files only the main 
 it.effect("a linked worktree's own copy of a ship file wins over the main checkout's", () =>
   Effect.gen(function* () {
     const fixture = setup();
-    const { host, workDir, fake } = fixture;
+    const { host, workDir, fake, upstream, checkout } = fixture;
     const linked = linkedWorktree(fixture);
     NodeFS.writeFileSync(NodePath.join(linked.root, ".env"), "TOKEN=linked\n");
     const seen: Array<string | null> = [];
     shippedEnvDuringPrepare(fake, workDir, seen);
     const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
 
-    yield* bases.current(linked, true);
+    yield* bases.current(checkout, true);
+    commit(upstream, "b.txt", "two\n");
+    yield* TestClock.adjust("10 minutes");
+    yield* bases.current(linked, false);
+    yield* bases.idle;
 
-    expect(seen).toEqual(["TOKEN=linked\n"]);
+    expect(seen).toEqual(["TOKEN=1\n", "TOKEN=linked\n"]);
+  }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "a scratchpad without .env refreshes and replaces a lost image from the saved checkout",
+  () =>
+    Effect.gen(function* () {
+      const fixture = setup();
+      const { upstream, host, workDir, checkout, fake } = fixture;
+      const scratch = clone(fixture);
+      fake.onExec(isCommand("make prepare"), {
+        run: () => (NodeFS.existsSync(NodePath.join(workDir, ".env")) ? 0 : 1),
+      });
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+      const moved = commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* bases.current(scratch, false)).toEqual(first);
+      yield* bases.idle;
+
+      const { stateDir } = yield* ServerConfig;
+      const refreshed = readRecord(stateDir);
+      expect(refreshed).toMatchObject({ sourceRoot: checkout.root, failure: null });
+      expect(refreshed.bases[0]?.sha).toBe(moved);
+
+      yield* bases.invalidate(scratch, refreshed.bases[0]!.imageId);
+      yield* bases.idle;
+      const rebuilt = readRecord(stateDir);
+      expect(rebuilt).toMatchObject({ sourceRoot: checkout.root, failure: null });
+      expect(rebuilt.bases[0]?.sha).toBe(moved);
+      expect(rebuilt.bases[0]?.imageId).not.toBe(refreshed.bases[0]!.imageId);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect("a failed retry and a fetch-only retry from another clone keep the saved checkout", () =>
+  Effect.gen(function* () {
+    const fixture = setup();
+    const { host, checkout, fake } = fixture;
+    const scratch = clone(fixture);
+    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    yield* bases.current(checkout, true);
+    git(checkout.root, "config", "remote.origin.uploadpack", "false");
+    git(scratch.root, "config", "remote.origin.uploadpack", "false");
+    yield* TestClock.adjust("10 minutes");
+    yield* bases.current(checkout, false);
+    yield* bases.idle;
+    yield* TestClock.adjust("10 minutes");
+    yield* bases.current(scratch, false);
+    yield* bases.idle;
+    const { stateDir } = yield* ServerConfig;
+    expect(readRecord(stateDir)).toMatchObject({
+      sourceRoot: checkout.root,
+      failure: { attempts: 2 },
+    });
+
+    git(scratch.root, "config", "--unset", "remote.origin.uploadpack");
+    yield* TestClock.adjust("20 minutes");
+    yield* bases.current(scratch, false);
+    yield* bases.idle;
+    expect(readRecord(stateDir)).toMatchObject({ sourceRoot: checkout.root, failure: null });
+    expect(creates(fake)).toHaveLength(1);
   }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
@@ -566,6 +652,46 @@ const readRecord = (stateDir: string) =>
     ),
   ) as ForkBaseRecord;
 
+it.effect.each(["deleted", "temporary"] as const)(
+  "a live checkout replaces a %s source and clears its backoff before the next sweep",
+  (kind) =>
+    Effect.gen(function* () {
+      const fixture = setup();
+      const { upstream, host, checkout, fake } = fixture;
+      const { stateDir } = yield* ServerConfig;
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+      const record = readRecord(stateDir);
+      const failure = { key: record.key, at: 0, message: "missing .env", attempts: 10 };
+      NodeFS.writeFileSync(
+        NodePath.join(stateDir, "worktree-forks", "acme__widgets.modal.json"),
+        JSON.stringify({ ...record, failure }),
+      );
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      expect(readRecord(stateDir).failure).toEqual(failure);
+
+      const parent = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeFS.mkdtempSync(
+            NodePath.join(kind === "deleted" ? NodeOS.tmpdir() : NodeOS.homedir(), ".t3wf-"),
+          ),
+        ),
+        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const replacement = clone(fixture, NodeFS.realpathSync(parent));
+      if (kind === "deleted") NodeFS.rmSync(checkout.root, { recursive: true });
+      expect(yield* bases.current(replacement, false)).toEqual(first);
+      expect(readRecord(stateDir)).toMatchObject({ sourceRoot: replacement.root, failure: null });
+
+      const moved = commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("5 minutes");
+      yield* bases.refreshActive;
+      yield* bases.idle;
+      expect(readRecord(stateDir).bases[0]?.sha).toBe(moved);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
 /** Fails the next `count` runs of the repository's prepare command, then lets it pass. */
 const failPrepare = (fake: ReturnType<typeof makeFakeSandboxes>, count: number) => {
   let remaining = count;
@@ -640,6 +766,7 @@ it.effect("a build that started from the platform image does not retry when prep
 
     expect(creates(fake).map((call) => call.imageId)).toEqual(["im-template"]);
     const { stateDir } = yield* ServerConfig;
+    expect(readRecord(stateDir).sourceRoot).toBeUndefined();
     expect(readRecord(stateDir).failure).toMatchObject({
       key: baseKey(host.platforms[0], checkout.repository),
     });
