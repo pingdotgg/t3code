@@ -1487,6 +1487,7 @@ it.effect("keeps a task folder when its thread is unarchived during checkout ins
         ),
       ).toBe(true);
       expect(yield* fixture.fs.exists(taskFolder.root)).toBe(true);
+      expect(yield* fixture.fs.exists(taskFolder.repositories[0]!.worktreePath)).toBe(true);
     }),
   ),
 );
