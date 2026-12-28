@@ -2237,7 +2237,7 @@ export const makeClaudeQueryRunner = (
                   ...(background.length > 0 && {
                     mcpServersDelivery: "initialize" as const,
                     mcpServers: Object.fromEntries(background),
-                    // Use Claude's five-second startup wait as on resume. A positive
+                    // Use Claude's five-second startup wait on every launch. A positive
                     // STARTUP_WAIT_MS also delays each live message while a server is pending.
                     env: {
                       MCP_CONNECTION_NONBLOCKING: "0",
@@ -2891,15 +2891,14 @@ function claudeLiveSelectionFlagSettings(
   };
 }
 
-// A delegated child is its own SDK session, so Claude Code gives it the main-conversation cache
-// TTL. When the user sets Claude's subagentPromptCacheTtl, the child follows it like a native
-// subagent would. A resumed session's first request otherwise goes out before its MCP servers
-// connect, and Claude Code tells the agent they disconnected. Explicit instance values still win.
+// A delegated child is its own SDK session, so Claude Code gives it the main-conversation cache TTL.
+// When set, subagentPromptCacheTtl makes it follow the native subagent setting. Claude Code can
+// send the first request before MCP servers it loads at startup connect, leaving their tools
+// unavailable for that turn. Explicit instance values still win.
 export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
   appThread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
-  resume = false,
 ): NodeJS.ProcessEnv {
   const promptCacheTtl =
     appThread.lineage.relationshipToParent === "subagent" &&
@@ -2907,7 +2906,7 @@ export function claudeQueryEnvironment(
     environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
       ? subagentPromptCacheTtl
       : undefined;
-  const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
+  const blockingMcpConnect = environment.MCP_CONNECTION_NONBLOCKING === undefined;
   // The Artifact tools cost a child about 8k tokens per request, and its parent can publish for it.
   // Windows reads names in any case, so any spelling is the user's choice.
   const withoutArtifacts =
@@ -17318,7 +17317,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
                 : undefined,
-              shouldResume,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
