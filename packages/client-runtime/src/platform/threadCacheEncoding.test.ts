@@ -409,29 +409,37 @@ describe("cooperative thread cache encoding", () => {
         );
         const record = JSON.parse(payload) as { schemaVersion: number };
         expect(preDeferredTurnVersions).not.toContain(record.schemaVersion);
+        // Their records hold no deferred-turn folds, so this client still reads them.
+        const legacy = JSON.stringify({
+          ...record,
+          schemaVersion: format === "full" ? 5 : 6,
+        });
+        expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
       }
     }),
   );
 
-  it.effect("discards a thread saved by a client that skipped item types this one knows", () =>
+  it.effect("a copy whose writer skipped item types this client knows loads without a cursor", () =>
     Effect.gen(function* () {
       for (const format of ["full", "compact"] as const) {
         const raw = Option.getOrThrow(
           yield* makeStoredThreadSnapshotEncoder({ format })(stored(projectionWith(3))),
         );
         const { turnItemTypes, ...record } = JSON.parse(raw);
-        const decodes = (saved: object) =>
+        const sequence = (saved: object) =>
           Effect.map(
-            Effect.exit(decodeStoredThreadSnapshot(JSON.stringify(saved))),
-            (exit) => exit._tag === "Success",
+            decodeStoredThreadSnapshot(JSON.stringify(saved)),
+            ({ snapshot }) => snapshot.snapshotSequence,
           );
         const older = turnItemTypes.filter((type: string) => type !== "handoff_request");
-        expect(yield* decodes({ ...record, turnItemTypes: older })).toBe(false);
+        expect(yield* sequence({ ...record, turnItemTypes: older })).toBe(0);
         // Clients before the list existed skipped types too.
-        expect(yield* decodes(record)).toBe(false);
+        expect(yield* sequence(record)).toBe(0);
         // A newer client skipped nothing this one knows.
         const newer = [...turnItemTypes, "future_item"];
-        expect(yield* decodes({ ...record, turnItemTypes: newer })).toBe(true);
+        expect(yield* sequence({ ...record, turnItemTypes: newer })).toBe(
+          record.snapshot.snapshotSequence,
+        );
       }
     }),
   );

@@ -1947,7 +1947,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.gen(function* () {
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
-            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+            // A saved copy that may lack items loads with sequence 0: no cursor to resume from.
+            const canResume =
+              Option.isSome(latest.data) && sequence > 0 && !(yield* Ref.get(forceSnapshot));
             yield* Ref.set(resuming, canResume);
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;

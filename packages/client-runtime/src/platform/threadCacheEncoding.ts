@@ -35,7 +35,8 @@ const WORK_SLICE_MS = 2;
 
 const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
   ...fields,
-  schemaVersion: Schema.Literal(COMPACT_THREAD_CACHE_SCHEMA_VERSION),
+  // 6 predates deferred-turn folds, so it still reads.
+  schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
   snapshot: fields.snapshot.mapFields((snapshotFields) => ({
     ...snapshotFields,
     // Required metadata prevents partial compact records from masquerading as full ones.
@@ -54,16 +55,6 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const decodeCompatible = Schema.decodeUnknownEffect(
   Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
 );
-
-const readTurnItemTypes = Schema.decodeUnknownOption(
-  Schema.Struct({ turnItemTypes: Schema.Array(Schema.String) }),
-);
-const mayMissItems = (record: unknown) =>
-  Option.match(readTurnItemTypes(record), {
-    onNone: () => true,
-    onSome: ({ turnItemTypes }) =>
-      KNOWN_TURN_ITEM_TYPES.some((type) => !turnItemTypes.includes(type)),
-  });
 
 const hasReadableRows = Schema.is(
   Schema.Struct({
@@ -484,9 +475,13 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const record = yield* decodeJson(raw);
-  if (mayMissItems(record)) return yield* new InvalidThreadCache();
-  const stored = yield* decodeRecord(record);
+  const decoded = yield* decodeRecord(yield* decodeJson(raw));
+  const { turnItemTypes } = decoded;
+  // Replay never resends an item the writer skipped. With no cursor the copy still opens at
+  // once, and the thread asks for a snapshot instead of resuming.
+  const stored = KNOWN_TURN_ITEM_TYPES.every((type) => turnItemTypes?.includes(type))
+    ? decoded
+    : { ...decoded, snapshot: { ...decoded.snapshot, snapshotSequence: 0 } };
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;
