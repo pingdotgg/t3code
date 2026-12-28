@@ -32,10 +32,15 @@ vi.mock("expo-crypto", () => ({
 }));
 
 const secureStore = new Map<string, string>();
+const secureStoreAccess = new Map<string, number | undefined>();
 vi.mock("expo-secure-store", () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+  WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: 3,
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
   getItemAsync: (key: string) => Promise.resolve(secureStore.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: number }) => {
     secureStore.set(key, value);
+    secureStoreAccess.set(key, options?.keychainAccessible);
     return Promise.resolve();
   },
 }));
@@ -54,6 +59,16 @@ describe("mobile DPoP", () => {
       const second = yield* loadOrCreateDpopProofKeyPair();
 
       expect(second.privateJwk).toEqual(first.privateJwk);
+    }).pipe(Effect.provide(Dpop.layer)),
+  );
+
+  it.effect("keeps a new proof key on this device, so a phone transfer does not copy it", () =>
+    Effect.gen(function* () {
+      secureStore.clear();
+      secureStoreAccess.clear();
+      yield* loadOrCreateDpopProofKeyPair();
+
+      expect([1, 3, 6]).toContain(secureStoreAccess.get("t3code.cloud.dpop-proof-key"));
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
