@@ -134,14 +134,14 @@ export function classifyRestartCause(
   if (thread.status === "failed" && thread.lastErrorCode === MODEL_NOT_FOUND_FAILURE_CODE) {
     return "unroutable_model";
   }
+  // So can it when this one is out of credit, which reads as a billing error.
+  if (thread.status === "failed" && thread.lastErrorClass === "usage_limit") return "usage_limit";
   const error = typeof thread.lastError === "string" ? thread.lastError : "";
   if (isNonRetryableError(error)) return null;
   const lower = error.toLowerCase();
   switch (thread.status) {
     case "failed":
       switch (thread.lastErrorClass ?? "unknown") {
-        case "usage_limit":
-          return "usage_limit";
         case "transport_error":
           return "transport_error";
         case "provider_error":

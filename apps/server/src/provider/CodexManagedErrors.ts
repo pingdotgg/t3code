@@ -38,6 +38,9 @@ const failures = {
     message:
       "Codex could not verify this session's encrypted conversation history. Send another message to continue in a fresh session with the visible conversation history.",
   },
+  api_credit_exhausted: {
+    message: "This API key has no credit left. Add credit or use another account.",
+  },
   ...legacyFailures,
   subscription_sharing_user_not_eligible: legacyFailures.subscription_sharing_v2_user_not_eligible,
   subscription_sharing_route_not_supported:
@@ -54,6 +57,7 @@ const failures = {
   },
 };
 const usageLimitCodes = new Set<string>([
+  "api_credit_exhausted",
   "subscription_sharing_usage_limit_exceeded",
   "subscription_sharing_workplace_individual_usage_limit_exceeded",
 ]);
@@ -109,7 +113,10 @@ export function classifyCodexManagedError(value: unknown) {
       message.includes("has reached their Subscription Sharing usage limit"),
     )
       ? "subscription_sharing_usage_limit_exceeded"
-      : undefined);
+      : // Anthropic refuses an API key without prepaid credit as a plain bad request.
+        messages.some((message) => /credit balance is too low/i.test(message))
+        ? "api_credit_exhausted"
+        : undefined);
   if (code === undefined) return undefined;
   const failure = { ...failures[code], code, usageLimit: usageLimitCodes.has(code) };
   const text = messages.join(" ");
