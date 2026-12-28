@@ -684,6 +684,21 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
+  it.effect("says what the relay knows when the host does not answer either", () =>
+    learnedLan("sleeping-host-during-renewal")(
+      ...connectRelay(),
+      Auth.setRelay(lanBox, { connectFault: { kind: "tunnel_down" } }),
+      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
+      Story.do("the tunnel is down", (state) => {
+        state.host(lanBox).endpointBehavior().httpNetworkError = true;
+      }),
+      Auth.authorize(lanBox, {
+        mode: "dpop",
+        expectFailure: { tag: "ConnectionTransientError", failureCause: "tunnel_down" },
+      }),
+    ),
+  );
+
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",
     () => {

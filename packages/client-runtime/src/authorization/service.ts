@@ -513,12 +513,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       directHttpBaseUrl?: string,
     ) {
       const bootstrap = yield* obtainCredential(environmentId, identity, approval);
+      const { outage } = bootstrap;
       // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
       const descriptor = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
         Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
         Effect.provideService(HttpClient.HttpClient, httpClient),
+        // The relay counts a sleeping host as an outage too, and it knows why the tunnel fails.
+        Effect.mapError((error) => Option.getOrElse(outage, () => error)),
         Effect.withSpan("environment.authorization.descriptor"),
       );
       if (descriptor.environmentId !== environmentId) {
@@ -527,7 +530,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           actual: descriptor.environmentId,
         });
       }
-      const { outage } = bootstrap;
       if (Option.isSome(outage) && descriptor.capabilities.connectSessionRenewal !== true) {
         return yield* outage.value;
       }
