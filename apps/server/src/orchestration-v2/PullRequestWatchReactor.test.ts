@@ -1560,7 +1560,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.include(red[3]!.text, "/job/1");
       assert.include(red[3]!.text, "/job/2");
 
-      const others = Array.from({ length: 10 }, (_, i) => failure(`Job ${i}`, String(60 + i)));
+      const others = [
+        { ...approval("Lint"), status: "failure" as const, url: "https://ci.example/lint" },
+        ...Array.from({ length: 9 }, (_, i) => failure(`Job ${i}`, String(60 + i))),
+      ];
       checks = [...others, failure("Lint", "3"), failure("Test", "2"), pendingJob];
       yield* reactor.sweep;
       checks = [...others, failure("Lint", "4"), failure("Test", "2"), pendingJob];
@@ -1572,6 +1575,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(retried, 4);
       assert.include(retried[3]!.text, "1 passed, 11 still failing");
       assert.include(retried[3]!.text, "/job/4");
+      assert.include(retried[3]!.text, "/job/68");
+      assert.notInclude(retried[3]!.text, "https://ci.example/lint");
       assert.include(retried[3]!.text, "and 1 more");
       assert.notInclude(retried[3]!.text, "/job/3");
       assert.notInclude(retried[3]!.text, "/job/2");
