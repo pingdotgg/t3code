@@ -1,5 +1,9 @@
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type { SideThreadOpenTarget } from "@t3tools/contracts/settings";
+import { msg } from "gt-i18n";
+
+import type { EnvironmentThreadShell } from "./state/models.ts";
+import { canForkFromRun } from "./state/threadWorkflows.ts";
 
 /**
  * A thread that opens beside the one you are in. `linked` lives on a linked environment this client
@@ -24,6 +28,14 @@ export function sideThreadKindOf(
   }
   if (thread.lineage.relationshipToParent !== "subagent") return null;
   return thread.creationSource === "provider" ? "provider-subagent" : "subagent";
+}
+
+/** Why a side chat cannot open as a thread of its own yet, or null when it can. */
+export function openAsThreadBlocker(shell: Pick<EnvironmentThreadShell, "latestRun"> | null) {
+  if (!shell?.latestRun) return msg("Available after the first message.");
+  return canForkFromRun(shell.latestRun)
+    ? null
+    : msg("Available when the side chat finishes replying.");
 }
 
 export type SideThreadComposer =

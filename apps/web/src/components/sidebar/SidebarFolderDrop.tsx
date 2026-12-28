@@ -2,6 +2,7 @@ import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationPlatform,
 } from "@t3tools/contracts/desktopAppActivation";
+import { openAsThreadBlocker } from "@t3tools/client-runtime/side-thread";
 import * as Schema from "effect/Schema";
 import { FolderPlusIcon, type LucideIcon, MessageSquareShareIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
@@ -10,6 +11,7 @@ import { useState, type DragEvent, type ReactNode } from "react";
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 import { randomUUID } from "../../lib/utils";
 import { SIDE_CHAT_DROP_ATTRIBUTE, useSideChatDragStore } from "../../sideChatDragStore";
+import { useThreadShell } from "../../state/entities";
 import { resolveLocalFilePath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { setFileDragActive } from "../Sidebar.logic";
@@ -154,10 +156,11 @@ function SidebarDropOverlay(props: { icon: LucideIcon; children: ReactNode }) {
 function SideChatDropOverlay() {
   const m = useMessages();
   const over = useSideChatDragStore((state) => state.over);
+  const sideChat = useThreadShell(over);
   if (over === null) return null;
   return (
     <SidebarDropOverlay icon={MessageSquareShareIcon}>
-      {m(over.blocker ?? msg("Drop to open as a thread"))}
+      {m(openAsThreadBlocker(sideChat) ?? msg("Drop to open as a thread"))}
     </SidebarDropOverlay>
   );
 }

@@ -1,26 +1,26 @@
-import type { Msg } from "gt-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
 /** Marks where a side chat's tab can be dropped to open it as a thread. */
 export const SIDE_CHAT_DROP_ATTRIBUTE = "data-side-chat-drop";
 
-/** The side chat tab held over the sidebar, and why it cannot be dropped there yet, if so. */
+/** The side chat whose tab is held over the sidebar. */
 export const useSideChatDragStore = create<{
-  readonly over: { readonly blocker: string | Msg | null } | null;
+  readonly over: ScopedThreadRef | null;
 }>(() => ({ over: null }));
 
 /**
  * Follows the pointer while a side chat's tab is dragged. dnd-kit keeps the tab inside its strip, so
  * its own collision detection never reaches the sidebar. `stop` returns whether it ended there.
  */
-export function trackSideChatDrag(blocker: string | Msg | null): { readonly stop: () => boolean } {
+export function trackSideChatDrag(sideChat: ScopedThreadRef): { readonly stop: () => boolean } {
   const onPointerMove = (event: PointerEvent) => {
     const over =
       document
         .elementFromPoint(event.clientX, event.clientY)
         ?.closest(`[${SIDE_CHAT_DROP_ATTRIBUTE}]`) != null;
     if (over !== (useSideChatDragStore.getState().over !== null)) {
-      useSideChatDragStore.setState({ over: over ? { blocker } : null });
+      useSideChatDragStore.setState({ over: over ? sideChat : null });
     }
   };
   window.addEventListener("pointermove", onPointerMove, true);

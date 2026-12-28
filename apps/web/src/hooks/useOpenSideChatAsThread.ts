@@ -1,11 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { openAsThreadBlocker } from "@t3tools/client-runtime/side-thread";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { canForkFromRun } from "@t3tools/client-runtime/state/thread-workflows";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
@@ -19,14 +18,6 @@ import { readThreadShell, waitForThreadShell } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-
-/** Why a side chat cannot open as a thread yet, or null when it can. */
-export function openAsThreadBlocker(shell: Pick<EnvironmentThreadShell, "latestRun"> | null) {
-  if (!shell?.latestRun) return msg("Available after the first message.");
-  return canForkFromRun(shell.latestRun)
-    ? null
-    : msg("Available when the side chat finishes replying.");
-}
 
 /**
  * Opens a side chat of `panelRef` as a thread of its own: forks it whole into a listed thread, goes
@@ -43,7 +34,7 @@ export function useOpenSideChatAsThread(panelRef: ScopedThreadRef | null) {
     const { environmentId } = parentRef;
     const sideChat = readThreadShell(scopeThreadRef(environmentId, surface.threadId));
     if (!sideChat?.latestRun || openAsThreadBlocker(sideChat) !== null) return;
-    const sourcePathname = router.latestLocation.pathname;
+    const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetRef = scopeThreadRef(environmentId, newThreadId());
     const fail = (description: string | null) =>
       toastManager.add(
@@ -73,7 +64,7 @@ export function useOpenSideChatAsThread(panelRef: ScopedThreadRef | null) {
       return;
     }
     useRightPanelStore.getState().closeSurface(parentRef, surface.id);
-    // The user may have gone elsewhere while the fork was in flight.
+    // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
     if (router.latestLocation.pathname !== sourcePathname) return;
     await navigate({
       to: "/$environmentId/$threadId",

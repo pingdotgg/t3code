@@ -2134,6 +2134,8 @@ function ThreadDetailBody(
                     />
                     {props.sideChats?.length ? (
                       <ThreadSideChatsRow
+                        parent={props.selectedThread}
+                        canOperateThread={props.canOperateThread}
                         sideChats={props.sideChats}
                         onClose={props.onCloseSideChats}
                       />

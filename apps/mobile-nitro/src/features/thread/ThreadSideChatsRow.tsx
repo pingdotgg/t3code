@@ -1,5 +1,7 @@
+import { openAsThreadBlocker } from "@t3tools/client-runtime/side-thread";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -11,13 +13,17 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmDeleteThread } from "../home/threadListActions.ts";
+import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 
 /**
  * apps/mobile's ThreadSideChatsRow: the parent thread's side chats. Each opens as a normal thread
- * so its approvals and questions can be answered; a long press deletes one.
+ * so its approvals and questions can be answered; a long press opens one as a thread of its own or
+ * deletes it.
  */
 export function ThreadSideChatsRow(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly canOperate: boolean;
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
   readonly onClose: (() => void) | null;
 }) {
@@ -25,7 +31,16 @@ export function ThreadSideChatsRow(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
+  const { fork, busy } = useForkFromRun(props.threadRef);
   const { sideChats } = props;
+  const openAsThread = (sideChat: EnvironmentThreadShell) => {
+    if (!sideChat.latestRun || openAsThreadBlocker(sideChat) !== null) return;
+    void fork({
+      sourceThreadId: sideChat.id,
+      runId: sideChat.latestRun.runId,
+      title: sideChat.title,
+    });
+  };
   if (sideChats.length === 0) return null;
 
   return (
@@ -58,10 +73,22 @@ export function ThreadSideChatsRow(props: {
         >
           {sideChats.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
+            const blocker = openAsThreadBlocker(sideChat);
             return (
               <ContextMenu
                 key={sideChat.id}
                 items={[
+                  ...(props.canOperate
+                    ? [
+                        {
+                          id: "open-as-thread",
+                          title: m(msg("Open as thread")),
+                          subtitle: blocker === null ? "" : m(blocker),
+                          systemImage: "arrow.triangle.branch",
+                          disabled: blocker !== null || busy,
+                        },
+                      ]
+                    : []),
                   {
                     id: "delete",
                     title: m(msg("Delete side chat")),
@@ -70,6 +97,7 @@ export function ThreadSideChatsRow(props: {
                   },
                 ]}
                 onSelect={(id) => {
+                  if (id === "open-as-thread") openAsThread(sideChat);
                   if (id === "delete") void confirmDeleteThread(sideChat);
                 }}
               >

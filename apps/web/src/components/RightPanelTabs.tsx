@@ -22,6 +22,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { openAsThreadBlocker } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   closestCenter,
@@ -89,7 +90,6 @@ import {
   type ShortcutMatchContext,
 } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
-import { openAsThreadBlocker } from "~/hooks/useOpenSideChatAsThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { AndroidIcon, AppleIcon } from "~/components/Icons";
@@ -1058,7 +1058,9 @@ function SortableTabList(props: {
     const surface = props.surfaces.find((entry) => entry.id === active.id);
     if (!surface || !props.onOpenAsThread) return;
     const sideChat = sideChatOfTab(props.environmentId, surface);
-    if (sideChat !== null) sideChatDrag.current = trackSideChatDrag(openAsThreadBlocker(sideChat));
+    if (sideChat !== null) {
+      sideChatDrag.current = trackSideChatDrag(scopeThreadRef(sideChat.environmentId, sideChat.id));
+    }
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     const endedOverSidebar = stopSideChatDrag();
