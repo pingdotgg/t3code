@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { namesReachingBindHost } from "@t3tools/shared/hostClassification";
 import * as NetService from "@t3tools/shared/Net";
 
 import {
@@ -255,6 +256,8 @@ describe("tailscale", () => {
         "box.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } } },
         "box.tailnet.ts.net:10001": { Handlers: { "/": { Proxy: "http://10.0.0.5:4002" } } },
         "box.tailnet.ts.net:10002": { Handlers: { "/": { Text: "hi" } } },
+        "box.tailnet.ts.net:10005": { Handlers: { "/": { Proxy: "http://nas.lan:3773" } } },
+        "box.tailnet.ts.net:10006": { Handlers: { "/": { Proxy: "http://localhost:3773" } } },
       },
       Services: {
         "svc:t3": {
@@ -272,6 +275,28 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10001, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10002, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8443, target), [{ ours: false }]);
+    // Another machine's port 3773 is not this server's.
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10005, target), [{ ours: false }]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10006, target), [
+      { ours: true, rival: { host: "::1", port: 3773 } },
+    ]);
+    // Bound to `::`, however it is spelled, this server is the listener at the other loopback address.
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10006, {
+        ...target,
+        names: namesReachingBindHost("0:0:0:0:0:0:0:0"),
+      }),
+      [{ ours: true }],
+    );
+    // `t3 pair` publishes a named bind host by name; startup looks it up by address.
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10005, {
+        host: "10.0.0.5",
+        port: 3773,
+        names: ["nas.lan"],
+      }),
+      [{ ours: true }],
+    );
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
   });

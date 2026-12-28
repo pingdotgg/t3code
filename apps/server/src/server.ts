@@ -24,6 +24,7 @@ import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { namesReachingBindHost } from "@t3tools/shared/hostClassification";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -1260,6 +1261,7 @@ export const layerApplication = Layer.unwrap(
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                names: namesReachingBindHost(config.host),
               });
             }).pipe(
               Effect.onExit((exit) =>
