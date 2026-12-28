@@ -77,7 +77,7 @@ const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
-const turnNativeId = (n: number, sentAt: DateTime.Utc) =>
+const turnNativeId = (n: number | string, sentAt: DateTime.Utc) =>
   `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}:${DateTime.toEpochMillis(sentAt)}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
@@ -2184,6 +2184,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             // OpenCode has not read this prompt, so another client can still cancel it unseen.
             ended,
             ...reload({ updated: seenAt - 5, idle: seenAt }),
+            // Another client cancels this queued prompt while the thread is loaded.
+            at("session.inbox.cancelled", { inboxID: turnNativeId("4:4", now) }),
+            ended,
+            ...reload({ updated: seenAt - 5, idle: seenAt }),
             execOk(),
           ],
           { onPrompt: (input) => prompts.push(input) },
@@ -2192,7 +2196,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const first = yield* thread.startTurn("hi", { appContext });
         assert.equal((yield* first.awaitTerminal()).status, "completed");
         let loaded = thread;
-        for (const [index, text] of ["unchanged", "changed", "unread"].entries()) {
+        for (const [index, text] of ["unchanged", "changed", "unread", "cancelled"].entries()) {
           const existingProviderThread = loaded.currentProviderThread();
           yield* harness.session.unloadThread!({ providerThread: existingProviderThread });
           loaded = yield* harness.ensureThread({ existingProviderThread });
@@ -2200,7 +2204,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         }
         assert.deepEqual(
           prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
-          [true, false, true, true],
+          [true, false, true, true, true],
         );
       }),
   );

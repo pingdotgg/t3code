@@ -10,9 +10,55 @@ export interface SentAppNotes {
   readonly delivered: DeliveredAppNotes;
   /** Turn prompts that carried notes and that the provider has not read from its queue yet. */
   readonly unread: Set<string>;
-  /** The provider's clock at the newest event watched for the session. */
+  /** The provider's clock at the newest change to the session that was watched. */
   seenAt: number;
+  /** Counts the times the record was forgotten, so a prompt in flight then does not fill it again. */
+  forgotten: number;
 }
+
+export const newSentAppNotes = (): SentAppNotes => ({
+  delivered: new Map(),
+  unread: new Set(),
+  seenAt: 0,
+  forgotten: 0,
+});
+
+/** Sessions whose notes are remembered while unloaded; one past it gets its notes again. */
+const SENT_APP_NOTES_SESSIONS = 256;
+
+/**
+ * An adapter's records by native session. They outlive the thread state, which an idle unload and
+ * the provider session's idle release drop while the session's history still holds the notes.
+ */
+export const sentAppNotesOf = (sessions: Map<string, SentAppNotes>, sessionId: string) => {
+  const sent = sessions.get(sessionId) ?? newSentAppNotes();
+  // Newest last, so the cap drops the session that went longest without a load.
+  sessions.delete(sessionId);
+  sessions.set(sessionId, sent);
+  if (sessions.size > SENT_APP_NOTES_SESSIONS) {
+    for (const oldest of sessions.keys()) {
+      sessions.delete(oldest);
+      break;
+    }
+  }
+  return sent;
+};
+
+export const forgetAppNotes = (sent: SentAppNotes | undefined) => {
+  if (sent === undefined) return;
+  sent.delivered.clear();
+  sent.unread.clear();
+  sent.forgotten += 1;
+};
+
+/** A note the app no longer offers is not kept: its text would otherwise stay for the session's life. */
+export const dropRemovedAppNotes = (delivered: DeliveredAppNotes, notes: AppNotes) => {
+  if (delivered.size === 0) return;
+  const offered = new Set(notes.map((note) => note.key));
+  for (const key of delivered.keys()) {
+    if (!offered.has(key)) delivered.delete(key);
+  }
+};
 
 export const unseenAppNotes = (
   notes: AppNotes | undefined,

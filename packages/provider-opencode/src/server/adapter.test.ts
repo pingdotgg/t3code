@@ -450,6 +450,7 @@ const openHarness = Effect.fn("openHarness")(function* (
   const push = (...events: ReadonlyArray<unknown>) =>
     Effect.forEach(events, (e) => Effect.promise(() => nativeEvents.push(e)), { discard: true });
   return {
+    adapter,
     harness,
     thread: thread!,
     session: harness.session,
@@ -2950,6 +2951,52 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         { agent: start?.agent, variant: start?.variant, system: start?.system },
       );
     }),
+  );
+
+  // regression: #67355
+  it.effect(
+    "keeps MCP app notes sent across an idle release, unless the session changed since",
+    () =>
+      Effect.gen(function* () {
+        const sent: Array<{ messageID?: string; parts?: ReadonlyArray<unknown> }> = [];
+        let native = sess("root", { directory: "/workspace", time: { created: 1, updated: 5 } });
+        const first = yield* openHarness({
+          suffix: "notes-idle",
+          session: {
+            get: async () => ok(native),
+            promptAsync: async (i: (typeof sent)[number]) => (sent.push(i), ok(true)),
+          },
+        });
+        const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+        const turn = yield* first.thread.startTurn("hello", { appContext });
+        yield* first.push(
+          ev.user(sent[0]!.messageID!),
+          ev.status("busy"),
+          ev.asst("msg_z_answer", "root", sent[0]!.messageID, 2),
+          ev.status("idle"),
+          { type: "session.updated", properties: { info: native } },
+        );
+        yield* turn.awaitTerminal();
+        // The idle release closes the provider session; the next message opens another on the adapter.
+        const reopened = Effect.fnUntraced(function* (suffix: string) {
+          const harness = yield* AdapterHarness.open(first.adapter, {
+            threadId: first.threadId,
+            providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
+            modelSelection: first.modelSelection,
+            runtimePolicy: first.policy,
+            backgroundCompaction: Effect.succeed(false),
+          });
+          const thread = yield* harness.ensureThread({
+            existingProviderThread: first.thread.currentProviderThread(),
+          });
+          yield* thread.startTurn("next", { appContext });
+          return sent.at(-1)?.parts?.length;
+        });
+        assert.equal(yield* reopened("notes-idle-unchanged"), 1);
+        // Another client compacted the session, or undid messages, while no provider session was open.
+        native = { ...native, time: { created: 1, updated: 9 } };
+        assert.equal(yield* reopened("notes-idle-changed"), 2);
+      }),
   );
 
   it.effect("keeps a newly admitted prompt alive across stale idle and delayed busy evidence", () =>

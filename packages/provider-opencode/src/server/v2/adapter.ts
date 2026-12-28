@@ -123,7 +123,11 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   appNotesText,
+  dropRemovedAppNotes,
+  forgetAppNotes,
+  newSentAppNotes,
   recordAppNotes,
+  sentAppNotesOf,
   unseenAppNotes,
   type AppNotes,
   type DeliveredAppNotes,
@@ -815,8 +819,6 @@ export const OPENCODE_2_STILL_STOPPING =
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
 const RETRY_WATCH_SLICE_MS = 60_000;
 const HOST_SLEEP_TOLERANCE_MS = 10_000;
-/** Sessions whose sent MCP app notes are remembered while unloaded; one past it gets its notes again. */
-const SENT_APP_NOTES_SESSIONS = 256;
 
 const deliver = <E>(answer: Effect.Effect<void, E>) =>
   answer.pipe(
@@ -949,32 +951,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   /** Shared by this server's provider sessions: when each stored thread was last loaded. */
   const latestLoads = new Map<string, DateTime.Utc>();
-  /**
-   * Shared like `latestLoads`, by native session: a thread's unload and its provider session's idle
-   * release drop the thread state, and the session's history still holds the notes.
-   */
+  /** Shared like `latestLoads`: what each native session's history holds of the app's notes. */
   const sentAppNotes = new Map<string, SentAppNotes>();
-  const sentAppNotesOf = (sessionId: string) => {
-    const sent = sentAppNotes.get(sessionId) ?? {
-      delivered: new Map(),
-      unread: new Set(),
-      seenAt: 0,
-    };
-    // Newest last, so the cap drops the session that went longest without a load.
-    sentAppNotes.delete(sessionId);
-    sentAppNotes.set(sessionId, sent);
-    if (sentAppNotes.size > SENT_APP_NOTES_SESSIONS) {
-      for (const oldest of sentAppNotes.keys()) {
-        sentAppNotes.delete(oldest);
-        break;
-      }
-    }
-    return sent;
-  };
-  const forgetAppNotes = (sent: SentAppNotes | undefined) => {
-    sent?.delivered.clear();
-    sent?.unread.clear();
-  };
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
@@ -1207,9 +1185,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       instructions: undefined,
       subagentInstructions: undefined,
       appNotes:
-        subagent === undefined
-          ? sentAppNotesOf(sessionId)
-          : { delivered: new Map(), unread: new Set(), seenAt: 0 },
+        subagent === undefined ? sentAppNotesOf(sentAppNotes, sessionId) : newSentAppNotes(),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -4545,7 +4521,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (event.type === "session.compaction.ended") {
-        forgetAppNotes(sentAppNotes.get(event.data.sessionID));
+        forgetAppNotes(threads.get(event.data.sessionID)?.appNotes);
       }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
@@ -4716,7 +4692,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* acceptSteer(state, state.active, event.data.inboxID);
       }
       if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
-        state.appNotes.unread.delete(event.data.inboxID);
+        // A cancelled prompt never gave the session its notes.
+        if (
+          state.appNotes.unread.delete(event.data.inboxID) &&
+          event.type === "session.inbox.cancelled"
+        ) {
+          forgetAppNotes(state.appNotes);
+        }
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
@@ -5637,7 +5619,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       boundary: SessionMessage.ID,
     ) {
       const sessionID = Session.ID.make(sessionId);
-      forgetAppNotes(sentAppNotes.get(sessionId));
+      forgetAppNotes(threads.get(sessionId)?.appNotes);
       // Bound each step so unresponsive servers cannot hold the gate and block the next turn.
       yield* client.session.revert.stage({ sessionID, messageID: boundary, files: false }).pipe(
         Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -6631,8 +6613,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const appNotes = turnInput.resume
             ? []
             : unseenAppNotes(turnInput.appContext, state.appNotes.delivered);
-          // Before the request: OpenCode can report the prompt read ahead of its own reply.
+          if (!turnInput.resume && turnInput.appContext !== undefined) {
+            dropRemovedAppNotes(state.appNotes.delivered, turnInput.appContext);
+          }
+          // Before the request: OpenCode can report the prompt read, or cancelled, ahead of its reply.
           if (appNotes.length > 0) state.appNotes.unread.add(id);
+          const { forgotten } = state.appNotes;
           yield* client.session
             .prompt({
               sessionID,
@@ -6644,7 +6630,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
             })
             .pipe(Effect.onError(() => Effect.sync(() => state.appNotes.unread.delete(id))));
-          recordAppNotes(state.appNotes.delivered, appNotes);
+          if (forgotten === state.appNotes.forgotten) {
+            recordAppNotes(state.appNotes.delivered, appNotes);
+          }
         }),
       );
     });

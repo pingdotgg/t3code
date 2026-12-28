@@ -99,10 +99,14 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
   appNotesText,
+  dropRemovedAppNotes,
+  forgetAppNotes,
+  newSentAppNotes,
   recordAppNotes,
+  sentAppNotesOf,
   unseenAppNotes,
   type AppNotes,
-  type DeliveredAppNotes,
+  type SentAppNotes,
 } from "./appNotes.ts";
 import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
@@ -597,7 +601,7 @@ interface OpenCodeThreadState {
   permission: PermissionRuleset;
   /** Parent rules last written into this child's `permission`; empty for root sessions. */
   inheritedPermission: PermissionRuleset;
-  readonly deliveredAppNotes: DeliveredAppNotes;
+  readonly appNotes: SentAppNotes;
 }
 
 interface OpenCodeRequestOwner {
@@ -1278,6 +1282,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
+  /** Shared by this adapter's provider sessions: what each native session's history holds of the app's notes. */
+  const sentAppNotes = new Map<string, SentAppNotes>();
 
   // The user's skill switches ride along, or a turn would drop them. Subagents
   // get their root thread's.
@@ -2087,7 +2093,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               lifecyclePermit: Semaphore.makeUnsafe(1),
               permission: childPermission,
               inheritedPermission: parentRules,
-              deliveredAppNotes: new Map(),
+              appNotes: newSentAppNotes(),
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -3582,7 +3588,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (hasConnected) {
                 for (const state of threads.values()) {
                   // The gap may have hidden a compaction.
-                  state.deliveredAppNotes.clear();
+                  forgetAppNotes(state.appNotes);
                   if (state.activeTurn !== null) state.activeTurn.usage.complete = false;
                 }
               }
@@ -3594,7 +3600,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             case "session.compacted": {
               const state = threads.get(event.properties.sessionID);
-              state?.deliveredAppNotes.clear();
+              forgetAppNotes(state?.appNotes);
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
@@ -3638,6 +3644,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             case "session.created":
             case "session.updated": {
               const info = event.properties.info;
+              const loaded = threads.get(info.id);
+              if (loaded !== undefined) loaded.appNotes.seenAt = info.time.updated;
               if (event.type === "session.created" && info.parentID !== undefined) {
                 unstartedSessionIds.add(info.id);
               }
@@ -3943,7 +3951,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             lifecyclePermit: Semaphore.makeUnsafe(1),
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
-            deliveredAppNotes: new Map(),
+            appNotes:
+              parentSubagent === null
+                ? sentAppNotesOf(sentAppNotes, nativeSession.id)
+                : newSentAppNotes(),
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -4149,7 +4160,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             : undefined;
           if (!command) {
             yield* onPromptOffer;
-            const appNotes = unseenAppNotes(appContext, state.deliveredAppNotes);
+            if (appContext !== undefined) dropRemovedAppNotes(state.appNotes.delivered, appContext);
+            const appNotes = unseenAppNotes(appContext, state.appNotes.delivered);
+            const { forgotten } = state.appNotes;
             const prompt =
               appNotes.length === 0
                 ? payload
@@ -4169,7 +4182,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 return client.session.promptAsync(prompt, { signal });
               }),
             );
-            if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
+            if (sent && forgotten === state.appNotes.forgotten) {
+              recordAppNotes(state.appNotes.delivered, appNotes);
+            }
             return;
           }
           if (bareCommand === undefined) {
@@ -4943,7 +4958,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 status: "idle" as const,
                 updatedAt: dateTimeFromEpoch(nativeSession.time.updated, resumedAt),
               };
+              const loaded = threads.has(sessionId);
               const state = registerThread(nativeSession, providerThread, null);
+              // No event was watched while the thread was not loaded. OpenCode stamps a compaction
+              // and an undo by another client on the session, and each stamp comes with an event.
+              if (
+                !loaded &&
+                (nativeSession.revert !== undefined ||
+                  nativeSession.time.updated > state.appNotes.seenAt)
+              ) {
+                forgetAppNotes(state.appNotes);
+              }
               if (threadInput.runtimePolicy !== undefined) {
                 yield* applyPermissionRules(state, threadInput.runtimePolicy);
               }
