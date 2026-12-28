@@ -1344,6 +1344,7 @@ it.live.each([
   "uncommitted",
   "autostashed by a paused merge",
   "edited after its inspection",
+  "behind a command its config names",
 ] as const)("keeps a Mix worktree whose git dependency holds local work that is %s", (kind) =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1356,6 +1357,9 @@ it.live.each([
       const edit = fs.writeFileString(`${dependency}/optimized/icon.svg`, "<svg>patched</svg>\n");
       if (kind === "uncommitted") yield* edit;
       else if (kind === "edited after its inspection") setAfterInspection(Effect.orDie(edit));
+      // Git status would run this as the server's user.
+      else if (kind === "behind a command its config names")
+        yield* command(dependency, ["config", "core.fsmonitor", "echo ran > ran.txt #"]);
       else if (kind === "autostashed by a paused merge") {
         // Status reads clean while the merge is paused; aborting it would restore the edit.
         yield* command(dependency, ["fetch", "--quiet", `file://${upstream}`, "next"]);
@@ -1396,6 +1400,7 @@ it.live.each([
             : "Contains a nested Git repository",
       });
       expect(yield* fs.exists(dependency)).toBe(true);
+      expect(yield* fs.exists(`${dependency}/ran.txt`)).toBe(false);
       if (patch !== null)
         expect((yield* command(dependency, ["cat-file", "-t", patch])).stdout.trim()).toBe(
           "commit",

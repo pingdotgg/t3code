@@ -1364,6 +1364,28 @@ const make = Effect.gen(function* () {
       }
       if ((yield* fs.exists(path.join(gitDir, "reftable"))) && (yield* pausedOperationRef(clone)))
         return false;
+      // An agent can write this clone's config, and Git status runs the fsmonitor and filter
+      // commands it names as the server's user. Global ones (Git LFS) are the user's own.
+      const commands = yield* git.execute({
+        operation: "StorageCleanup.fetchedClone",
+        cwd: clone,
+        args: [
+          "config",
+          "--show-scope",
+          "--name-only",
+          "--get-regexp",
+          "^(core\\.fsmonitor|filter\\..*\\.(clean|smudge|process))$",
+        ],
+        allowNonZeroExit: true,
+        maxOutputBytes: 64 * 1024,
+        appendTruncationMarker: true,
+      });
+      if (
+        commands.exitCode > 1 ||
+        commands.stdoutTruncated ||
+        /^(?:local|worktree|command)\t/m.test(commands.stdout)
+      )
+        return false;
       if ((yield* localChangesReason(clone, rules, undefined, undefined, true)) !== null)
         return false;
       const shallow = new Set(
