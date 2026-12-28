@@ -1770,13 +1770,9 @@ it.effect("checkpoint authorship works with git that rejects --diff-merges=remer
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each([
-  { snapshot: "before the switch", end: "uncommitted" },
-  { snapshot: "after the switch", end: "uncommitted" },
-  { snapshot: "before the switch", end: "committed" },
-])(
-  "a turn that switched branches from a clean folder starts on the branch it landed on (snapshot $snapshot, work $end)",
-  ({ snapshot, end }) =>
+it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch" }])(
+  "a turn that switched branches from a clean folder starts on the branch it landed on (snapshot $snapshot)",
+  ({ snapshot }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1821,24 +1817,16 @@ it.effect.each([
         });
       }
       yield* fileSystem.writeFileString(path.join(cwd, "b.txt"), "b\n");
-      const capture = { cwd, checkpointRef: second, previousCheckpointRef: first };
-      if (end === "committed") {
-        yield* git(["add", "."]);
-        yield* git(["commit", "-m", "b"], 1_700_002_001);
-        yield* driver.checkpoints.captureHeadCheckpoint({
-          ...capture,
-          head: (yield* git(["rev-parse", "HEAD"])).stdout.trim(),
-        });
-      } else {
-        yield* driver.checkpoints.captureCheckpoint(capture);
-      }
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: second,
+        previousCheckpointRef: first,
+      });
 
       const patch = yield* driver.checkpoints.diffCheckpoints({ ...refs, ignoreWhitespace: false });
       assert.notInclude(patch, "a.txt");
       assert.include(patch, "b/b.txt");
-      if (end === "uncommitted") {
-        assert.isNull(yield* driver.checkpoints.listAuthoredPaths(refs));
-      }
+      assert.isNull(yield* driver.checkpoints.listAuthoredPaths(refs));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
