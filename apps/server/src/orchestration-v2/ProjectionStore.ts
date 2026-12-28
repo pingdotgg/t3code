@@ -881,6 +881,7 @@ export type ActiveThreadListEntry = Pick<
 
 export interface ActiveThreadPageQuery {
   readonly projectId: ProjectId | null;
+  /** Lists archived threads instead. */
   readonly archived?: boolean;
   readonly cursor: number;
   readonly limit: number;
