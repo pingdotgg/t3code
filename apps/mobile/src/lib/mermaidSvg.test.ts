@@ -34,4 +34,12 @@ describe("mermaidSvgForNative", () => {
       /^<svg[^>]*><rect x="0" y="0" width="\d+(\.\d+)?" height="\d+(\.\d+)?" fill="#fafafa"\/>/,
     );
   });
+
+  it("draws dark text on a light fill the diagram sets, whatever the theme", () => {
+    const { svg } = render("sequenceDiagram\n  rect rgb(255, 220, 220)\n  A->>B: hello\n  end");
+
+    expect(mermaidSvgForNative(svg, { "--pele-fg": "#f5f5f5" })).toMatch(
+      /<text[^>]* fill="#1f1f1f"[^>]*>(?:<tspan[^>]*>)?hello</,
+    );
+  });
 });
