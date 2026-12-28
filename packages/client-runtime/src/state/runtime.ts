@@ -900,11 +900,11 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               }
               return Effect.gen(function* () {
                 const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-                const label = (yield* SubscriptionRef.get(registry.entries))
-                  .get(target.environmentId)
-                  ?.target.label.trim();
-                const environmentName =
-                  label === undefined || label === "" ? target.environmentId : label;
+                const entry = (yield* SubscriptionRef.get(registry.entries)).get(
+                  target.environmentId,
+                );
+                const environmentName = entry?.target.label.trim() || target.environmentId;
+                // The variable stays `environmentId`: its name is part of the translation key.
                 return yield* new EnvironmentRpcUnavailableError({
                   environmentId: target.environmentId,
                   ...translatableMessage(

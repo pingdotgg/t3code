@@ -120,11 +120,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     new Map([
       [
         QUERY_ENVIRONMENT.environmentId,
-        {
-          target: QUERY_ENVIRONMENT,
-          profile: Option.none(),
-          enabled: true,
-        },
+        { target: QUERY_ENVIRONMENT, profile: Option.none(), enabled: true },
       ],
     ]),
   );
@@ -2192,8 +2188,10 @@ describe("environment query lifecycle", () => {
         stage: null,
         attempt: 0,
       }),
-      expectedFailure: null,
-      expectedError: EnvironmentRpcUnavailableError,
+      expected: new EnvironmentRpcUnavailableError({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        message: "Environment Query environment is not connected.",
+      }),
     },
     {
       condition: "while the environment is offline",
@@ -2203,10 +2201,9 @@ describe("environment query lifecycle", () => {
         stage: null,
         lastFailure: OFFLINE_QUERY_FAILURE,
       }),
-      expectedFailure: OFFLINE_QUERY_FAILURE,
-      expectedError: null,
+      expected: OFFLINE_QUERY_FAILURE,
     },
-  ] as const)("settles as unavailable $condition", ({ state, expectedFailure, expectedError }) =>
+  ] as const)("settles as unavailable $condition", ({ state, expected }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"));
       const registry = yield* mountEnvironmentQuery(harness.atom);
@@ -2223,11 +2220,11 @@ describe("environment query lifecycle", () => {
       const result = registry.get(harness.atom);
       expect(AsyncResult.isFailure(result)).toBe(true);
       expect(result.waiting).toBe(false);
-      if (AsyncResult.isFailure(result) && expectedFailure !== null) {
-        expect(Cause.squash(result.cause)).toBe(expectedFailure);
-      }
-      if (AsyncResult.isFailure(result) && expectedError !== null) {
-        expect(Cause.squash(result.cause)).toBeInstanceOf(expectedError);
+      if (AsyncResult.isFailure(result)) {
+        expect(Cause.squash(result.cause)).toMatchObject({
+          _tag: expected._tag,
+          message: expected.message,
+        });
       }
     }),
   );
