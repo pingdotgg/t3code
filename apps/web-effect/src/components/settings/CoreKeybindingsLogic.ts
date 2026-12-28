@@ -25,6 +25,7 @@ import {
 import {
   createKeybindingShortcutMatcher,
   ctrlShiftPunctuationKey,
+  normalizeEventKey,
 } from "@t3tools/shared/keybindingMatching";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -710,7 +711,7 @@ function recordedLayoutShortcutKey(event: ShortcutEventLike, platform: string): 
   if (letterKey) return letterKey;
   const physicalKey = shortcutKeyFromPress(event, platform);
   // AZERTY's Shift+Comma types "."; Dvorak's Ctrl+Shift+W/E type "<" and ">".
-  const layoutKey = ctrlShiftPunctuationKey(event) ?? event.key.toLowerCase();
+  const layoutKey = ctrlShiftPunctuationKey(event) ?? normalizeEventKey(event.key);
   if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
   // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
   if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {

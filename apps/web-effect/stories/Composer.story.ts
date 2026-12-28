@@ -74,6 +74,7 @@ import {
   threadComposerProps,
 } from "../testkit/ComposerHost.ts";
 import { storedInTab } from "../testkit/FakeBrowser.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
 
 const HostedNewThreadView = Html.component({
   name: "HostedNewThreadView",
@@ -1641,6 +1642,83 @@ it.effect(
       ),
     );
   },
+);
+
+// thread-1 mid-turn: the server steers a message into a running turn, and queues one behind a turn
+// that is still starting.
+const busyThread = (status: "running" | "starting") => ({
+  timelines: {
+    "thread-1": {
+      projection: Timeline.projection("thread-1", {
+        runs: [Timeline.run("thread-1", "run-1", 1, status, "msg-user", { completedAt: null })],
+        messages: [Timeline.userMessage("thread-1", "msg-user", "run-1", "Add a clamp helper")],
+      }),
+    },
+  },
+});
+
+it.effect(
+  "a message the server queued does not hold the next send while its reply is late, as apps/web (#67009)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isRunning: true,
+      });
+      const steer = HtmlLocator.role("button", { name: "Steer message" });
+      yield* play.mounted(MountPromptEditor, edited("Then write the tests"));
+      yield* play.click(steer);
+      yield* expectDraft(play, "");
+      yield* play.mounted(MountPromptEditor, edited("And the docs"));
+      yield* play.click(steer);
+      assert.deepStrictEqual(
+        (yield* sendsOf).map((send) => send.text),
+        ["Then write the tests", "And the docs"],
+      );
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          threads: busyThread("starting"),
+          commands: {
+            lateReply: (command) =>
+              command.type === "message.dispatch" && command.text === "Then write the tests",
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a steer the thread shows recorded does not hold the next send while its reply is late, as apps/web (#67022)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isRunning: true,
+      });
+      const steer = HtmlLocator.role("button", { name: "Steer message" });
+      yield* play.mounted(MountPromptEditor, edited("Use the new API"));
+      yield* play.click(steer);
+      yield* expectDraft(play, "");
+      yield* play.mounted(MountPromptEditor, edited("And keep the old one"));
+      yield* play.click(steer);
+      // The thread's state is checked only once a reply is a second late.
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(
+        (yield* sendsOf).map((send) => send.text),
+        ["Use the new API", "And keep the old one"],
+      );
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          threads: busyThread("running"),
+          commands: {
+            lateReply: (command) =>
+              command.type === "message.dispatch" && command.text === "Use the new API",
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect.each([

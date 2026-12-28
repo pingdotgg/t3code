@@ -269,6 +269,11 @@ export const ThreadDetailsCardProps = Schema.Struct({
   awaitsNewWorktree: Schema.optional(Schema.Boolean),
   /** apps/web's workspace mutation id: a move reads the Changes totals again. */
   workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * The next message hands the conversation to a provider that starts its own, so the context
+   * window shown is still the previous provider's until its run starts: the meter leaves it out.
+   */
+  handoffPending: Schema.optional(Schema.Boolean),
 });
 
 export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
@@ -1541,6 +1546,7 @@ export const ThreadDetailsCard = Html.component({
       const order = resolveThreadDetailsOrder(model.itemSettings);
       const itemsDefault =
         isDefaultThreadDetailsVisibility(visible) && isDefaultThreadDetailsOrder(order);
+      const context = props.handoffPending === true ? null : (facts?.context ?? null);
       const usageSection = (key: "usage" | "context") =>
         facts !== null &&
         UsageSection(h, {
@@ -1549,7 +1555,7 @@ export const ThreadDetailsCard = Html.component({
             environmentId: props.environmentId,
             providerInstanceId: facts.providerInstanceId,
             model: facts.model,
-            context: facts.context,
+            context,
             showUsage: key === "usage" && visible.usage,
             showContext: key === "context" && visible.context,
           },
@@ -1718,7 +1724,7 @@ export const ThreadDetailsCard = Html.component({
             TasksSection(h, { key: "tasks", props: { steps: taskList.steps } }),
         ],
         usage: [visible.usage && usageSection("usage")],
-        context: [visible.context && facts?.context != null && usageSection("context")],
+        context: [visible.context && context !== null && usageSection("context")],
         machineLoad: [
           visible.machineLoad &&
             MachineLoadSection(h, {

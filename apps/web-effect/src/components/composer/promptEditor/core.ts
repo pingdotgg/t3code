@@ -75,6 +75,7 @@ import {
   type SkillMeta,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
+  closedCodeBlockNode,
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
@@ -1138,7 +1139,9 @@ export function createPromptEditor(
             $paste.node(-1),
           )
         : undefined;
-    if (content === null && pastedList === undefined) return true;
+    // A list or quote cannot hold a code block, so a paste of exactly one closed block ends it.
+    const pastedCode = nested && !onNewLine ? closedCodeBlockNode(view.state.schema, text) : null;
+    if (content === null && pastedList === undefined && pastedCode === null) return true;
     editor
       .chain()
       .command(({ tr }) => {
@@ -1163,6 +1166,22 @@ export function createPromptEditor(
             const marker = String($at.node(-1).attrs.marker);
             renumberFollowingItems(tr, listPos, $at.index(-2), marker);
           }
+          return true;
+        }
+        if (pastedCode !== null) {
+          tr.delete(tr.selection.from, tr.selection.to);
+          const { $from, from } = tr.selection;
+          if ($from.depth < 4 && $from.parentOffset === 0 && $from.parent.content.size > 0) {
+            // Before the first character it goes above the item, which keeps its marker.
+            tr.insert($from.before($from.index(1) === 0 ? 1 : 2), pastedCode);
+            return true;
+          }
+          // The rest of the caret's line goes on a new line below. Unlike replaceSelection, this
+          // keeps a list whose only item is empty.
+          const line = tr.doc.type.schema.nodes.paragraph!.create();
+          tr.replace(from, from, new Slice(Fragment.from([pastedCode, line]), 0, 1));
+          const below = from + $from.depth + pastedCode.nodeSize + 1;
+          tr.setSelection(TextSelection.create(tr.doc, below));
           return true;
         }
         if (content === null) return true;

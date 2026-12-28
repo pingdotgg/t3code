@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import { renderWordsHtml } from "../wordsMarkdown.ts";
 import { assignHeadingIds } from "./fragments.ts";
+import { drawMentionChips, MARKDOWN_MENTION_TAG } from "./mentions.ts";
 
 const draw = (markdown: string) => {
   const root = document.body.appendChild(document.createElement("div"));
@@ -58,5 +59,28 @@ it("keeps a copied bare URL separate from the escaped punctuation after it, as a
   const root = draw(copied);
   expect(root.querySelector("a")?.getAttribute("href")).toBe(url);
   expect(root.textContent.trim()).toBe(`CORS allows ${url}* only`);
+  root.remove();
+});
+
+it("draws a model in curly quotes or before ’s as a chip and keeps the punctuation, as apps/web", () => {
+  const markdown = "Ask “model:codex/gpt-6.1” for model:codex/gpt-6.1’s view.";
+  const root = draw(markdown);
+  const model = {
+    instanceId: "codex",
+    model: "gpt-6.1",
+    label: "GPT-6.1",
+    providerLabel: "Codex",
+    driver: "codex",
+    providerDisplayName: "Codex",
+    iconUrl: "",
+    accent: "",
+  };
+  drawMentionChips(root, { models: [model], skills: [] }, { locale: "", canOpen: false });
+  const chips = Array.from(root.querySelectorAll(MARKDOWN_MENTION_TAG));
+  expect(chips.map((chip) => chip.getAttribute("source"))).toEqual([
+    "model:codex/gpt-6.1",
+    "model:codex/gpt-6.1",
+  ]);
+  expect(root.textContent.trim()).toBe("Ask “GPT-6.1” for GPT-6.1’s view.");
   root.remove();
 });

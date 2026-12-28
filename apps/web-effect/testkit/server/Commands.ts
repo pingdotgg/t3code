@@ -63,6 +63,8 @@ export interface CommandsOptions {
     command: OrchestrationV2Command,
     attempt: number,
   ) => "request" | "reply" | undefined;
+  /** Whether the server applies a command but its reply is still on its way when the story ends. */
+  readonly lateReply?: (command: OrchestrationV2Command) => boolean;
 }
 
 /**
@@ -264,10 +266,47 @@ export const install = (
       ]);
     }
     const text = guestSend === undefined ? command.text : guestSend.success.text;
+    const itemOrdinal = Math.max(-1, ...projection.turnItems.map((item) => item.ordinal)) + 1;
+    // apps/server ProviderTurnControlService: a steer joins the running provider turn natively,
+    // recorded as a steer item on its run.
+    const running = projection.runs.find((run) => run.status === "running");
+    if (command.deliveryIntent === "steer" && running !== undefined) {
+      const message = {
+        ...Timeline.userMessage(command.threadId, command.messageId, running.id, text),
+        attachments: command.attachments,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const { item } = Timeline.item(command.threadId, itemOrdinal, {
+        id: `user-${command.messageId}`,
+        type: "user_message",
+        runId: running.id,
+        providerTurnId: `${running.id}-turn`,
+        messageId: command.messageId,
+        inputIntent: "steer",
+        text,
+        attachments: command.attachments,
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const base = {
+        threadId: command.threadId,
+        runId: running.id,
+        providerInstanceId: running.providerInstanceId,
+        occurredAt: now,
+      };
+      threads.emit(command.threadId, [
+        { ...base, type: "message.updated", payload: message },
+        { ...base, type: "turn-item.updated", payload: item },
+      ]);
+      return;
+    }
     const queued = projection.runs.some(isActivityRunForShell);
     const ordinal = nextRunOrdinal(projection.runs);
     const runId = RunId.make(`${command.threadId}-run-${ordinal}`);
-    const itemOrdinal = Math.max(-1, ...projection.turnItems.map((item) => item.ordinal)) + 1;
     const run = Timeline.run(
       command.threadId,
       runId,
@@ -594,7 +633,11 @@ export const install = (
       return drop;
     }
     const answered = (at: number) =>
-      dropped === "reply" ? drop : Effect.succeed({ sequence: at });
+      dropped === "reply"
+        ? drop
+        : options.lateReply?.(command) === true
+          ? Effect.never
+          : Effect.succeed({ sequence: at });
     const receipt = receipts.get(command.commandId);
     if (receipt !== undefined) return answered(receipt);
     return (options.decide?.(command) ?? Effect.void).pipe(

@@ -4881,6 +4881,7 @@ const ThreadViewBase = Html.component({
                     branch: h.props.fallbackThread?.branch ?? null,
                     worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
                     workspaceRevision: snapshot.meta.workspaceRevision,
+                    ...(pendingHandoff !== null ? { handoffPending: true } : {}),
                   },
                   onEmit: (event) => {
                     switch (event._tag) {

@@ -82,7 +82,7 @@ it("a system voice that reports no words keeps its place for a speed change, as 
   FakeUtterance.spoken = [];
   vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
   const speechSynthesis = {
-    getVoices: () => [],
+    getVoices: () => [{ voiceURI: "quiet-voice" }],
     speak: (utterance: FakeUtterance) => FakeUtterance.spoken.push(utterance),
     resume: () => {},
     pause: () => {},
@@ -91,10 +91,39 @@ it("a system voice that reports no words keeps its place for a speed change, as 
   vi.stubGlobal("speechSynthesis", speechSynthesis);
   vi.stubGlobal("window", { speechSynthesis });
   vi.stubGlobal("navigator", { userAgent: "Chrome" });
-  const playback = systemPlayback("First sentence. Second one.", "quiet-voice", 1, "auto");
+  const playback = await systemPlayback("First sentence. Second one.", "quiet-voice", 1, "auto");
   await playback.play();
   // Read a sentence at a time, the end of each says how far it got.
   FakeUtterance.spoken[0]?.onend?.();
   assert.strictEqual(playback.position?.(), "First sentence. ".length);
+  playback.stop();
+});
+
+it("the first press reads with the chosen system voice once the browser loads its voices, as apps/web (#67259)", async () => {
+  FakeUtterance.spoken = [];
+  vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+  const chosen = { voiceURI: "chosen-voice" };
+  let voices: Array<typeof chosen> = [];
+  const listeners = new Set<() => void>();
+  const speechSynthesis = {
+    getVoices: () => voices,
+    addEventListener: (_: "voiceschanged", listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: "voiceschanged", listener: () => void) => listeners.delete(listener),
+    speak: (utterance: FakeUtterance) => FakeUtterance.spoken.push(utterance),
+    resume: () => {},
+    pause: () => {},
+    cancel: () => {},
+  };
+  vi.stubGlobal("speechSynthesis", speechSynthesis);
+  vi.stubGlobal("window", { speechSynthesis });
+  vi.stubGlobal("navigator", { userAgent: "Chrome" });
+  // Chromium reports no voices until it has loaded them.
+  const started = systemPlayback("Hello.", "chosen-voice", 1, "auto");
+  voices = [chosen];
+  for (const listener of listeners) listener();
+  const playback = await started;
+  await playback.play();
+  assert.strictEqual(FakeUtterance.spoken[0]?.voice, chosen);
+  assert.strictEqual(listeners.size, 0);
   playback.stop();
 });

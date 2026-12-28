@@ -1,4 +1,7 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionCandidates,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import {
   providerSkillHasFile,
   resolveProviderMentionSkillsForCwd,
@@ -186,16 +189,22 @@ export function mentionSegments(
     }
   }
   for (const mention of collectComposerModelMentions(text)) {
-    const model = mentions.models.find(
-      (candidate) =>
-        candidate.instanceId === mention.instanceId && candidate.model === mention.model,
+    // A closing curly quote or `’s` after a known model stays text after its chip.
+    const known = composerModelMentionCandidates(mention).flatMap((candidate) => {
+      const model = mentions.models.find(
+        (entry) => entry.instanceId === candidate.instanceId && entry.model === candidate.model,
+      );
+      return model === undefined ? [] : [{ candidate, model }];
+    })[0];
+    chips.push(
+      known === undefined
+        ? { start: mention.start, end: mention.end, segment: mention.source }
+        : {
+            start: mention.start,
+            end: known.candidate.end,
+            segment: { kind: "model", model: known.model, source: known.candidate.source },
+          },
     );
-    chips.push({
-      start: mention.start,
-      end: mention.end,
-      segment:
-        model === undefined ? mention.source : { kind: "model", model, source: mention.source },
-    });
   }
   if (chips.length === 0) return [text];
   const segments: Array<MentionSegment> = [];

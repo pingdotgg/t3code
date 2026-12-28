@@ -27,7 +27,10 @@ const stateFor = (value: string): PromptEditorState => ({
   codeLanguage: null,
 });
 
-const pasteAt = (value: string, cursor: number, pasted: string) => {
+const pasteAt = (value: string, cursor: number, pasted: string) =>
+  pasteWithCaret(value, cursor, pasted).value;
+
+const pasteWithCaret = (value: string, cursor: number, pasted: string) => {
   const host = document.createElement("div");
   document.body.append(host);
   const controller = createPromptEditor(host, stateFor(value), () => undefined);
@@ -38,7 +41,7 @@ const pasteAt = (value: string, cursor: number, pasted: string) => {
     host
       .querySelector("[contenteditable]")
       ?.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
-    return controller.current().value;
+    return controller.current();
   } finally {
     controller.destroy();
     host.remove();
@@ -57,6 +60,18 @@ it.each([
     assert.strictEqual(pasteAt(value, "8. x\n9. ".length, pasted), expected);
   },
 );
+
+// `|` marks the caret before and after the paste.
+it.each([
+  ["1. a| b\n2. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n| b\n\n2. c"],
+  ["1. a\n2. |b\n3. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n2. |b\n3. c"],
+  ["1.|", "```ts\nx\n```", "1.\n```ts\nx\n```\n|"],
+  ["> a|\n> b", "```ts\nx\n```", "> a\n```ts\nx\n```\n|\n> b"],
+  ["- a\n- |b", "```ts\nx\n```\n```ts\ny", "- a\n- ```ts\n\nx\n```\n```ts\ny|b"],
+])("pastes into %j the code %j whole, as apps/web (#66876)", (marked, pasted, expected) => {
+  const { value, cursor } = pasteWithCaret(marked.replace("|", ""), marked.indexOf("|"), pasted);
+  assert.strictEqual(`${value.slice(0, cursor)}|${value.slice(cursor)}`, expected);
+});
 
 it("leaves an unused Escape in the prompt to app commands such as stopping a turn, as apps/web (#56736)", () => {
   const host = document.createElement("div");

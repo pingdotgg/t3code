@@ -158,6 +158,8 @@ export type ComposerMenuItem =
       readonly description: string;
       readonly provider: ProviderInstanceId;
       readonly model: string;
+      /** `searchText` from `rankComposerModelMentions`, which finds it past a space. */
+      readonly modelSearchText: string;
     }
   | {
       readonly kind: "pull-request";
@@ -376,13 +378,14 @@ export function buildMenuItems(
       providerDisplayName: option.providerLabel,
       name: option.modelLabel,
       slug: option.model,
-    })).map(({ candidate: option }) => ({
+    })).map(({ candidate: option, searchText }) => ({
       kind: "model" as const,
       id: `model:${option.provider}:${option.model}`,
       label: option.modelLabel,
       description: option.providerLabel,
       provider: option.provider,
       model: option.model,
+      modelSearchText: searchText,
     }));
     // apps/web's project rows: another project's folder, by its full path.
     const projects = context.projectResults.map((project) => ({
