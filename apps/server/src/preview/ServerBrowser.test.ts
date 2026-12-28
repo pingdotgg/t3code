@@ -4146,7 +4146,7 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
       expect(rejected.message).toContain("T3CODE_TEST_PASSKEY_ORIGIN");
       expect(contextRequests).toHaveLength(1);
       const chromiumBrowser = yield* Effect.acquireRelease(
-        Effect.promise(() => chromium.launch({ headless: true })),
+        Effect.promise(() => chromium.launch({ headless: true, args: ["--site-per-process"] })),
         (launched) => Effect.promise(() => launched.close()),
       );
       const context = yield* Effect.promise(() => chromiumBrowser.newContext());
@@ -4207,14 +4207,16 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
           authenticatorSelection: { residentKey: "required", userVerification: "required" }
         } }).then(key => key.id)`),
       );
-      yield* Effect.promise(() =>
-        page.evaluate(`new Promise(resolve => {
-          const frame = document.createElement("iframe");
-          frame.onload = () => resolve();
-          frame.src = "https://frame.test/blocked";
-          document.body.append(frame);
-        })`),
-      );
+      yield* Effect.promise(async () => {
+        // Start on the approved origin in a separate target, outside the page's CDP guard.
+        await page.setContent('<iframe sandbox src="/frame"></iframe>');
+        const frame = page.frame({ url: "https://example.test/frame" })!;
+        const session = await context.newCDPSession(frame);
+        expect((await session.send("Target.getTargetInfo")).targetInfo.type).toBe("iframe");
+        await expect(frame.goto("https://frame.test/blocked")).rejects.toThrow(
+          "ERR_BLOCKED_BY_CLIENT",
+        );
+      });
       const popup = yield* Effect.promise(async () => {
         const popupPage = context.waitForEvent("page");
         await page.evaluate('void window.open("/blocked")');
