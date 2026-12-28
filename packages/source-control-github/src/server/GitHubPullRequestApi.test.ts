@@ -3198,6 +3198,55 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("distinguishes a chmod, binary edit and withheld text on the same files page", () =>
+    Effect.gen(function* () {
+      const entry = (oid: string, mode: number, isBinary = false) => ({
+        object: {
+          __typename: "Commit",
+          file: { oid, mode, object: { __typename: "Blob", isBinary, byteSize: 12 } },
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
+      route(
+        [
+          "/pulls/7/files",
+          ["run", "logo", "large"].map((filename) => ({
+            filename,
+            status: "modified",
+            additions: 0,
+            deletions: 0,
+          })),
+        ],
+        ["/pulls/7", { base: { sha: "a1b2c3d" }, head: { sha: "b1c2d3e" } }],
+        ["/compare/", { merge_base_commit: { sha: "c1d2e3f" } }],
+        [
+          "_0_repository:",
+          {
+            data: {
+              _0_repository: entry("same", 0o100644),
+              _1_repository: entry("same", 0o100755),
+              _2_repository: entry("old", 0o100644, true),
+              _3_repository: entry("new", 0o100644, true),
+              _4_repository: entry("a", 0o100644),
+              _5_repository: entry("b", 0o100644),
+            },
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const diff = yield* cli.getPullRequestDiff(pullRequestInput);
+      expect(varsAt(4)).toMatchObject({
+        _0_revision: "c1d2e3f",
+        _0_path: "run",
+        _1_revision: "b1c2d3e",
+        _1_path: "run",
+      });
+      expect(diff.patch).toContain("old mode 100644\nnew mode 100755");
+      expect(diff.patch).toContain("Binary files a/logo and b/logo differ");
+      expect(diff.omittedFileStats).toEqual([{ path: "large", additions: 0, deletions: 0 }]);
+    }),
+  );
+
   it.effect("cuts one withheld file out of GitHub's whole diff", () =>
     Effect.gen(function* () {
       const sdk = "diff --git a/patches/sdk.patch b/patches/sdk.patch\n@@ -1 +1 @@\n-old\n+new\n";
