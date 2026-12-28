@@ -54,7 +54,8 @@ import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadDetails } from "~/state/threads";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
+import { readThreadShell } from "~/state/entities";
 import {
   composerFileNeedsReattach,
   DraftId,
@@ -1345,6 +1346,42 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+  await expect
+    .element(page.getByRole("button", { name: "Open parent thread: Parent" }))
+    .toBeVisible();
+});
+
+it("does not show a launched thread's source as a breadcrumb, before or after ungrouping", async () => {
+  const source = threadWithHistory("launch-source", 1);
+  const group = { id: "launch-group", name: "Launch group" };
+  const launched = {
+    ...threadWithHistory("launched-thread", 1),
+    launchedFrom: { threadId: source.id, title: source.title },
+    group,
+  };
+  using _environment = installFakeEnvironment([source, launched], {
+    acceptCommands: true,
+    settings: { threadGroupsEnabled: true },
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${launched.id}`);
+  const sourceCrumb = page.getByRole("button", { name: `Started by ${source.title}` });
+  const threadActions = page.getByRole("button", {
+    name: `Thread actions for ${launched.title}`,
+  });
+  await expect.element(threadActions).toBeVisible();
+  await expect.element(sourceCrumb).not.toBeInTheDocument();
+
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, launched.id);
+  expect(readThreadShell(threadRef)?.group?.id).toBe(group.id);
+  await runAtomCommand(appAtomRegistry, threadEnvironment.setGroup, {
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: launched.id, group: null, expectedGroup: group },
+  });
+  await vi.waitFor(() => expect(readThreadShell(threadRef)?.group).toBeUndefined());
+
+  await expect.element(threadActions).toBeVisible();
+  await expect.element(sourceCrumb).not.toBeInTheDocument();
 });
 
 it.each([
