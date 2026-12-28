@@ -73,30 +73,48 @@ describe("inline code that names a file", () => {
     [
       "file links",
       "See `src/math.ts:2`, `C:\\repo\\a.ts`, `./src/a&copy;.ts`, and [`./README.md`](readme).",
+      undefined,
     ],
     [
       "tables",
       "Intro `src/math.ts:2`\n| `./README.md` | Fit |\n|---|---|\n| `./a.ts` | A |\n\nMore\n| a |\n|---|\n| b |",
+      undefined,
     ],
     [
       "HTML",
       '<details>\n<summary>Files</summary>\n\nSee `src/math.ts:2`\n| `./README.md` |\n|---|\n| ok |\n<img alt="A &amp; B" src="https://example.com/a.png?a=1&amp;b=2">\n</details>',
+      undefined,
     ],
-  ])("preserves the two-pass output for every streamed prefix: %s", (_name, fixture) => {
-    for (const ending of ["\n", "\r\n", "\r"]) {
-      const document = fixture.replaceAll("\n", ending);
-      for (let length = 0; length <= document.length; length++) {
-        const prefix = document.slice(0, length);
-        const expected = previousTableBreaks(
-          previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
-        );
-        expect(
-          markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
-          JSON.stringify(prefix),
-        ).toBe(expected);
+    [
+      "summary file link",
+      "<details>\n<summary> /tmp/a.ts </summary>\n\nText\n</details>",
+      "**[/tmp/a.ts](</tmp/a.ts>)**",
+    ],
+    [
+      "summary file link with surrounding text",
+      "<details>\n<summary>Before /tmp/a.ts after</summary>\n\nText\n</details>",
+      "**Before [/tmp/a.ts](</tmp/a.ts>) after**",
+    ],
+  ])(
+    "preserves the two-pass output for every streamed prefix: %s",
+    (_name, fixture, expectedLink) => {
+      for (const ending of ["\n", "\r\n", "\r"]) {
+        const document = fixture.replaceAll("\n", ending);
+        for (let length = 0; length <= document.length; length++) {
+          const prefix = document.slice(0, length);
+          const expected = previousTableBreaks(
+            previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
+          );
+          const rendered = markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX);
+          if (expectedLink) {
+            if (prefix === document) expect(rendered).toContain(expectedLink);
+          } else {
+            expect(rendered, JSON.stringify(prefix)).toBe(expected);
+          }
+        }
       }
-    }
-  });
+    },
+  );
 
   it("becomes a link to the same path", () => {
     expect(rewrite("See `/tmp/claude-1000/...`.")).toBe("See `/tmp/claude-1000/...`.");
