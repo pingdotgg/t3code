@@ -1,4 +1,5 @@
-import type { GitHistoryMutationAction } from "@t3tools/contracts";
+import type { GitHistoryFileContents, GitHistoryMutationAction } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 function createHistoryBrowserFixture() {
   const sha = "a".repeat(40);
@@ -82,3 +83,14 @@ function createHistoryBrowserFixture() {
 }
 
 export const historyBrowserFixture = createHistoryBrowserFixture();
+
+export const loadedFileContents = AsyncResult.success<GitHistoryFileContents, Error>({
+  oldContents: historyBrowserFixture.oldContents,
+  newContents: historyBrowserFixture.newContents,
+  isBinary: false,
+  truncated: false,
+});
+
+export const fileContentsResultAtom = Atom.make<
+  AsyncResult.AsyncResult<GitHistoryFileContents, Error>
+>(loadedFileContents).pipe(Atom.keepAlive);

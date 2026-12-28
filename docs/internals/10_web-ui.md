@@ -136,7 +136,9 @@ flowchart LR
   (`git-history-*`, 3 tabs: `Local Changes`, `Log` 4-pane layout, `Console`) and one standalone
   `DiffReview` window (`git-history-diff-*`). Both inline preview and standalone `DiffReview` render
   full-file diffs (`expandUnchanged: true` by default via `git.history.fileContents`, capping blob
-  hydration at 2 MB per side) and auto-scroll to the first changed hunk. Reads require
+  hydration at 2 MB per side) and auto-scroll to the first changed hunk. Only the changed hunks show
+  until the contents arrive or if they fail to load. Never pass `expandUnchanged` to `CodeView` for a
+  partial diff without `loadDiffFiles`: it throws and takes down the whole window. Reads require
   `AuthFilesystemReadScope` and disable Git's lazy fetching; explicit `Fetch` uses a remote-tracking
   refspec so custom repository fetch mappings cannot move local branches, while mutations require
   `AuthSourceControlWriteScope`, serialize per checkout via `withGitCheckoutLease`, and redact

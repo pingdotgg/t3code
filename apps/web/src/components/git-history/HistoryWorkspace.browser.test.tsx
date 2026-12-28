@@ -9,6 +9,8 @@ import {
   type GitHistoryMutationAction,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { GTProvider, getTranslationsSnapshot } from "gt-react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -19,10 +21,15 @@ import { initializeI18n } from "~/i18n/initializeI18n";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 
-import { historyBrowserFixture as fixture } from "../../../test/gitHistoryFixture";
+import {
+  fileContentsResultAtom,
+  historyBrowserFixture as fixture,
+  loadedFileContents,
+} from "../../../test/gitHistoryFixture";
 
 vi.mock("~/state/gitHistory", async () => {
-  const { historyBrowserFixture: mockFixture } = await import("../../../test/gitHistoryFixture");
+  const { historyBrowserFixture: mockFixture, fileContentsResultAtom } =
+    await import("../../../test/gitHistoryFixture");
   const fixture = mockFixture;
   const { Atom, AsyncResult } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
@@ -35,14 +42,6 @@ vi.mock("~/state/gitHistory", async () => {
   const byeDiff = Atom.make(
     AsyncResult.success({
       patch: fixture.patch.replaceAll("src/hello.txt", "bye.txt").replaceAll("hello world", "bye"),
-      truncated: false,
-    }),
-  );
-  const fullContents = Atom.make(
-    AsyncResult.success({
-      oldContents: fixture.oldContents,
-      newContents: fixture.newContents,
-      isBinary: false,
       truncated: false,
     }),
   );
@@ -77,7 +76,7 @@ vi.mock("~/state/gitHistory", async () => {
       detail: () => detail,
       diff: ({ input }: { input: GitHistoryDiffInput }) =>
         input.path === "bye.txt" ? byeDiff : helloDiff,
-      fileContents: (_arg: { input: GitHistoryFileContentsInput }) => fullContents,
+      fileContents: (_arg: { input: GitHistoryFileContentsInput }) => fileContentsResultAtom,
       workingTree: () =>
         Atom.make(
           AsyncResult.success({
@@ -227,6 +226,38 @@ it.each(["light", "dark"] as const)(
     await screen.unmount();
   },
 );
+
+it("shows changed hunks while file contents load or fail, then the full file", async () => {
+  setWriteAccess(false);
+  setRememberedGitTab(target, "log");
+  using _contents = {
+    [Symbol.dispose]: () => appAtomRegistry.set(fileContentsResultAtom, loadedFileContents),
+  };
+  appAtomRegistry.set(fileContentsResultAtom, AsyncResult.initial(true));
+  await using _viewport = await desktopViewport();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <HistoryWorkspace target={target} container={document.body} />
+    </AppAtomRegistryProvider>,
+  );
+  const diffText = () => document.querySelector("diffs-container")?.shadowRoot?.textContent;
+
+  await vi.waitFor(() => expect(diffText()).toContain("hello world"));
+  expect(diffText()).not.toContain("line 1 from start");
+
+  await act(() =>
+    appAtomRegistry.set(
+      fileContentsResultAtom,
+      AsyncResult.failure(Cause.fail(new Error("Contents unavailable"))),
+    ),
+  );
+  await expect.element(screen.getByText("Contents unavailable")).toBeVisible();
+  expect(diffText()).toContain("hello world");
+
+  await act(() => appAtomRegistry.set(fileContentsResultAtom, loadedFileContents));
+  await vi.waitFor(() => expect(diffText()).toContain("line 1 from start"));
+  await expect.element(screen.getByText("Contents unavailable")).not.toBeInTheDocument();
+});
 
 it("validates date ranges, filters by User/Paths, and switches Author vs Commit timestamps", async () => {
   setWriteAccess(false);

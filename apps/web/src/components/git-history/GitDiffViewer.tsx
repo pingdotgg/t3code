@@ -163,9 +163,10 @@ function useDiffViewerQueries(
       : null,
   );
   const contents = contentsQuery.data;
+  const hasFullContents = contents !== null && !contents.isBinary && !contents.truncated;
   const parsed = getRenderablePatch(diffQuery.data?.patch, `git-history:${scopeKey}`, {
     ignoreWhitespace,
-    compactPartialHunkOffsets: !expandUnchanged || Boolean(contents?.truncated),
+    compactPartialHunkOffsets: !expandUnchanged || !hasFullContents,
   });
   const rawPatchFiles = parsed?.kind === "files" ? parsed.files : [];
   const effectiveOldPath = oldPath ?? rawPatchFiles[0]?.prevName ?? path;
@@ -183,6 +184,7 @@ function useDiffViewerQueries(
     contentsQuery,
     hasFileContentsAtom,
     contents,
+    hasFullContents,
     parsed,
     effectiveOldPath,
     fullDiff,
@@ -218,13 +220,15 @@ export function GitDiffViewer({
     contentsQuery,
     hasFileContentsAtom,
     contents,
+    hasFullContents,
     parsed,
     effectiveOldPath,
     fullDiff,
   } = useDiffViewerQueries(source, ignoreWhitespace, expandUnchanged);
 
   const currentHunkIndex = hunkState.scope === scopeKey ? hunkState.index : 0;
-  const effectiveExpandUnchanged = expandUnchanged && !contents?.truncated;
+  // CodeView throws when asked to expand a partial diff it has no contents to load.
+  const effectiveExpandUnchanged = expandUnchanged && hasFullContents;
   const itemId = `${scopeKey}:${ignoreWhitespace ? "nw" : "ws"}`;
   const hunks = fullDiff?.hunks ?? [];
 
@@ -274,7 +278,7 @@ export function GitDiffViewer({
   });
 
   const loadDiffFiles: FileDiffContentsLoader | undefined =
-    contents && !contents.isBinary && !contents.truncated
+    contents && hasFullContents
       ? async (fileDiff) => ({
           oldFile:
             fileDiff.type === "rename-pure"
@@ -319,7 +323,7 @@ export function GitDiffViewer({
             : undefined
         }
         expandUnchanged={effectiveExpandUnchanged}
-        canExpandUnchanged={!contents?.truncated}
+        canExpandUnchanged={hasFullContents}
         onToggleExpandUnchanged={() => setExpandUnchanged((prev) => !prev)}
         diffStyle={diffStyle}
         onToggleDiffStyle={() => setDiffStyle((prev) => (prev === "split" ? "unified" : "split"))}
@@ -330,6 +334,9 @@ export function GitDiffViewer({
         onPopOut={onPopOut}
       />
 
+      {contentsQuery.error && !diffQuery.error ? (
+        <HistoryNotice message={contentsQuery.error} retry={contentsQuery.refresh} />
+      ) : null}
       {contents?.truncated ? (
         <div className="border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
           {gt("File exceeds 2 MB. Showing changed hunks only to keep scrolling responsive.")}
