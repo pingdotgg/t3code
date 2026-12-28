@@ -78,6 +78,7 @@ import * as LiveActivities from "../agentActivity/LiveActivities.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
+import { isAgentActivityPublish, makePublishShedder } from "../agentActivity/publishShedding.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
@@ -213,6 +214,22 @@ const relayRequestDeadline = <E, R>(
     ),
   );
 
+// Shared by every request in the isolate.
+const shedSlowPublishes = makePublishShedder();
+
+const publishShedResponse = Effect.gen(function* () {
+  yield* Effect.annotateCurrentSpan({ "relay.agent_activity.shed": true });
+  const retryAfterSeconds = AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds;
+  return yield* HttpServerResponse.schemaJson(RelayAgentActivityPublishRateLimitedError)(
+    new RelayAgentActivityPublishRateLimitedError({
+      code: "agent_activity_publish_rate_limited",
+      retryAfterSeconds,
+      traceId: yield* currentTraceId,
+    }),
+    { status: 429, headers: { "retry-after": String(retryAfterSeconds) } },
+  );
+}).pipe(Effect.orDie);
+
 const PRIVATE_REQUEST_HEADER =
   /^(user-agent|cf-connecting-ip|cf-connecting-ipv6|cf-pseudo-ipv4|x-forwarded-for|x-real-ip|true-client-ip|forwarded)$/i;
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
@@ -256,14 +273,15 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
     ),
     ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
   });
+  const respond = relayRequestDeadline(
+    httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
+    isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
+  );
   return yield* HttpMiddleware.tracer(
     annotateRelayEdgeLocation.pipe(
       Effect.andThen(appendRelayTraceContextResponseHeader),
       Effect.andThen(
-        relayRequestDeadline(
-          httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
-          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
-        ),
+        isAgentActivityPublish(request) ? shedSlowPublishes(respond, publishShedResponse) : respond,
       ),
     ),
   ).pipe(
@@ -1346,6 +1364,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
   "dpopClient",
   Effect.fnUntraced(function* (handlers) {
     const connector = yield* EnvironmentConnector.EnvironmentConnector;
+    const proofLimiter = yield* EnvironmentConnector.ConnectProofRateLimiter;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     return handlers
       .handle(
@@ -1360,13 +1379,18 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             if (!requestedThumbprint || requestedThumbprint !== proofKeyThumbprint) {
               return yield* new HttpApiError.Unauthorized({});
             }
-            const clientProofKeyThumbprint = yield* requireDpopThumbprint(proofKeyThumbprint, {
+            // The connector spends the proof once the machine answers.
+            const clientProof = yield* verifyDpopRequest({
+              expectedThumbprint: proofKeyThumbprint,
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+            if (!(yield* proofLimiter.allow(`${clientProof.thumbprint}:${clientProof.jti}`))) {
+              return yield* new DpopProofs.DpopProofRejected({ code: "replayed" });
+            }
             return yield* connector.connect({
               userId,
               environmentId: params.environmentId,
-              clientProofKeyThumbprint,
+              clientProof,
               ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
             });
           },
@@ -1772,7 +1796,6 @@ const RelayCommonPersistenceError = Schema.Union([
   Devices.DeviceUnregistrationPersistenceError,
   Devices.DeviceListPersistenceError,
   LiveActivities.LiveActivityRegistrationPersistenceError,
-  EnvironmentLinks.EnvironmentLinkUserListPersistenceError,
   EnvironmentLinks.EnvironmentLinkListPersistenceError,
   EnvironmentLinks.EnvironmentLinkLookupPersistenceError,
   EnvironmentLinks.EnvironmentLinkRevokePersistenceError,
@@ -2024,6 +2047,26 @@ const requireDpopPrincipalScope = Effect.fn("relay.api.require_dpop_principal_sc
     return yield* new HttpApiError.Unauthorized({});
   }
   return principal.proofKeyThumbprint;
+});
+
+const verifyDpopRequest = Effect.fn("relay.api.verify_dpop_request")(function* (expected: {
+  readonly expectedThumbprint: string;
+  readonly expectedAccessToken: string;
+}) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const now = yield* DateTime.now;
+  const url = HttpServerRequest.toURL(request);
+  if (url._tag === "None") {
+    return yield* new HttpApiError.Unauthorized({});
+  }
+  const dpopProofs = yield* DpopProofs.DpopProofReplay;
+  return yield* dpopProofs.verify({
+    proof: request.headers.dpop,
+    method: request.method,
+    url: url.value.href,
+    now,
+    ...expected,
+  });
 });
 
 const requireDpopThumbprint = Effect.fn("relay.api.require_dpop_thumbprint")(function* (

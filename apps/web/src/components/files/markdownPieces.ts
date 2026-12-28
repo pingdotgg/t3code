@@ -115,13 +115,15 @@ function plainText(node: Nodes): string {
   return node.children.map(plainText).join("");
 }
 
-type Content = Pick<MarkdownPiece, "tree" | "source" | "start">;
+type Content = Pick<MarkdownPiece, "tree" | "source" | "start"> & { readonly hasMath: boolean };
 
 function toContent(tree: Root, file: string): Content {
   const positioned: Nodes[] = [];
   let first = file.length;
   let last = 0;
+  let hasMath = false;
   const visit = (node: Nodes) => {
+    if (node.type === "element" && node.properties.dataThreadFindMath !== undefined) hasMath = true;
     if (node.position) {
       positioned.push(node);
       first = Math.min(first, node.position.start.offset!);
@@ -145,7 +147,7 @@ function toContent(tree: Root, file: string): Content {
       end: point(position!.end.offset!),
     };
   }
-  return { tree, source: file.slice(start, end), start };
+  return { tree, source: file.slice(start, end), start, hasMath };
 }
 
 function treeIds(node: Nodes): string[] {
@@ -183,6 +185,7 @@ class LazyPiece implements MarkdownPiece {
     return this.#built.start;
   }
   get findTree() {
+    if (!this.#built.hasMath) return this.tree;
     return (this.#findTree ??= this.#read(true).tree);
   }
   get ids() {
