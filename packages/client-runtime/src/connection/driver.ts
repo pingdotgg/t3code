@@ -202,7 +202,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         Effect.as<ReadonlyArray<ConnectionRoute>>([]),
         Effect.catch(() => Effect.never),
       ),
-      Effect.forEach(checks, Fiber.await).pipe(
+      // Joined, not awaited: checks stopped by a connection must not start a search.
+      Effect.forEach(checks, (check) => Fiber.join(check)).pipe(
         Effect.timeoutOption(MOVED_SERVER_SEARCH_DELAY_MS),
         Effect.andThen(Effect.forEach(routes, findMovedServer, { concurrency: "unbounded" })),
         Effect.map((found) => found.flatMap(Option.toArray)),
@@ -482,7 +483,8 @@ export const make = Effect.gen(function* () {
     );
     const moved = yield* Effect.raceFirst(
       savedAnswered,
-      Fiber.await(saved).pipe(
+      Fiber.join(saved).pipe(
+        Effect.ignore,
         Effect.timeoutOption(MOVED_SERVER_SEARCH_DELAY_MS),
         Effect.andThen(findMovedServer(entry, route)),
       ),
