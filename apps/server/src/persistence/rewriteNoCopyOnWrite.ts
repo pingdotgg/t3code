@@ -197,10 +197,9 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (d
   const undo = Effect.andThen(Effect.ignore(removeLeftovers(dbPath)), Scope.close(lock, Exit.void));
   yield* removeLeftovers(dbPath);
   yield* createCopyFile(dbPath).pipe(
+    // Leaving WAL checkpoints it first, which can take minutes, so progress covers the lock too.
     Effect.andThen(openDatabase(dbPath, "delete").pipe(Scope.provide(lock))),
-    Effect.onError(() => undo),
-  );
-  yield* fillCopyFile(dbPath).pipe(
+    Effect.andThen(fillCopyFile(dbPath)),
     Effect.onError(() => undo),
     // An interrupted rename can still happen, and undoing it would lose the link to an uncut file.
     Effect.andThen(
