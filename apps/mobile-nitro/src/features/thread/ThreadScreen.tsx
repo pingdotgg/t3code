@@ -1223,8 +1223,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     : headerActions;
   const moreMenuItems = foldFiles
     ? [
-        { id: "thread-files", title: m(msg("Files")), icon: "folder", onPress: openFiles },
         ...activityMenuItems,
+        { id: "thread-files", title: m(msg("Files")), icon: "folder", onPress: openFiles },
       ]
     : activityMenuItems;
 
@@ -1411,7 +1411,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             subtitle: header.subtitle,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
-          {...(moreMenuItems.length === 0
+          // Android merges every menu into this one, so its title must not depend on activity.
+          {...(moreMenuItems.length === 0 && Platform.OS !== "android"
             ? {}
             : { menu: { title: m(msg("More actions")), items: moreMenuItems } })}
           {...(inspectorPreview !== undefined
