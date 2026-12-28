@@ -199,7 +199,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { idleCompactionWindow, isStaleReturnCompaction } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -261,6 +261,8 @@ import {
   emptyProjection,
   isSnoozed,
   threadShellFromProjection,
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
   ProjectionStoreV2,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
@@ -484,6 +486,18 @@ function runtimePolicyCeilingCause(error: unknown) {
   let current = error;
   while (isOrchestratorDispatchError(current)) current = current.cause;
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
+}
+
+const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+
+/** Planning could not read its state, which says nothing about the command itself. */
+function isPlanningReadFailure(error: unknown) {
+  let current = error;
+  while (isOrchestratorDispatchError(current)) current = current.cause;
+  return isOrchestratorProjectionError(current)
+    ? !isProjectionStoreThreadNotFoundError(current.cause)
+    : isProjectionStoreReadError(current);
 }
 
 export class OrchestratorRuntimeModeAboveCeilingError extends Schema.TaggedError<OrchestratorRuntimeModeAboveCeilingError>()(
@@ -9159,17 +9173,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? [command.dispatchMode.targetRunId]
         : []),
     ].flatMap((runId) => (runId === undefined ? [] : [runId]));
-    // Idle compaction's busy check looks for a delegated result's message under any old run.
+    // The timer's busy check looks for a delegated result's message under any old run.
+    const readsWholeThread = command.idleCompaction === "beforeCacheExpires";
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined
-        ? {
+      readsWholeThread
+        ? undefined
+        : {
             keepRunIds,
             keepMessageId: command.messageId,
             omitOlderCompletedRuns: "dispatch",
-          }
-        : undefined,
+          },
     );
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
@@ -9223,10 +9238,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
+    // The client chose this /compact from its own copy of the thread, which can be behind while
+    // it syncs. The message it sends next goes out as it is.
+    if (
+      command.idleCompaction === "onReturn" &&
+      isStaleReturnCompaction(projection, DateTime.toEpochMillis(yield* DateTime.now))
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: projection.thread,
+      });
+      return;
+    }
     // A provider switch or a steer changing models can create a new native thread.
     // Its handoff reaches back to the last delivery on that thread.
     if (
-      command.idleCompaction === undefined &&
+      !readsWholeThread &&
       (projection.contextTransfers.some(
         (transfer) =>
           transfer.targetThreadId === command.threadId &&
@@ -20675,7 +20707,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // The steer was already accepted. Its pending message drives recovery until
           // a follow-up commits, so a failed plan must not consume its command ID.
-          if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
+          // LaunchNotices retries a notice under the same ID after a failed read.
+          if (
+            command.type === "message.dispatch" &&
+            (command.steerFollowUpOfRunId !== undefined ||
+              (isLaunchCompletion(command) && isPlanningReadFailure(cause)))
+          ) {
             return yield* cause;
           }
           const rejectedAt = yield* DateTime.now;

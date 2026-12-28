@@ -105,7 +105,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
   useAtomValueWhileVisible,
   useSyncExternalStoreWhileVisible,
@@ -591,7 +591,7 @@ const STATUS_SHOW_DELAY_MS = 800;
 
 /**
  * apps/mobile's WorkspaceConnectionStatusProvider: the connection status, once it has lasted
- * long enough that a brief reconnect does not flash it.
+ * long enough since the app was opened that a brief reconnect does not flash it.
  */
 function useConnectionStatus() {
   const m = useMessages();
@@ -603,7 +603,7 @@ function useConnectionStatus() {
     syncingRows,
     useAtomValue(quietThreadSyncAtom),
   );
-  const hasStatus = presentation !== null;
+  const hasStatus = useAppForeground() && presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
   if (hasStatus !== (since !== null)) setSince(hasStatus ? Date.now() : null);
