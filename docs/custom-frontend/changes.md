@@ -22,6 +22,7 @@ Updates that only keep up with T3 Code don't need an entry.
 - ⌘9 opens the last chat in the sidebar, like the last tab in a browser. It is Ctrl+9 on Windows and Linux
 - Drag a group above the Active line to pin it, and back below to unpin it
 - See which threads will leave a group before you ungroup them
+- Grouped chats in Snoozed and Settled take one line and keep their group's color as you drag them
 - New threads show the group icon and name above the project question
 - A comment on part of a picture shows that part and your words, without position numbers
 - Rows name the environment only when you have more than one
