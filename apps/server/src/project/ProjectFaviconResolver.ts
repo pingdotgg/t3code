@@ -613,6 +613,7 @@ const make = Effect.gen(function* () {
 
     // Probes run one at a time, so list each folder once instead of checking every name in it.
     // Names compare without case because some disks ignore it. An unreadable folder rules nothing out.
+    // Untraced: the enclosing span covers these, and each check that reaches the disk has its own.
     const listings = new Map<string, ReadonlySet<string> | null>();
     const mayExist: (relativePath: string) => Effect.Effect<boolean> = Effect.fnUntraced(
       function* (relativePath) {
