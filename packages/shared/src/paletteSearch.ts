@@ -1350,12 +1350,10 @@ export function messageSearchTokens(query: string): {
 
 /**
  * The most whitespace between two words of an exact query in a message: a line
- * break and its indentation. The server's index reads only hits that close, so
- * the matcher must not accept more.
+ * break and its indentation. Markdown marks beside it count toward it. The
+ * server's index reads only hits that close, so the matcher must not accept more.
  */
 export const EXACT_PHRASE_GAP = 16;
-/** The most Markdown marks on each side of that whitespace: "run **`vp`** test". */
-export const PHRASE_FORMATTING_GAP = 16;
 /** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
 export const PHRASE_WORD_ACCENTS = 3;
 
@@ -1392,13 +1390,13 @@ const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
 const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 
 // Marks are not checked for a partner, so "call kwargs" also finds "call **kwargs". A word
-// with a mark of its own on that side takes no more, which leaves one way to read each run.
-const FORMATTING = `[*_~\\x60]{0,${PHRASE_FORMATTING_GAP}}`;
+// with a mark of its own at the gap allows only whitespace: one way to read each run.
+const MARKS = String.raw`[*_~\x60]*`;
 const NO_FENCE = String.raw`(?!\x60{3}|~{3})`;
 const exactGap = (before: string, after: string) =>
-  `${between}${/[*_~`]$/.test(before) ? "" : FORMATTING}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${
-    /^[*_~`]/.test(after) ? "" : `${NO_FENCE}${FORMATTING}`
-  }`;
+  /[*_~`]$/.test(before) || /^[*_~`]/.test(after)
+    ? `${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`
+    : `${between}(?![\\s*_~\\x60]{${EXACT_PHRASE_GAP + 1}})${MARKS}${NO_BLANK_LINE}\\s+${NO_FENCE}${MARKS}`;
 
 // An exact pattern leaves word boundaries to `findPhrase`.
 function wordsTogether(
@@ -1423,8 +1421,7 @@ function wordsTogether(
 /**
  * Finds the query's words side by side as whole words, whatever whitespace is
  * between them, ignoring case and accents; null for a single word. An exact
- * query allows EXACT_PHRASE_GAP of whitespace between two words, and Markdown
- * marks beside it.
+ * query allows EXACT_PHRASE_GAP of whitespace and Markdown marks between two words.
  */
 function messagePhraseFinder(query: string) {
   const { words, exact } = messageSearchTokens(query);

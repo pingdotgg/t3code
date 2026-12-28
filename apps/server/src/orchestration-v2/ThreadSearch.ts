@@ -31,7 +31,6 @@ import { visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
-  PHRASE_FORMATTING_GAP,
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
@@ -236,8 +235,7 @@ function buildMessageSearch(
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
-      ? words.join(" ").length +
-        (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_FORMATTING_GAP * 2 + PHRASE_WORD_ACCENTS)
+      ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,

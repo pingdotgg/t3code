@@ -14,7 +14,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EXACT_PHRASE_GAP, PHRASE_FORMATTING_GAP } from "@t3tools/shared/paletteSearch";
+import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -381,13 +381,12 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const threadId = ThreadId.make("thread:search-formatted-phrase");
       yield* createProject(project);
       yield* projections.apply(thread(threadId, project));
-      const marks = "*".repeat(PHRASE_FORMATTING_GAP);
-      const gap = `${marks}${" ".repeat(EXACT_PHRASE_GAP)}${marks}`;
+      const gap = "** ".padEnd(EXACT_PHRASE_GAP, "*");
       yield* projections.apply(
-        message(threadId, "formatted-phrase", "assistant", `osprey${gap}nesting`),
+        message(threadId, "formatted-phrase", "assistant", `run${gap}the${gap}app`),
       );
 
-      const result = yield* search.search({ query: '"osprey nesting"' });
+      const result = yield* search.search({ query: '"run the app"' });
       assert.deepEqual(
         result.matches.map((match) => match.threadId),
         [threadId],

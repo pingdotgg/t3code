@@ -870,6 +870,7 @@ describe("scoreMessageMatch", () => {
       // No further apart than the server's index reads.
       [`missing${" ".repeat(17)}osprey files`, '"missing osprey files"', null],
       ["Then run **`vp`** _test_ first", '"run vp test"', { quality: 1.25, offset: 5 }],
+      [`run${"*".repeat(8)} ${"*".repeat(8)}test`, '"run test"', null],
       ["Then run foo_bar test", '"run foo bar"', null],
       ["**alpha**\n\nbravo", '"alpha bravo"', null],
       ["call **kwargs", '"call **kwargs"', { quality: 1.25, offset: 0 }],
