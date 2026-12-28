@@ -151,7 +151,7 @@ import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
-import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { keepOrder, useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   readEnvironmentProviders,
@@ -740,8 +740,9 @@ function OpenCommandPaletteDialog(props: {
       connection.phase === "connected" ? [environmentId] : [],
     ),
   );
+  const pickerGroups = pickableProjectGroups(projectGroups);
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickerGroups,
     preferredProjectRef: contextualProjectRef,
     hasReadyProvider: ({ environmentId, id }) => {
       const providers = providersByEnvironment.get(environmentId);
@@ -1107,10 +1108,24 @@ function OpenCommandPaletteDialog(props: {
     rowOrderKey("new-thread-in"),
     true,
   );
-  // Root search suggestions copy these numbers; the picker renumbers its shown rows below.
+  // The current project leads the rows, but pinned projects take the first numbers in their saved
+  // order, so their shortcuts stay the same whichever thread is open.
+  const openingJumpOrder = useOrderWhileOpen(
+    [
+      ...pickerGroups.filter((group) => group.pinned),
+      ...projectPickerEntries.flatMap(({ group }) => (group.pinned ? [] : [group])),
+    ].map((group) => group.projectKey),
+    (projectKey) => projectKey,
+    true,
+  );
+  // Root search suggestions copy these numbers; a filtered picker renumbers its shown rows below.
   const projectJumpItems = new Map(
     enumerateCommandPaletteItems(
-      openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
+      keepOrder(
+        openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
+        openingJumpOrder,
+        rowOrderKey("new-thread-in"),
+      ),
     ).map((item) => [item.value, item] as const),
   );
   const projectThreadItems = openingOrderThreadItems.map(
@@ -2250,9 +2265,9 @@ function OpenCommandPaletteDialog(props: {
       phraseValues: new Set(phrases?.items.map((item) => item.value)),
     });
   };
-  // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
+  // Jump shortcuts number the project rows a search leaves from 1, as shown.
   const filteredGroups = searchedGroups.map((group) => {
-    if (group.value !== NEW_THREAD_IN_GROUP) return group;
+    if (group.value !== NEW_THREAD_IN_GROUP || deferredQuery.trim() === "") return group;
     const jumpItems = new Map(
       enumerateCommandPaletteItems(
         group.items.filter(

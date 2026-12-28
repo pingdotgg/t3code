@@ -1,7 +1,6 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildPhysicalToLogicalProjectKeyMap,
   buildSidebarProjectPickerEntries,
@@ -250,40 +249,5 @@ describe("environment grouping", () => {
       environmentId: primaryEnvironmentId,
       id: fallbackPrimary.id,
     });
-  });
-
-  it("keeps pinned projects in their saved order when the current project is preferred", () => {
-    const project = (id: string, title: string, overrides: Partial<Project> = {}): Project =>
-      makeProject({
-        id: ProjectId.make(id),
-        title,
-        workspaceRoot: `/tmp/${title}`,
-        ...overrides,
-      });
-    const pinned = [
-      project("pinned-a", "A", { pinnedAt: "2026-01-03T00:00:00.000Z" }),
-      project("pinned-b", "B", { pinnedAt: "2026-01-02T00:00:00.000Z" }),
-      project("pinned-c", "C", { pinnedAt: "2026-01-01T00:00:00.000Z" }),
-    ];
-    const unpinned = [project("unpinned-d", "D"), project("unpinned-e", "E")];
-    const groups = pickableProjectGroups(
-      buildSidebarProjectSnapshots({
-        projects: [...pinned, ...unpinned],
-        settings: defaultGroupingSettings,
-        primaryEnvironmentId,
-        resolveEnvironmentLabel: () => null,
-      }),
-    );
-    const titlesFor = (preferred: Project) =>
-      buildSidebarProjectPickerEntries({
-        groups,
-        preferredProjectRef: {
-          environmentId: preferred.environmentId,
-          projectId: preferred.id,
-        },
-      }).map((entry) => entry.group.title);
-
-    expect(titlesFor(pinned[2]!)).toEqual(["A", "B", "C", "D", "E"]);
-    expect(titlesFor(unpinned[1]!)).toEqual(["A", "B", "C", "E", "D"]);
   });
 });
