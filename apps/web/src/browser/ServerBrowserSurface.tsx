@@ -940,18 +940,16 @@ export function ServerBrowserSurface(props: {
       action === "down" &&
       !shortcut &&
       (text !== undefined || event.key === "Backspace" || event.key === "Delete");
-    // The key copies or cuts in the page, so stop the browser's own copy or cut repeating it.
-    if (
+    // Native deletion records the sentinel in undo history. Native undo can refocus the URL bar.
+    const editingShortcut =
       event.ctrlKey !== event.metaKey &&
       !event.altKey &&
       !event.shiftKey &&
-      ["c", "x"].includes(event.key.toLowerCase())
-    ) {
+      ["c", "x", "z"].includes(event.key.toLowerCase());
+    if (!shortcut || editingShortcut || event.key === "Backspace" || event.key === "Delete") {
       event.preventDefault();
     }
-    if (shortcut) return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (!shortcut) event.stopPropagation();
   };
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
