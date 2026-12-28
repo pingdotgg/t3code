@@ -1,3 +1,4 @@
+import { modelOverrideSwitch } from "@t3tools/client-runtime/scoped-model-selection";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -20,7 +21,6 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import {
-  modelOverrideSwitch,
   separateModelSeed,
   useScopedModelDisabledReason,
   useScopedModelMixed,
@@ -368,7 +368,7 @@ export function SourceControlWritingSettingsSection() {
                 </span>
               ) : (
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                  {guideSwitch.checked && canEnableReviewGuideModel ? (
+                  {guideSwitch.overridden && canEnableReviewGuideModel ? (
                     <ProviderModelPicker
                       environmentId={environmentId}
                       activeInstanceId={reviewGuideSelection.instanceId}
@@ -400,7 +400,7 @@ export function SourceControlWritingSettingsSection() {
                       }}
                     />
                   ) : null}
-                  {guideSwitch.checked &&
+                  {guideSwitch.overridden &&
                   canEnableReviewGuideModel &&
                   !mixedReviewGuideModel &&
                   reviewGuideInstanceEntry ? (
@@ -424,8 +424,8 @@ export function SourceControlWritingSettingsSection() {
                     />
                   ) : null}
                   <Switch
-                    {...guideSwitch}
-                    disabled={!guideSwitch.checked && !canEnableReviewGuideModel}
+                    {...guideSwitch.switchState}
+                    disabled={!guideSwitch.overridden && !canEnableReviewGuideModel}
                     onCheckedChange={(checked) => {
                       if (!checked) {
                         updateSettings({ reviewGuideModelSelection: null });
@@ -443,7 +443,8 @@ export function SourceControlWritingSettingsSection() {
                         entries: instanceEntries,
                         preferred: writerIsAgent ? activeSelection : reviewGuideSelection,
                       });
-                      const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
+                      const reason =
+                        seed && reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
                         toastManager.add({
                           type: "error",
@@ -564,12 +565,12 @@ export function SourceControlWritingSettingsSection() {
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {writerSwitch.checked && !canEnableDedicatedModel ? (
+                {writerSwitch.overridden && !canEnableDedicatedModel ? (
                   <span className="text-sm text-muted-foreground">
                     <T>No text generation providers available.</T>
                   </span>
                 ) : null}
-                {writerSwitch.checked && canEnableDedicatedModel ? (
+                {writerSwitch.overridden && canEnableDedicatedModel ? (
                   <ProviderModelPicker
                     environmentId={environmentId}
                     activeInstanceId={activeSelection.instanceId}
@@ -611,7 +612,7 @@ export function SourceControlWritingSettingsSection() {
                     }}
                   />
                 ) : null}
-                {writerSwitch.checked &&
+                {writerSwitch.overridden &&
                 canEnableDedicatedModel &&
                 !mixedWriterModel &&
                 writerInstanceEntry ? (
@@ -635,8 +636,8 @@ export function SourceControlWritingSettingsSection() {
                   />
                 ) : null}
                 <Switch
-                  {...writerSwitch}
-                  disabled={!writerSwitch.checked && !canEnableDedicatedModel}
+                  {...writerSwitch.switchState}
+                  disabled={!writerSwitch.overridden && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
                     if (!checked) {
                       updateSettings({ sourceControlWriterModelSelection: null });
@@ -651,7 +652,7 @@ export function SourceControlWritingSettingsSection() {
                       entries: writerEntries,
                       preferred: defaultModelSelection,
                     });
-                    const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+                    const reason = seed && writerModelDisabledReason(seed.instanceId, seed.model);
                     if (reason) {
                       toastManager.add({
                         type: "error",

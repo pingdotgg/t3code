@@ -198,6 +198,27 @@ export function resolveScopedModelPatch(
   return result;
 }
 
+/** A mixed switch reads as off, so a click turns the override on everywhere. */
+export function modelOverrideSwitch(
+  targets: readonly Pick<ScopedModelTarget, "settings">[],
+  key: ScopedModelKey,
+) {
+  const overridden = targets.some(({ settings }) => settings[key] !== null);
+  const mixed = overridden && targets.some(({ settings }) => settings[key] === null);
+  return { overridden, switchState: { checked: overridden && !mixed, mixed } };
+}
+
+/** Whether saving `selection` turns the override on for any target that has it off. */
+export function turnsOnModelOverride(
+  targets: readonly ScopedModelDestination[],
+  source: ScopedModelSource,
+  key: ScopedModelKey,
+  selection: ModelSelection,
+): boolean {
+  const off = targets.filter(({ settings }) => settings[key] === null);
+  return targetsLackingModel(off, source, { [key]: selection }).length < off.length;
+}
+
 export function targetsLackingModel<T extends ScopedModelDestination>(
   targets: readonly T[],
   source: ScopedModelSource,

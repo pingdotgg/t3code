@@ -5,7 +5,9 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   scopedModelSelectionsAreMixed,
+  modelOverrideSwitch,
   targetsLackingModel,
+  turnsOnModelOverride,
   usesTextGeneration,
   type ScopedModelKey,
   type ScopedModelSource,
@@ -35,12 +37,6 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
   );
 }
 
-// A mixed switch clears every override. A model can differ even when every switch is on.
-export function modelOverrideSwitch(targets: readonly ScopedSettingsTarget[], key: ScopedModelKey) {
-  const checked = targets.some(({ settings }) => settings[key] !== null);
-  return { checked, mixed: checked && targets.some(({ settings }) => settings[key] === null) };
-}
-
 export function readScopedModelSource(target: ScopedSettingsTarget): ScopedModelSource {
   return {
     projectId: target.projectId,
@@ -51,7 +47,10 @@ export function readScopedModelSource(target: ScopedSettingsTarget): ScopedModel
   };
 }
 
-/** `chooseSeparateModel` over the selected environments: `preferred`, then each ready provider's. */
+/**
+ * `chooseSeparateModel` over the selected environments: `preferred`, then each ready provider's.
+ * Null when a mixed switch cannot turn on anywhere else, so the click clears the overrides instead.
+ */
 export function separateModelSeed(input: {
   readonly key: ScopedModelKey;
   readonly targets: readonly ScopedSettingsTarget[];
@@ -60,14 +59,14 @@ export function separateModelSeed(input: {
   readonly providers: readonly ServerProvider[];
   readonly entries: readonly ProviderInstanceEntry[];
   readonly preferred: ModelSelection;
-}): ModelSelection {
+}): ModelSelection | null {
   const { key, targets, source, settings, providers, entries, preferred } = input;
   if (source === null) return preferred;
   const modelSource = readScopedModelSource(source);
   const ready = new Set(
     entries.filter(isProviderInstancePickerReady).map((entry) => entry.instanceId),
   );
-  return chooseSeparateModel({
+  const seed = chooseSeparateModel({
     candidates: [
       preferred,
       ...providers
@@ -77,6 +76,10 @@ export function separateModelSeed(input: {
     shownTarget: source,
     targetsLacking: (selection) => targetsLackingModel(targets, modelSource, { [key]: selection }),
   });
+  return modelOverrideSwitch(targets, key).overridden &&
+    !turnsOnModelOverride(targets, modelSource, key, seed)
+    ? null
+    : seed;
 }
 
 /** Why no selected environment can run a model. Saving skips the ones that lack it. */

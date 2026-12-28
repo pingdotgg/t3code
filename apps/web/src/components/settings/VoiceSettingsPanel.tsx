@@ -1,3 +1,4 @@
+import { modelOverrideSwitch } from "@t3tools/client-runtime/scoped-model-selection";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -146,7 +147,6 @@ import {
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
-  modelOverrideSwitch,
   separateModelSeed,
   useScopedModelDisabledReason,
   useScopedModelMixed,
@@ -653,12 +653,12 @@ function CleanupModelRow() {
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {cleanupSwitch.checked && (!hasProvider || !instanceEntry) ? (
+            {cleanupSwitch.overridden && (!hasProvider || !instanceEntry) ? (
               <span className="text-sm text-muted-foreground">
                 <T>No text generation providers available.</T>
               </span>
             ) : null}
-            {cleanupSwitch.checked && hasProvider && instanceEntry ? (
+            {cleanupSwitch.overridden && hasProvider && instanceEntry ? (
               <>
                 <ProviderModelPicker
                   environmentId={environment?.environmentId ?? null}
@@ -693,8 +693,8 @@ function CleanupModelRow() {
               </>
             ) : null}
             <Switch
-              {...cleanupSwitch}
-              disabled={!cleanupSwitch.checked && !hasProvider}
+              {...cleanupSwitch.switchState}
+              disabled={!cleanupSwitch.overridden && !hasProvider}
               onCheckedChange={(checked) =>
                 updateSettings({
                   speechPostProcessingModelSelection: checked

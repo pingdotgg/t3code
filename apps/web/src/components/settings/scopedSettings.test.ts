@@ -8,6 +8,10 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import {
+  modelOverrideSwitch,
+  turnsOnModelOverride,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -1041,6 +1045,22 @@ describe("model selections across environments", () => {
     expect(mixed(laptopChoice, modelTarget([noWorkspace], selection))).toBe(false);
     const high = { ...onServer, options: [{ id: "reasoningEffort", value: "high" }] };
     expect(mixed(laptopChoice, server(high))).toBe(true);
+  });
+
+  it("turns a mixed override on, and clears it only when no other machine has the model", () => {
+    const key = "sourceControlWriterModelSelection";
+    const targets = resolveScopedSettingsTargets(all, [
+      environment("Laptop", { settings: { ...localSettings, [key]: selection } }),
+      environment("Server", { settings: localSettings }),
+    ]);
+    expect(modelOverrideSwitch(targets, key)).toEqual({
+      overridden: true,
+      switchState: { checked: false, mixed: true },
+    });
+    const turnsOn = (providers: ServerProvider[]) =>
+      turnsOnModelOverride(targets, options(providers).modelSource, key, selection);
+    expect(turnsOn([local])).toBe(true);
+    expect(turnsOn([])).toBe(false);
   });
 
   it("does not send a queued model choice after the destination account disappears", async () => {
