@@ -6,7 +6,10 @@ import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
+import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { attachStoredVoiceRecording } from "../components/chat/attachStoredVoiceRecording";
+import { forgetVoiceRecording, readVoiceRecording } from "../lib/voiceRecordingStore";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type {
@@ -20,7 +23,10 @@ import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
-import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
+import {
+  useEnvironmentSpeechInput,
+  type VoiceInputPersistentDraft,
+} from "./useEnvironmentSpeechInput";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -298,7 +304,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
-  readonly attachStoredAudio?: (wav: Uint8Array<ArrayBuffer>) => void;
+  readonly attachStoredAudio?: VoiceInputPersistentDraft["attachStoredAudio"];
   readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
@@ -806,8 +812,10 @@ it.each(["off screen", "remounted", "remounted while saving"])(
     setup({ destination: "env-a" });
     const key = "t3code:voice-raw-audio:v1";
     localStorage.setItem(key, "true");
+    const target = DraftId.make("original");
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(target, "Keep this");
     try {
-      const saved: Uint8Array[] = [];
       const view = (owner: string, instance: number) => (
         <>
           <Probe
@@ -815,9 +823,14 @@ it.each(["off screen", "remounted", "remounted while saving"])(
             ownerKey={owner}
             persistent
             acceptsAudio
-            attachStoredAudio={(wav) => {
-              if (owner !== "original") throw new Error("Wrong draft");
-              saved.push(wav);
+            attachStoredAudio={(wav, addition) => {
+              attachStoredVoiceRecording({
+                target: DraftId.make(owner),
+                wav,
+                addition,
+                pendingImports: new Map(),
+                readFileStagingLimit: () => 1024,
+              });
             }}
           />
           <GlobalVoiceInputIndicator />
@@ -837,17 +850,28 @@ it.each(["off screen", "remounted", "remounted while saving"])(
         });
         if (where === "remounted while saving") await screen.rerender(view("original", 2));
       }
-      read.resolve(new Response(Float32Array.of(0.5, -0.5).buffer));
+      const samples = Float32Array.of(0.5, -0.5);
+      read.resolve(new Response(samples.buffer));
       if (where === "off screen") {
-        await vi.waitFor(() => expect(saved).toHaveLength(1));
-        expect(new DataView(saved[0]!.buffer).getInt16(44, true)).toBeGreaterThan(0);
+        await vi.waitFor(async () => {
+          const draft = store.getComposerDraft(target)!;
+          expect(draft.files).toHaveLength(1);
+          const file = draft.files[0]!;
+          expect(draft.prompt).toContain("Keep this");
+          expect(draft.prompt).toContain(file.id);
+          const restored = await readVoiceRecording(file);
+          expect(new Uint8Array(await restored!.arrayBuffer())).toEqual(encodeSpeechWav(samples));
+        });
         expect(mocks.committed).not.toHaveBeenCalled();
       } else {
         await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
-        expect(saved).toHaveLength(0);
+        expect(store.getComposerDraft(target)?.files).toHaveLength(0);
       }
       expect(mocks.microphoneRequests).toHaveLength(1);
     } finally {
+      for (const file of store.getComposerDraft(target)?.files ?? [])
+        forgetVoiceRecording(file.name);
+      store.clearComposerContent(target);
       localStorage.removeItem(key);
     }
   },
