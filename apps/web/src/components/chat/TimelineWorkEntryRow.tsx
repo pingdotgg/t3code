@@ -406,9 +406,6 @@ export function ViewedImagesTimelineRow({
   );
 }
 
-// A reopened thread draws these with their chevron at once: adding it after measuring lays out the page again.
-const cutOffNotices = new WeakSet<OrchestrationV2TurnItem>();
-
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
@@ -440,10 +437,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
   const syncLayout = useSyncLayout();
   const labelRef = useRef<HTMLSpanElement>(null);
-  const item = workEntry.projectedItem?.item;
-  const [labelCutOff, setLabelCutOff] = useState(
-    () => item !== undefined && cutOffNotices.has(item),
-  );
+  const [labelCutOff, setLabelCutOff] = useState(false);
   const toggleExpanded = () => {
     const next = !expanded;
     if (groupView) groupView.onToggleEntry();
@@ -466,6 +460,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const thoughtPreview =
     isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
+  const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
@@ -474,15 +469,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   useLayoutEffect(() => {
     const label = labelRef.current;
     if (!label || !shouldMeasureLabel || !previewText) return;
-    // The observer's first delivery is the initial measurement; reading here would force a layout.
-    return observeResize(label, () => {
-      const cutOff = label.scrollWidth > label.clientWidth;
-      setLabelCutOff(cutOff);
-      if (!labelOnly) return;
-      if (cutOff) cutOffNotices.add(item);
-      else cutOffNotices.delete(item);
-    });
-  }, [shouldMeasureLabel, previewText, labelOnly, item]);
+    const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
+    // Wrapping a file name makes its row taller, which the list must see in this commit. A notice
+    // keeps its height, so it waits for the observer instead of forcing a layout on every mount.
+    if (opensFileName) measure();
+    return observeResize(label, measure);
+  }, [shouldMeasureLabel, opensFileName, previewText]);
   const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
   // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
   const threadNames =
