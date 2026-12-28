@@ -85,15 +85,9 @@ describe("DesktopPreReadyPlatform", () => {
   });
 
   it.effect.each([
-    { previousEntry: undefined, label: "missing", wayland: undefined },
-    {
-      previousEntry: 'Exec="/Applications/deleted-previous.AppImage" %U',
-      label: "stale",
-      wayland: "wayland-1",
-    },
-  ])("prepares a $label Linux desktop entry before startup yields", (input) => {
-    const { previousEntry, wayland } = input;
-    vi.stubEnv("WAYLAND_DISPLAY", wayland);
+    { previousEntry: undefined, label: "missing" },
+    { previousEntry: 'Exec="/Applications/deleted-previous.AppImage" %U', label: "stale" },
+  ])("prepares a $label Linux desktop entry before startup yields", ({ previousEntry }) => {
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
     let desktopName = "t3code.desktop";
