@@ -1688,6 +1688,39 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a steer the thread shows recorded does not hold the next send while its reply is late, as apps/web (#67022)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isRunning: true,
+      });
+      const steer = HtmlLocator.role("button", { name: "Steer message" });
+      yield* play.mounted(MountPromptEditor, edited("Use the new API"));
+      yield* play.click(steer);
+      yield* expectDraft(play, "");
+      yield* play.mounted(MountPromptEditor, edited("And keep the old one"));
+      yield* play.click(steer);
+      // The thread's state is checked only once a reply is a second late.
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(
+        (yield* sendsOf).map((send) => send.text),
+        ["Use the new API", "And keep the old one"],
+      );
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          threads: busyThread("running"),
+          commands: {
+            lateReply: (command) =>
+              command.type === "message.dispatch" && command.text === "Use the new API",
+          },
+        }),
+      ),
+    ),
+);
+
 it.effect.each([
   { case: "twice, then answered", lost: 2, sends: 3, delivered: true },
   { case: "every time", lost: Infinity, sends: 3, delivered: false },
