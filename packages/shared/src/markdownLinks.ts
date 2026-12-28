@@ -1490,6 +1490,23 @@ const QUOTE_ENDS: ReadonlyArray<readonly [openers: string, end: RegExp]> = [
   ["‘’‚‛‹›", /[‘’‚‛‹›\r\n]/g],
 ];
 const LINE_END = /[\r\n]|$/g;
+const NESTED_ROOT = new RegExp(`(?:[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})\\/`, "u");
+
+/** Whether a drive path runs into another path: `C:\repo and /tmp/a.md`, `C:\repo has src/a.ts`. */
+const holdsOtherPath = (path: string) =>
+  NESTED_ROOT.test(path) || (/\s/.test(path) && path.includes("/") && path.includes("\\"));
+
+/**
+ * Whether an unquoted path with spaces may be a sentence, whose words a file chip would hide. A name
+ * takes one more word (`my project`), or several that start with a capital, digit or symbol.
+ */
+function readsAsSentence(path: string): boolean {
+  if (/[.,;:!?] /.test(path)) return true;
+  return path.split(PATH_SEPARATOR_PATTERN).some((name) => {
+    const later = name.split(/ +/).slice(1);
+    return later.length > 1 && later.some((word) => /^[\p{Ll}\p{Lo}]/u.test(word));
+  });
+}
 // Where a text node may end in Markdown source. A `[` may open a link or be part of a name.
 const SOURCE_TEXT_ENDS = [
   /[\r\n*`|<[]|~~|_(?=\s|$)|https?:\/\/|\b[A-Za-z]:[\\/]|$/g,
@@ -1521,6 +1538,7 @@ function delimitedDrivePath(
     if (end === -1 || /[\r\n]/.test(text[end]!) || /[\p{L}\p{N}]/u.test(text[end + 1] ?? ""))
       return bare;
     const path = bareFilePath(text.slice(start, end).trimEnd(), true);
+    if (path && holdsOtherPath(path)) return bare;
     return path && /\s/.test(path) && isSpacedAbsoluteFilePath(path) ? path : (bare ?? path);
   }
   // A file followed by more words is a sentence about that file.
@@ -1549,8 +1567,7 @@ function linePath(source: string, candidate: string): string | null {
   const name = path.slice(nameStart(path, true));
   if (line === candidate)
     return SCRIPT_PUNCTUATION.test(path) || /[\u2013\u2014]/.test(name) ? null : path;
-  // Mixed separators are two paths: `C:\repo contains src/a.ts`.
-  if (!/\s/.test(path) || (path.includes("/") && path.includes("\\"))) return null;
+  if (!/\s/.test(path) || holdsOtherPath(path) || readsAsSentence(path)) return null;
   return isSpacedAbsoluteFilePath(/\s/.test(name) ? path : `${path}\\`) ? path : null;
 }
 
@@ -1558,13 +1575,23 @@ function linePath(source: string, candidate: string): string | null {
 export interface AuthoredText {
   readonly text: string;
   from: number;
+  misses: number;
 }
 
+export const authoredText = (text: string): AuthoredText => ({ text, from: 0, misses: 0 });
+
+// Each miss scans the whole text, so after a few a path with a space stays plain.
+const MAX_AUTHORED_MISSES = 8;
+
 function isAuthored(path: string, authored: AuthoredText): boolean {
+  if (authored.misses >= MAX_AUTHORED_MISSES) return false;
   let at = authored.text.indexOf(path, authored.from);
   // Texts such as footnotes can be read out of order.
   if (at === -1) at = authored.text.lastIndexOf(path, authored.from);
-  if (at === -1) return false;
+  if (at === -1) {
+    authored.misses += 1;
+    return false;
+  }
   authored.from = at + path.length;
   return true;
 }

@@ -494,6 +494,9 @@ describe("absoluteFilePathMatches", () => {
     ["I opened C:\\Program Files\\app today", []],
     ["C:\\Users\\me\\folder is broken", []],
     ["C:\\repo contains src/a.ts", []],
+    ["C:\\Users\\me\\app is broken. Fix src\\index.ts", []],
+    ["C:\\repo contains src\\a.ts", []],
+    ['Compare "C:\\repo and /tmp/a.md" please', ["/tmp/a.md"]],
     ["C:\\src\\main.ts—entrypoint", ["C:\\src\\main.ts"]],
     ["C:\\a\\b.ts imports src\\c.ts", ["C:\\a\\b.ts"]],
   ])("skips what is not clearly one file path in %s", (text, paths) => {

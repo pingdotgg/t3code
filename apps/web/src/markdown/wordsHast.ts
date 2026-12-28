@@ -26,6 +26,7 @@ import { isWindowsDrivePath } from "@t3tools/shared/path";
 import {
   absoluteFilePathMatches,
   type AuthoredText,
+  authoredText,
   literalFileLinkLabel,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -918,7 +919,7 @@ function recoverIndentedCode(
   const recoveredWalk: Walk = {
     ...walk,
     source,
-    authored: { text: source, from: 0 },
+    authored: authoredText(source),
     mathEntries: [],
   };
   transform(recovered, recoveredWalk, inLink, inCode);
@@ -2030,7 +2031,7 @@ function walks(
         leadingWhitespace: leadingWhitespace === true && { indent },
       }),
     source,
-    authored: { text: source, from: 0 },
+    authored: authoredText(source),
     options,
     renderOptions,
     mathEnabled: renderOptions.math === true,

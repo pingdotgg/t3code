@@ -19,7 +19,7 @@ import {
 } from "./markdownLeadingWhitespace.ts";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import { absoluteFilePathMatches, authoredText } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
@@ -322,7 +322,7 @@ function remarkKeepAutolinkSuffixes(): Transformer<Root> {
 }
 function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
   return (tree, file) => {
-    const authored = { text: String(file), from: 0 };
+    const authored = authoredText(String(file));
     // Raw `<a>` tags are sibling html nodes, so text inside one is not under a link node.
     const { insideAnchor } = scanRawHtmlAnchors("html")(tree);
     const visit = (node: Root | RootContent) => {
