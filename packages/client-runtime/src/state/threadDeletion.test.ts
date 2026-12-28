@@ -81,11 +81,25 @@ describe("resolveThreadPlaceholder", () => {
 
 describe("resolveThreadSendFailure", () => {
   it("reports deletion ahead of a thread load error", () => {
-    expect(resolveThreadSendFailure({ status: "deleted", hasThreadError: true })).toBe("deleted");
+    expect(resolveThreadSendFailure({ ...base, hasThreadError: true })).toBe("deleted");
+  });
+
+  it("keeps a deleted status provisional during a first-message launch", () => {
+    expect(
+      resolveThreadSendFailure({
+        ...base,
+        hasPendingOrHeldFirstMessage: true,
+        hasThreadError: false,
+      }),
+    ).toBe("loading");
   });
 
   it("keeps loading and load errors distinct", () => {
-    expect(resolveThreadSendFailure({ status: "empty", hasThreadError: false })).toBe("loading");
-    expect(resolveThreadSendFailure({ status: "empty", hasThreadError: true })).toBe("load-error");
+    expect(resolveThreadSendFailure({ ...base, status: "empty", hasThreadError: false })).toBe(
+      "loading",
+    );
+    expect(resolveThreadSendFailure({ ...base, status: "empty", hasThreadError: true })).toBe(
+      "load-error",
+    );
   });
 });

@@ -46,6 +46,7 @@ import {
 import {
   isConfirmedThreadDeletion,
   resolveThreadPlaceholder,
+  type ThreadDeletionEvidence,
 } from "@t3tools/client-runtime/state/thread-deletion";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -520,12 +521,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const nextHeldFirstMessage =
     pendingFirstMessage ?? (heldFirstMessageListed ? null : heldFirstMessage);
   if (nextHeldFirstMessage !== heldFirstMessage) setHeldFirstMessage(nextHeldFirstMessage);
-  const threadDeleted = isConfirmedThreadDeletion({
-    status: threadStatus,
+  const threadDeletionEvidence: ThreadDeletionEvidence = {
     hasLoadedThread: threadWasLoaded,
     hasPendingOrHeldFirstMessage: pendingFirstMessage !== null || heldFirstMessage !== null,
     hasPreparingWorktree: shell?.runtime?.status === "preparing",
     hasWorktreeSetup: shell?.source.status === "preparing",
+  };
+  const threadDeleted = isConfirmedThreadDeletion({
+    status: threadStatus,
+    ...threadDeletionEvidence,
   });
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1550,6 +1554,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             threadRef={threadRef}
             bottomInset={bottomInset}
             threadDeleted={threadDeleted}
+            threadDeletionEvidence={threadDeletionEvidence}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}

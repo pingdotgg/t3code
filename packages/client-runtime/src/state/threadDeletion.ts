@@ -2,14 +2,19 @@ import type { EnvironmentThreadStatus } from "./threads.ts";
 
 export type ThreadPlaceholderKind = "load-error" | "deleted" | "empty" | null;
 
-/** A missing detail during a new-thread launch is provisional until its launch evidence is gone. */
-export function isConfirmedThreadDeletion(input: {
-  readonly status: EnvironmentThreadStatus;
+export interface ThreadDeletionEvidence {
   readonly hasLoadedThread: boolean;
   readonly hasPendingOrHeldFirstMessage: boolean;
   readonly hasPreparingWorktree: boolean;
   readonly hasWorktreeSetup: boolean;
-}): boolean {
+}
+
+/** A missing detail during a new-thread launch is provisional until its launch evidence is gone. */
+export function isConfirmedThreadDeletion(
+  input: {
+    readonly status: EnvironmentThreadStatus;
+  } & ThreadDeletionEvidence,
+): boolean {
   if (input.status !== "deleted") return false;
   if (
     !input.hasLoadedThread &&
@@ -34,10 +39,12 @@ export function resolveThreadPlaceholder(input: {
 }
 
 /** Classify a null send result after the thread state may have changed in flight. */
-export function resolveThreadSendFailure(input: {
-  readonly status: EnvironmentThreadStatus;
-  readonly hasThreadError: boolean;
-}): "deleted" | "load-error" | "loading" {
-  if (input.status === "deleted") return "deleted";
+export function resolveThreadSendFailure(
+  input: {
+    readonly status: EnvironmentThreadStatus;
+    readonly hasThreadError: boolean;
+  } & ThreadDeletionEvidence,
+): "deleted" | "load-error" | "loading" {
+  if (isConfirmedThreadDeletion(input)) return "deleted";
   return input.hasThreadError ? "load-error" : "loading";
 }

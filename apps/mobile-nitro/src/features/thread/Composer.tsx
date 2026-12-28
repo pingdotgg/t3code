@@ -25,7 +25,10 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveThreadSendFailure } from "@t3tools/client-runtime/state/thread-deletion";
+import {
+  resolveThreadSendFailure,
+  type ThreadDeletionEvidence,
+} from "@t3tools/client-runtime/state/thread-deletion";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -649,6 +652,8 @@ export const Composer = memo(function Composer(props: {
   readonly placeholder?: string;
   /** Blocks sending; the draft stays, so its text can still be copied. */
   readonly threadDeleted?: boolean;
+  /** Launch state used to distinguish a provisional missing detail from a deleted thread. */
+  readonly threadDeletionEvidence?: ThreadDeletionEvidence;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
@@ -728,6 +733,10 @@ export const Composer = memo(function Composer(props: {
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const latestThreadDeletionEvidence = useRef(props.threadDeletionEvidence);
+  useLayoutEffect(() => {
+    latestThreadDeletionEvidence.current = props.threadDeletionEvidence;
+  });
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1523,6 +1532,12 @@ export const Composer = memo(function Composer(props: {
               status: appAtomRegistry.get(environmentThreadDetails.statusAtom(props.threadRef)),
               hasThreadError:
                 appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) !== null,
+              ...(latestThreadDeletionEvidence.current ?? {
+                hasLoadedThread: props.threadDeleted === true,
+                hasPendingOrHeldFirstMessage: false,
+                hasPreparingWorktree: false,
+                hasWorktreeSetup: false,
+              }),
             });
             return failureKind === "deleted"
               ? m(msg("This thread was deleted."))
