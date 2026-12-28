@@ -71,6 +71,7 @@ export class AgentActivityPublisher extends Context.Service<
       readonly proofJti: string;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
+      readonly registeredAt: DateTime.DateTime;
       readonly userId: string;
       readonly deviceId: string;
     }) => Effect.Effect<RelayDeliveryResult | null, AgentActivityPublishError>;
@@ -144,16 +145,12 @@ const make = Effect.gen(function* () {
       if (target.platform === "android") {
         return yield* fcmDeliveries.enqueue({ target, state: null, replay: true });
       }
-      const now = yield* DateTime.now;
-      const aggregate = makeAggregateState({
-        activeStates,
-        terminalState: null,
-        nowMs: now.epochMilliseconds,
-      });
+      const nowMs = input.registeredAt.epochMilliseconds;
+      const aggregate = makeAggregateState({ activeStates, terminalState: null, nowMs });
       return yield* apnsDeliveries.sendForTarget({
         target,
         aggregate,
-        nowMs: now.epochMilliseconds,
+        nowMs,
         replay: true,
       });
     }),
@@ -170,11 +167,12 @@ const make = Effect.gen(function* () {
         Object.entries(Arr.groupBy(idleTargets, (target) => target.user_id)),
         ([userId, candidates]) =>
           Effect.gen(function* () {
+            const nowMs = Date.parse(candidates[0].selected_at);
             const activeStates = yield* rows.listForUser({ userId });
             const aggregate = makeAggregateState({
               activeStates,
               terminalState: null,
-              nowMs: now.epochMilliseconds,
+              nowMs,
             });
             if (aggregate !== null) return;
             const targets = yield* liveActivities.listTargets({ userId });
@@ -186,7 +184,7 @@ const make = Effect.gen(function* () {
                   .sendForTarget({
                     target,
                     aggregate: null,
-                    nowMs: now.epochMilliseconds,
+                    nowMs,
                     replay: true,
                   })
                   .pipe(

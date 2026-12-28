@@ -235,6 +235,7 @@ export function makeApnsDeliveryJobPayload(input: {
   readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
   readonly notification?: ApnsNotificationPayload | null;
   readonly alert?: ApnsLiveActivityAlert | null | undefined;
+  readonly replay?: boolean;
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly jobId: string;
@@ -252,11 +253,16 @@ export function makeApnsDeliveryJobPayload(input: {
     },
     aggregate: input.aggregate,
     notification: input.notification ?? null,
-    // Omit absent fields to preserve signatures from older relay builds.
-    ...(input.alert ? { alert: input.alert } : {}),
+    // Old workers drop unknown fields before verifying a job. The signed schema already
+    // accepts explicit null for a replay, while ordinary silent updates omit the alert.
+    ...(input.replay ? { alert: null } : input.alert ? { alert: input.alert } : {}),
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
   };
+}
+
+export function isLiveActivityReplay(payload: ApnsDeliveryJobPayload): boolean {
+  return payload.kind !== "push_notification" && payload.alert === null;
 }
 
 export function expiresAtForJob(createdAtMs: number): string {

@@ -34,6 +34,7 @@ import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
   ApnsDeliveryJobPushNotificationMissing,
   ApnsDeliveryJobQueuePayloadInvalid,
+  isLiveActivityReplay,
   type ApnsLiveActivityAlert,
   type ApnsNotificationPayload,
   SignedApnsDeliveryJob,
@@ -440,6 +441,8 @@ function expectedCurrentToken(input: {
 }
 
 interface SendLiveActivityDeliveryInputBase {
+  readonly createdAt: string;
+  readonly replay?: boolean;
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
@@ -590,16 +593,34 @@ const make = Effect.gen(function* () {
   const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly createdAt: string;
+    readonly replay: boolean;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
+        const { aggregate } = input;
+        if (currentStates.length < aggregate.activeCount) return false;
+        // Only extra rows can hide a new wait or result from the per-row check below.
+        // Use enqueue time so expiry in the queue cannot suppress a valid update.
+        if (currentStates.length > aggregate.activities.length) {
+          const current = makeAggregateState({
+            activeStates: currentStates,
+            terminalState: null,
+            nowMs: Date.parse(input.createdAt),
+          });
+          if ((current?.activeCount ?? 0) !== aggregate.activeCount) return false;
+          // A host can publish a standalone result even after the replay window.
+          const singleResult =
+            !input.replay && aggregate.activeCount === 0 && aggregate.activities.length === 1;
+          if (!singleResult && (!current || rowPhasesChanged(current, aggregate))) return false;
+        }
         const currentByThread = new Map(
           currentStates.map((current) => [
             `${current.environmentId}\u0000${current.threadId}`,
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        return aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -667,7 +688,6 @@ const make = Effect.gen(function* () {
       "relay.delivery.kind": input.kind,
       ...(input.sourceJobId ? { "relay.delivery.job_id": input.sourceJobId } : {}),
     });
-    let deliveryTarget = input.target;
     const now = yield* DateTime.now;
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
@@ -681,34 +701,66 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
+    const card = {
       userId: input.target.user_id,
-      environmentId: null,
-      threadId: null,
       deviceId: input.target.device_id,
-      kind: input.kind,
-      sourceJobId: input.sourceJobId,
       token: input.token,
-    });
+      now,
+    };
+    const currentTarget = yield* liveActivities.claimDelivery(card);
+    // Registration clears delivery history. A later successful send can include
+    // a delayed result outside the replay window, invisible to the row check.
+    const supersededReplay =
+      input.replay &&
+      currentTarget?.last_live_activity_delivery_at &&
+      currentTarget.activity_updated_at >= input.createdAt;
+    if (
+      aggregate &&
+      (supersededReplay ||
+        !(yield* aggregateRowsAreCurrent({
+          userId: card.userId,
+          aggregate,
+          createdAt: input.createdAt,
+          replay: input.replay === true,
+        })))
+    ) {
+      if (currentTarget) yield* liveActivities.releaseDelivery(card);
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    if (!currentTarget) {
+      if (yield* currentSignedJobTarget(input)) {
+        return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
+      }
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    // Only a replay that could ring or end the card needs a persistent attempt.
+    const needsClaim = input.kind === "live_activity_end" || alert !== null;
+    const claim = needsClaim
+      ? yield* attempts
+          .claimSourceJob({
+            userId: input.target.user_id,
+            environmentId: null,
+            threadId: null,
+            deviceId: input.target.device_id,
+            kind: input.kind,
+            sourceJobId: input.sourceJobId,
+            token: input.token,
+          })
+          .pipe(Effect.onError(() => liveActivities.releaseDelivery(card).pipe(Effect.ignore)))
+      : "claimed";
+    const completeJob = (
+      outcome: Omit<Parameters<typeof attempts.completeSourceJob>[0], "sourceJobId">,
+    ) =>
+      needsClaim
+        ? attempts.completeSourceJob({ sourceJobId: input.sourceJobId, ...outcome })
+        : Effect.void;
+    if (claim !== "claimed") yield* liveActivities.releaseDelivery(card);
     if (claim === "completed") {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
-    const currentTarget = yield* currentSignedJobTarget({
-      target: input.target,
-      kind: input.kind,
-      token: input.token,
-    });
-    if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
-    deliveryTarget = currentTarget;
     const previousAggregate = Option.getOrNull(
       decodeDeliveryHistory(currentTarget.last_aggregate_json),
     );
@@ -745,31 +797,16 @@ const make = Effect.gen(function* () {
                 })
               : null));
     }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
-        userId: input.target.user_id,
-        aggregate,
-      }))
-    ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
     if (
       input.kind === "live_activity_end" &&
       aggregate === null &&
       parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
-      (yield* userHasContentToShow(input.target.user_id))
+      (supersededReplay || (yield* userHasContentToShow(input.target.user_id)))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs end job skipped.",
-      });
+      yield* liveActivities.releaseDelivery(card);
+      yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
@@ -786,7 +823,7 @@ const make = Effect.gen(function* () {
     );
     const result = yield* apns
       .sendLiveActivityRequest({
-        credentials: credentialsForTarget(config.apns, deliveryTarget),
+        credentials: credentialsForTarget(config.apns, currentTarget),
         request,
         issuedAtUnixSeconds: epochSeconds,
       })
@@ -799,6 +836,7 @@ const make = Effect.gen(function* () {
       );
     if (result.ok) {
       yield* liveActivities.markDelivery({
+        claim: card,
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
@@ -810,16 +848,16 @@ const make = Effect.gen(function* () {
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
+        claim: card,
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
         invalidatedAt: iso,
       });
+    } else {
+      yield* liveActivities.releaseDelivery(card);
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    yield* completeJob(deliveryAttemptOutcome(result));
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -1008,6 +1046,8 @@ const make = Effect.gen(function* () {
             );
           }
           return sendLiveActivity({
+            createdAt: payload.createdAt,
+            replay: isLiveActivityReplay(payload),
             target: {
               user_id: payload.target.userId,
               device_id: payload.target.deviceId,
@@ -1022,6 +1062,8 @@ const make = Effect.gen(function* () {
           });
         case "live_activity_end":
           return sendLiveActivity({
+            createdAt: payload.createdAt,
+            replay: isLiveActivityReplay(payload),
             target: {
               user_id: payload.target.userId,
               device_id: payload.target.deviceId,
@@ -1132,6 +1174,7 @@ const make = Effect.gen(function* () {
         apsEnvironment: input.target.aps_environment,
         aggregate: delivery.aggregate,
         alert,
+        ...(input.replay && !delivery.aggregate?.activeCount ? { replayAtMs: input.nowMs } : {}),
       });
       if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {
         yield* deliveryQueue.enqueuePushNotification({

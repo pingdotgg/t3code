@@ -13,10 +13,12 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
 import {
   relayEnvironmentLinks,
   relayLiveActivities,
@@ -76,7 +78,12 @@ export class LiveActivityIdleTargetListPersistenceError extends Schema.TaggedErr
 export class LiveActivityDeliveryMarkPersistenceError extends Schema.TaggedError<LiveActivityDeliveryMarkPersistenceError>()(
   "LiveActivityDeliveryMarkPersistenceError",
   {
-    operation: Schema.Literals(["mark-delivery", "invalidate-delivery-token"]),
+    operation: Schema.Literals([
+      "claim-delivery",
+      "release-delivery",
+      "mark-delivery",
+      "invalidate-delivery-token",
+    ]),
     userId: Schema.String,
     deviceId: Schema.String,
     kind: Schema.NullOr(RelayDeliveryKindSchema),
@@ -129,7 +136,6 @@ export interface DeviceRow {
 
 export interface LiveActivityRow {
   readonly activity_push_token: string | null;
-  readonly remote_start_queued_at: string | null;
   readonly remote_started_at: string | null;
   readonly ended_at: string | null;
   readonly last_aggregate_json: string | null;
@@ -144,6 +150,34 @@ export const DeliveryHistory = Schema.Struct({
   fittedRowCount: Schema.optionalKey(Schema.Int),
 });
 
+// Order replays and successful writes on the same clock, even across workers
+// and connection pool waits. Stories substitute their simulated time.
+export const DeliveryTime = Context.Reference<
+  (timestamp: SQL) => Effect.Effect<string | SQL<string>>
+>("t3code-relay/agentActivity/LiveActivities/DeliveryTime", {
+  defaultValue: () => (timestamp) =>
+    Effect.succeed(
+      sql<string>`to_char(${timestamp} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+    ),
+});
+
+type ClaimedTarget = TargetRow & { readonly activity_updated_at: string };
+
+interface DeliveryClaim {
+  readonly userId: string;
+  readonly deviceId: string;
+  readonly token: string;
+  readonly now: DateTime.DateTime;
+}
+
+const ownsDelivery = (claim: DeliveryClaim) =>
+  and(
+    eq(relayLiveActivities.userId, claim.userId),
+    eq(relayLiveActivities.deviceId, claim.deviceId),
+    eq(relayLiveActivities.activityPushToken, claim.token),
+    eq(relayLiveActivities.deliveryClaimedAt, DateTime.formatIso(claim.now)),
+  );
+
 export interface DeliveryTargetsForUser {
   readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
   readonly targets: ReadonlyArray<TargetRow>;
@@ -152,7 +186,12 @@ export interface DeliveryTargetsForUser {
 export class LiveActivities extends Context.Service<
   LiveActivities,
   {
+    readonly registrationTime: (input: {
+      readonly userId: string;
+      readonly deviceId: string;
+    }) => Effect.Effect<DateTime.DateTime, LiveActivityRegistrationPersistenceError>;
     readonly register: (input: {
+      readonly registeredAt: DateTime.DateTime;
       readonly userId: string;
       readonly registration: RelayLiveActivityRegistrationRequest;
     }) => Effect.Effect<
@@ -170,13 +209,22 @@ export class LiveActivities extends Context.Service<
       ReadonlyArray<DeliveryTargetsForUser>,
       LiveActivityEnvironmentTargetListPersistenceError
     >;
-    readonly listIdleArmedTargets: (input: {
-      readonly deliveredBefore: string;
-    }) => Effect.Effect<
-      ReadonlyArray<{ readonly user_id: string; readonly device_id: string }>,
+    readonly listIdleArmedTargets: (input: { readonly deliveredBefore: string }) => Effect.Effect<
+      ReadonlyArray<{
+        readonly user_id: string;
+        readonly device_id: string;
+        readonly selected_at: string;
+      }>,
       LiveActivityIdleTargetListPersistenceError
     >;
+    readonly claimDelivery: (
+      input: DeliveryClaim,
+    ) => Effect.Effect<ClaimedTarget | undefined, LiveActivityDeliveryMarkPersistenceError>;
+    readonly releaseDelivery: (
+      input: DeliveryClaim,
+    ) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly markDelivery: (input: {
+      readonly claim?: DeliveryClaim;
       readonly userId: string;
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
@@ -184,6 +232,7 @@ export class LiveActivities extends Context.Service<
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
+      readonly claim?: DeliveryClaim;
       readonly userId: string;
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
@@ -215,7 +264,6 @@ const targetColumns = {
   push_to_start_token: relayMobileDevices.pushToStartToken,
   preferences_json: relayMobileDevices.preferencesJson,
   activity_push_token: relayLiveActivities.activityPushToken,
-  remote_start_queued_at: relayLiveActivities.remoteStartQueuedAt,
   remote_started_at: relayLiveActivities.remoteStartedAt,
   ended_at: relayLiveActivities.endedAt,
   last_aggregate_json: relayLiveActivities.lastAggregateJson,
@@ -226,6 +274,21 @@ const liveActivityJoin = and(
   eq(relayLiveActivities.userId, relayMobileDevices.userId),
   eq(relayLiveActivities.deviceId, relayMobileDevices.deviceId),
 );
+
+// These subqueries take their tables' names, so `targetColumns` reads from them too.
+const devicesOfLinkedUser = new QueryBuilder()
+  .select()
+  .from(relayMobileDevices)
+  .where(eq(relayMobileDevices.userId, relayEnvironmentLinks.userId))
+  .offset(PLAN_SEPARATELY)
+  .as("relay_mobile_devices");
+
+const liveActivityOfDevice = new QueryBuilder()
+  .select()
+  .from(relayLiveActivities)
+  .where(liveActivityJoin)
+  .offset(PLAN_SEPARATELY)
+  .as("relay_live_activities");
 
 const normalizeTargetRows = <
   Row extends { preferences_json: unknown; last_aggregate_json: unknown },
@@ -277,43 +340,52 @@ function groupDeliveryTargetsByUser(
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
+  const deliveryTime = yield* DeliveryTime;
+  const replayTime = deliveryTime(sql`statement_timestamp()`);
+  const writeTime = deliveryTime(sql`clock_timestamp()`);
 
   return LiveActivities.of({
+    registrationTime: Effect.fn("relay.live_activities.registration_time")(function* (input) {
+      const [elapsed, [row]] = yield* db
+        .execute<{ at: string }>(sql`select ${yield* replayTime}::text as "at"`, "objects")
+        .pipe(
+          Effect.timed,
+          Effect.mapError(
+            (cause) => new LiveActivityRegistrationPersistenceError({ ...input, cause }),
+          ),
+        );
+      // A send can succeed while this query waits for a connection. Subtract the
+      // full round trip so an ambiguous overlap favors the successful delivery.
+      return DateTime.subtractDuration(DateTime.makeUnsafe(row!.at), elapsed);
+    }),
+
     register: Effect.fn("relay.live_activities.register")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.mobile.device_id": input.registration.deviceId,
       });
       const registered = yield* Effect.gen(function* () {
-        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        const updatedAt = DateTime.formatIso(input.registeredAt);
         const registration = input.registration;
-        const [current] = yield* db
-          .select({
-            activityPushToken: relayLiveActivities.activityPushToken,
-            remoteStartedAt: relayLiveActivities.remoteStartedAt,
-          })
-          .from(relayLiveActivities)
-          .where(
-            and(
-              eq(relayLiveActivities.userId, input.userId),
-              eq(relayLiveActivities.deviceId, registration.deviceId),
-            ),
-          );
-        // Foreground token refresh must retain the original arming time or grace can swallow an owed end event.
-        const armedAt =
-          (current?.activityPushToken === registration.activityPushToken
-            ? current.remoteStartedAt
-            : null) ?? updatedAt;
+        const sameToken = sql`${relayLiveActivities.activityPushToken} = excluded.activity_push_token`;
 
         yield* db
           .update(relayLiveActivities)
           .set({
             activityPushToken: null,
-            remoteStartQueuedAt: null,
+            deliveryClaimedAt: null,
             remoteStartedAt: null,
             endedAt: updatedAt,
             updatedAt,
           })
-          .where(eq(relayLiveActivities.activityPushToken, registration.activityPushToken));
+          .where(
+            and(
+              eq(relayLiveActivities.activityPushToken, registration.activityPushToken),
+              or(
+                ne(relayLiveActivities.userId, input.userId),
+                ne(relayLiveActivities.deviceId, registration.deviceId),
+              ),
+            ),
+          );
 
         yield* db
           .insert(relayLiveActivities)
@@ -321,8 +393,8 @@ const make = Effect.gen(function* () {
             userId: input.userId,
             deviceId: registration.deviceId,
             activityPushToken: registration.activityPushToken,
-            remoteStartQueuedAt: null,
-            remoteStartedAt: armedAt,
+            deliveryClaimedAt: null,
+            remoteStartedAt: updatedAt,
             endedAt: null,
             lastAggregateJson: null,
             lastLiveActivityDeliveryAt: null,
@@ -333,13 +405,18 @@ const make = Effect.gen(function* () {
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
             set: {
               activityPushToken: registration.activityPushToken,
-              remoteStartQueuedAt: null,
-              remoteStartedAt: armedAt,
+              // Same-token refreshes must neither admit a second sender nor restart the grace period.
+              deliveryClaimedAt: sql`case when ${sameToken} then ${relayLiveActivities.deliveryClaimedAt} end`,
+              remoteStartedAt: sql`coalesce(case when ${sameToken} then ${relayLiveActivities.remoteStartedAt} end, excluded.remote_started_at)`,
               endedAt: null,
               lastAggregateJson: null,
               lastLiveActivityDeliveryAt: null,
               updatedAt,
             },
+            // A successful send can overtake registration before this upsert.
+            setWhere: sql`${relayLiveActivities.activityPushToken} is distinct from excluded.activity_push_token
+              or ${relayLiveActivities.lastLiveActivityDeliveryAt} is null
+              or ${relayLiveActivities.updatedAt} < excluded.updated_at`,
           });
         // Checked after the write, since the device prune skips devices with an armed card. That
         // narrows the race to a prune delete already running as this row commits; not a guarantee.
@@ -409,8 +486,8 @@ const make = Effect.gen(function* () {
           live_activities_enabled: relayEnvironmentLinks.liveActivitiesEnabled,
         })
         .from(relayEnvironmentLinks)
-        .innerJoin(relayMobileDevices, eq(relayMobileDevices.userId, relayEnvironmentLinks.userId))
-        .leftJoin(relayLiveActivities, liveActivityJoin)
+        .crossJoinLateral(devicesOfLinkedUser)
+        .leftJoinLateral(liveActivityOfDevice, sql`true`)
         .where(EnvironmentLinks.agentAwarenessDeliveryUserKeyCondition(input))
         .pipe(
           Effect.flatMap(normalizeTargetRows),
@@ -431,6 +508,7 @@ const make = Effect.gen(function* () {
           .select({
             user_id: relayLiveActivities.userId,
             device_id: relayLiveActivities.deviceId,
+            selected_at: sql<string>`(select ${yield* replayTime}::text)`,
           })
           .from(relayLiveActivities)
           .where(
@@ -451,6 +529,62 @@ const make = Effect.gen(function* () {
       },
     ),
 
+    // Read history and reserve just this card in one statement. The lease spans both 10s
+    // APNs stages without a transaction around HTTP or an attempt row per silent update.
+    claimDelivery: Effect.fn("relay.live_activities.claim_delivery")(function* (input) {
+      const cutoff = DateTime.formatIso(DateTime.subtract(input.now, { seconds: 60 }));
+      const [target] = yield* db
+        .update(relayLiveActivities)
+        .set({ deliveryClaimedAt: DateTime.formatIso(input.now) })
+        .from(relayMobileDevices)
+        .where(
+          and(
+            liveActivityJoin,
+            eq(relayLiveActivities.userId, input.userId),
+            eq(relayLiveActivities.deviceId, input.deviceId),
+            eq(relayLiveActivities.activityPushToken, input.token),
+            or(
+              isNull(relayLiveActivities.deliveryClaimedAt),
+              lte(relayLiveActivities.deliveryClaimedAt, cutoff),
+            ),
+          ),
+        )
+        .returning({ ...targetColumns, activity_updated_at: relayLiveActivities.updatedAt })
+        .pipe(
+          Effect.flatMap(normalizeTargetRows),
+          Effect.mapError(
+            (cause) =>
+              new LiveActivityDeliveryMarkPersistenceError({
+                operation: "claim-delivery",
+                userId: input.userId,
+                deviceId: input.deviceId,
+                kind: null,
+                cause,
+              }),
+          ),
+        );
+      return target;
+    }),
+
+    releaseDelivery: Effect.fn("relay.live_activities.release_delivery")(function* (input) {
+      yield* db
+        .update(relayLiveActivities)
+        .set({ deliveryClaimedAt: null })
+        .where(ownsDelivery(input))
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new LiveActivityDeliveryMarkPersistenceError({
+                operation: "release-delivery",
+                userId: input.userId,
+                deviceId: input.deviceId,
+                kind: null,
+                cause,
+              }),
+          ),
+        );
+    }),
+
     markDelivery: Effect.fn("relay.live_activities.mark_delivery")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.mobile.device_id": input.deviceId,
@@ -465,39 +599,31 @@ const make = Effect.gen(function* () {
                 Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
               );
 
+        const delivered = {
+          deliveryClaimedAt: null,
+          ...(input.kind === "live_activity_end"
+            ? { activityPushToken: null, endedAt: input.deliveredAt }
+            : {}),
+          lastAggregateJson: aggregateJson,
+          // Renewal uses the request time sent to ActivityKit, even if the write waited.
+          lastLiveActivityDeliveryAt: input.deliveredAt,
+          updatedAt: input.claim ? yield* writeTime : input.deliveredAt,
+        };
+        if (input.claim) {
+          yield* db.update(relayLiveActivities).set(delivered).where(ownsDelivery(input.claim));
+          return;
+        }
         yield* db
           .insert(relayLiveActivities)
           .values({
             userId: input.userId,
             deviceId: input.deviceId,
-            remoteStartedAt: null,
-            remoteStartQueuedAt: null,
-            endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
-            lastAggregateJson: aggregateJson,
-            lastLiveActivityDeliveryAt: input.deliveredAt,
             createdAt: input.deliveredAt,
-            updatedAt: input.deliveredAt,
+            ...delivered,
           })
           .onConflictDoUpdate({
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
-            set: {
-              activityPushToken:
-                input.kind === "live_activity_update"
-                  ? sql`${relayLiveActivities.activityPushToken}`
-                  : null,
-              remoteStartedAt: sql`coalesce(
-                      ${relayLiveActivities.remoteStartedAt},
-                      excluded.remote_started_at
-                    )`,
-              remoteStartQueuedAt: null,
-              endedAt:
-                input.kind === "live_activity_end"
-                  ? input.deliveredAt
-                  : relayLiveActivities.endedAt,
-              lastAggregateJson: aggregateJson,
-              lastLiveActivityDeliveryAt: input.deliveredAt,
-              updatedAt: input.deliveredAt,
-            },
+            set: delivered,
           });
       }).pipe(
         Effect.mapError(
@@ -540,7 +666,7 @@ const make = Effect.gen(function* () {
             .update(relayLiveActivities)
             .set({
               activityPushToken: null,
-              remoteStartQueuedAt: null,
+              deliveryClaimedAt: null,
               remoteStartedAt: null,
               endedAt: input.invalidatedAt,
               updatedAt: input.invalidatedAt,
@@ -549,6 +675,7 @@ const make = Effect.gen(function* () {
               and(
                 eq(relayLiveActivities.userId, input.userId),
                 eq(relayLiveActivities.deviceId, input.deviceId),
+                input.claim && ownsDelivery(input.claim),
               ),
             );
         }).pipe(

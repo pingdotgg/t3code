@@ -303,26 +303,24 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
-  it.each(["success"] as const)(
-    "reports %s on checks that appear after a first read without any",
-    (status) => {
-      const empty = evaluatePullRequestWatch(
-        watch({ awaitingBaseline: "all" }),
-        detail({ checks: [] }),
+  it("reports success on checks that appear after a first read without any", () => {
+    const empty = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ checks: [] }),
+      noRemarks,
+    );
+    assert.deepEqual(empty.changes, []);
+    assert.isUndefined(empty.next.awaitingBaseline);
+    assert.isTrue(empty.next.checksPending);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        empty.next,
+        detail({ checks: [check("test", "success")] }),
         noRemarks,
-      );
-      assert.deepEqual(empty.changes, []);
-      assert.isUndefined(empty.next.awaitingBaseline);
-      assert.isTrue(empty.next.checksPending);
-      assert.deepEqual(
-        evaluatePullRequestWatch(empty.next, detail({ checks: [check("test", status)] }), noRemarks)
-          .changes,
-        status === "success"
-          ? [{ kind: "checks-passed", count: 1, required: false }]
-          : [{ kind: "checks-failed", failed: [check("test", "failure")] }],
-      );
-    },
-  );
+      ).changes,
+      [{ kind: "checks-passed", count: 1, required: false }],
+    );
+  });
 
   it("reports pending advisory checks finishing after a required-check baseline", () => {
     const initial = detail({
@@ -895,6 +893,55 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("skips routine Vercel deployments but reports actionable edits to the same table", () => {
+    const updated =
+      '<relative-time datetime="2026-10-02T12:05:00.000Z">Oct 2, 2026 12:05pm UTC</relative-time>';
+    const deployment = (status: string, actions = "") =>
+      `| [app](https://vercel.com/app) | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) | ${actions} | ${updated} |`;
+    const ready = deployment(
+      "Ready",
+      "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
+    );
+    const button =
+      '<a href="https://vercel.com/vercel-agent/request-review?owner=o&repo=r&pr=1" rel="noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://agents-vade-review.vercel.sh/request-review-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://agents-vade-review.vercel.sh/request-review-light.svg"><img src="https://agents-vade-review.vercel.sh/request-review-light.svg" alt="Request Review"></picture></a>';
+    const summary: PullRequestComment = {
+      ...remark(
+        "vercel",
+        "2026-10-02T12:05:00Z",
+        `[vc]: #metadata
+The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more).
+
+| Project | Deployment | Actions | Updated |
+| :--- | :----- | :------ | :------ |
+${ready}
+${deployment("Skipped")}
+
+${button}`,
+      ),
+      kind: "issue-comment",
+      path: null,
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [summary]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+    assert.equal(first.next.remarksThrough, summary.createdAt);
+
+    for (const [routine, actionable] of [
+      [ready, deployment("Error")],
+      [ready, deployment("Ready", "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)")],
+      [ready, ready.replace(updated, "Action required")],
+      [button, `<a href="https://vercel.com/app">Action required</a> ${button}`],
+    ] as const) {
+      const edited = {
+        ...summary,
+        body: summary.body.replace(routine, actionable),
+        editedAt: "2026-10-02T12:06:00Z",
+      };
+      const report = evaluatePullRequestWatch(first.next, detail(), [edited]);
+      assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
+    }
+  });
+
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
     const codexSummary = (
       status: "running" | "completed",
@@ -1183,6 +1230,17 @@ The guide gains a section called Failed checks.
     const withoutChecks = detail({ ...host, headSha: "bbbbbbbbbb", checks: [] });
     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
+  });
+
+  it("tells an agent that holds its thread until merge that no checks reported on any host", () => {
+    const host = { capabilities: capabilities(false) };
+    assert.deepEqual(
+      anHourLater(
+        watch({ awaitingBaseline: "all", until: "merged" }),
+        detail({ ...host, checks: [] }),
+      ).flat(),
+      ["no-checks"],
+    );
   });
 });
 

@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CheckpointId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -2025,6 +2026,34 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #49150 a wake an earlier turn left unread holds every later turn for two minutes
+  it.effect("ends a turn at once when an unread inbox wake predates its prompt", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-orphan-");
+      yield* profile.writeJson(SESSION_ID, "messages", "orphan.json", {
+        id: "orphan",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        sender: `${SESSION_ID}/task-2297`,
+        timestamp: "1969-12-31T00:00:00.000Z",
+      });
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: (_payload, _options, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.msg("OK"))
+              .pipe(Effect.andThen(ctrl.emitSessionUpdate(AGY_USAGE)), Effect.as(END_TURN)),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("reply with OK");
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      assert.equal(outcome, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
@@ -3663,6 +3692,54 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* Queue.take(agy.promptCallbacks);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #67079 the detached prompt belongs to the session the rewind dropped
+  it.effect("opens a fresh session after a rewind while a detached command still runs", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-detach-rewind-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      yield* agy.harness.session.rollbackThread({
+        providerThread: agy.thread.currentProviderThread(),
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-agy-detach-rewind"),
+          appRunOrdinal: 0,
+        },
+      });
+      const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
+
+      assert.equal(agy.spawnCount(), 1);
+      assert.equal(agy.controller().cancels(), 0);
+      // The command's open prompt still keeps the process from being released.
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      // The dropped session's prompt returns while the edited message is being answered.
+      const edited = yield* fresh.startTurn("turn 1, edited", { runOrdinal: 2 });
+      yield* agy.releaseSteer;
+      assert.equal((yield* edited.awaitTerminal()).status, "completed");
+      assert.equal(agy.prompts.length, 2);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #55866 the wake turn must not keep advertising the command that woke it

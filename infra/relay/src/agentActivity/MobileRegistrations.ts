@@ -56,9 +56,17 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.payload.deviceId,
         "relay.mobile.platform": input.payload.platform,
       });
+      const registeredAt =
+        input.payload.platform === "android"
+          ? yield* DateTime.now
+          : yield* liveActivities.registrationTime({
+              userId: input.userId,
+              deviceId: input.payload.deviceId,
+            });
       yield* devices.register({ userId: input.userId, registration: input.payload });
       yield* publisher
         .replayForLiveActivityRegistration({
+          registeredAt,
           userId: input.userId,
           deviceId: input.payload.deviceId,
         })
@@ -77,9 +85,18 @@ const make = Effect.gen(function* () {
         yield* Effect.annotateCurrentSpan({
           "relay.mobile.device_id": input.payload.deviceId,
         });
-        yield* liveActivities.register({ userId: input.userId, registration: input.payload });
+        const registeredAt = yield* liveActivities.registrationTime({
+          userId: input.userId,
+          deviceId: input.payload.deviceId,
+        });
+        yield* liveActivities.register({
+          registeredAt,
+          userId: input.userId,
+          registration: input.payload,
+        });
         yield* publisher
           .replayForLiveActivityRegistration({
+            registeredAt,
             userId: input.userId,
             deviceId: input.payload.deviceId,
           })

@@ -1,9 +1,10 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -68,21 +69,18 @@ export class DeliveryAttempts extends Context.Service<
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
-// Covers both 10s APNs stages, but lets a queue retry recover after a crashed consumer.
-const DEVICE_CLAIM_LEASE_SECONDS = 60;
-const unfinished = and(
-  isNull(relayDeliveryAttempts.apnsStatus),
-  isNull(relayDeliveryAttempts.apnsReason),
-  isNull(relayDeliveryAttempts.apnsId),
-  isNull(relayDeliveryAttempts.transportError),
-);
-export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
+// Jobs expire 10 minutes after creation, so an older claim can no longer stop a repeat.
+const DELIVERY_ATTEMPT_RETENTION_MINUTES = 30;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
-// Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
-export const DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES = 4;
+// Up to ~250k rows a run, so deletes stay ahead of inserts: a 20k cap let the table grow far past
+// its retention. Pauses spread the WAL; the limit ends a run before the next 5-minute cron.
+const PRUNE_BATCH_PAUSE_MS = 2_000;
+const PRUNE_TIME_LIMIT_MS = 2 * 60_000;
+// Batches normally take ~400 ms. A slow one means the database is busy; the next run resumes.
+const PRUNE_SLOW_BATCH_MS = 2_000;
 
 function insertValues(
-  input: DeliveryAttemptInput,
+  input: DeliveryAttemptInput & { readonly sourceJobId: string },
   id: string,
   createdAt: string,
 ): typeof relayDeliveryAttempts.$inferInsert {
@@ -94,7 +92,7 @@ function insertValues(
     threadId: input.threadId,
     deviceId: input.deviceId,
     kind: input.kind,
-    sourceJobId: input.sourceJobId ?? null,
+    sourceJobId: input.sourceJobId,
     tokenSuffix: input.token?.slice(-8) ?? null,
     apnsStatus: input.apnsStatus ?? null,
     apnsReason: input.apnsReason ?? null,
@@ -128,45 +126,17 @@ const make = Effect.gen(function* () {
         ...(input.environmentId ? { "relay.environment_id": input.environmentId } : {}),
         ...(input.threadId ? { "relay.thread_id": input.threadId } : {}),
       });
-      const { userId, deviceId, kind } = input;
-      const liveActivity = kind === "live_activity_update" || kind === "live_activity_end";
-      const claim = Effect.gen(function* () {
-        let deviceBusy = false;
-        // Serialize admission only. The unfinished attempt holds the device across the HTTP call.
-        if (liveActivity && userId !== null && deviceId !== null) {
-          yield* db.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended(${`apns:${userId}:${deviceId}`}, 0))`,
-          );
-          const cutoff = DateTime.subtract(yield* DateTime.now, {
-            seconds: DEVICE_CLAIM_LEASE_SECONDS,
-          });
-          const [busy] = yield* db
-            .select({ id: relayDeliveryAttempts.id })
-            .from(relayDeliveryAttempts)
-            .where(
-              and(
-                eq(relayDeliveryAttempts.userId, userId),
-                eq(relayDeliveryAttempts.deviceId, deviceId),
-                inArray(relayDeliveryAttempts.kind, ["live_activity_update", "live_activity_end"]),
-                gt(relayDeliveryAttempts.createdAt, DateTime.formatIso(cutoff)),
-                unfinished,
-              ),
-            )
-            .limit(1);
-          deviceBusy = busy !== undefined;
-        }
+      return yield* Effect.gen(function* () {
+        const id = yield* random.uuidV4();
         const now = yield* DateTime.now;
         const createdAt = DateTime.formatIso(now);
-        if (!deviceBusy) {
-          const id = yield* random.uuidV4();
-          const inserted = yield* db
-            .insert(relayDeliveryAttempts)
-            .values(insertValues(input, id, createdAt))
-            .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
-            .returning({ id: relayDeliveryAttempts.id });
-          if (inserted.length > 0) {
-            return "claimed";
-          }
+        const inserted = yield* db
+          .insert(relayDeliveryAttempts)
+          .values(insertValues(input, id, createdAt))
+          .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
+          .returning({ id: relayDeliveryAttempts.id });
+        if (inserted.length > 0) {
+          return "claimed";
         }
 
         const existing = yield* db
@@ -192,7 +162,7 @@ const make = Effect.gen(function* () {
         ) {
           return "completed";
         }
-        if (deviceBusy || !isExpiredClaim(row.createdAt, now)) {
+        if (!isExpiredClaim(row.createdAt, now)) {
           return "in_flight";
         }
 
@@ -205,13 +175,15 @@ const make = Effect.gen(function* () {
             and(
               eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
               eq(relayDeliveryAttempts.createdAt, row.createdAt),
-              unfinished,
+              isNull(relayDeliveryAttempts.apnsStatus),
+              isNull(relayDeliveryAttempts.apnsReason),
+              isNull(relayDeliveryAttempts.apnsId),
+              isNull(relayDeliveryAttempts.transportError),
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
         return reclaimed.length > 0 ? "claimed" : "in_flight";
-      });
-      return yield* (liveActivity ? db.$client.withTransaction(claim) : claim).pipe(
+      }).pipe(
         Effect.mapError(
           (cause) =>
             new DeliveryAttemptRecordPersistenceError({
@@ -257,29 +229,44 @@ const make = Effect.gen(function* () {
     }),
     pruneExpired: Effect.gen(function* () {
       const before = DateTime.formatIso(
-        DateTime.subtract(yield* DateTime.now, { days: DELIVERY_ATTEMPT_RETENTION_DAYS }),
+        DateTime.subtract(yield* DateTime.now, { minutes: DELIVERY_ATTEMPT_RETENTION_MINUTES }),
       );
       yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.before": before });
+      const startedMs = yield* Clock.currentTimeMillis;
       let deleted = 0;
-      for (let batch = 0; batch < DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES; batch += 1) {
+      let caughtUp = false;
+      while (true) {
+        const batchStartedMs = yield* Clock.currentTimeMillis;
         const rows = yield* db
           .delete(relayDeliveryAttempts)
           .where(
             inArray(
-              relayDeliveryAttempts.id,
+              relayDeliveryAttempts.sourceJobId,
               // The Worker's db is a proxy whose builders render as nothing inside another query.
               new QueryBuilder()
-                .select({ id: relayDeliveryAttempts.id })
+                .select({ sourceJobId: relayDeliveryAttempts.sourceJobId })
                 .from(relayDeliveryAttempts)
                 .where(lt(relayDeliveryAttempts.createdAt, before))
                 .limit(DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE),
             ),
           )
-          .returning({ id: relayDeliveryAttempts.id });
+          .returning({ sourceJobId: relayDeliveryAttempts.sourceJobId });
         deleted += rows.length;
-        if (rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE) break;
+        caughtUp = rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE;
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (
+          caughtUp ||
+          nowMs - batchStartedMs >= PRUNE_SLOW_BATCH_MS ||
+          nowMs - startedMs >= PRUNE_TIME_LIMIT_MS
+        ) {
+          break;
+        }
+        yield* Effect.sleep(PRUNE_BATCH_PAUSE_MS);
       }
-      yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.deleted": deleted });
+      yield* Effect.annotateCurrentSpan({
+        "relay.delivery_attempts_prune.deleted": deleted,
+        "relay.delivery_attempts_prune.caught_up": caughtUp,
+      });
       return deleted;
     }).pipe(
       Effect.mapError(
