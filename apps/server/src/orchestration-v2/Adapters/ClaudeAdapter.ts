@@ -1025,6 +1025,16 @@ export class ClaudeAppendSystemPromptMissingValueError extends Schema.TaggedErro
   }
 }
 
+class ClaudeSessionTooLargeToForkError extends Schema.TaggedError<ClaudeSessionTooLargeToForkError>()(
+  "ClaudeSessionTooLargeToForkError",
+  { sizeBytes: Schema.Number },
+) {
+  override get message(): string {
+    return `the Claude session is too large to fork: its file is ${(this.sizeBytes / 1024 ** 3).toFixed(1)} GiB and must be under 2 GiB`;
+  }
+}
+
+const isClaudeSessionTooLargeToForkError = Schema.is(ClaudeSessionTooLargeToForkError);
 const isClaudeAgentSdkQueryRunnerError = Schema.is(ClaudeAgentSdkQueryRunnerError);
 
 const isClaudeConversationNotFound = (cause: Cause.Cause<ClaudeAgentSdkQueryRunnerError>) => {
@@ -20274,6 +20284,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
               yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
+              // Checked before the cursor lookup, which streams the whole file.
+              const sizeBytes = yield* locateClaudeTranscript(sourceNativeThreadId).pipe(
+                Effect.flatMap((transcriptPath) =>
+                  transcriptPath === undefined
+                    ? Effect.succeed(0)
+                    : Effect.map(fileSystem.stat(transcriptPath), ({ size }) => Number(size)),
+                ),
+                Effect.orElseSucceed(() => 0),
+              );
+              if (sizeBytes > CLAUDE_FORK_MAX_TRANSCRIPT_BYTES) {
+                return yield* new ClaudeSessionTooLargeToForkError({ sizeBytes });
+              }
               const recordedCursor = yield* resolveClaudeForkUpToMessageId(forkInput);
               const upToMessageId =
                 recordedCursor === undefined
@@ -20335,6 +20357,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       driver: CLAUDE_PROVIDER,
                       providerThreadId: forkInput.sourceProviderThread.id,
                       cause,
+                      ...(isClaudeSessionTooLargeToForkError(cause) ? { permanent: true } : {}),
                     }),
                 ),
               ),

@@ -52,8 +52,9 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 declare module "node:sqlite" {
@@ -4854,6 +4855,80 @@ it.effect.each<{
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("a fork that can never succeed starts fresh without a retry", () => {
+  const calls: Array<string | null | undefined> = [];
+  const layer = makeTestLayer(undefined, {
+    ...liveSessionAdapter,
+    openSession: (input) =>
+      liveSessionAdapter.openSession(input).pipe(
+        Effect.map((session) => ({
+          ...session,
+          forkThread: (fork) => {
+            calls.push("fork");
+            return Effect.fail(
+              new ProviderAdapter.ProviderAdapterForkThreadError({
+                driver: adapter.driver,
+                providerThreadId: fork.sourceProviderThread.id,
+                cause: "the session is too large",
+                permanent: true,
+              }),
+            );
+          },
+          ensureThread: ({ threadId }) =>
+            Effect.map(DateTime.now, (now) =>
+              makeProviderThread(threadId, ProviderThreadId.make("provider-thread:fresh"), now, {
+                providerSessionId: input.providerSessionId,
+                nativeThreadRef: {
+                  driver: adapter.driver,
+                  nativeId: "native:fresh",
+                  strength: "strong",
+                },
+              }),
+            ),
+          startTurn: (turn) =>
+            Effect.sync(() => {
+              calls.push(turn.providerThread.nativeThreadRef?.nativeId);
+            }),
+        })),
+      ),
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { threadId, run } = yield* forkSourceThread();
+    const targetThreadId = ThreadId.make("thread:permanent-fork-target");
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("fork-permanent-failure"),
+      sourceThreadId: threadId,
+      targetThreadId,
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-permanent-failure"),
+      threadId: targetThreadId,
+      messageId: MessageId.make("message:permanent-failure"),
+      text: "What changed?",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}`;
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    assert.deepEqual(calls, ["fork", "native:fresh"]);
+    const { turnItems } = yield* projections.getThreadRecords(targetThreadId, ["turnItems"]);
+    assert.include(
+      turnItems.find((item) => item.type === "system_notice")?.message,
+      "the session is too large",
+    );
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
   Effect.gen(function* () {

@@ -309,6 +309,7 @@ function unsettledStoppedProviderTurn(
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+const isProviderAdapterForkThreadError = Schema.is(ProviderAdapter.ProviderAdapterForkThreadError);
 const isProviderAdapterOpenSessionError = Schema.is(
   ProviderAdapter.ProviderAdapterOpenSessionError,
 );
@@ -2743,9 +2744,11 @@ export const layer: Layer.Layer<
               }),
             );
             if (forked._tag === "Success") return forked.success;
-            if (input.willRetry === true) return yield* forked.failure;
+            const permanent =
+              isProviderAdapterForkThreadError(forked.failure) && forked.failure.permanent === true;
+            if (input.willRetry === true && !permanent) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
-            // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
+            // Retries are spent (e.g. the source's native session is gone) or pointless: start fresh with portable history.
             yield* Effect.logWarning("Starting a native fork in a fresh native session", {
               driver: session.driver,
               providerThreadId: providerThread.id,

@@ -476,6 +476,8 @@ export class ProviderAdapterForkThreadError extends Schema.TaggedError<ProviderA
     driver: ProviderDriverKind,
     providerThreadId: ProviderThreadId,
     cause: Schema.optional(Schema.Defect()),
+    /** The same fork can never succeed, so a retry would only delay the fallback. */
+    permanent: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
