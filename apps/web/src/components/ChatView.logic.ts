@@ -1,4 +1,5 @@
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { RunState } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -422,6 +423,8 @@ export function resolveDraftHeroState(input: {
 export type HeldThreadTimeline<T extends readonly unknown[]> = {
   threadKey: string | null;
   entries: T;
+  /** The run `entries` end at, so a later opening can tell they are behind the thread shell. */
+  endRun?: RunState | null;
 };
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
@@ -462,6 +465,10 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
     return null;
   }
   return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+}
+
+export function peekRememberedThreadTimelineEndRun(threadKey: string | null): RunState | null {
+  return threadKey === null ? null : (rememberedThreadTimelines.get(threadKey)?.endRun ?? null);
 }
 
 export function resetHeldThreadTimeline(): void {

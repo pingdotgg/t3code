@@ -55,6 +55,24 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /**
+   * A thread kept in memory reopens as "live" before its stream has answered. Set until the
+   * stream confirms the kept messages or brings the ones they lack.
+   */
+  readonly catchUpPending?: boolean;
+}
+
+/**
+ * Whether the thread's messages still wait for the stream to confirm them. With a sidebar row
+ * that is ahead of them (`isDetailBehindShell`) on a connected environment, a screen opening at
+ * the thread's end keeps them out of sight: painting them shows the old end, then jumps. Ask per
+ * opening and stop at the first `false`, because a live thread's row can lead its messages.
+ */
+export function isThreadCatchingUp(
+  state: Pick<EnvironmentThreadState, "status" | "error" | "catchUpPending">,
+): boolean {
+  if (state.status === "deleted" || Option.isSome(state.error)) return false;
+  return state.status !== "live" || state.catchUpPending === true;
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

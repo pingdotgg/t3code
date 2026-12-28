@@ -36,6 +36,7 @@ import {
   backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
+  deriveLatestThreadRun,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
@@ -136,6 +137,10 @@ import {
   unconfirmedEnvironmentAtom,
   visitThread,
 } from "../../state/threads.ts";
+import {
+  type RunState,
+  rowsEndBehindShell,
+} from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
@@ -1445,6 +1450,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           hasWorktree={shell?.worktreePath != null}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
+          shellRun={shellRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
@@ -1541,6 +1547,8 @@ interface ThreadTimelinePaneProps {
   readonly hasWorktree: boolean;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
+  /** The thread shell's latest run; see rowsEndBehindShell. */
+  readonly shellRun: RunState | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
   readonly hasSubagents: boolean;
@@ -1565,6 +1573,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasWorktree,
     syncingMessages,
     latestRun,
+    shellRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
     hasSubagents,
@@ -1754,8 +1763,26 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     readonly entries: ReadonlyMap<string, string>;
   } | null>(null);
 
+  // Rows kept from the last visit can end before the thread does. While the stream that brings
+  // the rest is on its way they stay out of the list, or the old end paints and then jumps. Once
+  // the list has shown rows it keeps them: a live shell can lead its detail.
+  const catchingUp = useAtomValue(environmentThreadDetails.catchingUpAtom(threadRef));
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
+  const oldEndHeld =
+    catchingUp &&
+    connected &&
+    jumpId === null &&
+    !openAtLastUserMessage &&
+    projection !== null &&
+    rowsEndBehindShell(deriveLatestThreadRun(projection), shellRun);
+  const [shown, setShown] = useState(false);
+  if (!oldEndHeld && !shown && items.length > 0) setShown(true);
+  const holdRows = oldEndHeld && !shown;
+
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
+    if (holdRows) return;
     const feed = buildThreadFeed(items, {
       ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
       cache: feedCache,
@@ -2101,6 +2128,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasSubagents,
     historyError,
     historyLoading,
+    holdRows,
     items,
     jumpAnchor,
     jumpId,

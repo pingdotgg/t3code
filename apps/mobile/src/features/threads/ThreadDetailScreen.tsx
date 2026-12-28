@@ -207,6 +207,12 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
+import { deriveLatestThreadRun } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  type RunState,
+  rowsEndBehindShell,
+} from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { environmentPresentations } from "../../state/presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -477,6 +483,14 @@ const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
 
+const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("mobile-thread-catching-up:empty"),
+);
+const OLD_END_HELD_FEED = {
+  feed: [] as ReadonlyArray<ThreadFeedEntry>,
+  contentPresentation: { kind: "loading" } as const,
+};
+
 const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some(
     ({ item }) =>
@@ -493,13 +507,37 @@ const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleT
 function ThreadTimelineFeed(
   props: Omit<ComponentProps<typeof ThreadFeed>, "feed"> & {
     readonly pendingCreationMessage: QueuedThreadMessage | null;
+    /** The thread shell's latest run; see rowsEndBehindShell. */
+    readonly shellRun: RunState | null;
+    /** False when the feed opens at a message instead of its end. */
+    readonly opensAtEnd: boolean;
   },
 ) {
-  const { pendingCreationMessage, ...feedProps } = props;
+  const { pendingCreationMessage, shellRun, opensAtEnd, ...feedProps } = props;
   const resolve = useMessages();
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
   const structure = useQuietThreadStructure(feedProps.detailRef);
+  // Rows kept from the last visit can end before the thread does. While the stream that brings
+  // the rest is on its way they stay out of the feed, or the old end paints and then jumps. Once
+  // the feed has shown rows it keeps them: a live shell can lead its detail.
+  const catchingUp = useAtomValue(
+    feedProps.detailRef === null
+      ? NOT_CATCHING_UP_ATOM
+      : environmentThreadDetails.catchingUpAtom(feedProps.detailRef),
+  );
+  const connected = useAtomValue(
+    environmentPresentations.connectionPhaseAtom(feedProps.environmentId),
+    (phase) => phase === "connected",
+  );
+  const oldEndHeld =
+    catchingUp &&
+    connected &&
+    opensAtEnd &&
+    structure !== null &&
+    rowsEndBehindShell(deriveLatestThreadRun(structure.projection), shellRun);
+  const [shown, setShown] = useState(false);
+  if (!oldEndHeld && !shown && timelineVisibleTurnItems.length > 0) setShown(true);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const threadKey = scopedThreadKey(feedProps.environmentId, feedProps.threadId);
   const hasAcknowledgedForThread = acknowledgedMessages.some(
@@ -545,7 +583,7 @@ function ThreadTimelineFeed(
   return (
     <ThreadFeed
       {...feedProps}
-      feed={feed}
+      {...(oldEndHeld && !shown ? OLD_END_HELD_FEED : { feed })}
       cutOffRun={cutOffRun(
         feedProps.historyControls?.hasMoreHistory ? timelineVisibleTurnItems[0]?.item : undefined,
         structure?.projection.runs ?? [],
@@ -1960,6 +1998,8 @@ function ThreadDetailBody(
                     <ThreadTimelineFeed
                       {...feedProps}
                       pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      shellRun={props.selectedThread.latestRun}
+                      opensAtEnd={jumpMessageId === null && !openAtLastUserMessage}
                     />
                   )}
                 </McpServerIconsProvider>

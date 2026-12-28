@@ -70,7 +70,7 @@ export function runOutcomeText(
   }
 }
 
-interface RunState {
+export interface RunState {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
 }
@@ -85,6 +85,17 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
     shellRun !== null &&
     (detailRun?.runId !== shellRun.runId || detailRun.status !== shellRun.status)
   );
+}
+
+/**
+ * Whether rows that end at `rowsRun` stop short of the thread's end: the thread shell shows a
+ * later run or state, or the run was still working when the rows were kept. False without rows.
+ */
+export function rowsEndBehindShell(rowsRun: RunState | null, shellRun: RunState | null) {
+  if (rowsRun === null) return false;
+  const working =
+    rowsRun.status === "preparing" || rowsRun.status === "starting" || rowsRun.status === "running";
+  return working || isDetailBehindShell(rowsRun, shellRun);
 }
 
 /**

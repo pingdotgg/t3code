@@ -755,6 +755,39 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
       }).pipe(Effect.scoped),
   );
 
+  // Screens keep a reopened thread's stale rows hidden until the catch-up ends, so an empty one ends too.
+  it.effect("ends a warm resume's catch-up when the replay holds nothing", () =>
+    Effect.gen(function* () {
+      const caughtUp = yield* Deferred.make<EnvironmentThreadState>();
+      const harness = yield* makeDeltaHarness(
+        () =>
+          Stream.concat(
+            Stream.succeed<OrchestrationV2ThreadStreamItem>({ kind: "synchronized" }),
+            Stream.never,
+          ),
+        {
+          resumeCache: {
+            owner: undefined,
+            snapshot: {
+              state: {
+                ...EMPTY_ENVIRONMENT_THREAD_STATE,
+                data: Option.some(streamingProjection("Hello")),
+                status: "live",
+                sequence: 11,
+              },
+              sequence: 11,
+              persisted: true,
+            },
+          },
+          onObserved: (value) =>
+            value.catchUpPending === false ? Deferred.succeed(caughtUp, value) : Effect.void,
+        },
+      );
+      expect((yield* Deferred.await(caughtUp)).status).toBe("live");
+      expect(harness.statusesAtSubscribe[0]).toBe("live");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "drops live to synchronizing when a warm resume receives a mismatched delta and synchronized in one chunk",
     () =>

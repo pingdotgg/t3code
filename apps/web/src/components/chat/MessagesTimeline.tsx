@@ -319,6 +319,8 @@ interface MessagesTimelineProps {
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
   detailBehindShell?: boolean;
+  /** The rows end before the thread does and the rest is on its way; see ThreadTimeline. */
+  oldEndHeld?: boolean;
   runningRunId?: RunId | null;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
@@ -464,6 +466,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
+  oldEndHeld = false,
   runningRunId = null,
   turnDiffSummaries,
   routeThreadKey,
@@ -2004,6 +2007,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   anchorLastUserMessage &&
                   restoreRowIndex >= 0 &&
                   alignedThreadKey !== listIdentityKey &&
+                  "invisible",
+                // A reader who left the end, or is being taken to a row, keeps the rows in view.
+                oldEndHeld &&
+                  !opensAwayFromEnd &&
+                  !findActive &&
+                  citationRequest === null &&
                   "invisible",
               )}
               ListHeaderComponent={listHeader}

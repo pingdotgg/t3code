@@ -74,6 +74,7 @@ const EMPTY_THREAD_WORKSPACE_ATOM = Atom.make(null).pipe(
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
 );
+const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(Atom.withLabel("web-thread-catching-up:empty"));
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pipe(
   Atom.withLabel("web-thread-status:empty"),
 );
@@ -393,6 +394,13 @@ export function useThreadUpdatedAt(ref: ScopedThreadRef | null): DateTime.Utc | 
 export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadStatus {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_STATUS_ATOM : environmentThreadDetails.statusAtom(ref),
+  );
+}
+
+/** See isThreadCatchingUp. */
+export function useThreadCatchingUp(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(ref),
   );
 }
 

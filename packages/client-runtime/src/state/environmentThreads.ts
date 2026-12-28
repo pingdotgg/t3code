@@ -293,6 +293,7 @@ function onlyOpenStatsChanged(
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
+    catchUpPending: value.status === "live" && Option.isSome(value.data),
     data: Option.map(value.data, restoreCachedProjectionVisibility),
     status:
       value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
@@ -1041,6 +1042,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             {
               ...current,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
+              ...(liveAfterBatch ? { catchUpPending: false } : {}),
               sequence: committedSequence,
             },
           ];
@@ -1129,9 +1131,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
+        (current.status !== "live" || current.catchUpPending === true) &&
         Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+          ? Option.some({ ...current, status: "live" as const, catchUpPending: false })
           : Option.none(),
       );
       return;
@@ -1976,8 +1978,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
  * The sync starts with the first reader and stops as soon as the last one leaves; its resume
- * snapshot outlives it for the thread snapshot idle TTL, so a warm return paints at once and
- * catches up from its cursor.
+ * snapshot outlives it for the thread snapshot idle TTL, so a warm return catches up from its
+ * cursor and paints at once unless the thread shell shows its rows are behind.
  */
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
