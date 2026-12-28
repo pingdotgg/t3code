@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -210,23 +211,40 @@ const make = Effect.gen(function* () {
     );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
     // Not the full status, which scans the whole checkout.
-    if (
-      projectIsRepository &&
-      (yield* gitWorkflow
-        .repositoryRoot(projectCwd)
-        .pipe(asOperationFailed("Unable to read the project's repository"))) === null
-    ) {
+    const [repositoryRoot, branches] = projectIsRepository
+      ? yield* Effect.all(
+          [
+            gitWorkflow
+              .repositoryRoot(projectCwd)
+              .pipe(asOperationFailed("Unable to read the project's repository")),
+            Effect.all(
+              {
+                local: gitWorkflow
+                  .listLocalBranchNames(projectCwd)
+                  .pipe(asOperationFailed("Unable to list branches")),
+                current:
+                  input.baseRef === undefined
+                    ? gitWorkflow
+                        .currentBranch(projectCwd)
+                        .pipe(asOperationFailed("Unable to read the current branch"), Effect.result)
+                    : Effect.succeed(Result.succeed(null)),
+              },
+              { concurrency: "unbounded" },
+            ).pipe(Effect.result),
+          ],
+          { concurrency: "unbounded" },
+        )
+      : [null, Result.succeed({ local: [], current: Result.succeed(null) })];
+    if (projectIsRepository && repositoryRoot === null) {
       return yield* failure(
         "invalid_request",
         `Project workspace '${projectCwd}' is not a git repository.`,
       );
     }
 
-    const localBranchNames = projectIsRepository
-      ? yield* gitWorkflow
-          .listLocalBranchNames(projectCwd)
-          .pipe(asOperationFailed("Unable to list branches"))
-      : [];
+    // Outside a repository the branch reads fail too, so their errors wait for the checks they
+    // used to follow.
+    const { local: localBranchNames, current } = yield* Effect.fromResult(branches);
     if (localBranchNames.includes(input.branch)) {
       const existingRef = yield* gitWorkflow
         .listRefs({ cwd: projectCwd, query: input.branch, refKind: "local" })
@@ -252,9 +270,7 @@ const make = Effect.gen(function* () {
       // Each repository starts from its own default branch.
       baseRef = "HEAD";
     } else if (baseRef === undefined) {
-      const currentBranch = yield* gitWorkflow
-        .currentBranch(projectCwd)
-        .pipe(asOperationFailed("Unable to read the current branch"));
+      const currentBranch = yield* Effect.fromResult(current);
       if (currentBranch === null) {
         return yield* failure(
           "invalid_request",

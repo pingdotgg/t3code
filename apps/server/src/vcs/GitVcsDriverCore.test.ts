@@ -9193,6 +9193,132 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each([{ stages: false }, { stages: true }])(
+      "returns a new worktree before its index refresh, which keeps a later index (staged: $stages)",
+      ({ stages }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          // As after installing Git LFS: a filter that none of this checkout's files uses.
+          yield* git(cwd, ["config", "filter.unused.clean", "cat"]);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const refreshesCopy = yield* Deferred.make<boolean>();
+          const finishRefresh = yield* Deferred.make<void>();
+          const refreshEnded = yield* Deferred.make<void>();
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (ChildProcess.isStandardCommand(command) && command.args.includes("--refresh")) {
+                yield* Deferred.succeed(
+                  refreshesCopy,
+                  command.options.env?.GIT_INDEX_FILE !== undefined,
+                );
+                yield* Deferred.await(finishRefresh);
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              // Deleting its private copy is the last thing a refresh does.
+              remove: (target, options) =>
+                fs
+                  .remove(target, options)
+                  .pipe(
+                    Effect.ensuring(
+                      path.basename(target).startsWith("index.")
+                        ? Deferred.succeed(refreshEnded, undefined)
+                        : Effect.void,
+                    ),
+                  ),
+            }),
+            Effect.provide(layerServerConfig),
+          );
+          // Past every file timestamp, so the refresh does not wait on the test clock.
+          yield* TestClock.setTime(Date.UTC(2100, 0));
+          const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "background");
+
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/background-refresh",
+          });
+
+          const indexPath = yield* git(worktreePath, ["rev-parse", "--git-path", "index"]);
+          assert.isTrue(yield* Deferred.await(refreshesCopy));
+          if (stages) {
+            yield* writeTextFile(worktreePath, "staged.txt", "staged\n");
+            yield* git(worktreePath, ["add", "staged.txt"]);
+          }
+          const before = yield* fs.stat(indexPath);
+          yield* Deferred.succeed(finishRefresh, undefined);
+          yield* Deferred.await(refreshEnded);
+
+          const after = yield* fs.stat(indexPath);
+          assert.equal(Option.getOrThrow(after.ino) === Option.getOrThrow(before.ino), stages);
+          assert.isFalse(yield* fs.exists(`${indexPath}.lock`));
+          assert.equal(
+            yield* git(worktreePath, ["status", "--porcelain"]),
+            stages ? "A  staged.txt" : "",
+          );
+        }).pipe(Effect.scoped),
+    );
+
+    // A filter that admits one process at a time fails the Git command that meets a refresh.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "finishes the index refresh before returning a worktree whose files use a clean filter",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const path = yield* Path.Path;
+          const busy = path.join(yield* makeTmpDir("git-filter-"), "busy");
+          const serial = `sh -c 'mkdir "$0" || exit 1; sleep 0.2; cat; rmdir "$0"' '${busy}'`;
+          yield* git(cwd, ["config", "filter.serial.clean", serial]);
+          yield* git(cwd, ["config", "filter.serial.smudge", "cat"]);
+          yield* git(cwd, ["config", "filter.serial.required", "true"]);
+          yield* writeTextFile(cwd, ".gitattributes", "*.txt filter=serial\n");
+          yield* writeTextFile(cwd, "filtered.txt", "filtered\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "Filter text files"]);
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const refreshedCopy = yield* Ref.make<ReadonlyArray<boolean>>([]);
+          const spawner = ChildProcessSpawner.make((command) =>
+            (ChildProcess.isStandardCommand(command) && command.args.includes("--refresh")
+              ? Ref.update(refreshedCopy, (copies) => [
+                  ...copies,
+                  command.options.env?.GIT_INDEX_FILE !== undefined,
+                ])
+              : Effect.void
+            ).pipe(Effect.andThen(delegate.spawn(command))),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+          yield* TestClock.setTime(Date.UTC(2100, 0));
+          const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "filtered");
+
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/filtered-refresh",
+          });
+
+          const copies = yield* Ref.get(refreshedCopy);
+          assert.isAbove(copies.length, 0);
+          assert.notInclude(copies, true);
+          // The setup script and the first checkpoint run the filter next, and find it free.
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+          yield* git(worktreePath, ["add", "-A"]);
+        }).pipe(Effect.scoped),
+    );
+
     // regression: #28354 a failed worktree add left its new branch behind and blocked retries
     it.effect("removes the new branch when the worktree cannot be added", () =>
       Effect.gen(function* () {

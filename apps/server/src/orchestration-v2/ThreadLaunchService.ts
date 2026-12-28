@@ -847,29 +847,39 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
         const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
-        if (runId !== null) {
-          yield* threads
-            .dispatch({
-              type: "prepared-run.progress",
-              commandId: CommandId.make(`${input.commandId}:progress:worktree`),
-              threadId,
-              runId,
-              phase: "worktree",
-            })
-            .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-        }
         const requestedBaseRef = input.workspaceStrategy.baseRef;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
-        const remote =
-          input.workspaceStrategy.startFromOrigin === true && projectIsRepository
-            ? yield* git
-                .resolveWorktreeBaseRemote({
-                  cwd: project.workspaceRoot,
-                  refName: input.workspaceStrategy.baseRef,
-                })
-                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
-            : null;
+        // The remote is only read, so it resolves while the progress is recorded. A failed
+        // dispatch is still the error reported.
+        const [, resolvedRemote] = yield* Effect.all(
+          [
+            runId === null
+              ? Effect.void
+              : threads
+                  .dispatch({
+                    type: "prepared-run.progress",
+                    commandId: CommandId.make(`${input.commandId}:progress:worktree`),
+                    threadId,
+                    runId,
+                    phase: "worktree",
+                  })
+                  .pipe(Effect.mapError(mapError(input, "update-thread", threadId))),
+            input.workspaceStrategy.startFromOrigin === true && projectIsRepository
+              ? git
+                  .resolveWorktreeBaseRemote({
+                    cwd: project.workspaceRoot,
+                    refName: requestedBaseRef,
+                  })
+                  .pipe(
+                    Effect.mapError(mapError(input, "provision-worktree", threadId)),
+                    Effect.result,
+                  )
+              : Effect.succeed(Result.succeed(null)),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const remote = yield* Effect.fromResult(resolvedRemote);
         const shouldFetch = remote !== null;
         yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
         let fetchedBase = false;
