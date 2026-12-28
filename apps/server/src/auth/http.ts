@@ -289,7 +289,7 @@ export const layerAuthenticatedAuth = Layer.effect(
             scopes: new Set(session.scopes),
           }),
         );
-        return yield* session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT
+        return yield* EnvironmentAuth.isCloudConnectSubject(session.subject)
           ? traceAuthenticatedRelayRequest(handler, { startTime, endTime })
           : handler;
       }).pipe(Effect.catchTags({ EnvironmentAuthInvalidError: appendDpopChallengeOnUnauthorized }));

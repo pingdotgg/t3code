@@ -4,6 +4,12 @@ import type {
   EnvironmentCloudRelayConfigResult,
 } from "@t3tools/contracts/environmentHttp";
 import {
+  CABRICODE_CLOUD_REVOKE_TYP,
+  type CabriCodeRevokeActorRequest,
+  type CabriCodeRevokeActorResponse,
+  RelayCloudRevokeActorProofPayload,
+} from "@t3tools/contracts/cabricodeEnvironment";
+import {
   isManagedTunnelProviderKind,
   RelayCloudEnvironmentHealthProofPayload,
   type RelayCloudEnvironmentHealthRequest,
@@ -103,6 +109,7 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CabricodeActors from "./cabricodeActors.ts";
 import { relayUrlConfig } from "./publicConfig.ts";
 import {
   filterRelayResponse,
@@ -119,17 +126,22 @@ import {
   managedEndpointRuntimeConfigsMatch,
   parseManagedEndpointLocalOrigin,
 } from "./linkChecks.ts";
+import * as TurnAttributionStore from "./TurnAttributionStore.ts";
 import { desktopUpdateRestartPending, pendingUpdateHandoffExists } from "./updateHandoff.ts";
 
 const CLOUD_MINT_NONCE_PREFIX = "cloud-mint-nonce-";
 const CLOUD_MINT_JTI_PREFIX = "cloud-mint-jti-";
 const CLOUD_HEALTH_NONCE_PREFIX = "cloud-health-nonce-";
 const CLOUD_HEALTH_JTI_PREFIX = "cloud-health-jti-";
+const CLOUD_REVOKE_NONCE_PREFIX = "cloud-revoke-nonce-";
+const CLOUD_REVOKE_JTI_PREFIX = "cloud-revoke-jti-";
 export const CLOUD_REPLAY_MARKER_PREFIXES = [
   CLOUD_MINT_NONCE_PREFIX,
   CLOUD_MINT_JTI_PREFIX,
   CLOUD_HEALTH_NONCE_PREFIX,
   CLOUD_HEALTH_JTI_PREFIX,
+  CLOUD_REVOKE_NONCE_PREFIX,
+  CLOUD_REVOKE_JTI_PREFIX,
 ] as const;
 const MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT = Duration.minutes(2);
 const RELAY_CONFIG_FIELD_MESSAGES = {
@@ -196,7 +208,7 @@ export class CloudLinkAuthorizationMissingError extends Schema.TaggedError<Cloud
   }
 }
 
-const SignedRelayRequest = Schema.Literals(["health", "mint"]);
+const SignedRelayRequest = Schema.Literals(["health", "mint", "revoke"]);
 
 export class CloudLinkProofRejectedError extends Schema.TaggedError<CloudLinkProofRejectedError>()(
   "CloudLinkProofRejectedError",
@@ -268,6 +280,7 @@ const INTERNAL_OPERATION_MESSAGES = {
   "persist-preferences": "Could not persist environment cloud preferences.",
   "answer-health": "Could not answer cloud health request.",
   "issue-credential": "Could not issue cloud connection credential.",
+  "revoke-actor": "Could not end cloud access to this environment.",
 } as const;
 
 export class CloudLinkInternalError extends Schema.TaggedError<CloudLinkInternalError>()(
@@ -497,6 +510,18 @@ export class CloudLink extends Context.Service<
       | EnvironmentAuth.ServerAuthInternalError
       | ManagedLimits.ManagedPolicyRefusedError
     >;
+    /** Ends the sessions and unspent credentials of the people a signed cloud proof names. */
+    readonly revokeActor: (
+      request: CabriCodeRevokeActorRequest,
+    ) => Effect.Effect<
+      CabriCodeRevokeActorResponse,
+      | CloudLinkProofRejectedError
+      | CloudLinkProofReplayedError
+      | CloudLinkProofUnavailableError
+      | CloudLinkInternalError
+      | EnvironmentAuth.ServerAuthInternalError
+      | ManagedLimits.ManagedPolicyRefusedError
+    >;
     readonly reconcileDesiredLinkIfStillDesired: (
       localOrigin: string,
     ) => Effect.Effect<
@@ -577,6 +602,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const attribution = yield* Effect.serviceOption(TurnAttributionStore.TurnAttributionStore);
 
   // Relay-signed text must not name a file directly; a digest is also a fixed, safe length.
   // Untraced: it runs twice per proof inside the health and mint spans.
@@ -803,6 +829,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     );
   });
 
+  /** The owner's too: on a machine someone else links next, they would pass for the new owner. */
+  const endCloudSessions = Effect.forEach(
+    [CabricodeActors.LINK_OWNER, CabricodeActors.ALL_GRANTEES],
+    environmentAuth.revokeCloudActor,
+    { discard: true },
+  ).pipe(Effect.catch(internalError("revoke-actor")));
+
   const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(function* (
     payload: RelayEnvironmentConfigRequest,
     options?: {
@@ -827,6 +860,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           },
         });
       }
+      const linkedUserId = yield* secrets.get(CLOUD_LINKED_USER_ID);
       // Only an explicit link replaces a revoked one: a clock-skew 401 can mark a live link revoked.
       if (options?.replaceRevokedLink === true) {
         const [revoked, previousUserId] = yield* Effect.all([
@@ -883,6 +917,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       );
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
+      }
+      // A revoked link, or one the CLI cleared, never went through `unlink`.
+      if (
+        Option.isNone(linkedUserId) ||
+        bytesToString(linkedUserId.value) !== payload.cloudUserId
+      ) {
+        yield* endCloudSessions;
       }
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
@@ -1552,6 +1593,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             // Also when the caller gives up: once the credential may be gone, its owed activity goes.
           ).pipe(Effect.ensuring(forgetAwarenessLink));
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+          // After the link is gone, so nobody can be let in again behind the sweep.
+          yield* endCloudSessions;
           return {
             hostRequest,
             result: {
@@ -1839,12 +1882,26 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         return yield* new CloudLinkProofReplayedError({ request: "mint" });
       }
 
+      const classified = CabricodeActors.classifyCloudActor(proof);
+      if (Option.isNone(classified)) {
+        return yield* new CloudLinkProofRejectedError({ request: "mint" });
+      }
+      const actor = classified.value;
+      if (Option.isSome(attribution)) {
+        yield* attribution.value.upsertAuthor({
+          userId: actor.userId,
+          displayName: proof.actorDisplayName ?? null,
+        });
+      }
+
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.catch(internalError("issue-credential")),
       );
       const issued = yield* environmentAuth.issueConnectCredential({
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
+        subject: actor.subject,
+        scopes: actor.scopes,
       });
       const responsePayload = {
         iss: `t3-env:${environmentId}`,
@@ -1857,6 +1914,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         clientProofKeyThumbprint: proof.clientProofKeyThumbprint,
         requestNonce: proof.nonce,
         credential: issued.credential,
+        ...(proof.actorUserId === undefined ? {} : { actorUserId: proof.actorUserId }),
+        ...(proof.grantAccessLevel === undefined
+          ? {}
+          : { grantAccessLevel: proof.grantAccessLevel }),
       } satisfies RelayEnvironmentMintResponseProofPayload;
       const responseProof = yield* signingKey
         .sign({
@@ -1878,6 +1939,62 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       } satisfies RelayEnvironmentMintResponse;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("issue-credential")),
+  );
+
+  const revokeActor = Effect.fn("environment.cloud.revokeActor")(
+    function* (request: CabriCodeRevokeActorRequest) {
+      const storedIssuer = yield* secrets.get(RELAY_ISSUER_SECRET);
+      const relayIssuer = Option.isSome(storedIssuer)
+        ? storedIssuer
+        : yield* secrets.get(RELAY_URL_SECRET);
+      if (Option.isNone(relayIssuer)) {
+        return yield* new EnvironmentAuth.ServerAuthCloudRelayIssuerMissingError({});
+      }
+      const environmentId = yield* environment.getEnvironmentId;
+      const linkedCloudUserId = yield* readInstalledCloudUserId;
+      const now = yield* DateTime.now;
+      const verified = yield* mintKeys.verify(RelayCloudRevokeActorProofPayload, {
+        token: request.proof,
+        typ: CABRICODE_CLOUD_REVOKE_TYP,
+        issuer: normalizeRelayIssuer(bytesToString(relayIssuer.value)),
+        audience: `t3-env:${environmentId}`,
+      });
+      if (verified._tag === "Unavailable") {
+        return yield* new CloudLinkProofUnavailableError({ request: "revoke" });
+      }
+      const claims = CloudMintKeys.verifiedClaims(verified);
+      if (
+        Option.isNone(claims) ||
+        claims.value.environmentId !== environmentId ||
+        claims.value.sub !== linkedCloudUserId ||
+        !hasBoundedCloudProofLifetime({
+          ...claims.value,
+          nowSeconds: Math.floor(now.epochMilliseconds / 1_000),
+        }) ||
+        !hasExactScope({ scopes: claims.value.scope, expected: "environment:revoke-actor" })
+      ) {
+        return yield* new CloudLinkProofRejectedError({ request: "revoke" });
+      }
+      const proof = claims.value;
+
+      const consumedReplayGuards = yield* consumeCloudReplayGuards({
+        secrets,
+        names: [
+          yield* replayMarkerName(CLOUD_REVOKE_JTI_PREFIX, proof.jti),
+          yield* replayMarkerName(CLOUD_REVOKE_NONCE_PREFIX, proof.nonce),
+        ],
+        value: stringToBytes(DateTime.formatIso(now)),
+      });
+      if (!consumedReplayGuards) {
+        return yield* new CloudLinkProofReplayedError({ request: "revoke" });
+      }
+
+      const revoked = yield* environmentAuth.revokeCloudActor(
+        CabricodeActors.revocationTarget(proof),
+      );
+      return { ok: true, ...revoked } satisfies CabriCodeRevokeActorResponse;
+    },
+    Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("revoke-actor")),
   );
 
   if (!ManagedLimits.allowsConnect(managedPolicy)) {
@@ -1907,6 +2024,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       updateLiveActivityPreference: refused,
       answerHealthRequest: refused,
       mintCredential: refused,
+      revokeActor: refused,
       reconcileDesiredLinkIfStillDesired: notDesired,
       linkFromHostRequest: refused,
       registerManagedTunnelRecovery: notLinked,
@@ -1925,6 +2043,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     updateLiveActivityPreference,
     answerHealthRequest,
     mintCredential,
+    revokeActor,
     reconcileDesiredLinkIfStillDesired,
     linkFromHostRequest,
     registerManagedTunnelRecovery,

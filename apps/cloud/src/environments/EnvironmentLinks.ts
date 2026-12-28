@@ -24,6 +24,7 @@ import {
   tunnelAllocations,
 } from "../persistence/schema.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
+import * as EnvironmentSessions from "./EnvironmentSessions.ts";
 import {
   endpointKeyFor,
   managedEndpoint,
@@ -181,10 +182,15 @@ export class EnvironmentLinks extends Context.Service<
       readonly managedOrgIds: (tx: CloudDb.CloudDatabase) => Promise<ReadonlyArray<string> | null>;
       readonly headers: AuditHeaders;
     }) => Effect.Effect<boolean, CloudDb.CloudDbError>;
-    /** Ends the live tunnels of someone who no longer has access, in one org or in all. */
+    /**
+     * Ends the live tunnels of someone who no longer has access, in one org or in all, and before
+     * that the sessions their machines gave to others.
+     */
     readonly closeTunnelsOf: (input: {
       readonly ownerUserId: string;
       readonly orgId?: string;
+      readonly endedByUserId: string;
+      readonly headers: AuditHeaders;
     }) => Effect.Effect<void, CloudDb.CloudDbError>;
     readonly releaseTunnel: (
       key: EnvironmentKey & { readonly headers: AuditHeaders },
@@ -209,6 +215,7 @@ export const layer = Layer.effect(
     const db = yield* CloudDb.CloudDb;
     const config = yield* CloudConfig.CloudConfig;
     const tunnels = yield* TunnelRegistry.TunnelRegistry;
+    const sessions = yield* EnvironmentSessions.EnvironmentSessions;
 
     const findOne = (operation: string, match: SQL) =>
       db
@@ -261,9 +268,14 @@ export const layer = Layer.effect(
         }
         return rows;
       });
+      yield* sessions.endActorSessions({
+        hosts: revoked.filter(({ managedTunnelsEnabled }) => managedTunnelsEnabled),
+        endedByUserId: input.actorUserId,
+        headers: input.headers,
+      });
       for (const row of revoked) yield* tunnels.close(row.endpointKey, "revoked");
       return revoked.length > 0;
-    });
+    }, EnvironmentSessions.finishAfterHangup);
 
     return EnvironmentLinks.of({
       findLinkingOrg: Effect.fn("EnvironmentLinks.findLinkingOrg")(
@@ -326,9 +338,8 @@ export const layer = Layer.effect(
               ),
             )
             .returning({
-              endpointKey: environmentLinks.endpointKey,
-              orgId: environmentLinks.orgId,
-              ownerUserId: environmentLinks.ownerUserId,
+              ...EnvironmentSessions.sessionHostColumns,
+              managedTunnelsEnabled: environmentLinks.managedTunnelsEnabled,
             });
           for (const other of moved) {
             await releaseTunnel(tx, other.endpointKey);
@@ -423,14 +434,22 @@ export const layer = Layer.effect(
             },
             headers,
           });
-          return { endpoint, runtime, credential, moved };
+          // Its grants ended with the org it left, or its tunnel ends below.
+          const reset =
+            existing && (existing.orgId !== orgId || runtime === null) ? [existing] : [];
+          return { endpoint, runtime, credential, moved, reset };
         });
         if (outcome === null) return yield* new EnvironmentKeyMismatch({ environmentId });
-        const { moved, ...result } = outcome;
+        const { moved, reset, ...result } = outcome;
+        yield* sessions.endActorSessions({
+          hosts: [...moved, ...reset].filter(({ managedTunnelsEnabled }) => managedTunnelsEnabled),
+          endedByUserId: userId,
+          headers,
+        });
         for (const other of moved) yield* tunnels.close(other.endpointKey, "revoked");
         if (result.runtime === null) yield* tunnels.close(endpointKey, "revoked");
         return result;
-      }),
+      }, EnvironmentSessions.finishAfterHangup),
 
       unlink: Effect.fn("EnvironmentLinks.unlink")(({ userId, environmentId, headers }) =>
         revokeLinks({
@@ -462,7 +481,7 @@ export const layer = Layer.effect(
       closeTunnelsOf: Effect.fn("EnvironmentLinks.closeTunnelsOf")(function* (input) {
         const links = yield* db.run("list-owned-endpoints", (tx) =>
           tx
-            .select({ endpointKey: environmentLinks.endpointKey })
+            .select(EnvironmentSessions.sessionHostColumns)
             .from(environmentLinks)
             .where(
               and(
@@ -472,6 +491,8 @@ export const layer = Layer.effect(
               ),
             ),
         );
+        const online = links.filter(({ endpointKey }) => tunnels.get(endpointKey) !== undefined);
+        yield* sessions.endActorSessions({ hosts: online, ...input });
         for (const { endpointKey } of links) yield* tunnels.close(endpointKey, "revoked");
       }),
 

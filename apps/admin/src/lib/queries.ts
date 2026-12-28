@@ -87,6 +87,21 @@ export const usersQuery = (query: string | undefined) =>
     getNextPageParam: (page) => page.nextCursor,
   });
 
+export const sharedThreadsQuery = (orgId: CabriCodeOrgId | undefined) =>
+  infiniteQueryOptions({
+    queryKey: ["shared-threads", orgId],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) =>
+          client.sharedThreadSnapshots.list({
+            query: { orgId, limit: PAGE_SIZE, cursor: pageParam },
+          }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+  });
+
 export const auditLogsQuery = (filters: Omit<CabriCodeAuditLogQuery, "limit" | "cursor">) =>
   infiniteQueryOptions({
     queryKey: ["audit-logs", filters],

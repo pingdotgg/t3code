@@ -94,6 +94,9 @@ export type GetActiveAuthPairingLinkByIdInput = typeof GetActiveAuthPairingLinkB
 
 export const FindPendingConnectPairingLinkInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
+  /** Two accounts can share one device key; neither may receive the other's credential. */
+  subject: Schema.String,
+  scopes: AuthEnvironmentScopes,
   now: Schema.DateTimeUtcFromString,
 });
 export type FindPendingConnectPairingLinkInput = typeof FindPendingConnectPairingLinkInput.Type;
@@ -109,6 +112,15 @@ export const RevokeUnspentByProofKeyInput = Schema.Struct({
   revokedAt: Schema.DateTimeUtcFromString,
 });
 export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.Type;
+
+/** Unspent links of one subject, or of every subject that starts with it. */
+export const RevokeUnspentBySubjectInput = Schema.Struct({
+  subject: Schema.String,
+  match: Schema.Literals(["exact", "prefix"]),
+  keepAwaitingApproval: Schema.optionalKey(Schema.Boolean),
+  revokedAt: Schema.DateTimeUtcFromString,
+});
+export type RevokeUnspentBySubjectInput = typeof RevokeUnspentBySubjectInput.Type;
 
 export const RecordConnectRequestClientInput = Schema.Struct({
   id: Schema.String,
@@ -166,6 +178,9 @@ export class AuthPairingLinkRepository extends Context.Service<
     ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
+    ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    readonly revokeUnspentBySubject: (
+      input: RevokeUnspentBySubjectInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
   }
 >()("t3/persistence/AuthPairingLinks/AuthPairingLinkRepository") {}
@@ -408,10 +423,12 @@ export const make = Effect.gen(function* () {
   const findPendingConnectPairingLinkRow = SqlSchema.findOneOption({
     Request: FindPendingConnectPairingLinkInput,
     Result: AuthPairingLinkRawDbRow,
-    execute: ({ proofKeyThumbprint, now }) =>
+    execute: ({ proofKeyThumbprint, subject, scopes, now }) =>
       sql`
         ${selectRow}
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
+          AND subject = ${subject}
+          AND scopes = ${JSON.stringify(scopes)}
           AND requires_connect_approval = 1
           -- A denied request stays the device's answer until it expires, so retries get a
           -- dead credential back instead of prompting the approver again.
@@ -518,6 +535,42 @@ export const make = Effect.gen(function* () {
         toPersistenceSqlOrDecodeError(
           "AuthPairingLinkRepository.revokeUnspentByProofKey:query",
           "AuthPairingLinkRepository.revokeUnspentByProofKey:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.map((row) => row.id)),
+    );
+
+  const revokeUnspentBySubjectRows = SqlSchema.findAll({
+    Request: RevokeUnspentBySubjectInput,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ subject, match, keepAwaitingApproval, revokedAt }) =>
+      sql`
+        -- Leaves connect_denied alone: the person lost access, nobody refused their device.
+        UPDATE auth_pairing_links
+        SET revoked_at = ${revokedAt}
+        WHERE revoked_at IS NULL
+          AND consumed_at IS NULL
+          AND (
+            subject = ${subject}
+            OR (${match === "prefix" ? 1 : 0} = 1 AND substr(subject, 1, length(${subject})) = ${subject})
+          )
+          AND NOT (
+            ${keepAwaitingApproval === true ? 1 : 0} = 1
+            AND requires_connect_approval = 1
+            AND proof_key_thumbprint NOT IN (SELECT proof_key_thumbprint FROM auth_connect_devices)
+          )
+        RETURNING id AS "id"
+      `,
+  });
+
+  const revokeUnspentBySubject: AuthPairingLinkRepository["Service"]["revokeUnspentBySubject"] = (
+    input,
+  ) =>
+    revokeUnspentBySubjectRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.revokeUnspentBySubject:query",
+          "AuthPairingLinkRepository.revokeUnspentBySubject:decodeRows",
         ),
       ),
       Effect.map((rows) => rows.map((row) => row.id)),
@@ -633,6 +686,7 @@ export const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    revokeUnspentBySubject,
   } satisfies AuthPairingLinkRepository["Service"];
 });
 

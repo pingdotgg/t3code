@@ -16,6 +16,7 @@ import { AuditLogsPage } from "./pages/AuditLogs";
 import { EnvironmentsPage } from "./pages/Environments";
 import { OrganizationsPage } from "./pages/Organizations";
 import { OverviewPage } from "./pages/Overview";
+import { SharedThreadsPage } from "./pages/SharedThreads";
 import { UsersPage } from "./pages/Users";
 
 /** Anyone can edit a URL: what is not a filled-in string is no filter. */
@@ -67,6 +68,11 @@ const environmentsRoute = createRoute({
   }),
   component: EnvironmentsPage,
 });
+const sharedThreadsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/shared-threads",
+  component: SharedThreadsPage,
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/users",
@@ -89,6 +95,7 @@ const routeTree = rootRoute.addChildren([
   overviewRoute,
   organizationsRoute,
   environmentsRoute,
+  sharedThreadsRoute,
   usersRoute,
   auditLogsRoute,
 ]);

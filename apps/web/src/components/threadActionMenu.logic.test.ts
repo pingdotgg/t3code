@@ -85,7 +85,7 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
-  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+  it("keeps sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,
       canOperate: false,
@@ -93,6 +93,7 @@ describe("buildSidebarThreadMenuItems", () => {
       grouped: false,
       branch: "main",
       canShareWithGuest: true,
+      canShareSnapshot: true,
       canContinueElsewhere: true,
       canMoveWorkspace: true,
       confirmsDelete: true,

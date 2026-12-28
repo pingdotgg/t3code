@@ -156,7 +156,11 @@ export const layer = Layer.effect(
             const tunnel = link === null ? undefined : registry.get(endpointKey);
             return tunnel === undefined
               ? Effect.sync(() => fail(OFFLINE))
-              : Effect.promise(() => serve(tunnel).catch((error) => fail(failureResponse(error))));
+              : Effect.promise(() =>
+                  tunnel.visitorsAdmitted
+                    .then(() => serve(tunnel))
+                    .catch((error) => fail(failureResponse(error))),
+                );
           }),
           Effect.catch((error) =>
             Effect.logError("Tunnel request authorization failed", error).pipe(

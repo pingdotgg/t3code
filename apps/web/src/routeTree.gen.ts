@@ -22,6 +22,7 @@ import { Route as ApproveAgentRouteImport } from './routes/approve-agent'
 import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
 import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
+import { Route as SharedSnapshotIdRouteImport } from './routes/shared.$snapshotId'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
@@ -126,6 +127,11 @@ const ChatIndexRoute = ChatIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => ChatRoute,
+} as any)
+const SharedSnapshotIdRoute = SharedSnapshotIdRouteImport.update({
+  id: '/shared/$snapshotId',
+  path: '/shared/$snapshotId',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
   id: '/projects/$projectKey',
@@ -358,6 +364,7 @@ export interface FileRoutesByFullPath {
   '/workflows': typeof ChatWorkflowsRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/shared/$snapshotId': typeof SharedSnapshotIdRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
@@ -411,6 +418,7 @@ export interface FileRoutesByTo {
   '/workflows': typeof ChatWorkflowsRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/shared/$snapshotId': typeof SharedSnapshotIdRoute
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -467,6 +475,7 @@ export interface FileRoutesById {
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/shared/$snapshotId': typeof SharedSnapshotIdRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -524,6 +533,7 @@ export interface FileRouteTypes {
     | '/workflows'
     | '/oauth/consent'
     | '/projects/$projectKey'
+    | '/shared/$snapshotId'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
     | '/settings/about'
@@ -577,6 +587,7 @@ export interface FileRouteTypes {
     | '/workflows'
     | '/oauth/consent'
     | '/projects/$projectKey'
+    | '/shared/$snapshotId'
     | '/'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
@@ -632,6 +643,7 @@ export interface FileRouteTypes {
     | '/_chat/workflows'
     | '/oauth/consent'
     | '/projects/$projectKey'
+    | '/shared/$snapshotId'
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
     | '/_chat/draft/$draftId'
@@ -682,6 +694,7 @@ export interface RootRouteChildren {
   WrappedRoute: typeof WrappedRoute
   OauthConsentRoute: typeof OauthConsentRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
+  SharedSnapshotIdRoute: typeof SharedSnapshotIdRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
 }
 
@@ -777,6 +790,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof ChatIndexRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/shared/$snapshotId': {
+      id: '/shared/$snapshotId'
+      path: '/shared/$snapshotId'
+      fullPath: '/shared/$snapshotId'
+      preLoaderRoute: typeof SharedSnapshotIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/projects/$projectKey': {
       id: '/projects/$projectKey'
@@ -1171,6 +1191,7 @@ const rootRouteChildren: RootRouteChildren = {
   WrappedRoute: WrappedRoute,
   OauthConsentRoute: OauthConsentRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
+  SharedSnapshotIdRoute: SharedSnapshotIdRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,
 }
 export const routeTree = rootRouteImport

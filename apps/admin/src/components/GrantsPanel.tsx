@@ -2,9 +2,9 @@ import type {
   CabriCodeAdminEnvironment,
   CabriCodeEnvironmentGrant,
   CabriCodeEnvironmentGrantCreateInput,
-  CabriCodeGrantAccessLevel,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
+import type { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -22,6 +22,8 @@ import { Cell, EmptyRow, Table } from "./ui/table";
 type Environment = Pick<CabriCodeAdminEnvironment, "orgId" | "environmentId">;
 
 const COLUMNS = ["Who", "Access", "Granted", ""];
+const REVOKE_EFFECT =
+  "Revoking a grant ends open connections immediately, or when the machine is next online. It does not stop turns or processes that are already running, or undo changes made on the machine.";
 const SUBJECT_TYPES = [
   { value: "user", label: "User" },
   { value: "role", label: "Role" },
@@ -116,10 +118,9 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
         role="note"
         className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-pretty"
       >
-        A grant lets someone find this environment and connect to it. The access level is recorded
-        in the audit log, but the machine does not enforce it yet: until Phase 3, whoever connects
-        can do everything its owner can. Revoking a grant refuses new connections at once, but one
-        that is already open can stay active for up to 1 hour. To end it now, use Force unlink.
+        Connect is read-only: it shows this environment&apos;s threads and changes nothing. Operate
+        and Admin can run commands on the machine as the OS user that hosts it, so give them only to
+        people you trust with that account. {REVOKE_EFFECT}
       </p>
       <GrantForm environment={environment} />
       <QueryState query={grants}>
@@ -148,7 +149,7 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
                     accessibleLabel={`Revoke access of ${subjectName(grant)}`}
                     variant="danger"
                     title={`Revoke access of ${subjectName(grant)}?`}
-                    description="They can no longer find or connect to this environment, unless another grant covers them. A connection they already opened can stay active for up to 1 hour, unless you force unlink the environment."
+                    description={`They can no longer find or connect to this environment, unless another grant covers them. ${REVOKE_EFFECT}`}
                     onConfirm={() => revokeGrant(environment, grant.id)}
                   />
                 </Cell>

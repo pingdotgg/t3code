@@ -31,6 +31,7 @@ import {
   EnvironmentAuthCredentialFailureReason,
   type EnvironmentAuthCredentialFailureReason as EnvironmentAuthCredentialFailureReasonType,
 } from "@t3tools/contracts/environmentHttp";
+import { isCabriCodeGranteeSubject } from "@t3tools/contracts/cabricodeEnvironment";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Context from "effect/Context";
@@ -68,6 +69,10 @@ const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 /** Sessions and pairing links T3 Connect minted for a device signed in to the linked account. */
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
+
+/** The link owner's sessions and links, or those of someone the owner's cloud gave access. */
+export const isCloudConnectSubject = (subject: string): boolean =>
+  subject === CLOUD_CONNECT_SUBJECT || isCabriCodeGranteeSubject(subject);
 
 export interface IssuedPairingLink {
   readonly id: string;
@@ -580,9 +585,21 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueConnectCredential: (input: {
       readonly proofKeyThumbprint: string;
       readonly requireApproval: boolean;
+      readonly subject: string;
+      readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
     }) => Effect.Effect<
       { readonly credential: string; readonly expiresAt: DateTime.Utc },
       ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+    >;
+    /** Ends the sessions and unspent credentials of one cloud subject, or of all with a prefix. */
+    readonly revokeCloudActor: (input: {
+      readonly subject: string;
+      readonly match: "exact" | "prefix";
+      /** Leaves requests that nobody approved yet, which open nothing until someone does. */
+      readonly keepAwaitingApproval?: boolean;
+    }) => Effect.Effect<
+      { readonly revokedSessions: number; readonly revokedLinks: number },
+      ServerAuthInternalError
     >;
     readonly approveConnectDevice: (
       pairingLinkId: string,
@@ -1204,7 +1221,7 @@ export const make = Effect.gen(function* () {
           // Every T3 Connect key that gets in is remembered, so turning approval on later
           // keeps the devices already in use and lists them for review.
           Effect.tap((grant) =>
-            grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint
+            isCloudConnectSubject(grant.subject) && input?.proofKeyThumbprint
               ? bootstrapCredentials
                   .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
                   .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })))
@@ -1245,7 +1262,7 @@ export const make = Effect.gen(function* () {
                     ...requestMetadata,
                     // A pairing link's label may be a name someone chose. T3 Connect's is fixed.
                     ...(grant.label &&
-                    !(grant.subject === CLOUD_CONNECT_SUBJECT && requestMetadata.label)
+                    !(isCloudConnectSubject(grant.subject) && requestMetadata.label)
                       ? { label: grant.label }
                       : {}),
                   },
@@ -1363,15 +1380,15 @@ export const make = Effect.gen(function* () {
 
   const issueConnectCredential: EnvironmentAuth["Service"]["issueConnectCredential"] = Effect.fn(
     "EnvironmentAuth.issueConnectCredential",
-  )(function* ({ proofKeyThumbprint, requireApproval }) {
-    return yield* issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval }).pipe(
-      connectTrustLock.withPermits(1),
-    );
+  )(function* (input) {
+    return yield* issueConnectCredentialLocked(input).pipe(connectTrustLock.withPermits(1));
   });
   // Untraced: the issueConnectCredential span above already covers it.
   const issueConnectCredentialLocked = Effect.fnUntraced(function* ({
     proofKeyThumbprint,
     requireApproval,
+    subject,
+    scopes,
   }: Parameters<EnvironmentAuth["Service"]["issueConnectCredential"]>[0]) {
     const mustWait =
       requireApproval &&
@@ -1380,15 +1397,15 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause }))));
     if (mustWait) {
       const pending = yield* bootstrapCredentials
-        .findPendingConnect(proofKeyThumbprint)
+        .findPendingConnect({ proofKeyThumbprint, subject, scopes })
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
       if (Option.isSome(pending)) {
         return { credential: pending.value.credential, expiresAt: pending.value.expiresAt };
       }
     }
     const issued = yield* createPairingLinkLocked({
-      scopes: AuthStandardClientScopes,
-      subject: CLOUD_CONNECT_SUBJECT,
+      scopes,
+      subject,
       // Long enough for someone to notice the request and approve it.
       ttl: mustWait ? Duration.minutes(10) : Duration.minutes(2),
       label: "CabriCode Cloud",
@@ -1396,6 +1413,22 @@ export const make = Effect.gen(function* () {
       ...(mustWait ? { requiresConnectApproval: true } : {}),
     });
     return { credential: issued.credential, expiresAt: issued.expiresAt };
+  });
+
+  const revokeCloudActor: EnvironmentAuth["Service"]["revokeCloudActor"] = Effect.fn(
+    "EnvironmentAuth.revokeCloudActor",
+  )(function* (input) {
+    // Links first: under the lock no exchange can spend one while the sessions are ending.
+    // Uninterruptible, so a caller that hangs up cannot leave a revoked session's socket open.
+    return yield* Effect.gen(function* () {
+      const revokedLinks = yield* bootstrapCredentials
+        .revokeUnspentBySubject(input)
+        .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
+      const revokedSessions = yield* sessions
+        .revokeBySubject(input)
+        .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+      return { revokedSessions, revokedLinks };
+    }).pipe(Effect.uninterruptible, connectTrustLock.withPermits(1));
   });
 
   const approveConnectDevice: EnvironmentAuth["Service"]["approveConnectDevice"] = (
@@ -1851,6 +1884,7 @@ export const make = Effect.gen(function* () {
     renewAccessToken,
     createPairingLink,
     issueConnectCredential,
+    revokeCloudActor,
     approveConnectDevice,
     connectRequestsShowingCode,
     listConnectDevices,
@@ -1891,9 +1925,6 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
   return isMcpClientAccess(level) ? level : undefined;
 };
 
-/** Subjects of sessions and links a pairing link created, keyed by how the client paired. */
-const LINK_PAIRED_SUBJECTS = { link: "one-time-token", connect: CLOUD_CONNECT_SUBJECT } as const;
-
 /**
  * Revokes sessions and unused links from pairing the policy no longer allows, so a policy rolled
  * out to a machine that already had phones paired takes effect on the next start.
@@ -1908,13 +1939,14 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   },
 ) {
   const remoteAllowed = ManagedLimits.allowsRemoteClients(policy);
-  const disallowed = new Set<string>();
-  if (!remoteAllowed) disallowed.add(LINK_PAIRED_SUBJECTS.link);
-  if (!ManagedLimits.allowsConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
-  if (disallowed.size === 0) return;
+  const connectAllowed = ManagedLimits.allowsConnect(policy);
+  if (remoteAllowed && connectAllowed) return;
+  const disallowed = (subject: string) =>
+    (!remoteAllowed && subject === PAIRING_LINK_SUBJECT) ||
+    (!connectAllowed && isCloudConnectSubject(subject));
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
-      disallowed.has(session.subject) ||
+      disallowed(session.subject) ||
       // The startup link also pairs browsers on this machine; only a device elsewhere goes.
       (!remoteAllowed &&
         session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
@@ -1923,7 +1955,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   );
   const links = (yield* stores.pairingLinks.listActive()).filter(
     (link) =>
-      disallowed.has(link.subject) ||
+      disallowed(link.subject) ||
       // Approval codes let an agent elsewhere sign in, as plain codes do.
       (!remoteAllowed && link.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)),
   );

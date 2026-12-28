@@ -85,7 +85,7 @@ import {
   ThreadHandoffRow,
   ThreadModelSwitchNote,
 } from "./thread-handoff-row";
-import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
+import { GuestBubbleTint, GuestMessageName, OtherAuthorName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
@@ -2925,6 +2925,9 @@ function renderFeedEntry(
           ) : null}
           {presentation.guestName !== undefined ? (
             <GuestMessageName name={presentation.guestName} />
+          ) : null}
+          {presentation.attribution === null && props.detailRef !== null ? (
+            <OtherAuthorName threadRef={props.detailRef} messageId={message.id} />
           ) : null}
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View

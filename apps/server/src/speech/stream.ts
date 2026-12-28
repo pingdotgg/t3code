@@ -17,6 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 
 // A recording client streams audio continuously; behind a proxy a vanished
@@ -122,6 +123,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
 export const speechStreamRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sessions = yield* SessionStore.SessionStore;
     const speech = yield* SpeechService.SpeechService;
     return HttpRouter.add(
       "GET",
@@ -135,7 +137,13 @@ export const speechStreamRouteLayer = Layer.unwrap(
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
+        yield* Effect.raceFirst(
+          runSpeechSocket(socket, speech).pipe(Effect.scoped),
+          // A failed check ends the socket as well: nobody knows whether the session still holds.
+          sessions
+            .awaitInvalidation(session.success.sessionId, session.success.proofKeyThumbprint)
+            .pipe(Effect.ignore({ log: true })),
+        );
         return HttpServerResponse.empty();
       }),
     );

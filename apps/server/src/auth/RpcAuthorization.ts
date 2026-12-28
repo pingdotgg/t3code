@@ -22,6 +22,7 @@ import {
   CLIENT_GUARDED_RPC_SCOPES,
   clientRpcRequiredScopes,
 } from "@t3tools/contracts/clientRpcPermissions";
+import { isCabriCodeGranteeSubject } from "@t3tools/contracts/cabricodeEnvironment";
 import type { DeviceListInput } from "@t3tools/contracts/device";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -181,6 +182,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issuesCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesLinkedThreads]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesSubscribeRefreshes]: AuthOrchestrationReadScope,
+  [WS_METHODS.cabricodeSubscribeThreadAuthors]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersList]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
@@ -289,6 +291,23 @@ export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope 
   }
   return requiredScope;
 }
+
+/**
+ * Reads that need more of someone the owner shared this environment with, because they reach past
+ * it. No grant holds an `access:*` scope, so those stay with the owner.
+ */
+const GRANTEE_REQUIRED_SCOPES: Partial<Record<string, AuthEnvironmentScope>> = {
+  // The linked environment sees this one's credential, not who asks, and shared nothing with them.
+  [WS_METHODS.peerLinksSubscribeThread]: AuthAccessReadScope,
+  [WS_METHODS.peerLinksThreadHistoryPage]: AuthAccessReadScope,
+  [WS_METHODS.peerLinksThreadItem]: AuthAccessReadScope,
+  // Names the projects of linked environments, for a move that takes this scope anyway.
+  [WS_METHODS.threadHandoffOptions]: AuthOrchestrationOperateScope,
+  // Answers with the owner's account, which can see private repositories.
+  [WS_METHODS.sourceControlLookupRepository]: AuthOrchestrationOperateScope,
+  // Lists every folder an agent ever ran in.
+  [WS_METHODS.agentSessionsScan]: AuthOrchestrationOperateScope,
+};
 
 export const rpcAuthorizationError = (requiredScope: AuthEnvironmentScope) =>
   new EnvironmentAuthorizationError({
@@ -403,9 +422,17 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  /** Whose session it is. */
+  subject = "",
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
-    const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
+    const granteeScope = isCabriCodeGranteeSubject(subject)
+      ? GRANTEE_REQUIRED_SCOPES[rpc._tag]
+      : undefined;
+    const requiredScopes = [
+      ...requiredScopesForRpcCall(rpc._tag, payload),
+      ...(granteeScope === undefined ? [] : [granteeScope]),
+    ];
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
     return onAuthorized === undefined

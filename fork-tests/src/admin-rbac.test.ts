@@ -113,6 +113,7 @@ interface Target {
   readonly environmentId: string;
   readonly grantId: string;
   readonly userId: string;
+  readonly snapshotId: string;
 }
 
 /** Every admin endpoint. One that is new to the contract has to be put in its place here. */
@@ -131,12 +132,14 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   },
   "DELETE /v1/admin/orgs/:orgId/environments/:environmentId/grants/:grantId": undefined,
   "DELETE /v1/admin/environments/:environmentId": undefined,
+  "DELETE /v1/admin/shared-threads/:snapshotId": undefined,
 };
 /** These cover every org the caller manages, or the one in `?orgId=`. */
 const SCOPED_ROUTES = [
   "GET /v1/admin/overview",
   "GET /v1/admin/environments",
   "GET /v1/admin/audit-logs",
+  "GET /v1/admin/shared-threads",
 ];
 const SUPERADMIN_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/orgs": { name: "Mine" },
@@ -189,8 +192,20 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
       accessLevel: "connect",
     }),
   );
+  const shared = await done(
+    by.api("POST", `/v1/orgs/${orgId}/shared-threads`, {
+      environmentId: machine.environmentId,
+      threadId: "thread-1",
+      title: "Fix the login",
+      projectTitle: "web",
+      visibility: "org",
+      expiresInDays: null,
+      content: { version: 1, repository: null, branch: null, items: [] },
+    }),
+  );
   return {
     orgId,
+    snapshotId: shared.json.snapshot.id,
     memberId: await memberId(orgId, someone),
     invitationId: invited.json.invitation.id,
     environmentId: machine.environmentId,
@@ -209,6 +224,9 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   ),
   grants: await rows(
     `select * from cabricode_environment_grants where org_id = '${orgId}' order by id`,
+  ),
+  snapshots: await rows(
+    `select * from cabricode_shared_thread_snapshots where org_id = '${orgId}' order by id`,
   ),
   user: await rows(`select role, banned from "user" where id = '${userId}'`),
   sessions: await rows(`select id from session where user_id = '${userId}' order by id`),
@@ -265,11 +283,17 @@ describe("the admin API", () => {
       "a cookie": { cookie: `cabricode.session_token=${root.sessionToken}` },
       "a forged JWT": { authorization: `Bearer ${root.jwt.slice(0, -4)}AAAA` },
     };
+    // Agents hold these credentials, so they must not publish a conversation with them either.
+    const sharing: ReadonlyArray<readonly [string, object | undefined]> = [
+      ["GET /v1/orgs/:orgId/shared-threads", undefined],
+      ["POST /v1/orgs/:orgId/shared-threads", {}],
+      ["DELETE /v1/orgs/:orgId/shared-threads/:grantId", undefined],
+    ];
+    expect(Object.values(await statusesOf(owner.api, sharing, ours))).not.toContain(401);
+    const routes = [...everyRoute(), ...sharing];
     const before = await stateOf(ours);
     for (const [name, headers] of Object.entries(refused)) {
-      expect(await statusesOf(cloud.client(headers), everyRoute(), ours), name).toEqual(
-        all(everyRoute(), 401),
-      );
+      expect(await statusesOf(cloud.client(headers), routes, ours), name).toEqual(all(routes, 401));
     }
     expect(await stateOf(ours)).toEqual(before);
   });
@@ -297,6 +321,9 @@ describe("the admin API", () => {
         });
         expect((await read(`/environments${query}`)).environments).toMatchObject([
           { orgId: ours.orgId, environmentId: ours.environmentId },
+        ]);
+        expect((await read(`/shared-threads${query}`)).items).toMatchObject([
+          { orgId: ours.orgId, id: ours.snapshotId },
         ]);
       }
       expect((await read(`${org}/members`)).members).toHaveLength(4);
@@ -519,6 +546,37 @@ describe("a ban", () => {
         { orgId: null, actorUserId: root.id, ipAddress: expect.any(String), metadata },
       ]);
     }
+  });
+});
+
+describe("signing someone out everywhere", () => {
+  it("M1: ends the sessions their own machines gave them, and not their tunnels", async () => {
+    const target = await cloud.signUp("Stolen");
+    const [own, other] = [await cloud.onlineMachine(target), await cloud.onlineMachine(owner)];
+    // Both have answered the request that every connection starts with.
+    for (const { host } of [own, other]) {
+      await expect.poll(() => host.revocations.length).toBe(1);
+      host.onRevoke = { ended: 1 };
+    }
+    await done(root.api("POST", `/v1/admin/users/${target.id}/revoke-sessions`));
+    // Named as the owner, which is what makes the machine end the owner's sessions.
+    expect(own.host.revocations.slice(1)).toEqual([
+      expect.objectContaining({ sub: target.id, actorUserId: target.id }),
+    ]);
+    expect(other.host.revocations.slice(1)).toEqual([
+      expect.objectContaining({ sub: owner.id, actorUserId: target.id }),
+    ]);
+    const entries = await audit(root, "action=environment.sessions_revoked");
+    expect(entries.find(({ targetId }) => targetId === own.machine.environmentId)).toMatchObject({
+      actorUserId: root.id,
+      metadata: { actorUserId: target.id, revoked: 1, delivered: true },
+    });
+    const visit = cloud.send("GET", "/still-here", { host: own.hostname });
+    const { streamId } = await own.host.next("http.open");
+    own.host.respond(streamId, "yes");
+    expect((await visit).text).toBe("yes");
+    own.host.disconnect();
+    other.host.disconnect();
   });
 });
 
@@ -1181,7 +1239,14 @@ describe("audit 8D", () => {
       await rows(`select role from member
       where organization_id = '${orgId}' and user_id = '${mover.id}'`),
     ).toEqual([{ role: "owner" }]);
-    expect(await audit(owner, `actorUserId=${mover.id}`)).toHaveLength(logged);
+    // The org they left learns that its grantees lost the machine, and nothing about the new link.
+    const [ended, ...before] = await audit(owner, `actorUserId=${mover.id}`);
+    expect(before).toHaveLength(logged);
+    expect(ended).toMatchObject({
+      action: "environment.sessions_revoked",
+      targetId: machine.environmentId,
+      metadata: { actorUserId: null, revoked: 0, delivered: false },
+    });
   });
 
   it("L5: lists no expired invitation as pending", async () => {

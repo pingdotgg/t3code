@@ -1710,6 +1710,13 @@ const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
   },
   {
+    id: "shared-snapshots",
+    title: msg("Shared snapshots"),
+    to: "/settings/access",
+    searchTerms: [msg("published conversations read-only copies links organization revoke")],
+    cloudOnly: true,
+  },
+  {
     id: "mcp-url",
     localEnvironmentOnly: true,
     title: msg("MCP URL"),

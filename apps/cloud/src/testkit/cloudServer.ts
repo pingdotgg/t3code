@@ -14,6 +14,7 @@ import {
   decodeCabriCodeTunnelFrame,
   encodeCabriCodeTunnelFrame,
 } from "@t3tools/contracts/cabricodeTunnel";
+import type { RelayCloudRevokeActorProofPayload } from "@t3tools/contracts/cabricodeEnvironment";
 import type {
   RelayEnvironmentLinkResponse,
   RelayManagedEndpointRuntimeConfig,
@@ -62,7 +63,7 @@ export const epochSeconds = () => Math.floor(Date.now() / 1_000);
 export const isoTime = (seconds: number) => new Date(seconds * 1_000).toISOString();
 
 /** A client key that proves each request, as the web app holds one. */
-export const makeDpopKey = () => {
+export const makeDpopKey = (origin = ORIGIN) => {
   const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
   const { kty, crv, x, y } = publicKey.export({ format: "jwk" }) as Record<
     "kty" | "crv" | "x" | "y",
@@ -70,12 +71,13 @@ export const makeDpopKey = () => {
   >;
   return {
     thumbprint: computeDpopJwkThumbprint({ kty: "EC", crv: "P-256", x, y }),
-    proof: (method: string, path: string, accessToken?: string) =>
+    /** `at` is the machine's address, for a request that goes to one. */
+    proof: (method: string, path: string, accessToken?: string, at = origin) =>
       signJwt(
         { typ: "dpop+jwt", alg: "ES256", jwk: { kty, crv, x, y } },
         {
           htm: method,
-          htu: `${ORIGIN}${path}`,
+          htu: `${at}${path}`,
           jti: NodeCrypto.randomUUID(),
           iat: epochSeconds(),
           ...(accessToken && { ath: computeDpopAccessTokenHash(accessToken) }),
@@ -85,8 +87,8 @@ export const makeDpopKey = () => {
   };
 };
 
-/** A machine running CabriCode, identified by its Ed25519 key. */
-export const makeMachine = (environmentId: string = NodeCrypto.randomUUID()) => {
+/** A machine running CabriCode, identified by its Ed25519 key. It signs for the cloud at `cloud`. */
+export const makeMachine = (environmentId: string = NodeCrypto.randomUUID(), cloud = ORIGIN) => {
   const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ed25519");
   const publicKeyPem = publicKey.export({ format: "pem", type: "spki" }).toString();
   const descriptor = {
@@ -102,7 +104,7 @@ export const makeMachine = (environmentId: string = NodeCrypto.randomUUID()) => 
       { alg: "EdDSA", typ },
       {
         iss: `t3-env:${environmentId}`,
-        aud: ORIGIN,
+        aud: cloud,
         sub: environmentId,
         jti: NodeCrypto.randomUUID(),
         iat,
@@ -139,6 +141,8 @@ export const makeMachine = (environmentId: string = NodeCrypto.randomUUID()) => 
       const request = decodeJwt(JSON.parse(requestBody).proof) as {
         nonce: string;
         clientProofKeyThumbprint?: string;
+        actorUserId?: string;
+        grantAccessLevel?: string;
       };
       if (path === "/api/t3-connect/health") {
         const claims = {
@@ -160,6 +164,8 @@ export const makeMachine = (environmentId: string = NodeCrypto.randomUUID()) => 
           credential,
           clientProofKeyThumbprint: request.clientProofKeyThumbprint,
           requestNonce: request.nonce,
+          actorUserId: request.actorUserId,
+          grantAccessLevel: request.grantAccessLevel,
           ...forge,
         }),
       });
@@ -171,10 +177,20 @@ export type Machine = ReturnType<typeof makeMachine>;
 /** Far longer than any frame takes, so a missing one fails its test by name. */
 const FRAME_TIMEOUT_MS = 5_000;
 
+type RevokeAnswer = { readonly ended: number } | { readonly status: number } | "silence";
+
 /** The machine's end of a tunnel. Tests read and write its frames themselves. */
 export class HostConnection {
   /** The HTTP status of a refused handshake, or the close code. */
   readonly closed: Promise<number>;
+  /** The proofs of the requests to end grantees' sessions, oldest first. */
+  readonly revocations: Array<RelayCloudRevokeActorProofPayload> = [];
+  /**
+   * How it answers those, which no test reads as frames: a number of sessions it ended, an HTTP
+   * status, or not at all. A promise answers once it settles.
+   */
+  onRevoke: RevokeAnswer | Promise<RevokeAnswer> = { ended: 0 };
+  readonly #revokeStreams = new Set<number>();
   readonly #socket: WebSocket;
   readonly #frames: Array<CabriCodeTunnelFrame> = [];
   readonly #waiting = new Set<() => void>();
@@ -192,9 +208,35 @@ export class HostConnection {
     this.#socket.on("message", (data: Buffer) => {
       const frame = Result.getOrThrow(decodeCabriCodeTunnelFrame(data));
       if (frame.type === "ping") return this.send({ type: "pong" });
+      if (this.#takeRevocation(frame)) return;
       this.#frames.push(frame);
       for (const check of this.#waiting) check();
     });
+  }
+
+  #takeRevocation(frame: CabriCodeTunnelFrame): boolean {
+    if (frame.type === "http.open" && frame.path === "/api/cabricode/cloud/revoke-actor") {
+      this.#revokeStreams.add(frame.streamId);
+      return true;
+    }
+    if (!("streamId" in frame) || !this.#revokeStreams.has(frame.streamId)) return false;
+    const { streamId } = frame;
+    if (frame.type === "http.chunk") {
+      this.revocations.push(decodeJwt(JSON.parse(Buffer.from(frame.data).toString()).proof));
+    } else if (frame.type === "http.end") void this.#answerRevocation(streamId);
+    return true;
+  }
+
+  async #answerRevocation(streamId: number): Promise<void> {
+    const answer = await this.onRevoke;
+    if (answer === "silence") return;
+    if ("status" in answer) {
+      this.send({ type: "http.response", streamId, status: answer.status, headers: [] });
+      this.send({ type: "http.end", streamId });
+      return;
+    }
+    const body = { ok: true, revokedSessions: answer.ended, revokedLinks: 0 };
+    this.respond(streamId, JSON.stringify(body), [["content-type", "application/json"]]);
   }
 
   send(frame: CabriCodeTunnelFrame): void {
@@ -292,6 +334,7 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
       Layer.provideMerge(NodeHttpServer.layerHttpServices),
     ),
   );
+  const { publicOrigin } = { ...TEST_CONFIG, ...overrides };
   const scope = Scope.makeUnsafe();
   const port = await runtime.runPromise(Server.serve.pipe(Scope.provide(scope)));
   const db = await runtime.runPromise(
@@ -299,7 +342,7 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
   );
 
   const open = (method: string, path: string, options: RequestOptions = {}) => {
-    const { host = new URL(ORIGIN).host, headers, body } = options;
+    const { host = new URL(publicOrigin).host, headers, body } = options;
     const request = NodeHttp.request({
       host: "127.0.0.1",
       port,
@@ -389,15 +432,14 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
         subject_token: subjectToken,
         subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
         requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
-        resource: ORIGIN,
+        resource: publicOrigin,
         scope: "environment:connect environment:status",
         client_id: "t3-web",
       }).toString(),
     );
 
   /** Calls a DPoP endpoint as the web app does. */
-  const dpopClient = async (user: User) => {
-    const key = makeDpopKey();
+  const dpopClient = async (user: User, key = makeDpopKey(publicOrigin)) => {
     const { access_token: token } = (await exchange(user.jwt, key)).json;
     return (path: string, signedPath = path, signer = key) =>
       client({ authorization: `DPoP ${token}`, dpop: signer.proof("POST", signedPath, token) })(
@@ -450,7 +492,7 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
     proof: object = {},
   ) =>
     new HostConnection(`ws://127.0.0.1:${port}${CABRICODE_TUNNEL_CONNECT_PATH}`, {
-      host: new URL(ORIGIN).host,
+      host: new URL(publicOrigin).host,
       authorization: `Bearer ${credential}`,
       [CABRICODE_TUNNEL_PROOF_HEADER]: machine.sign(CABRICODE_TUNNEL_PROOF_TYP, {
         tunnelId,
@@ -464,7 +506,7 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
 
   /** A linked machine whose tunnel is up. */
   const onlineMachine = async (user: User) => {
-    const machine = makeMachine();
+    const machine = makeMachine(undefined, publicOrigin);
     const linked = await link(user, machine);
     const host = connectHost(machine, linked.environmentCredential, linked.endpointRuntime!);
     const welcome = await host.next("welcome");
@@ -478,6 +520,8 @@ export const startCloud = async (overrides: Partial<CloudConfig.CloudConfig["Ser
   return {
     port,
     db,
+    /** Runs an effect with the server's own services. */
+    run: runtime.runPromise,
     open,
     send,
     client,

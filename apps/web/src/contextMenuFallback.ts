@@ -134,6 +134,13 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
     { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
   ],
+  "share-2": [
+    { tag: "circle", attrs: { cx: "18", cy: "5", r: "3" } },
+    { tag: "circle", attrs: { cx: "6", cy: "12", r: "3" } },
+    { tag: "circle", attrs: { cx: "18", cy: "19", r: "3" } },
+    { tag: "line", attrs: { x1: "8.59", x2: "15.42", y1: "13.51", y2: "17.49" } },
+    { tag: "line", attrs: { x1: "15.41", x2: "8.59", y1: "6.51", y2: "10.49" } },
+  ],
   "user-plus": [
     { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
     { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },

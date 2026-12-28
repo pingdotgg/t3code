@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { sessionHasLegacyPermissions } from "@t3tools/contracts/auth";
+import { connectionNeedsNewPermissions } from "@t3tools/client-runtime/state/presentation";
 import * as Atom from "effect/reactivity/Atom";
 import * as SecureStore from "expo-secure-store";
 import { getMessages, msg } from "gt-react-native";
@@ -18,7 +18,7 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
       const session = get(environmentSession.sessionStateAtom(environmentId));
       return session._tag === "Success" &&
         !session.waiting &&
-        sessionHasLegacyPermissions(session.value)
+        connectionNeedsNewPermissions(presentation, session.value)
         ? [projectEnvironmentPresentation(environmentId, presentation)]
         : [];
     },

@@ -31,6 +31,11 @@ const MAX_EARLY_FRAMES = 256;
 const MAX_VISITOR_BUFFERED_BYTES = 16 * 1024 * 1024;
 const MAX_VISITOR_UNSENT_FRAMES = 16_384;
 
+/** In `pendingRevocations`: everyone the machine gave a session to, except its owner. */
+export const ALL_GRANTEES = "all-grantees";
+/** The same because a machine connected, not because access ended: devices awaiting approval stay. */
+export const RECONNECTED = "reconnected";
+
 type Frame<Type extends CabriCodeTunnelFrame["type"]> = Extract<
   CabriCodeTunnelFrame,
   { readonly type: Type }
@@ -243,6 +248,14 @@ export type WebSocketOutcome =
 
 export class Tunnel {
   readonly generation: number;
+  /**
+   * Whose sessions the machine has yet to confirm as ended: user ids, or one of the above. It may
+   * have missed some while it was offline, so every connection starts by ending them all.
+   */
+  readonly pendingRevocations = new Set<string>([RECONNECTED]);
+  readonly #visitors = Promise.withResolvers<void>();
+  /** Settles once visitors may use the tunnel, or it closed. Before, a revoked session may work. */
+  readonly visitorsAdmitted = this.#visitors.promise;
   readonly #socket: WebSocket;
   readonly #streams = new Map<number, StreamHandler>();
   #lastStreamId = 0;
@@ -262,6 +275,10 @@ export class Tunnel {
     // `ws` reports a broken connection here and then closes.
     socket.on("error", () => {});
     socket.on("close", () => this.#endStreams());
+  }
+
+  admitVisitors(): void {
+    this.#visitors.resolve();
   }
 
   /** True when the host was heard from since the last call. */
@@ -461,5 +478,6 @@ export class Tunnel {
     const streams = [...this.#streams.values()];
     this.#streams.clear();
     for (const stream of streams) stream.onTunnelClosed();
+    this.admitVisitors();
   }
 }

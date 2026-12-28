@@ -10,6 +10,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { AuthEnvironmentScope } from "./auth.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
+  CabriCodeRevokeActorRequest,
+  CabriCodeRevokeActorResponse,
+} from "./cabricodeEnvironment.ts";
+import {
   RelayCloudEnvironmentHealthRequest,
   RelayCloudMintCredentialRequest,
   RelayEnvironmentHealthResponse,
@@ -124,9 +128,24 @@ export const EnvironmentConnectMintCredentialEndpoint = HttpApiEndpoint.post(
   },
 );
 
+/**
+ * Authorized by the cloud's signed proof alone. Ends the cloud sessions of the account it names, or
+ * of every grantee, but not the owner, when it names nobody.
+ */
+export const CabriCodeRevokeActorEndpoint = HttpApiEndpoint.post(
+  "cabricodeRevokeActor",
+  "/api/cabricode/cloud/revoke-actor",
+  {
+    payload: CabriCodeRevokeActorRequest,
+    success: CabriCodeRevokeActorResponse,
+    error: EnvironmentHttpCloudErrors,
+  },
+);
+
 /** The client view of those endpoints; servers implement them through `EnvironmentHttpApi`. */
 export class EnvironmentConnectHttpClientApi extends HttpApi.make("environment").add(
   HttpApiGroup.make("connect")
     .add(EnvironmentConnectHealthEndpoint)
-    .add(EnvironmentConnectMintCredentialEndpoint),
+    .add(EnvironmentConnectMintCredentialEndpoint)
+    .add(CabriCodeRevokeActorEndpoint),
 ) {}

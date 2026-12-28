@@ -22,6 +22,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { canShareSnapshotAtom } from "../cloud/cabricodeSharedThreads";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1733,6 +1734,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const { canOperateThread, triageOnly, canShareWithGuest } = props;
   const canContinueElsewhere = props.canMoveThreads && threadCanStartHandoff(thread.handoff);
+  const canShareSnapshot = useAtomValue(canShareSnapshotAtom(thread.environmentId));
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(thread.environmentId) &&
     threadCanChangeProject(thread) &&
@@ -2038,6 +2040,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(canShareWithGuest
         ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
         : []),
+      ...(canShareSnapshot
+        ? [{ id: "share-snapshot", title: gt`Share snapshot`, image: "square.and.arrow.up" }]
+        : []),
     ];
     const copyActions: MenuAction[] = [
       { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
@@ -2117,6 +2122,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   }, [
     autoSettleMenuItems,
     canShareWithGuest,
+    canShareSnapshot,
     canContinueElsewhere,
     canMoveWorkspace,
     canTurnIntoProject,
@@ -2195,6 +2201,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       if (nativeEvent.event === "share-guest") {
         navigation.navigate("ThreadGuestShare", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
+      if (nativeEvent.event === "share-snapshot") {
+        navigation.navigate("ThreadShareSnapshot", {
           environmentId: thread.environmentId,
           threadId: thread.id,
         });

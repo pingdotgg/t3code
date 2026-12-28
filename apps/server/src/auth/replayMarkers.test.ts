@@ -58,6 +58,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
         "cloud-mint-nonce-old",
         "cloud-health-jti-old",
         "cloud-health-nonce-old",
+        "cloud-revoke-jti-old",
+        "cloud-revoke-nonce-old",
       ];
       for (const name of expiredMarkers) yield* writeAged(name, justExpired);
       yield* writeAged("dpop-proof-at-max-age", REPLAY_MARKER_MAX_AGE);

@@ -2,11 +2,15 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthAdministrativeClientScopes,
+  type AuthEnvironmentScope,
+  AuthStandardClientScopes,
   connectDeviceVerificationCode,
 } from "@t3tools/contracts/auth";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -77,6 +81,12 @@ const requestMetadata = {
   browser: "Chrome",
   ipAddress: "192.168.1.23",
 };
+
+const owner = { subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT, scopes: AuthStandardClientScopes };
+const grantee = (userId: string, ...scopes: ReadonlyArray<AuthEnvironmentScope>) => ({
+  subject: `cabricode-actor:${userId}`,
+  scopes,
+});
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
@@ -173,6 +183,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const mint = serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
+            ...owner,
           });
           const [requested, concurrent] = yield* Effect.all([mint, mint], {
             concurrency: "unbounded",
@@ -192,6 +203,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const retried = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
+            ...owner,
           });
           expect(retried.credential).toBe(requested.credential);
 
@@ -209,6 +221,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const refreshed = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
+            ...owner,
           });
           yield* exchange(refreshed.credential);
 
@@ -226,6 +239,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const unspent = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
+            ...owner,
           });
           const [oldestDeviceSession, newestDeviceSession] = yield* deviceSessions();
           expect(newestDeviceSession).toBeDefined();
@@ -244,6 +258,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const afterRevoke = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
+            ...owner,
           });
           expect((yield* exchange(afterRevoke.credential).pipe(Effect.flip))._tag).toBe(
             "ServerAuthConnectApprovalPendingError",
@@ -256,6 +271,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const afterDeny = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
+            ...owner,
           });
           expect(afterDeny.credential).toBe(afterRevoke.credential);
           expect((yield* exchange(afterDeny.credential).pipe(Effect.flip))._tag).toBe(
@@ -265,6 +281,124 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             (yield* serverAuth.listPairingLinks()).some((link) => link.connectDeviceRequest),
           ).toBe(false);
         }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("never hands one account another's waiting credential on a shared device key", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const { thumbprint: proofKeyThumbprint } = makeDpopKey();
+        const mint = (actor: typeof owner | ReturnType<typeof grantee>) =>
+          serverAuth
+            .issueConnectCredential({ proofKeyThumbprint, requireApproval: true, ...actor })
+            .pipe(Effect.map((issued) => issued.credential));
+        const reader = grantee("user-2", "orchestration:read");
+
+        const ownerCredential = yield* mint(owner);
+        const readerCredential = yield* mint(reader);
+        const operatorCredential = yield* mint(
+          grantee("user-2", "orchestration:read", "orchestration:operate"),
+        );
+        const otherCredential = yield* mint(grantee("user-3", "orchestration:read"));
+        expect(
+          new Set([ownerCredential, readerCredential, operatorCredential, otherCredential]).size,
+        ).toBe(4);
+        expect(yield* mint(reader)).toBe(readerCredential);
+        expect(yield* mint(owner)).toBe(ownerCredential);
+
+        const waiting = (yield* serverAuth.listPairingLinks()).find(
+          (link) => link.subject === reader.subject && link.scopes.length === 1,
+        );
+        expect(yield* serverAuth.approveConnectDevice(waiting!.id)).toBe(true);
+        const exchanged = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          readerCredential,
+          ["orchestration:read", "terminal:operate", "access:write"],
+          requestMetadata,
+          { proofKeyThumbprint },
+        );
+        expect(exchanged).toMatchObject({ scope: "orchestration:read", expires_in: 60 * 60 });
+        expect(yield* sessions.verify(exchanged.access_token)).toMatchObject(reader);
+        const renewal = yield* serverAuth
+          .renewAccessToken(exchanged.access_token, proofKeyThumbprint, Effect.die("not reached"))
+          .pipe(Effect.flip);
+        expect(renewal._tag).toBe("ServerAuthInvalidCredentialError");
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("ends one cloud actor's access at once and leaves everyone else's", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const connect = Effect.fnUntraced(function* (actor: typeof owner | typeof first) {
+          const { thumbprint: proofKeyThumbprint } = makeDpopKey();
+          const mint = (requireApproval: boolean, key = proofKeyThumbprint) =>
+            serverAuth
+              .issueConnectCredential({ proofKeyThumbprint: key, requireApproval, ...actor })
+              .pipe(Effect.map((issued) => issued.credential));
+          const exchange = (credential: string, key = proofKeyThumbprint) =>
+            serverAuth.exchangeBootstrapCredentialForAccessToken(
+              credential,
+              undefined,
+              requestMetadata,
+              { proofKeyThumbprint: key },
+            );
+          const token = yield* exchange(yield* mint(false));
+          const { sessionId } = yield* sessions.verify(token.access_token);
+          const closed = yield* Deferred.make<void>();
+          // What each live socket waits on.
+          const socket = yield* sessions
+            .awaitInvalidation(sessionId, proofKeyThumbprint)
+            .pipe(
+              Effect.andThen(Deferred.succeed(closed, undefined)),
+              Effect.forkScoped({ startImmediately: true }),
+            );
+          return { mint, exchange, socket, isClosed: Deferred.isDone(closed) };
+        });
+        const first = grantee("user-1", "orchestration:read");
+        const ownerDevice = yield* connect(owner);
+        const firstDevice = yield* connect(first);
+        // An id that starts with another's must not be swept up with it.
+        const secondDevice = yield* connect(grantee("user-10", "orchestration:read"));
+
+        const unspent = yield* firstDevice.mint(false);
+        const newKey = makeDpopKey().thumbprint;
+        const waiting = yield* firstDevice.mint(true, newKey);
+        expect(
+          yield* serverAuth.revokeCloudActor({ subject: first.subject, match: "exact" }),
+        ).toEqual({ revokedSessions: 1, revokedLinks: 2 });
+        yield* Fiber.join(firstDevice.socket);
+        expect((yield* firstDevice.exchange(unspent).pipe(Effect.flip))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+        // Not a denial: given access again, the device can ask again.
+        const askedAgain = yield* firstDevice.mint(true, newKey);
+        expect(askedAgain).not.toBe(waiting);
+        expect((yield* firstDevice.exchange(askedAgain, newKey).pipe(Effect.flip))._tag).toBe(
+          "ServerAuthConnectApprovalPendingError",
+        );
+        expect(yield* secondDevice.isClosed).toBe(false);
+
+        // A machine that reconnects ends sessions and unspent credentials, not a waiting request.
+        yield* secondDevice.mint(false);
+        const everyGrantee = { subject: "cabricode-actor:", match: "prefix" } as const;
+        expect(
+          yield* serverAuth.revokeCloudActor({ ...everyGrantee, keepAwaitingApproval: true }),
+        ).toEqual({ revokedSessions: 1, revokedLinks: 1 });
+        expect((yield* firstDevice.exchange(askedAgain, newKey).pipe(Effect.flip))._tag).toBe(
+          "ServerAuthConnectApprovalPendingError",
+        );
+        expect(yield* serverAuth.revokeCloudActor(everyGrantee)).toEqual({
+          revokedSessions: 0,
+          revokedLinks: 1,
+        });
+        yield* Fiber.join(secondDevice.socket);
+        expect(yield* ownerDevice.isClosed).toBe(false);
+
+        expect(
+          yield* serverAuth.revokeCloudActor({ subject: owner.subject, match: "exact" }),
+        ).toEqual({ revokedSessions: 1, revokedLinks: 0 });
+        yield* Fiber.join(ownerDevice.socket);
+      }).pipe(Effect.scoped, Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("lists each CabriCode Cloud client under the name it sent", () =>
@@ -277,6 +411,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const { credential } = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint,
             requireApproval: false,
+            ...owner,
           });
           yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
             credential,
@@ -370,6 +505,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const connect = yield* serverAuth.issueConnectCredential({
           proofKeyThumbprint: key.thumbprint,
           requireApproval: false,
+          ...owner,
         });
         const connected = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
           connect.credential,

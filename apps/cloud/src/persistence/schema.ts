@@ -1,12 +1,12 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  CabriCodeGrantAccessLevel,
-  CabriCodeGrantSubject,
-} from "@t3tools/contracts/cabricodeAdmin";
+import type { CabriCodeGrantSubject } from "@t3tools/contracts/cabricodeAdmin";
 import type {
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
+  CabriCodeSharedThreadContent,
+  CabriCodeSharedThreadVisibility,
 } from "@t3tools/contracts/cabricodeCloud";
+import type { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
 import type {
   IssueEventKind,
   IssueReactionContent,
@@ -23,6 +23,7 @@ import type {
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   foreignKey,
   index,
   integer,
@@ -383,6 +384,42 @@ export const issueThreadLinks = pgTable(
   (table) => [
     primaryKey({ columns: [table.issueId, table.environmentId, table.threadId] }),
     index("cabricode_issue_thread_links_environment").on(table.orgId, table.environmentId),
+  ],
+);
+
+// Shared conversations
+
+/** The row outlives its content, which revoking and expiry delete, so both stay auditable. */
+export const sharedThreadSnapshots = pgTable(
+  "cabricode_shared_thread_snapshots",
+  {
+    id: id(),
+    orgId: orgId(),
+    environmentId: text("environment_id").notNull().$type<EnvironmentId>(),
+    threadId: text("thread_id").notNull().$type<ThreadId>(),
+    title: text("title").notNull(),
+    projectTitle: text("project_title").notNull(),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    visibility: text("visibility").notNull().$type<CabriCodeSharedThreadVisibility>(),
+    /** The link's secret itself is never stored. */
+    shareTokenHash: text("share_token_hash"),
+    snapshot: jsonb("snapshot_json").$type<CabriCodeSharedThreadContent>(),
+    revokedAt: instant("revoked_at"),
+    expiresAt: instant("expires_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("cabricode_shared_thread_snapshots_org").on(table.orgId, table.createdAt, table.id),
+    // Finds the expired ones whose content is still there.
+    index("cabricode_shared_thread_snapshots_expires")
+      .on(table.expiresAt)
+      .where(sql`${table.snapshot} is not null`),
+    check(
+      "cabricode_shared_thread_snapshots_visibility",
+      sql`(${table.visibility} = 'org' and ${table.shareTokenHash} is null) or (${table.visibility} = 'link' and ${table.shareTokenHash} is not null and ${table.expiresAt} is not null)`,
+    ),
   ],
 );
 

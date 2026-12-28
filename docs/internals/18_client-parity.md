@@ -20,6 +20,8 @@ Leaving a client out needs a reason in the PR's **Surfaces** section, and only t
 
 A reason excuses only the omission it explains, and only the platform-bound piece: the rest of the feature still ships everywhere it works without that piece.
 
+One decision stands beside these reasons. Both mobile apps create, preview, list and revoke shared conversation snapshots natively, but open a snapshot's link in the system browser, on the web app's `/shared/<id>` page. One reader is one place to keep safe for untrusted content, and people who receive a link often have no app. Do not add a native reader to reach parity.
+
 Keyboard shortcuts are not on this list. A shortcut for a core command (send, new thread, switch threads, stop, model or effort) belongs on both mobile clients too, because iPad with a hardware keyboard is supported. Only shortcuts for desktop-only features stay on web.
 
 ## Shared logic

@@ -5,9 +5,13 @@ import {
   type CabriCodeInvitationPreview,
   CabriCodeNotFoundError,
   CabriCodePrincipal,
+  CabriCodeSessionAuth,
+  SHARED_THREAD_MAX_BYTES,
 } from "@t3tools/contracts/cabricodeCloud";
 import * as Context from "effect/Context";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -22,6 +26,8 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
 import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
+import * as SharedThreads from "../sharing/SharedThreads.ts";
+import { neverCache } from "./relayApi.ts";
 
 /** Resolves the caller's credential again: false once it stopped standing for them. */
 class CredentialHolds extends Context.Reference<Effect.Effect<boolean, CloudDb.CloudDbError>>(
@@ -65,6 +71,36 @@ const layerAuth = Layer.effect(
         return yield* httpEffect.pipe(
           Effect.provideService(CabriCodePrincipal, principal),
           Effect.provideService(CredentialHolds, holds),
+        );
+      }),
+    };
+  }),
+);
+
+const layerSessionAuth = Layer.effect(
+  CabriCodeSessionAuth,
+  Effect.gen(function* () {
+    const identity = yield* IdentityProvider.IdentityProvider;
+    return {
+      bearer: Effect.fn("CloudApi.sessionBearer")(function* (httpEffect, { credential, endpoint }) {
+        const caller = yield* CloudDb.dieOnDatabaseError(
+          identity.verifySessionJwt(Redacted.value(credential).trimStart()),
+        );
+        if (Option.isNone(caller)) {
+          return yield* new CabriCodeAuthError({ detail: "Sign in to continue." });
+        }
+        return yield* httpEffect.pipe(
+          Effect.provideService(CabriCodePrincipal, {
+            userId: caller.value.userId,
+            environment: null,
+          }),
+          // Here, where the caller is known: nobody else gets to send more than the default.
+          endpoint.identifier === "create"
+            ? Effect.provideService(
+                HttpIncomingMessage.MaxBodySize,
+                ByteSize.bytes(SHARED_THREAD_MAX_BYTES),
+              )
+            : (effect) => effect,
         );
       }),
     };
@@ -233,7 +269,53 @@ const layerIssues = HttpApiBuilder.group(
   }),
 );
 
+const layerSharedThreads = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "sharedThreads",
+  Effect.fnUntraced(function* (handlers) {
+    const sharing = yield* SharedThreads.SharedThreads;
+    return handlers
+      .handle("create", ({ params, payload }) =>
+        neverCache.pipe(
+          Effect.andThen(
+            asAuditedCaller((caller, headers) =>
+              sharing.create(caller, params.orgId, payload, headers),
+            ),
+          ),
+        ),
+      )
+      .handle("list", ({ params, query }) =>
+        asCaller((caller) => sharing.list(caller, params.orgId, query)),
+      )
+      .handle("revoke", ({ params }) =>
+        asAuditedCaller((caller, headers) => sharing.revoke(caller, params, headers)),
+      );
+  }),
+);
+
+const layerSharedThreadReader = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "sharedThreadReader",
+  Effect.fnUntraced(function* (handlers) {
+    const sharing = yield* SharedThreads.SharedThreads;
+    return handlers.handle("read", ({ params, headers }) =>
+      neverCache.pipe(
+        Effect.andThen(sharing.read(params.snapshotId, headers.authorization)),
+        CloudDb.dieOnDatabaseError,
+      ),
+    );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
-  Layer.provide([layerBootstrap, layerInvitations, layerOrgs, layerIssueScopes, layerIssues]),
-  Layer.provide(layerAuth),
+  Layer.provide([
+    layerBootstrap,
+    layerInvitations,
+    layerOrgs,
+    layerIssueScopes,
+    layerIssues,
+    layerSharedThreads,
+    layerSharedThreadReader,
+  ]),
+  Layer.provide([layerAuth, layerSessionAuth]),
 );

@@ -1,3 +1,4 @@
+import { createOtherMessageAuthorAtom } from "@t3tools/client-runtime/state/cabricodeThreadAuthors";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
 import {
@@ -44,6 +45,11 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+export const otherMessageAuthorAtom = createOtherMessageAuthorAtom(
+  connectionAtomRuntime,
+  serverEnvironment.configValueAtom,
+);
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,

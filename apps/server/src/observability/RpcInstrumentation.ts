@@ -193,6 +193,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.issuesCandidates]: "issues",
   [WS_METHODS.issuesLinkedThreads]: "issues",
   [WS_METHODS.issuesSubscribeRefreshes]: "issues",
+  [WS_METHODS.cabricodeSubscribeThreadAuthors]: "cloud",
   [WS_METHODS.issuesCreate]: "issues",
   [WS_METHODS.issuesComment]: "issues",
   [WS_METHODS.issuesUpdate]: "issues",

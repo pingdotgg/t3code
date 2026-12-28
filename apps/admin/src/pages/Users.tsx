@@ -16,9 +16,8 @@ import { usersQuery } from "../lib/queries";
 
 const COLUMNS = ["User", "Instance role", "Status", "Active sessions", "Organizations", ""];
 const route = getRouteApi("/users");
-/** The machine issued those sessions itself, and the cloud cannot take them back. */
 const OPEN_CONNECTIONS =
-  "Connections already open to someone else's environment can stay active for up to 1 hour, unless you force unlink it.";
+  "Connections open to any environment end immediately, or when that machine is next online. Turns and processes already running there are not stopped.";
 
 function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
   const isSelf = user.id === useAdmin().userId;

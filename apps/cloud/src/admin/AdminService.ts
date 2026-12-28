@@ -27,6 +27,8 @@ import {
   CabriCodeNotFoundError,
   type CabriCodeOrgId,
   type CabriCodeOrgRole,
+  type CabriCodeSharedThreadListPage,
+  type CabriCodeSharedThreadListQuery,
   CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
 import {
@@ -61,6 +63,7 @@ import {
 } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import {
   apikey,
@@ -84,8 +87,10 @@ import {
   auditLogs,
   environmentGrants,
   environmentLinks,
+  sharedThreadSnapshots,
   tunnelAllocations,
 } from "../persistence/schema.ts";
+import * as SharedThreads from "../sharing/SharedThreads.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
 import {
   type AdminPrincipal,
@@ -214,6 +219,16 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       query: CabriCodeAuditLogQuery,
     ) => Effect.Effect<CabriCodeAuditLogPage, PagedError>;
+
+    // Never their content.
+    readonly listSharedThreads: (
+      caller: AdminCaller,
+      query: CabriCodeSharedThreadListQuery & { readonly orgId?: CabriCodeOrgId | undefined },
+    ) => Effect.Effect<CabriCodeSharedThreadListPage, PagedError>;
+    readonly revokeSharedThread: (
+      caller: AdminCaller,
+      snapshotId: string,
+    ) => Effect.Effect<void, AdminError>;
   }
 >()("@cabricode/cloud/admin/AdminService") {}
 
@@ -450,6 +465,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const sessions = yield* EnvironmentSessions.EnvironmentSessions;
     const tunnels = yield* TunnelRegistry.TunnelRegistry;
     const streams = yield* IssueStream.IssueStream;
 
@@ -566,9 +582,9 @@ export const layer = Layer.effect(
     };
 
     /** The machines linked under the id, which may be several with different keys and owners. */
-    const selectOwners = (tx: CloudDb.CloudDatabase, { orgId, environmentId }: GrantTarget) =>
+    const selectMachines = (tx: CloudDb.CloudDatabase, { orgId, environmentId }: GrantTarget) =>
       tx
-        .select({ ownerUserId: environmentLinks.ownerUserId })
+        .select(EnvironmentSessions.sessionHostColumns)
         .from(environmentLinks)
         .where(
           and(
@@ -583,7 +599,7 @@ export const layer = Layer.effect(
     const requireGrants = Effect.fnUntraced(function* (caller: AdminCaller, target: GrantTarget) {
       const { principal } = caller;
       if (principal.orgMemberships.some(({ orgId }) => orgId === target.orgId)) {
-        const linked = yield* db.run("find-linked-owners", (tx) => selectOwners(tx, target));
+        const linked = yield* db.run("find-linked-owners", (tx) => selectMachines(tx, target));
         if (
           linked.length > 0 &&
           linked.every(({ ownerUserId }) => ownerUserId === principal.userId)
@@ -710,7 +726,7 @@ export const layer = Layer.effect(
       setMemberRole: Effect.fn("AdminService.setMemberRole")(function* (caller, input) {
         const { orgId, role } = input;
         yield* requireOrg(caller, orgId);
-        yield* transaction("admin-set-member-role", async (tx) => {
+        const { userId } = yield* transaction("admin-set-member-role", async (tx) => {
           const target = await lockMember(tx, caller, input, role);
           if (isRefusal(target)) return target;
           await tx.update(member).set({ role }).where(eq(member.id, target.id));
@@ -736,7 +752,9 @@ export const layer = Layer.effect(
           });
           return target;
         });
-      }),
+        // Grants to the role they had no longer hold for them.
+        yield* sessions.endActorSessionsEverywhere({ actorUserId: userId, orgId, ...by(caller) });
+      }, EnvironmentSessions.finishAfterHangup),
       removeMember: Effect.fn("AdminService.removeMember")(function* (caller, input) {
         const { orgId } = input;
         yield* requireOrg(caller, orgId);
@@ -785,8 +803,14 @@ export const layer = Layer.effect(
           });
           return target;
         });
-        yield* links.closeTunnelsOf({ ownerUserId: userId, orgId });
-      }),
+        yield* Effect.all(
+          [
+            sessions.endActorSessionsEverywhere({ actorUserId: userId, orgId, ...by(caller) }),
+            links.closeTunnelsOf({ ownerUserId: userId, orgId, ...by(caller) }),
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
+      }, EnvironmentSessions.finishAfterHangup),
 
       listInvitations: Effect.fn("AdminService.listInvitations")(function* (caller, orgId) {
         yield* requireOrg(caller, orgId);
@@ -1021,8 +1045,14 @@ export const layer = Layer.effect(
           return undefined;
         });
         yield* streams.closeStreamsOf(userId);
-        yield* links.closeTunnelsOf({ ownerUserId: userId });
-      }),
+        yield* Effect.all(
+          [
+            sessions.endActorSessionsEverywhere({ actorUserId: userId, ...by(caller) }),
+            links.closeTunnelsOf({ ownerUserId: userId, ...by(caller) }),
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
+      }, EnvironmentSessions.finishAfterHangup),
       unbanUser: Effect.fn("AdminService.unbanUser")(function* (caller, userId) {
         yield* requireSuperadmin(caller);
         yield* transaction("admin-unban-user", async (tx) => {
@@ -1062,7 +1092,12 @@ export const layer = Layer.effect(
           return undefined;
         });
         yield* streams.closeStreamsOf(userId);
-      }),
+        yield* sessions.endActorSessionsEverywhere({
+          actorUserId: userId,
+          ownMachines: true,
+          ...by(caller),
+        });
+      }, EnvironmentSessions.finishAfterHangup),
 
       listEnvironments: Effect.fn("AdminService.listEnvironments")(function* (caller, query) {
         const scope = yield* resolveScope(caller, query.orgId);
@@ -1173,12 +1208,12 @@ export const layer = Layer.effect(
         const { orgId, environmentId } = target;
         const { subjectType, subjectId, accessLevel } = input;
         yield* requireOrg(caller, orgId);
-        return yield* transaction("admin-create-grant", async (tx) => {
+        const outcome = yield* transaction("admin-create-grant", async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtextextended(${`${orgId} ${environmentId}`}, 3))`,
           );
           // Waits for an unlink under way, which would miss the new grant.
-          const [link, ...others] = await selectOwners(tx, target).for("share");
+          const [link, ...others] = await selectMachines(tx, target).for("share");
           if (!link) return notFound("Environment");
           // And for the removal of a member.
           const current = await lockManager(tx, caller, orgId, [link.ownerUserId, subjectId]);
@@ -1256,14 +1291,20 @@ export const layer = Layer.effect(
             },
             headers: caller.headers,
           });
-          return toGrant(created!);
+          return { grant: toGrant(created!), replacedOn: replaced ? [link] : [] };
         });
-      }),
+        yield* sessions.endActorSessions({
+          hosts: outcome.replacedOn,
+          ...actorOf(input),
+          ...by(caller),
+        });
+        return outcome.grant;
+      }, EnvironmentSessions.finishAfterHangup),
       revokeGrant: Effect.fn("AdminService.revokeGrant")(function* (caller, target) {
         const { orgId, environmentId, grantId } = target;
         yield* requireGrants(caller, target);
-        yield* transaction("admin-revoke-grant", async (tx) => {
-          const owned = await selectOwners(tx, target).for("share");
+        const { machines, grant } = yield* transaction("admin-revoke-grant", async (tx) => {
+          const owned = await selectMachines(tx, target).for("share");
           const allowed = await lockCaller(
             tx,
             caller,
@@ -1300,9 +1341,10 @@ export const layer = Layer.effect(
             },
             headers: caller.headers,
           });
-          return undefined;
+          return { machines: owned, grant: revoked };
         });
-      }),
+        yield* sessions.endActorSessions({ hosts: machines, ...actorOf(grant), ...by(caller) });
+      }, EnvironmentSessions.finishAfterHangup),
 
       listAuditLogs: Effect.fn("AdminService.listAuditLogs")(function* (caller, query) {
         const scope = yield* resolveScope(caller, query.orgId);
@@ -1335,12 +1377,42 @@ export const layer = Layer.effect(
               : null,
         };
       }),
+
+      listSharedThreads: Effect.fn("AdminService.listSharedThreads")(function* (caller, query) {
+        const scope = yield* resolveScope(caller, query.orgId);
+        return yield* SharedThreads.listActive(
+          db,
+          within(sharedThreadSnapshots.orgId, scope),
+          query,
+        );
+      }),
+      revokeSharedThread: Effect.fn("AdminService.revokeSharedThread")(
+        function* (caller, snapshotId) {
+          yield* transaction("admin-revoke-shared-thread", async (tx) => {
+            const row = await SharedThreads.lockUnrevoked(tx, snapshotId);
+            if (!row || !managesOrg(row.orgId)(caller.principal)) return SharedThreads.notFound();
+            const current = await lockManager(tx, caller, row.orgId);
+            if (isForbidden(current)) return current;
+            await SharedThreads.revokeLocked(tx, row, {
+              userId: caller.principal.userId,
+              headers: caller.headers,
+            });
+            return undefined;
+          });
+        },
+      ),
     });
   }),
 );
 
 const managesOrg = (orgId: string) => (principal: AdminPrincipal) =>
   isSuperadmin(principal) || managedOrgIds(principal).some((id) => id === orgId);
+
+const by = ({ principal, headers }: AdminCaller) => ({ endedByUserId: principal.userId, headers });
+
+/** Whose sessions a grant's end ends: a role's holders are unknown, so everyone's who has a grant. */
+const actorOf = (grant: { readonly subjectType: string; readonly subjectId: string }) =>
+  grant.subjectType === "user" ? { actorUserId: grant.subjectId } : {};
 
 const isForOwner = (row: { readonly role: string | null }) =>
   parseRoles(row.role ?? "").has("owner");

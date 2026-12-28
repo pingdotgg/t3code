@@ -22,6 +22,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as CloudConfig from "../config.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import { refuseUpgrade } from "./refuseUpgrade.ts";
 import { Tunnel } from "./Tunnel.ts";
 import * as TunnelRegistry from "./TunnelRegistry.ts";
@@ -47,6 +48,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* CloudConfig.CloudConfig;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const sessions = yield* EnvironmentSessions.EnvironmentSessions;
     const registry = yield* TunnelRegistry.TunnelRegistry;
     const proofs = yield* DpopProofs.DpopProofs;
     const signature = yield* Signature.Signature;
@@ -102,7 +104,7 @@ export const layer = Layer.effect(
         expiresAtEpochSeconds: proof.iat + 7 * 60,
       });
       if (!unused) return yield* refuse(401, "The tunnel proof was already used.");
-      return { endpointKey: link.endpointKey, allocation };
+      return { link, allocation };
     });
 
     /** Why the connection must end now, or null while it may go on. */
@@ -121,9 +123,10 @@ export const layer = Layer.effect(
 
     const serve = Effect.fn("TunnelServer.serve")(function* (
       socket: WebSocket,
-      endpointKey: string,
+      link: EnvironmentLinks.ActiveLink,
       { generation, hostname }: { readonly generation: number; readonly hostname: string },
     ) {
+      const { endpointKey } = link;
       const tunnel = new Tunnel(socket, generation);
       socket.on("close", () => registry.detach(endpointKey, tunnel));
       if (!registry.attach(endpointKey, tunnel)) return tunnel.close("superseded");
@@ -140,6 +143,9 @@ export const layer = Layer.effect(
       yield* links.markConnected(endpointKey);
       while (socket.readyState === socket.OPEN) {
         tunnel.send({ type: "ping" });
+        yield* sessions.retryPending(link, tunnel);
+        // After the first answer, or its timeout: a machine that never confirms stays reachable.
+        tunnel.admitVisitors();
         yield* Effect.sleep(HEARTBEAT);
         if (!tunnel.checkAlive()) return tunnel.terminate();
         // Bans, suspensions and removed memberships end a tunnel here.
@@ -169,14 +175,14 @@ export const layer = Layer.effect(
             }),
             Effect.matchEffect({
               onFailure: (refusal) => Effect.sync(() => refuseUpgrade(socket, refusal)),
-              onSuccess: ({ endpointKey, allocation }) =>
+              onSuccess: ({ link, allocation }) =>
                 Effect.callback<WebSocket>((resume) => {
                   sockets.handleUpgrade(request, socket, head, (accepted) =>
                     resume(Effect.succeed(accepted)),
                   );
                 }).pipe(
                   Effect.flatMap((accepted) =>
-                    serve(accepted, endpointKey, allocation).pipe(
+                    serve(accepted, link, allocation).pipe(
                       Effect.catch((error) =>
                         Effect.logError("Tunnel failed", error).pipe(
                           Effect.andThen(Effect.sync(() => accepted.terminate())),

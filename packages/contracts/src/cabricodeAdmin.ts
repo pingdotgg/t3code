@@ -27,8 +27,11 @@ import {
   CabriCodeNotFoundError,
   CabriCodeOrgId,
   CabriCodeOrgRole,
+  CabriCodeSharedThreadListPage,
+  CabriCodeSharedThreadListQuery,
   CabriCodeValidationError,
 } from "./cabricodeCloud.ts";
+import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
 import { RelayManagedEndpointProviderKind } from "./relay.ts";
 
 // Identity
@@ -242,10 +245,6 @@ export const CabriCodeAdminEnvironmentQuery = Schema.Struct({
 });
 export type CabriCodeAdminEnvironmentQuery = typeof CabriCodeAdminEnvironmentQuery.Type;
 
-/** Lowest first; each level includes the ones before it. */
-export const CabriCodeGrantAccessLevel = Schema.Literals(["connect", "operate", "admin"]);
-export type CabriCodeGrantAccessLevel = typeof CabriCodeGrantAccessLevel.Type;
-
 const UserSubject = { subjectType: Schema.Literal("user"), subjectId: TrimmedNonEmptyString };
 /** Everyone who holds exactly this role in the org. */
 const RoleSubject = { subjectType: Schema.Literal("role"), subjectId: CabriCodeOrgRole };
@@ -432,6 +431,25 @@ const AuditLogsGroup = HttpApiGroup.make("auditLogs")
   )
   .middleware(CabriCodeAdminAuth);
 
+/** Their metadata only: administering an org does not open the conversations through this API. */
+const SharedThreadSnapshotsGroup = HttpApiGroup.make("sharedThreadSnapshots")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/shared-threads", {
+      query: Schema.Struct({
+        orgId: Schema.optional(CabriCodeOrgId),
+        ...CabriCodeSharedThreadListQuery.fields,
+      }),
+      success: CabriCodeSharedThreadListPage,
+      error: Errors,
+    }),
+    HttpApiEndpoint.delete("revoke", "/v1/admin/shared-threads/:snapshotId", {
+      params: { snapshotId: TrimmedNonEmptyString },
+      success: HttpApiSchema.NoContent,
+      error: Errors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth);
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -439,5 +457,6 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   EnvironmentsGroup,
   GrantsGroup,
   AuditLogsGroup,
+  SharedThreadSnapshotsGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

@@ -59,6 +59,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { canShareSnapshotAtom } from "../cloud/cabricodeSharedThreads";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
@@ -322,6 +323,9 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const canShareSnapshot = useAtomValue(
+    canShareSnapshotAtom(activeThreadRef?.environmentId ?? null),
+  );
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -506,6 +510,15 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      if (canShareSnapshot) {
+        actions.push({
+          key: "shareSnapshot",
+          kind: "action",
+          title: gt`Share snapshot`,
+          searchTerms: ["share", "snapshot", "publish", "link", "organization", "teammate"],
+          run: () => navigation.navigate("ThreadShareSnapshot", activeThreadRef),
+        });
+      }
       if (
         canMoveWorkspace &&
         activeThread != null &&
@@ -607,6 +620,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
+    canShareSnapshot,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

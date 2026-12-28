@@ -32,6 +32,7 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("../cloud/cabricodeSharedThreads", () => ({ canShareSnapshot: () => false }));
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
   return { ...gt, useMessages: () => gt.mSource };

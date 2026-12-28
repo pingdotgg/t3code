@@ -57,6 +57,7 @@ import {
   ServerAuthSessionMethod,
 } from "./auth.ts";
 import {
+  CabriCodeRevokeActorEndpoint,
   EnvironmentConnectHealthEndpoint,
   EnvironmentConnectMintCredentialEndpoint,
   EnvironmentHttpCloudErrors,
@@ -1171,7 +1172,8 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(EnvironmentConnectHealthEndpoint)
-  .add(EnvironmentConnectMintCredentialEndpoint) {}
+  .add(EnvironmentConnectMintCredentialEndpoint)
+  .add(CabriCodeRevokeActorEndpoint) {}
 
 /**
  * What a linking environment asks of this one over its link, outside `/mcp`. The handler accepts

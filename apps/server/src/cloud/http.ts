@@ -178,6 +178,11 @@ export const layer = HttpApiBuilder.group(
             Effect.tap(() => appendCloudCredentialResponseHeaders),
           ),
         ),
+      )
+      .handle("cabricodeRevokeActor", ({ payload }) =>
+        toHttpError(cloudLink.revokeActor(payload)).pipe(
+          Effect.tap(() => appendCloudCredentialResponseHeaders),
+        ),
       );
   }),
 );

@@ -1,4 +1,4 @@
-import { sessionHasLegacyPermissions } from "@t3tools/contracts/auth";
+import { connectionNeedsNewPermissions } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
@@ -8,7 +8,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSummaries } from "../state/presentation";
+import { environmentPresentations, environmentSummaries } from "../state/presentation";
 import { environmentSession } from "../state/session";
 import { toastManager } from "./ui/toast";
 
@@ -22,7 +22,12 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   get(environmentSummaries.identitiesAtom).filter(({ environmentId }) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     return (
-      session._tag === "Success" && !session.waiting && sessionHasLegacyPermissions(session.value)
+      session._tag === "Success" &&
+      !session.waiting &&
+      connectionNeedsNewPermissions(
+        get(environmentPresentations.presentationAtom(environmentId)),
+        session.value,
+      )
     );
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
@@ -32,7 +37,12 @@ const unscopedEnvironmentIdsAtom = Atom.make((get) =>
   get(environmentSummaries.environmentIdsAtom).filter((environmentId) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     return (
-      session._tag !== "Success" || session.waiting || sessionHasLegacyPermissions(session.value)
+      session._tag !== "Success" ||
+      session.waiting ||
+      connectionNeedsNewPermissions(
+        get(environmentPresentations.presentationAtom(environmentId)),
+        session.value,
+      )
     );
   }),
 ).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));

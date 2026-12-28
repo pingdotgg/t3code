@@ -107,6 +107,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const sessions = yield* SessionStore.SessionStore;
         const phone = yield* sessions.issue({ subject: "one-time-token" });
         const connect = yield* sessions.issue({ subject: "cloud-connect" });
+        const grantee = yield* sessions.issue({ subject: "cabricode-actor:user-2" });
 
         yield* EnvironmentAuth.make.pipe(
           Effect.provide(
@@ -124,6 +125,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.include(remaining, phone.sessionId);
         assert.notInclude(remaining, connect.sessionId);
+        assert.notInclude(remaining, grantee.sessionId);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 

@@ -33,6 +33,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`devices`,
     msg({ context: "settings search keyword" })`revoke`,
     msg({ context: "settings search keyword" })`permissions`,
+    msg({ context: "settings search keyword" })`shared snapshots`,
   ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,

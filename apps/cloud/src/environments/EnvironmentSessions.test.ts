@@ -1,0 +1,301 @@
+import { and, eq } from "drizzle-orm";
+import * as Effect from "effect/Effect";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { member, user } from "../persistence/auth-schema.ts";
+import { auditLogs, environmentLinks } from "../persistence/schema.ts";
+import {
+  type Cloud,
+  type CloudUser,
+  type HostConnection,
+  type Machine,
+  makeMachine,
+  startCloud,
+} from "../testkit/cloudServer.ts";
+import { ALL_GRANTEES } from "../tunnel/Tunnel.ts";
+import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
+import * as EnvironmentSessions from "./EnvironmentSessions.ts";
+
+let cloud: Cloud;
+let root: CloudUser;
+let owner: CloudUser;
+let guest: CloudUser;
+let machine: Machine;
+let host: HostConnection;
+
+/** A machine whose first request, which ends every grantee's sessions, is over. */
+const onlineMachine = async (who: CloudUser) => {
+  const online = await cloud.onlineMachine(who);
+  await vi.waitFor(() => expect(online.host.revocations).toHaveLength(1));
+  return online;
+};
+const newMember = async (name: string) => {
+  const who = await cloud.signUp(name);
+  await cloud.join(owner, who, "member");
+  await who.auth("POST", "/api/auth/organization/set-active", { organizationId: owner.orgId });
+  return who;
+};
+beforeAll(async () => {
+  cloud = await startCloud({ allowPublicSignup: true });
+  [root, owner] = (await Promise.all(["Root", "Olive"].map((name) => cloud.signUp(name)))) as [
+    CloudUser,
+    CloudUser,
+  ];
+  await cloud.db.update(user).set({ role: "superadmin" }).where(eq(user.id, root.id));
+  guest = await newMember("Gail");
+  ({ machine, host } = await onlineMachine(owner));
+});
+afterAll(() => cloud.stop());
+beforeEach(() => {
+  host.revocations.length = 0;
+  host.onRevoke = { ended: 0 };
+});
+
+const grantsPath = (on = machine) =>
+  `/v1/admin/orgs/${owner.orgId}/environments/${on.environmentId}/grants`;
+const grant = async (subjectType: string, subjectId: string, accessLevel = "connect") => {
+  const reply = await owner.api("POST", grantsPath(), { subjectType, subjectId, accessLevel });
+  expect(reply.status, reply.text).toBe(200);
+  return `${grantsPath()}/${reply.json.id}`;
+};
+/** Whom each request named; `ALL_GRANTEES` when it named nobody. */
+const revokedOn = (connection: HostConnection) =>
+  connection.revocations.map(({ actorUserId }) => actorUserId ?? ALL_GRANTEES);
+const auditOf = async (on = machine) =>
+  (
+    await cloud.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.targetId, on.environmentId),
+          eq(auditLogs.action, "environment.sessions_revoked"),
+        ),
+      )
+      .orderBy(auditLogs.createdAt)
+  ).map(({ actorUserId, orgId, metadata }) => ({ actorUserId, orgId, ...metadata }));
+const liveTunnel = async (on = machine) => {
+  const [link] = await cloud.db
+    .select()
+    .from(environmentLinks)
+    .where(eq(environmentLinks.environmentId, on.environmentId));
+  const tunnel = await cloud.run(
+    TunnelRegistry.TunnelRegistry.pipe(Effect.map(({ get }) => get(link!.endpointKey)!)),
+  );
+  const retry = () =>
+    cloud.run(
+      EnvironmentSessions.EnvironmentSessions.pipe(
+        Effect.flatMap((sessions) => sessions.retryPending(link!, tunnel)),
+      ),
+    );
+  return { tunnel, retry };
+};
+
+describe("a machine that connects", () => {
+  it("first ends every grantee's sessions, which it may have been offline for", async () => {
+    const fresh = await onlineMachine(owner);
+    expect(fresh.host.revocations).toEqual([
+      expect.objectContaining({
+        iss: "http://cloud.test",
+        aud: `t3-env:${fresh.machine.environmentId}`,
+        sub: owner.id,
+        environmentId: fresh.machine.environmentId,
+        nonce: expect.any(String),
+        jti: expect.any(String),
+        scope: ["environment:revoke-actor"],
+      }),
+    ]);
+    expect(revokedOn(fresh.host)).toEqual([ALL_GRANTEES]);
+    expect(fresh.host.revocations[0]).toMatchObject({ keepAwaitingApproval: true });
+    // Reconnecting is routine: it is on record only when it ended something.
+    expect(await auditOf(fresh.machine)).toEqual([]);
+    fresh.host.disconnect();
+  });
+});
+
+describe("the end of a grant", () => {
+  it("ends that person's sessions before the request is answered", async () => {
+    const path = await grant("user", guest.id);
+    expect(revokedOn(host)).toEqual([]);
+    host.onRevoke = { ended: 2 };
+    expect((await owner.api("DELETE", path)).status).toBe(204);
+    expect(revokedOn(host)).toEqual([guest.id]);
+    expect((await auditOf()).at(-1)).toEqual({
+      orgId: owner.orgId,
+      actorUserId: guest.id,
+      revoked: 2,
+      delivered: true,
+    });
+  });
+
+  it("ends everyone's when it was given to a role", async () => {
+    const path = await grant("role", "member");
+    await owner.api("DELETE", path);
+    expect(revokedOn(host)).toEqual([ALL_GRANTEES]);
+    expect((await auditOf()).at(-1)).toMatchObject({ actorUserId: null, delivered: true });
+  });
+
+  it("includes being replaced by another level", async () => {
+    await grant("user", guest.id, "admin");
+    expect(revokedOn(host)).toEqual([]);
+    const path = await grant("user", guest.id, "connect");
+    expect(revokedOn(host)).toEqual([guest.id]);
+    await owner.api("DELETE", path);
+  });
+
+  it("is repeated until the machine confirms it", async () => {
+    const { tunnel, retry } = await liveTunnel();
+    expect([...tunnel.pendingRevocations]).toEqual([]);
+    host.onRevoke = { status: 500 };
+    await owner.api("DELETE", await grant("user", guest.id));
+    expect((await auditOf()).at(-1)).toMatchObject({
+      actorUserId: guest.id,
+      revoked: 0,
+      delivered: false,
+    });
+    await retry();
+    expect([...tunnel.pendingRevocations]).toEqual([guest.id]);
+    host.onRevoke = { ended: 1 };
+    await retry();
+    expect([...tunnel.pendingRevocations]).toEqual([]);
+    expect((await auditOf()).at(-1)).toMatchObject({ revoked: 1, delivered: true });
+    await retry();
+    expect(revokedOn(host)).toEqual([guest.id, guest.id, guest.id]);
+  });
+
+  it("is settled by a machine too old to have grantees", async () => {
+    const { tunnel } = await liveTunnel();
+    host.onRevoke = { status: 404 };
+    await owner.api("DELETE", await grant("user", guest.id));
+    expect([...tunnel.pendingRevocations]).toEqual([]);
+    expect((await auditOf()).at(-1)).toMatchObject({
+      revoked: 0,
+      delivered: false,
+      unsupported: true,
+    });
+  });
+
+  it("while the machine is offline is told by name when it connects", async () => {
+    const away = makeMachine();
+    const linked = await cloud.link(owner, away);
+    const reply = await owner.api("POST", grantsPath(away), {
+      subjectType: "user",
+      subjectId: guest.id,
+      accessLevel: "connect",
+    });
+    await owner.api("DELETE", `${grantsPath(away)}/${reply.json.id}`);
+    for (const expected of [[ALL_GRANTEES, guest.id], [ALL_GRANTEES]]) {
+      const back = cloud.connectHost(away, linked.environmentCredential, linked.endpointRuntime!);
+      await vi.waitFor(() => expect(revokedOn(back)).toEqual(expected));
+      back.disconnect();
+      await back.closed;
+    }
+  });
+
+  it("reaches the machine even when the administrator hangs up and it does not answer", async () => {
+    const { tunnel } = await liveTunnel();
+    const path = await grant("user", guest.id);
+    host.onRevoke = "silence";
+    const { request } = cloud.open("DELETE", path, {
+      headers: { authorization: `Bearer ${owner.jwt}` },
+    });
+    request.on("error", () => {});
+    request.end();
+    await expect.poll(() => revokedOn(host)).toEqual([guest.id]);
+    request.destroy();
+    await expect.poll(() => [...tunnel.pendingRevocations], { timeout: 6_000 }).toEqual([guest.id]);
+    tunnel.pendingRevocations.clear();
+  });
+});
+
+describe("a change to a person", () => {
+  const memberPath = async (who: CloudUser) => {
+    const [row] = await cloud.db
+      .select()
+      .from(member)
+      .where(and(eq(member.organizationId, owner.orgId), eq(member.userId, who.id)));
+    return `/v1/admin/orgs/${owner.orgId}/members/${row!.id}`;
+  };
+
+  it("of their role ends their sessions on the org's machines", async () => {
+    const elsewhere = await onlineMachine(root);
+    const reply = await owner.api("PATCH", `${await memberPath(guest)}/role`, { role: "viewer" });
+    expect(reply.status).toBe(204);
+    expect(revokedOn(host)).toEqual([guest.id]);
+    expect(elsewhere.host.revocations).toHaveLength(1);
+    elsewhere.host.disconnect();
+  });
+
+  it("who is signed out everywhere ends their sessions on every machine", async () => {
+    const before = (await auditOf()).length;
+    const target = await cloud.signUp("Sid");
+    expect((await root.api("POST", `/v1/admin/users/${target.id}/revoke-sessions`)).status).toBe(
+      204,
+    );
+    expect(revokedOn(host)).toEqual([target.id]);
+    // They had none here, which is nothing to tell the machine's org.
+    expect(await auditOf()).toHaveLength(before);
+  });
+
+  it("who is signed out everywhere loses their sessions on their own machines too", async () => {
+    const target = await cloud.signUp("Sue");
+    const own = await onlineMachine(target);
+    own.host.onRevoke = { ended: 1 };
+    await root.api("POST", `/v1/admin/users/${target.id}/revoke-sessions`);
+    expect(revokedOn(own.host)).toEqual([ALL_GRANTEES, target.id]);
+    expect(await auditOf(own.machine)).toMatchObject([
+      { actorUserId: target.id, revoked: 1, delivered: true },
+    ]);
+    own.host.disconnect();
+  });
+
+  it.each(["removed", "banned"])(
+    "who is %s ends theirs, and those on their machines before the tunnel closes",
+    async (how) => {
+      const leaver = await newMember(`Leaver-${how}`);
+      const theirs = await onlineMachine(leaver);
+      theirs.host.onRevoke = { ended: 1 };
+      const reply =
+        how === "removed"
+          ? await owner.api("DELETE", await memberPath(leaver))
+          : await root.api("POST", `/v1/admin/users/${leaver.id}/ban`, {});
+      expect(reply.status).toBe(204);
+      expect(revokedOn(host)).toEqual([leaver.id]);
+      expect(await theirs.host.closed).toBe(4403);
+      expect(revokedOn(theirs.host)).toEqual([ALL_GRANTEES, ALL_GRANTEES]);
+      expect(theirs.host.revocations.at(-1)!.sub).toBe(leaver.id);
+      expect((await auditOf(theirs.machine)).at(-1)).toMatchObject({ revoked: 1, delivered: true });
+    },
+  );
+});
+
+describe("a machine that leaves", () => {
+  it.each([
+    [
+      "its owner",
+      (on: Machine) => owner.api("DELETE", `/v1/client/environment-links/${on.environmentId}`),
+    ],
+    [
+      "an administrator",
+      (on: Machine) => root.api("DELETE", `/v1/admin/environments/${on.environmentId}`),
+    ],
+    ["another account", (on: Machine) => cloud.link(root, on)],
+  ])("because of %s ends every grantee's sessions, then its tunnel", async (_by, leave) => {
+    const leaving = await onlineMachine(owner);
+    await leave(leaving.machine);
+    expect(await leaving.host.closed).toBe(4403);
+    expect(revokedOn(leaving.host)).toEqual([ALL_GRANTEES, ALL_GRANTEES]);
+    // The machine still knows its old owner, and no other.
+    expect(leaving.host.revocations.at(-1)!.sub).toBe(owner.id);
+    expect(await auditOf(leaving.machine)).toEqual([
+      expect.objectContaining({ orgId: owner.orgId, actorUserId: null, delivered: true }),
+    ]);
+  });
+
+  it("offline leaves the attempt on record", async () => {
+    const away = makeMachine();
+    await cloud.link(owner, away);
+    await owner.api("DELETE", `/v1/client/environment-links/${away.environmentId}`);
+    expect(await auditOf(away)).toMatchObject([{ revoked: 0, delivered: false }]);
+  });
+});

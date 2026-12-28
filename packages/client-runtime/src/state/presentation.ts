@@ -1,4 +1,5 @@
 import type { MarkedText } from "../errors/translatable.ts";
+import { sessionHasLegacyPermissions, type SessionGrantInput } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
@@ -255,6 +256,20 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
   };
+}
+
+/**
+ * Whether pairing again would give a pre-scope session its missing permissions. Not for a machine
+ * reached through the cloud, which decides them on every connect.
+ */
+export function connectionNeedsNewPermissions(
+  environment: Pick<EnvironmentPresentation, "entry"> | null,
+  session: SessionGrantInput,
+): boolean {
+  return (
+    environment?.entry.target._tag !== "RelayConnectionTarget" &&
+    sessionHasLegacyPermissions(session)
+  );
 }
 
 export interface EnvironmentConnectionSummary {

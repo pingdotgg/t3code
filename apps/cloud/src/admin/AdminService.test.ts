@@ -96,6 +96,7 @@ describe("who gets in", () => {
     ],
     ["DELETE", `/v1/admin/orgs/${org}/environments/${id}/grants/${id}`],
     ["GET", `/v1/admin/audit-logs?orgId=${org}`],
+    ["GET", `/v1/admin/shared-threads?orgId=${org}`],
   ];
   const superadminOnly: ReadonlyArray<readonly [string, string, object?]> = [
     ["POST", "/v1/admin/orgs", { name: "Mine" }],
@@ -113,6 +114,8 @@ describe("who gets in", () => {
     ["GET", "/v1/admin/environments"] as const,
     ["DELETE", `/v1/admin/environments/${id}`] as const,
     ["GET", "/v1/admin/audit-logs"] as const,
+    ["GET", "/v1/admin/shared-threads"] as const,
+    ["DELETE", `/v1/admin/shared-threads/${id}`] as const,
   ];
 
   it("is nobody without a live session JWT", async () => {

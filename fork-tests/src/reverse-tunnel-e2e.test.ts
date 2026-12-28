@@ -68,6 +68,15 @@ const countBytes = async (stream: AsyncIterable<Uint8Array>) => {
   return bytes;
 };
 
+/** The first thing the cloud sends each tunnel: end every grantee's sessions. */
+const SWEEP = "POST /api/cabricode/cloud/revoke-actor";
+const requestsAfterSweep = async ({ requests }: { readonly requests: ReadonlyArray<string> }) => {
+  await expect.poll(() => requests).toContain(SWEEP);
+  const others = requests.filter((request) => request !== SWEEP);
+  expect(requests, "one sweep for each tunnel").toHaveLength(others.length + 1);
+  return others;
+};
+
 /** A machine's own server: names itself, streams on request, and answers the cloud's requests. */
 const localServer = (name: string, machine: Machine) =>
   Effect.acquireRelease(
@@ -88,6 +97,9 @@ const localServer = (name: string, machine: Machine) =>
             response.setHeader("content-type", "application/json");
             response.end(machine.answerCloud(request.url!, body));
           });
+        } else if (`${request.method} ${request.url}` === SWEEP) {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ ok: true, revokedSessions: 0, revokedLinks: 0 }));
         } else return false;
         return true;
       });
@@ -134,7 +146,7 @@ describe("two machines behind one cloud", () => {
           ]);
         }
         for (const { local } of machines) {
-          expect(local.requests).toEqual(Array(10).fill("GET /whoami"));
+          expect(await requestsAfterSweep(local)).toEqual(Array(10).fill("GET /whoami"));
         }
 
         // Each upload is larger than the window, so it only arrives if it is streamed.
@@ -242,7 +254,7 @@ describe("two machines behind one cloud", () => {
             credential: "pairing-credential",
             endpoint: linked.endpoint,
           });
-          expect(local.requests).toEqual([
+          expect(await requestsAfterSweep(local)).toEqual([
             "POST /api/t3-connect/health",
             "POST /api/t3-connect/mint-credential",
           ]);
@@ -383,7 +395,7 @@ describe("a tunnel", () => {
         const beside = await cloud.send("GET", "/whoami", { host: `${target}.${host}` });
         expect(beside.status).toBe(530);
       });
-      expect(local.requests).toEqual(["GET /whoami"]);
+      expect(yield* Effect.promise(() => requestsAfterSweep(local))).toEqual(["GET /whoami"]);
       expect(internal.requests).toEqual([]);
     }),
   );

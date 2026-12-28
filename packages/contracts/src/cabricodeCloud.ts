@@ -120,6 +120,25 @@ export class CabriCodeCloudAuth extends HttpApiMiddleware.Service<
   },
 }) {}
 
+/**
+ * For what only a signed-in person may do, such as publishing a conversation: agents hold API keys
+ * and machine credentials, so both are refused. `CabriCodePrincipal.environment` is always null.
+ */
+export class CabriCodeSessionAuth extends HttpApiMiddleware.Service<
+  CabriCodeSessionAuth,
+  { provides: CabriCodePrincipal }
+>()("CabriCodeSessionAuth", {
+  error: CabriCodeAuthError,
+  security: {
+    bearer: HttpApiSecurity.http({ scheme: "bearer" }).pipe(
+      HttpApiSecurity.annotate(
+        OpenApi.Description,
+        "Better Auth session JWT. API keys and environment credentials are refused.",
+      ),
+    ),
+  },
+}) {}
+
 // Bootstrap and orgs
 
 export const CabriCodeOrgId = TrimmedNonEmptyString.pipe(Schema.brand("CabriCodeOrgId"));
@@ -339,6 +358,118 @@ export const CabriCodeIssueStreamEvent = Schema.Union([
 ]);
 export type CabriCodeIssueStreamEvent = typeof CabriCodeIssueStreamEvent.Type;
 
+// Shared conversations
+
+/** Of a whole create request, so of the content and everything sent beside it. */
+export const SHARED_THREAD_MAX_BYTES = 2 * 1024 * 1024;
+export const SHARED_THREAD_TITLE_MAX_LENGTH = 512;
+const SHARED_THREAD_ID_MAX_LENGTH = 191;
+
+/** `org`: every member of the org. `link`: whoever holds the secret link. */
+export const CabriCodeSharedThreadVisibility = Schema.Literals(["org", "link"]);
+export type CabriCodeSharedThreadVisibility = typeof CabriCodeSharedThreadVisibility.Type;
+
+/** `agent` is a prompt no person typed: another agent's, or a scheduled task's. */
+export const CabriCodeSharedThreadItemKind = Schema.Literals([
+  "user",
+  "guest",
+  "agent",
+  "assistant",
+  "reasoning",
+  "plan",
+]);
+export type CabriCodeSharedThreadItemKind = typeof CabriCodeSharedThreadItemKind.Type;
+
+export const CabriCodeSharedThreadItem = Schema.Struct({
+  kind: CabriCodeSharedThreadItemKind,
+  /** Markdown. */
+  text: Schema.String,
+});
+export type CabriCodeSharedThreadItem = typeof CabriCodeSharedThreadItem.Type;
+
+export const CabriCodeSharedThreadContent = Schema.Struct({
+  version: Schema.Literal(1),
+  repository: Schema.NullOr(CabriCodeRepoKey),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  items: Schema.Array(CabriCodeSharedThreadItem),
+});
+export type CabriCodeSharedThreadContent = typeof CabriCodeSharedThreadContent.Type;
+
+const SharedThreadTitle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(SHARED_THREAD_TITLE_MAX_LENGTH),
+);
+
+/** Never carries the content, nor anything about the link's secret. */
+export const CabriCodeSharedThreadSummary = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** These three are absent for someone reading through a link. */
+  orgId: Schema.optionalKey(CabriCodeOrgId),
+  environmentId: Schema.optionalKey(EnvironmentId),
+  threadId: Schema.optionalKey(ThreadId),
+  title: SharedThreadTitle,
+  projectTitle: SharedThreadTitle,
+  visibility: CabriCodeSharedThreadVisibility,
+  /** Null once that account is gone. */
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdByName: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  expiresAt: Schema.NullOr(IsoDateTime),
+  revokedAt: Schema.NullOr(IsoDateTime),
+});
+export type CabriCodeSharedThreadSummary = typeof CabriCodeSharedThreadSummary.Type;
+
+export const CabriCodeSharedThreadDetail = Schema.Struct({
+  summary: CabriCodeSharedThreadSummary,
+  content: CabriCodeSharedThreadContent,
+});
+export type CabriCodeSharedThreadDetail = typeof CabriCodeSharedThreadDetail.Type;
+
+/** The row outlives the content, so nothing in it may be large. Postgres refuses a NUL. */
+const isStorableId = [
+  Schema.isMaxLength(SHARED_THREAD_ID_MAX_LENGTH),
+  Schema.isPattern(/^[^\x00-\x1f\x7f]+$/),
+] as const;
+
+export const CabriCodeSharedThreadCreateInput = Schema.Struct({
+  /** Not checked against the org's machines: one that is not linked can share as well. */
+  environmentId: EnvironmentId.check(...isStorableId),
+  threadId: ThreadId.check(...isStorableId),
+  title: SharedThreadTitle,
+  projectTitle: SharedThreadTitle,
+  visibility: CabriCodeSharedThreadVisibility,
+  /** Null keeps it until it is revoked, which a link cannot ask for. */
+  expiresInDays: Schema.NullOr(Schema.Literals([1, 7, 30])),
+  content: CabriCodeSharedThreadContent,
+}).check(
+  Schema.makeFilter(
+    ({ visibility, expiresInDays }) =>
+      visibility === "org" || expiresInDays !== null || "a shared link must expire",
+  ),
+);
+export type CabriCodeSharedThreadCreateInput = typeof CabriCodeSharedThreadCreateInput.Type;
+
+export const CabriCodeSharedThreadCreateResult = Schema.Struct({
+  snapshot: CabriCodeSharedThreadSummary,
+  /** The only time a link's secret is ever returned. */
+  url: TrimmedNonEmptyString,
+});
+export type CabriCodeSharedThreadCreateResult = typeof CabriCodeSharedThreadCreateResult.Type;
+
+const SharedThreadCursor = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+
+export const CabriCodeSharedThreadListQuery = Schema.Struct({
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(200))),
+  cursor: Schema.optional(SharedThreadCursor),
+});
+export type CabriCodeSharedThreadListQuery = typeof CabriCodeSharedThreadListQuery.Type;
+
+/** Newest first. */
+export const CabriCodeSharedThreadListPage = Schema.Struct({
+  items: Schema.Array(CabriCodeSharedThreadSummary),
+  nextCursor: Schema.NullOr(SharedThreadCursor),
+});
+export type CabriCodeSharedThreadListPage = typeof CabriCodeSharedThreadListPage.Type;
+
 const OrgParams = { orgId: CabriCodeOrgId };
 const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
 const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
@@ -485,11 +616,46 @@ const IssuesGroup = HttpApiGroup.make("issues")
   )
   .middleware(CabriCodeCloudAuth);
 
+const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
+  .add(
+    HttpApiEndpoint.post("create", "/v1/orgs/:orgId/shared-threads", {
+      params: OrgParams,
+      payload: CabriCodeSharedThreadCreateInput,
+      success: CabriCodeSharedThreadCreateResult,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.get("list", "/v1/orgs/:orgId/shared-threads", {
+      params: OrgParams,
+      query: CabriCodeSharedThreadListQuery,
+      success: CabriCodeSharedThreadListPage,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.delete("revoke", "/v1/orgs/:orgId/shared-threads/:snapshotId", {
+      params: { ...OrgParams, snapshotId: TrimmedNonEmptyString },
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+  )
+  .middleware(CabriCodeSessionAuth);
+
+/** No middleware: the handler takes a member's session JWT or the link's own `cabshare_` secret. */
+const SharedThreadReaderGroup = HttpApiGroup.make("sharedThreadReader").add(
+  HttpApiEndpoint.get("read", "/v1/shared-threads/:snapshotId", {
+    params: { snapshotId: TrimmedNonEmptyString },
+    headers: { authorization: Schema.optionalKey(Schema.String) },
+    success: CabriCodeSharedThreadDetail,
+    // Every refusal reads the same, so an id alone never says that a conversation exists.
+    error: CabriCodeNotFoundError,
+  }),
+);
+
 export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   BootstrapGroup,
   InvitationsGroup,
   OrgsGroup,
   IssueScopesGroup,
   IssuesGroup,
+  SharedThreadsGroup,
+  SharedThreadReaderGroup,
 );
 export type CabriCodeCloudApi = typeof CabriCodeCloudApi;

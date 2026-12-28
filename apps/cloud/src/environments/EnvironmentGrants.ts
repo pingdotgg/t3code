@@ -1,4 +1,4 @@
-import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeAdmin";
+import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeEnvironment";
 import { and, eq, gte, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -65,6 +65,50 @@ const accessTo = (
   return highest ? { link, isOwner: false, grantedAccessLevel: highest } : null;
 };
 
+/** Own link first, then the oldest: linking someone's environment id again must not divert. */
+const findAccess = async (
+  tx: CloudDb.CloudDatabase,
+  userId: string,
+  grants: ReadonlyArray<HeldGrant>,
+  own: SQL,
+) => {
+  const links = await selectActiveLinks(
+    tx,
+    or(
+      own,
+      and(
+        inArray(environmentLinks.orgId, [...new Set(grants.map(({ orgId }) => orgId))]),
+        inArray(environmentLinks.environmentId, [
+          ...new Set(grants.map(({ environmentId }) => environmentId)),
+        ]),
+      ),
+    )!,
+  );
+  const found = new Map<string, EnvironmentAccess>();
+  for (const link of links) {
+    const access = accessTo(link, userId, grants);
+    if (access && (access.isOwner || !found.has(link.environmentId))) {
+      found.set(link.environmentId, access);
+    }
+  }
+  return [...found.values()];
+};
+
+/** Null when the user may not reach it, or nothing is linked under this id. */
+export const findEnvironmentAccess = async (
+  tx: CloudDb.CloudDatabase,
+  userId: string,
+  environmentId: string,
+): Promise<EnvironmentAccess | null> => {
+  const grants = await selectHeldGrants(
+    tx,
+    userId,
+    eq(environmentGrants.environmentId, environmentId),
+  );
+  const [access] = await findAccess(tx, userId, grants, forOwner(userId, environmentId));
+  return access ?? null;
+};
+
 /**
  * Decides who may reach a linked machine: its owner, and the members of its org who hold a grant.
  * Read on every use, so revoking a grant or a membership, or banning the user, counts at once.
@@ -90,35 +134,6 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
 
-    /** Own link first, then the oldest: linking someone's environment id again must not divert. */
-    const findAccess = async (
-      tx: CloudDb.CloudDatabase,
-      userId: string,
-      grants: ReadonlyArray<HeldGrant>,
-      own: SQL,
-    ) => {
-      const links = await selectActiveLinks(
-        tx,
-        or(
-          own,
-          and(
-            inArray(environmentLinks.orgId, [...new Set(grants.map(({ orgId }) => orgId))]),
-            inArray(environmentLinks.environmentId, [
-              ...new Set(grants.map(({ environmentId }) => environmentId)),
-            ]),
-          ),
-        )!,
-      );
-      const found = new Map<string, EnvironmentAccess>();
-      for (const link of links) {
-        const access = accessTo(link, userId, grants);
-        if (access && (access.isOwner || !found.has(link.environmentId))) {
-          found.set(link.environmentId, access);
-        }
-      }
-      return [...found.values()];
-    };
-
     return EnvironmentGrants.of({
       listAccessibleEnvironments: Effect.fn("EnvironmentGrants.listAccessibleEnvironments")(
         (userId, orgId) =>
@@ -133,15 +148,9 @@ export const layer = Layer.effect(
       ),
       authorizeEnvironmentAccess: Effect.fn("EnvironmentGrants.authorizeEnvironmentAccess")(
         (userId, environmentId) =>
-          db.run("authorize-environment-access", async (tx) => {
-            const grants = await selectHeldGrants(
-              tx,
-              userId,
-              eq(environmentGrants.environmentId, environmentId),
-            );
-            const [access] = await findAccess(tx, userId, grants, forOwner(userId, environmentId));
-            return access ?? null;
-          }),
+          db.run("authorize-environment-access", (tx) =>
+            findEnvironmentAccess(tx, userId, environmentId),
+          ),
       ),
     });
   }),

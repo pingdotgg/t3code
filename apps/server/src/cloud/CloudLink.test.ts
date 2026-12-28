@@ -1,8 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
-import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
+import { decodeRelayJwt, RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,6 +29,7 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
+import * as TurnAttributionStore from "./TurnAttributionStore.ts";
 import {
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -133,6 +135,8 @@ const withService = <A, E>(
   },
   body: (input: {
     readonly link: CloudLink.CloudLink["Service"];
+    readonly auth: EnvironmentAuth.EnvironmentAuth["Service"];
+    readonly attribution: TurnAttributionStore.TurnAttributionStore["Service"];
     readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
     readonly listSecretNames: () => Effect.Effect<ReadonlyArray<string>>;
     readonly relayCalls: Array<boolean>;
@@ -242,6 +246,7 @@ const withService = <A, E>(
         ),
       ),
       layerAuth,
+      TurnAttributionStore.layer.pipe(Layer.provide(layerBase)),
       CliTokenManager.layer.pipe(
         Layer.provide(ExternalLauncher.layer),
         Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
@@ -251,6 +256,8 @@ const withService = <A, E>(
     );
     return yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const attribution = yield* TurnAttributionStore.TurnAttributionStore;
       const secrets = yield* ServerSecretStore.ServerSecretStore;
       const fs = yield* FileSystem.FileSystem;
       const config = yield* ServerConfig.ServerConfig;
@@ -261,6 +268,8 @@ const withService = <A, E>(
         );
       return yield* body({
         link,
+        auth,
+        attribution,
         secrets,
         listSecretNames,
         relayCalls,
@@ -333,7 +342,12 @@ it.effect("mints a CabriCode Cloud credential under the host's device approval s
       }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
       yield* link.mintCredential({ proof });
       assert.deepEqual(connectCredentialRequests, [
-        { proofKeyThumbprint: "client-jkt", requireApproval: false },
+        {
+          proofKeyThumbprint: "client-jkt",
+          requireApproval: false,
+          subject: "cloud-connect",
+          scopes: AuthStandardClientScopes,
+        },
       ]);
       const markers = (yield* listSecretNames()).filter((name) => !before.has(name)).toSorted();
       assert.lengthOf(markers, 2);
@@ -341,6 +355,233 @@ it.effect("mints a CabriCode Cloud credential under the host's device approval s
       assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
     }),
   ),
+);
+
+const signCloudProof = (typ: string, payload: Record<string, unknown>) =>
+  signRelayJwt({
+    privateKey: cloudMintKeys.privateKey,
+    typ,
+    payload: {
+      iss: "https://relay.test",
+      aud: "t3-env:environment-1",
+      sub: "cloud-user-1",
+      iat: 0,
+      exp: 60,
+      environmentId: "environment-1",
+      ...payload,
+    },
+  }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+
+const signMint = (id: string, actor: Record<string, unknown>, jkt = "client-jkt") =>
+  signCloudProof(RELAY_MINT_REQUEST_TYP, {
+    jti: `mint-jti-${id}`,
+    nonce: `mint-nonce-${id}`,
+    clientProofKeyThumbprint: jkt,
+    cnf: { jkt },
+    scope: ["environment:connect"],
+    ...actor,
+  });
+
+const signRevoke = (id: string, payload: Record<string, unknown> = {}, typ?: string) =>
+  signCloudProof(typ ?? "cabricode-cloud-revoke+jwt", {
+    jti: `revoke-jti-${id}`,
+    nonce: `revoke-nonce-${id}`,
+    scope: ["environment:revoke-actor"],
+    ...payload,
+  });
+
+it.effect(
+  "narrows a grantee's credential, signs who and what it is for, and keeps their name",
+  () =>
+    withService({}, ({ link, connectCredentialRequests, attribution }) =>
+      Effect.gen(function* () {
+        const grantee = { actorUserId: "cloud-user-2", grantAccessLevel: "connect" };
+        const minted = yield* link.mintCredential({
+          proof: yield* signMint("1", { ...grantee, actorDisplayName: "Mia" }),
+        });
+        assert.deepEqual(connectCredentialRequests, [
+          {
+            proofKeyThumbprint: "client-jkt",
+            requireApproval: false,
+            subject: "cabricode-actor:cloud-user-2",
+            scopes: ["orchestration:read"],
+          },
+        ]);
+        assert.deepInclude(yield* decodeRelayJwt(minted.proof), grantee);
+
+        // An owner's response must not carry a level, and an older cloud expects neither field.
+        const identified = yield* link.mintCredential({
+          proof: yield* signMint("2", { actorUserId: "cloud-user-1" }),
+        });
+        const identifiedClaims = yield* decodeRelayJwt(identified.proof);
+        assert.equal(identifiedClaims.actorUserId, "cloud-user-1");
+        assert.notProperty(identifiedClaims, "grantAccessLevel");
+        const older = yield* link.mintCredential({ proof: yield* signMint("3", {}) });
+        assert.notProperty(yield* decodeRelayJwt(older.proof), "actorUserId");
+        assert.deepEqual(
+          connectCredentialRequests.slice(1).map((request) => request.subject),
+          ["cloud-connect", "cloud-connect"],
+        );
+
+        const threadId = ThreadId.make("thread-1");
+        yield* attribution.recordMessageAuthor({
+          threadId,
+          messageId: MessageId.make("message-1"),
+          userId: "cloud-user-2",
+          edited: false,
+        });
+        assert.equal(
+          (yield* attribution.getThreadAuthors(threadId, null)).authorsByUserId["cloud-user-2"]
+            ?.displayName,
+          "Mia",
+        );
+      }),
+    ),
+);
+
+it.effect("refuses to mint for claims that do not add up to an owner or a grantee", () =>
+  withService({}, ({ link, connectCredentialRequests }) =>
+    Effect.gen(function* () {
+      const refused = [
+        { actorUserId: "cloud-user-1", grantAccessLevel: "admin" },
+        { actorUserId: "cloud-user-2" },
+        { grantAccessLevel: "operate" },
+        { actorUserId: "cloud-user-2", grantAccessLevel: "owner" },
+      ];
+      for (const [index, actor] of refused.entries()) {
+        const error = yield* link
+          .mintCredential({ proof: yield* signMint(String(index), actor) })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "CloudLinkProofRejectedError");
+      }
+      assert.deepEqual(connectCredentialRequests, []);
+    }),
+  ),
+);
+
+const connectAs = Effect.fnUntraced(function* (
+  link: CloudLink.CloudLink["Service"],
+  auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  id: string,
+  actor: Record<string, unknown>,
+) {
+  const { credential } = yield* link.mintCredential({ proof: yield* signMint(id, actor, id) });
+  yield* auth.exchangeBootstrapCredentialForAccessToken(
+    credential,
+    undefined,
+    { deviceType: "desktop" },
+    { proofKeyThumbprint: id },
+  );
+});
+
+const activeSubjects = (auth: EnvironmentAuth.EnvironmentAuth["Service"]) =>
+  auth
+    .listSessions()
+    .pipe(Effect.map((sessions) => sessions.map((session) => session.subject).toSorted()));
+
+it.effect("ends exactly the access a signed revocation names, once", () =>
+  withService({}, ({ link, auth, listSecretNames }) =>
+    Effect.gen(function* () {
+      yield* connectAs(link, auth, "owner-key", {});
+      for (const user of ["2", "3", "4"]) {
+        yield* connectAs(link, auth, `key-${user}`, {
+          actorUserId: `cloud-user-${user}`,
+          grantAccessLevel: "operate",
+        });
+      }
+      const everyone = yield* activeSubjects(auth);
+      assert.lengthOf(everyone, 4);
+
+      const rejected = [
+        yield* signRevoke("sub", { sub: "cloud-user-2" }),
+        yield* signRevoke("env", { environmentId: "environment-2" }),
+        yield* signRevoke("aud", { aud: "t3-env:environment-2" }),
+        yield* signRevoke("iss", { iss: "https://other.test" }),
+        yield* signRevoke("scope", { scope: ["environment:connect"] }),
+        yield* signRevoke("long", { exp: 60 * 60 }),
+        yield* signRevoke("typ", {}, RELAY_MINT_REQUEST_TYP),
+        yield* signRelayJwt({
+          privateKey: NodeCrypto.generateKeyPairSync("ed25519").privateKey.export({
+            format: "pem",
+            type: "pkcs8",
+          }) as string,
+          typ: "cabricode-cloud-revoke+jwt",
+          payload: (yield* decodeRelayJwt(yield* signRevoke("key"))) as Record<string, unknown>,
+        }).pipe(Effect.provide(NodePlatformCrypto.layerSignature)),
+      ];
+      for (const proof of rejected) {
+        const error = yield* link.revokeActor({ proof }).pipe(Effect.flip);
+        assert.equal(error._tag, "CloudLinkProofRejectedError");
+      }
+      assert.deepEqual(yield* activeSubjects(auth), everyone);
+
+      const proof = yield* signRevoke("one", { actorUserId: "cloud-user-2" });
+      assert.deepEqual(yield* link.revokeActor({ proof }), {
+        ok: true,
+        revokedSessions: 1,
+        revokedLinks: 0,
+      });
+      assert.deepEqual(yield* activeSubjects(auth), [
+        "cabricode-actor:cloud-user-3",
+        "cabricode-actor:cloud-user-4",
+        "cloud-connect",
+      ]);
+      assert.equal(
+        (yield* link.revokeActor({ proof }).pipe(Effect.flip))._tag,
+        "CloudLinkProofReplayedError",
+      );
+      const markers = (yield* listSecretNames()).filter((name) => name.startsWith("cloud-revoke-"));
+      assert.lengthOf(markers, 2);
+
+      const all = yield* link.revokeActor({ proof: yield* signRevoke("all") });
+      assert.equal(all.revokedSessions, 2);
+      assert.deepEqual(yield* activeSubjects(auth), ["cloud-connect"]);
+
+      yield* link.revokeActor({
+        proof: yield* signRevoke("owner", { actorUserId: "cloud-user-1" }),
+      });
+      assert.deepEqual(yield* activeSubjects(auth), []);
+    }),
+  ),
+);
+
+it.effect("ends all access the cloud gave, the owner's too, when the environment is unlinked", () =>
+  withService({ onHttpRequest: () => Effect.die("unused") }, ({ link, auth }) =>
+    Effect.gen(function* () {
+      yield* connectAs(link, auth, "owner-key", {});
+      yield* connectAs(link, auth, "key-2", {
+        actorUserId: "cloud-user-2",
+        grantAccessLevel: "admin",
+      });
+      assert.lengthOf(yield* activeSubjects(auth), 2);
+      yield* link.unlink();
+      assert.deepEqual(yield* activeSubjects(auth), []);
+    }),
+  ),
+);
+
+it.effect(
+  "ends the old owner's access when someone else links a machine that was not unlinked",
+  () =>
+    withService({ onHttpRequest: () => Effect.die("unused") }, ({ link, auth, secrets }) =>
+      Effect.gen(function* () {
+        yield* connectAs(link, auth, "owner-key", {});
+        const linkTo = (cloudUserId: string) =>
+          link.applyRelayConfig({
+            relayUrl: "https://relay.test",
+            cloudUserId,
+            environmentCredential: "t3env_new_credential",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+            endpointRuntime: null,
+          });
+        yield* linkTo("cloud-user-1");
+        assert.deepEqual(yield* activeSubjects(auth), ["cloud-connect"]);
+        // As `t3 connect` leaves it when it clears the link.
+        yield* secrets.remove(CLOUD_LINKED_USER_ID);
+        yield* linkTo("cloud-user-2");
+        assert.deepEqual(yield* activeSubjects(auth), []);
+      }),
+    ),
 );
 
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>

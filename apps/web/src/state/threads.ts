@@ -1,3 +1,4 @@
+import { createOtherMessageAuthorAtom } from "@t3tools/client-runtime/state/cabricodeThreadAuthors";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -53,6 +54,11 @@ const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRunti
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+);
+
+export const otherMessageAuthorAtom = createOtherMessageAuthorAtom(
+  connectionAtomRuntime,
+  serverEnvironment.configValueAtom,
 );
 
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the

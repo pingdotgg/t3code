@@ -142,6 +142,19 @@ const layerAuditLogs = HttpApiBuilder.group(
   }),
 );
 
+const layerSharedThreadSnapshots = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "sharedThreadSnapshots",
+  Effect.fnUntraced(function* (handlers) {
+    const admin = yield* AdminService.AdminService;
+    return handlers
+      .handle("list", ({ query }) => asAdmin((caller) => admin.listSharedThreads(caller, query)))
+      .handle("revoke", ({ params }) =>
+        asAdmin((caller) => admin.revokeSharedThread(caller, params.snapshotId)),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -150,6 +163,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerEnvironments,
     layerGrants,
     layerAuditLogs,
+    layerSharedThreadSnapshots,
   ]),
   Layer.provide(AdminAuth.layer),
 );

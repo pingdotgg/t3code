@@ -308,6 +308,8 @@ interface ChatMarkdownProps {
   className?: string;
   lineBreaks?: boolean;
   parseRawHtml?: boolean;
+  /** False where the author must not learn who reads the text: media and site icons become links. */
+  loadRemoteMedia?: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onRunShellCommand?: ((command: string) => void) | undefined;
   imageBaseDir?: string | undefined;
@@ -776,6 +778,7 @@ function useChatMarkdownState(
     onImageExpand,
     renderContextReference,
     headingLevelOffset = 0,
+    loadRemoteMedia = true,
     sourceControlContent = false,
     sourceControlMediaRepository,
   }: ChatMarkdownProps,
@@ -1384,6 +1387,7 @@ function useChatMarkdownState(
     headingLevelOffset,
     homeDirectory,
     imageBaseDir,
+    loadRemoteMedia,
     mediaSizes,
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
@@ -1628,6 +1632,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       homeDirectory,
       imageBaseDir,
+      loadRemoteMedia,
       markdownFileLinkMetaByHref,
       sourceControlContent,
       threadRef,
@@ -1956,7 +1961,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
         >
           {faviconHost && hasText && !isPullRequestAutolink ? (
-            <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+            <MarkdownExternalLinkContent
+              host={faviconHost}
+              loadFavicon={loadRemoteMedia}
+              plainText={plainHastText(node)}
+            >
               {linkChildren}
             </MarkdownExternalLinkContent>
           ) : (
@@ -2047,6 +2056,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       sourceControlMediaRepository,
       homeDirectory,
       imageBaseDir,
+      loadRemoteMedia,
       mediaSizes,
       threadRef,
       workspaceMutationId,
@@ -2067,6 +2077,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     const { authoredSrc: srcString = "", classifiedSrc = "" } =
       chatMarkdownImageSource(node?.properties ?? { src }, resolvedTheme) ?? {};
+    if (!loadRemoteMedia) {
+      const label = alt || srcString;
+      return insideLink || resolveExternalWebLinkHost(srcString) === null ? (
+        <span>{label}</span>
+      ) : (
+        <a href={srcString} target="_blank" rel="noopener noreferrer">
+          {label}
+        </a>
+      );
+    }
     const markdownTitle = node?.properties?.dataMarkdownTitle;
     const standalone = node?.properties?.dataStandalone === true;
     const authoredTitle = typeof markdownTitle === "string" ? markdownTitle : title;

@@ -57,6 +57,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
+import { canShareSnapshotAtom } from "../../cloud/cabricodeSharedThreads.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
@@ -134,6 +135,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   review: "doc.plaintext",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
+  shareSnapshot: "square.and.arrow.up",
   moveWorkspace: "folder",
   toggleSidebar: "sidebar.left",
   toggleInspector: "sidebar.right",
@@ -387,6 +389,9 @@ function OpenCommandPaletteContent() {
     serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
+  const canShareSnapshot = useAtomValue(
+    canShareSnapshotAtom(activeThreadRef?.environmentId ?? null),
+  );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
@@ -591,6 +596,15 @@ function OpenCommandPaletteContent() {
           run: () => openTabDetail("Chats", "ThreadGuestShare", activeThreadRef),
         });
       }
+      if (canShareSnapshot) {
+        actions.push({
+          key: "shareSnapshot",
+          kind: "action",
+          title: m(msg("Share snapshot")),
+          searchTerms: ["share", "snapshot", "publish", "link", "organization", "teammate"],
+          run: () => openTabDetail("Chats", "ThreadShareSnapshot", activeThreadRef),
+        });
+      }
       if (
         canMoveWorkspace &&
         activeThread != null &&
@@ -672,6 +686,7 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
+    canShareSnapshot,
     canTriage,
     labelByEnvironmentId,
     m,
