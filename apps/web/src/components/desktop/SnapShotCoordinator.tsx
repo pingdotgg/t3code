@@ -196,8 +196,13 @@ async function deliverSnapShotAddition(
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
-  const { compressImageToByteLimit, dataUrlToFile, readFileAsDataUrl } =
-    await import("../../lib/imageCompression");
+  const {
+    compressImageForStash,
+    compressImageToByteLimit,
+    dataUrlToFile,
+    MAX_STASH_IMAGE_DATA_URL_CHARS,
+    readFileAsDataUrl,
+  } = await import("../../lib/imageCompression");
   const original = dataUrlToFile(capture.dataUrl, capture.name, capture.mimeType);
   const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
     resize: readResizeImageAttachments(),
@@ -247,11 +252,36 @@ async function deliverSnapShotAddition(
       : await readFileAsDataUrl(image.file),
     ...(image.source ? { source: image.source } : {}),
   };
-  const confirmed = await store.appendPersistedAttachments(target, [image], [persisted]);
-  if (
-    !confirmed ||
-    !store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)
-  ) {
+  const isSaved = () =>
+    store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id) ??
+    false;
+  let confirmed = await store.appendPersistedAttachments(target, [image], [persisted]);
+  if (confirmed && !isSaved()) {
+    // Storage refused the full capture. The draft keeps it; a reload restores this smaller copy.
+    const smaller = await compressImageForStash(
+      image.file,
+      Math.min(MAX_STASH_IMAGE_DATA_URL_CHARS, Math.floor(persisted.dataUrl.length / 4)),
+      { resize: readResizeImageAttachments() },
+    );
+    if (smaller.ok) {
+      confirmed = await store.appendPersistedAttachments(
+        target,
+        [image],
+        [
+          {
+            ...persisted,
+            mimeType: smaller.image.mimeType,
+            sizeBytes: smaller.image.sizeBytes,
+            dataUrl: smaller.image.dataUrl,
+            ...(image.source
+              ? { source: resizeSnapShotSource(image.source, smaller.image.imageSize) }
+              : {}),
+          },
+        ],
+      );
+    }
+  }
+  if (!confirmed || !isSaved()) {
     throw new Error(m(msg("The captured window could not be saved to the draft.")));
   }
 

@@ -16,6 +16,7 @@ import {
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { compressImageForStash } from "../../lib/imageCompression";
 import { LAST_USED_PROJECT_STORAGE_KEY, useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import {
@@ -174,6 +175,50 @@ describe("durable snapshot delivery", () => {
       expect(
         useComposerDraftStore.getState().getComposerDraft(target)?.persistedAttachments,
       ).toHaveLength(1);
+    } finally {
+      storage.setItem.mockImplementation(write);
+    }
+  });
+
+  it("saves a smaller copy when storage refuses the full capture", async () => {
+    using _env = setup();
+    const target = scopeThreadRef(environmentId, ThreadId.make("full-storage-thread"));
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abe",
+      name: "window.png",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
+    };
+    const smallerDataUrl = "data:image/webp;base64,UklGRg==";
+    vi.mocked(compressImageForStash).mockResolvedValue({
+      ok: true,
+      image: { dataUrl: smallerDataUrl, mimeType: "image/webp", sizeBytes: 4, recompressed: true },
+    });
+    const acknowledgeSnapShot = vi.fn(async () => undefined);
+    const bridge = {
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    } as unknown as DesktopBridge;
+    const write = storage.setItem.getMockImplementation()!;
+    storage.setItem.mockImplementation((key, value) => {
+      if (value.includes(capture.dataUrl)) throw new Error("QuotaExceededError");
+      write(key, value);
+    });
+    try {
+      await deliverSnapShot(bridge, capture, () => target);
+      const draft = useComposerDraftStore.getState().getComposerDraft(target);
+      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
+      expect(draft?.images.map(({ previewUrl }) => previewUrl)).toEqual([capture.dataUrl]);
+      expect(draft?.persistedAttachments.map(({ dataUrl }) => dataUrl)).toEqual([smallerDataUrl]);
+      expect(draft?.nonPersistedImageIds).toEqual([]);
     } finally {
       storage.setItem.mockImplementation(write);
     }
