@@ -6,6 +6,10 @@ import type {
   DesktopNotchIslandSnapshot,
 } from "@t3tools/contracts/ipc";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { dynamicToolTitle } from "@t3tools/shared/toolActivityCopy";
+import { msg, type M } from "gt-i18n";
+import { turnItemOutputText } from "./work-log/itemDetail.ts";
+import { resolveWorkEntryToolPresentation } from "./work-log/presentation.ts";
 import { scopedThreadKey, scopeThreadRef } from "./environment/scoped.ts";
 import { threadKey } from "./state/entities.ts";
 import { visibilityParentKey } from "./state/threadTagFilter.ts";
@@ -191,6 +195,7 @@ export function buildNotchIslandSnapshot(
 export function islandItems(
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   open: ReadonlySet<string>,
+  m: M,
 ): DesktopNotchIslandChat["items"] {
   const result: Array<DesktopNotchIslandChat["items"][number]> = [];
   for (const { item, position } of visible.slice(-40)) {
@@ -207,10 +212,44 @@ export function islandItems(
       case "proposed_plan":
         result.push({ id, kind: "assistant", text: item.markdown.slice(-1400) });
         break;
+      case "dynamic_tool":
+      case "web_search":
+      case "file_search":
       case "command_execution":
       case "file_change": {
-        const text = item.type === "command_execution" ? item.input : item.fileName;
-        const detail = item.type === "command_execution" ? item.output : item.diffStr;
+        let text: string;
+        switch (item.type) {
+          case "command_execution":
+            text = item.input;
+            break;
+          case "file_change":
+            text = item.fileName;
+            break;
+          case "web_search":
+            text = item.patterns?.join(", ") || item.title || m(msg("Searched the web"));
+            break;
+          case "file_search":
+            text = item.pattern || item.title || m(msg("Searched files"));
+            break;
+          case "dynamic_tool": {
+            const label =
+              dynamicToolTitle(item.toolName, item.input, item.title, m) ||
+              item.toolName ||
+              m(msg("Tool call"));
+            const presentation = resolveWorkEntryToolPresentation(
+              {
+                label,
+                itemType: "dynamic_tool",
+                toolData: { toolName: item.toolName, input: item.input, output: item.output },
+              },
+              item.completedAt ? "completed" : "inProgress",
+              m,
+            );
+            text = presentation?.displayName ?? label;
+            break;
+          }
+        }
+        const detail = item.type === "file_change" ? item.diffStr : turnItemOutputText(item, false);
         result.push({
           id,
           kind: "tool",

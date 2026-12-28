@@ -108,6 +108,7 @@ function OpenChat({
   sendResult: SendResult | null;
   finish: (key: string, result: SendResult) => void;
 }) {
+  const m = useMessages();
   const { environmentId, threadId } = thread;
   const key = scopedThreadKey(thread);
   const shell = useQuietThreadShell(thread);
@@ -211,7 +212,7 @@ function OpenChat({
       working,
       steerRunId: steerRunId === shell.runtime?.activeRunId ? steerRunId : null,
       sendResult,
-      items: islandItems(items, expanded),
+      items: islandItems(items, expanded, m),
       approval,
       canOperate,
     });

@@ -1,8 +1,9 @@
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
-import { buildNotchIslandSnapshot } from "./notchIsland.ts";
+import { mSource } from "gt-i18n";
+import { buildNotchIslandSnapshot, islandItems } from "./notchIsland.ts";
 import { presentThreadShell } from "./state/models.ts";
-import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
+import { v2Now, v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 
 it("counts work beyond the island's four rows and routes approvals by environment", () => {
   const local = EnvironmentId.make("local");
@@ -115,4 +116,42 @@ it("keeps settled families, cached hosts and quota stops out of the active rows 
   expect(current).toMatchObject({ working: 1, failed: 1, lead: "working" });
   expect(current.rows.map((row) => row.threadId)).toEqual(["local:current", "local:failure"]);
   expect(snapshot("2026-06-21T12:00:00.000Z").working).toBe(2);
+});
+
+it("shows a tool target and reveals readable output without the transport payload", () => {
+  const id = TurnItemId.make("search");
+  const row = {
+    position: 3,
+    visibility: "local" as const,
+    sourceItemId: id,
+    sourceThreadId: v2ThreadShell.id,
+    item: {
+      id,
+      threadId: v2ThreadShell.id,
+      runId: RunId.make("run"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: v2Now,
+      completedAt: v2Now,
+      updatedAt: v2Now,
+      type: "dynamic_tool" as const,
+      toolName: "mcp__codex_apps__github__search_repositories",
+      input: { query: "audio client", cursor: "private" },
+      output: { content: [{ type: "text", text: "Found two repositories" }], requestId: "private" },
+    },
+  };
+  expect(islandItems([row], new Set(), mSource)).toEqual([
+    { id: "3", kind: "tool", text: "Search repositories · audio client", open: false },
+  ]);
+  expect(islandItems([row], new Set(["3"]), mSource).at(-1)).toEqual({
+    id: "3-detail",
+    kind: "detail",
+    text: "Found two repositories",
+  });
 });
