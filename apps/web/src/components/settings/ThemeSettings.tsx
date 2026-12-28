@@ -1042,10 +1042,7 @@ export function ThemeLibrary({
             >
               {canRemoveCollection
                 ? themeIdsToRemove.length > 0
-                  ? gt`${plural(
-                      { count: themeIdsToRemove.length },
-                      { "=1": "Remove selected", other: "Remove selected" },
-                    )} (${{ count: themeIdsToRemove.length }})`
+                  ? gt`Remove selected (${{ count: themeIdsToRemove.length }})`
                   : gt`Remove selected`
                 : gt`Remove theme`}
             </Button>
