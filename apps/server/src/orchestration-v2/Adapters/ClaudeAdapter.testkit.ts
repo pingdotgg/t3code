@@ -412,13 +412,18 @@ async function waitForReplayDelay(afterMs: number, signal: AbortSignal): Promise
 function stableClaudeQueryOptions(
   options: ClaudeAdapter.ClaudeAgentSdkQueryOptions,
 ): ClaudeAdapter.ClaudeAgentSdkQueryOptions {
+  // The auto-compact windows follow the model catalog and this machine's Claude settings.
+  const { modelSettings: _windows, ...settings } =
+    typeof options.settings === "object" ? options.settings : {};
   const stable = {
     model: options.model,
     tools: options.tools,
     permissionMode: options.permissionMode,
     ...(options.allowedTools === undefined ? {} : { allowedTools: options.allowedTools }),
     ...(options.disallowedTools === undefined ? {} : { disallowedTools: options.disallowedTools }),
-    ...(options.settings === undefined ? {} : { settings: options.settings }),
+    ...(options.settings === undefined
+      ? {}
+      : { settings: typeof options.settings === "string" ? options.settings : settings }),
     ...(options.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
       : {}),
