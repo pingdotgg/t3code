@@ -953,10 +953,7 @@ const sendBelowFindings = (withHistory: boolean) =>
       const editor = container.querySelector<HTMLElement>("[contenteditable]")!;
       yield* Effect.promise(async () => {
         await userEvent.click(editor);
-        await userEvent.keyboard(SENT);
-        // Enter sends only once every keystroke reached the editor, so the sent text is whole.
-        await expectBrowser.poll(() => editor.textContent).toBe(SENT);
-        await userEvent.keyboard("{Enter}");
+        await userEvent.keyboard(`${SENT}{Enter}`);
       });
       const sentRow = () =>
         [...container.querySelectorAll<HTMLElement>("[data-key]")].find(
