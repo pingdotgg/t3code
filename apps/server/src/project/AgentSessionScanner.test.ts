@@ -162,6 +162,22 @@ const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: st
     ),
   );
 
+const runExactSession = (
+  input: ScannerTestInput & {
+    readonly provider: AgentSessionScanner.AgentSessionExactLookupInput["provider"];
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly providerSessionId: string;
+  },
+) =>
+  Effect.gen(function* () {
+    const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+    return yield* scanner.resolveExact({
+      provider: input.provider,
+      providerInstanceId: input.providerInstanceId,
+      providerSessionId: input.providerSessionId,
+    });
+  }).pipe(Effect.provide(layerScannerTest(input)));
+
 const makeTempDir = Effect.fn("AgentSessionScanner.test.makeTempDir")(function* (prefix: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.makeTempDirectoryScoped({ prefix });
@@ -952,6 +968,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             git("worktree", "add", "-b", "feature-spaced", `${worktree} `);
           });
 
+          const canonicalRepo = NodeFS.realpathSync(repo);
+          const canonicalWorktree = NodeFS.realpathSync(worktree);
+          const canonicalSpacedWorktree = NodeFS.realpathSync(worktree + " ");
+
           for (const [index, [cwd, sessionId]] of [
             [worktree, "in-worktree"],
             [`${worktree} `, "in-spaced-worktree"],
@@ -980,20 +1000,34 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const input = { claudeHomePath, codexHomePath };
           const { candidates } = yield* runScan(input);
           expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
-            { path: repo, threadCount: 2 },
+            { path: canonicalRepo, threadCount: 2 },
           ]);
-          const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
+          const outcomes = yield* runRecentThreadOutcomes({
+            ...input,
+            workspaceRoot: canonicalRepo,
+          });
           expect(
             outcomes.flatMap((outcome) =>
               outcome._tag === "Importable"
-                ? [{ sessionId: outcome.thread.providerSessionId, worktree: outcome.worktree }]
+                ? [
+                    {
+                      sessionId: outcome.thread.providerSessionId,
+                      worktree:
+                        outcome.worktree === null
+                          ? null
+                          : {
+                              ...outcome.worktree,
+                              path: NodeFS.realpathSync(outcome.worktree.path),
+                            },
+                    },
+                  ]
                 : [],
             ),
           ).toEqual([
-            { sessionId: "in-worktree", worktree: { path: worktree, branch: "feature" } },
+            { sessionId: "in-worktree", worktree: { path: canonicalWorktree, branch: "feature" } },
             {
               sessionId: "in-spaced-worktree",
-              worktree: { path: `${worktree} `, branch: "feature-spaced" },
+              worktree: { path: canonicalSpacedWorktree, branch: "feature-spaced" },
             },
           ]);
         }),
@@ -2173,6 +2207,445 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           },
         ]);
       }),
+    );
+  });
+
+  describe("resolveExact", () => {
+    it.effect("resolves an old Codex session by exact ID and configured instance", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-exact-codex-default-");
+        const secondaryCodexHomePath = yield* makeTempDir("t3code-exact-codex-secondary-");
+        const sessionId = "exact-session";
+        const filePath = path.join(
+          secondaryCodexHomePath,
+          "sessions",
+          "2020",
+          "01",
+          "02",
+          "rollout-first.jsonl",
+        );
+        yield* writeTranscript({
+          filePath,
+          contents: encodeTranscriptRecord({
+            type: "session_meta",
+            payload: { id: sessionId },
+          }),
+          mtimeMs: Date.parse("2020-01-02T00:00:00.000Z"),
+        });
+        const providerInstances = {
+          [ProviderInstanceId.make("codex-secondary")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: secondaryCodexHomePath },
+          },
+        } satisfies ContractServerSettings["providerInstances"];
+
+        const result = yield* runExactSession({
+          claudeHomePath,
+          codexHomePath,
+          providerInstances,
+          provider: "codex",
+          providerInstanceId: ProviderInstanceId.make("codex-secondary"),
+          providerSessionId: sessionId,
+        });
+
+        expect(result).toMatchObject({
+          _tag: "Found",
+          source: {
+            provider: "codex",
+            providerInstanceId: "codex-secondary",
+            providerSessionId: sessionId,
+            filePath,
+          },
+        });
+      }),
+    );
+
+    it.effect("resolves a Pi session only from the requested configured instance", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+        const defaultPiAgentDir = yield* makeTempDir("t3code-exact-pi-default-");
+        const secondaryPiAgentDir = yield* makeTempDir("t3code-exact-pi-secondary-");
+        const workspace = yield* makeTempDir("t3code-exact-pi-workspace-");
+        const sessionId = "pi-exact-session";
+        const filePath = path.join(
+          secondaryPiAgentDir,
+          "sessions",
+          "--secondary--",
+          "2026-03-01_pi.jsonl",
+        );
+        yield* writeTranscript({
+          filePath,
+          contents:
+            encodeTranscriptRecord({
+              type: "session",
+              version: 3,
+              id: sessionId,
+              cwd: workspace,
+            }) + "\n",
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+        yield* writeTranscript({
+          filePath: path.join(defaultPiAgentDir, "sessions", "--default--", "2026-03-02_pi.jsonl"),
+          contents:
+            encodeTranscriptRecord({
+              type: "session",
+              version: 3,
+              id: sessionId,
+              cwd: workspace,
+            }) + "\n",
+          mtimeMs: Date.parse("2026-03-02T00:00:00.000Z"),
+        });
+        const providerInstanceId = ProviderInstanceId.make("pi-secondary");
+        const providerInstances = {
+          [providerInstanceId]: {
+            driver: ProviderDriverKind.make("pi"),
+            enabled: true,
+            environment: [
+              {
+                name: "PI_CODING_AGENT_DIR",
+                value: secondaryPiAgentDir,
+                sensitive: false,
+              },
+              {
+                name: "PI_CODING_AGENT_SESSION_DIR",
+                value: "",
+                sensitive: false,
+              },
+            ],
+            config: {},
+          },
+        } satisfies ContractServerSettings["providerInstances"];
+
+        const result = yield* runExactSession({
+          claudeHomePath,
+          codexHomePath,
+          piAgentDir: defaultPiAgentDir,
+          providerInstances,
+          provider: "pi",
+          providerInstanceId,
+          providerSessionId: sessionId,
+        });
+
+        expect(result).toMatchObject({
+          _tag: "Found",
+          source: {
+            provider: "pi",
+            providerInstanceId: "pi-secondary",
+            providerSessionId: sessionId,
+            filePath,
+          },
+        });
+      }),
+    );
+
+    it.effect("reports incomplete for a malformed Pi transcript in the requested instance", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+        const piAgentDir = yield* makeTempDir("t3code-exact-pi-");
+        const sessionId = "pi-visible-match";
+        yield* writeTranscript({
+          filePath: path.join(piAgentDir, "sessions", "--selected--", "2025-01-01_pi.jsonl"),
+          contents:
+            encodeTranscriptRecord({
+              type: "session",
+              version: 3,
+              id: sessionId,
+              cwd: "/workspace/pi",
+            }) + "\n",
+          mtimeMs: Date.parse("2025-01-01T00:00:00.000Z"),
+        });
+        yield* writeTranscript({
+          filePath: path.join(piAgentDir, "sessions", "--selected--", "2025-01-02_malformed.jsonl"),
+          contents: "not valid json\n",
+          mtimeMs: Date.parse("2025-01-02T00:00:00.000Z"),
+        });
+
+        const result = yield* runExactSession({
+          claudeHomePath,
+          codexHomePath,
+          piAgentDir,
+          provider: "pi",
+          providerInstanceId: ProviderInstanceId.make("pi"),
+          providerSessionId: sessionId,
+        });
+
+        expect(result).toMatchObject({
+          _tag: "Incomplete",
+          matches: [{ providerSessionId: sessionId }],
+        });
+      }),
+    );
+
+    it.effect(
+      "does not claim exact Pi coverage after the transcript byte budget is exhausted",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+          const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+          const piAgentDir = yield* makeTempDir("t3code-exact-pi-budget-");
+          const sessionId = "pi-budget-visible-match";
+          yield* writeTranscript({
+            filePath: path.join(
+              piAgentDir,
+              "sessions",
+              "--selected--",
+              "2025-01-01_selected.jsonl",
+            ),
+            contents:
+              encodeTranscriptRecord({
+                type: "session",
+                version: 3,
+                id: sessionId,
+                cwd: "/workspace/pi",
+              }) + "\n",
+            mtimeMs: Date.parse("2025-01-01T00:00:00.000Z"),
+          });
+          const oversizedPath = path.join(
+            piAgentDir,
+            "sessions",
+            "--selected--",
+            "2025-01-02_oversized.jsonl",
+          );
+          NodeFS.writeFileSync(oversizedPath, "");
+          NodeFS.truncateSync(oversizedPath, 64 * 1024 * 1024 + 1);
+
+          const result = yield* runExactSession({
+            claudeHomePath,
+            codexHomePath,
+            piAgentDir,
+            provider: "pi",
+            providerInstanceId: ProviderInstanceId.make("pi"),
+            providerSessionId: sessionId,
+          });
+
+          expect(result).toMatchObject({
+            _tag: "Incomplete",
+            matches: [{ providerSessionId: sessionId }],
+          });
+        }),
+    );
+
+    it.effect("resolves a Claude session ID only from the requested configured instance", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-exact-claude-default-");
+        const secondaryClaudeHomePath = yield* makeTempDir("t3code-exact-claude-secondary-");
+        const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+        const workspace = yield* makeTempDir("t3code-exact-claude-workspace-");
+        const sessionId = "claude-exact-session";
+        const filePath = path.join(
+          secondaryClaudeHomePath,
+          "projects",
+          "-secondary",
+          sessionId + ".jsonl",
+        );
+        yield* writeTranscript({
+          filePath,
+          contents: claudeTranscript(workspace, sessionId),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-default", sessionId + ".jsonl"),
+          contents: claudeTranscript(workspace, sessionId),
+          mtimeMs: Date.parse("2026-03-02T00:00:00.000Z"),
+        });
+        const providerInstanceId = ProviderInstanceId.make("claude-secondary");
+        const providerInstances = {
+          [providerInstanceId]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            config: { homePath: secondaryClaudeHomePath },
+          },
+        } satisfies ContractServerSettings["providerInstances"];
+
+        const result = yield* runExactSession({
+          claudeHomePath,
+          codexHomePath,
+          providerInstances,
+          provider: "claudeAgent",
+          providerInstanceId,
+          providerSessionId: sessionId,
+        });
+
+        expect(result).toMatchObject({
+          _tag: "Found",
+          source: {
+            provider: "claudeAgent",
+            providerInstanceId: "claude-secondary",
+            providerSessionId: sessionId,
+            filePath,
+          },
+        });
+      }),
+    );
+
+    it.effect("keeps an unconfigured Pi instance incomplete rather than missing", () =>
+      Effect.gen(function* () {
+        const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+        const piAgentDir = yield* makeTempDir("t3code-exact-pi-");
+
+        const result = yield* runExactSession({
+          claudeHomePath,
+          codexHomePath,
+          piAgentDir,
+          provider: "pi",
+          providerInstanceId: ProviderInstanceId.make("pi-unconfigured"),
+          providerSessionId: "unknown-session",
+        });
+
+        expect(result).toEqual({ _tag: "Incomplete", matches: [] });
+      }),
+    );
+
+    it.effect(
+      "preserves every exact match as ambiguous and does not cross provider instances",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+          const codexHomePath = yield* makeTempDir("t3code-exact-codex-default-");
+          const secondaryCodexHomePath = yield* makeTempDir("t3code-exact-codex-secondary-");
+          const sessionId = "duplicate-session";
+          const contents = encodeTranscriptRecord({
+            type: "session_meta",
+            payload: { id: sessionId },
+          });
+          const files = [
+            path.join(secondaryCodexHomePath, "sessions", "2025", "01", "01", "rollout-a.jsonl"),
+            path.join(secondaryCodexHomePath, "sessions", "2025", "01", "02", "rollout-b.jsonl"),
+            path.join(codexHomePath, "sessions", "2025", "01", "03", "rollout-c.jsonl"),
+          ];
+          for (const [index, filePath] of files.entries()) {
+            yield* writeTranscript({
+              filePath,
+              contents,
+              mtimeMs: Date.parse(`2025-01-0${index + 1}T00:00:00.000Z`),
+            });
+          }
+          const providerInstances = {
+            [ProviderInstanceId.make("codex-secondary")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { homePath: secondaryCodexHomePath },
+            },
+          } satisfies ContractServerSettings["providerInstances"];
+
+          const result = yield* runExactSession({
+            claudeHomePath,
+            codexHomePath,
+            providerInstances,
+            provider: "codex",
+            providerInstanceId: ProviderInstanceId.make("codex-secondary"),
+            providerSessionId: sessionId,
+          });
+
+          expect(result._tag).toBe("Ambiguous");
+          if (result._tag === "Ambiguous") {
+            expect(result.matches.map(({ filePath }) => filePath).toSorted()).toEqual(
+              files.slice(0, 2).toSorted(),
+            );
+          }
+        }),
+    );
+
+    it.effect(
+      "reports incomplete when any transcript in the requested instance cannot be parsed",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+          const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+          const sessionId = "visible-match";
+          yield* writeTranscript({
+            filePath: path.join(codexHomePath, "sessions", "2025", "01", "01", "rollout-a.jsonl"),
+            contents: encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: sessionId },
+            }),
+            mtimeMs: Date.parse("2025-01-01T00:00:00.000Z"),
+          });
+          yield* writeTranscript({
+            filePath: path.join(codexHomePath, "sessions", "2025", "01", "02", "rollout-b.jsonl"),
+            contents: "not valid json\n",
+            mtimeMs: Date.parse("2025-01-02T00:00:00.000Z"),
+          });
+
+          const result = yield* runExactSession({
+            claudeHomePath,
+            codexHomePath,
+            provider: "codex",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: sessionId,
+          });
+
+          expect(result).toMatchObject({
+            _tag: "Incomplete",
+            matches: [{ providerSessionId: sessionId }],
+          });
+        }),
+    );
+
+    it.effect(
+      "reports missing only after complete discovery and parsing of the exact instance",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+          const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+          yield* writeTranscript({
+            filePath: path.join(codexHomePath, "sessions", "2025", "01", "01", "rollout-a.jsonl"),
+            contents: encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: "other-session" },
+            }),
+            mtimeMs: Date.parse("2025-01-01T00:00:00.000Z"),
+          });
+
+          const result = yield* runExactSession({
+            claudeHomePath,
+            codexHomePath,
+            provider: "codex",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: "absent-session",
+          });
+
+          expect(result).toEqual({ _tag: "Missing" });
+        }),
+    );
+
+    it.effect(
+      "does not report missing when an archived Codex rollout may contain the exact ID",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const claudeHomePath = yield* makeTempDir("t3code-exact-claude-");
+          const codexHomePath = yield* makeTempDir("t3code-exact-codex-");
+          const sessionId = "archive-only-session";
+          yield* writeTranscript({
+            filePath: path.join(codexHomePath, "archived_sessions", "rollout-archive.jsonl"),
+            contents: encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: sessionId },
+            }),
+            mtimeMs: Date.parse("2025-01-01T00:00:00.000Z"),
+          });
+
+          const result = yield* runExactSession({
+            claudeHomePath,
+            codexHomePath,
+            provider: "codex",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: sessionId,
+          });
+
+          expect(result).toEqual({ _tag: "Incomplete", matches: [] });
+        }),
     );
   });
 });

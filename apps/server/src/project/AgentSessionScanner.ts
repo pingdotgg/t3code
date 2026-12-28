@@ -300,6 +300,18 @@ export type AgentSessionRecentThread =
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Skipped"; readonly reason: AgentSessionSkipReason };
 
+export interface AgentSessionExactLookupInput {
+  readonly provider: AgentSessionSource;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly providerSessionId: string;
+}
+
+export type AgentSessionExactLookupResult =
+  | { readonly _tag: "Found"; readonly source: AgentSessionImportSource }
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "Ambiguous"; readonly matches: ReadonlyArray<AgentSessionImportSource> }
+  | { readonly _tag: "Incomplete"; readonly matches: ReadonlyArray<AgentSessionImportSource> };
+
 /** Why a transcript counted as skipped. Empty conversations and duplicates are not counted at all. */
 export type AgentSessionSkipReason =
   | "limit"
@@ -311,6 +323,9 @@ export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
   {
     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
+    readonly resolveExact: (
+      input: AgentSessionExactLookupInput,
+    ) => Effect.Effect<AgentSessionExactLookupResult, AgentSessionScanError>;
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
@@ -342,6 +357,19 @@ interface TranscriptCandidate {
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
 }
+
+interface ExactDiscoveryCoverage {
+  incomplete: boolean;
+}
+
+const isNotFoundFailure = (cause: unknown) =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "reason" in cause &&
+  typeof cause.reason === "object" &&
+  cause.reason !== null &&
+  "_tag" in cause.reason &&
+  cause.reason._tag === "NotFound";
 
 interface MetadataReadBudget {
   bytesRemaining: number;
@@ -1207,7 +1235,11 @@ export const make = Effect.gen(function* () {
     return { projects, roots };
   });
 
-  const listDirectory = (directory: string, contents: "folders" | "files" | "pi" = "files") =>
+  const listDirectory = (
+    directory: string,
+    contents: "folders" | "files" | "pi" = "files",
+    onError?: (cause: unknown) => void,
+  ) =>
     fileSystem.readDirectoryEntries(directory).pipe(
       Effect.map((entries) => {
         if (contents === "folders") return directoryCandidateNames(entries);
@@ -1217,11 +1249,18 @@ export const make = Effect.gen(function* () {
           )
           .map(({ name }) => name);
       }),
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      Effect.catch((cause) =>
+        Effect.sync(() => onError?.(cause)).pipe(Effect.as<ReadonlyArray<string>>([])),
+      ),
     );
 
-  const statOption = (target: string) =>
-    fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+  const statOption = (target: string, onError?: (cause: unknown) => void) =>
+    fileSystem.stat(target).pipe(
+      Effect.asSome,
+      Effect.catch((cause) =>
+        Effect.sync(() => onError?.(cause)).pipe(Effect.as(Option.none<FileSystem.File.Info>())),
+      ),
+    );
 
   const transcriptChunkReader = Effect.fn("AgentSessionScanner.transcriptChunkReader")(function* (
     file: FileSystem.File,
@@ -1849,7 +1888,12 @@ export const make = Effect.gen(function* () {
   };
 
   const discoverClaudeTranscripts = Effect.fn("AgentSessionScanner.discoverClaudeTranscripts")(
-    function* (homePath: string, providerInstanceId: ProviderInstanceId, operationBudget: number) {
+    function* (
+      homePath: string,
+      providerInstanceId: ProviderInstanceId,
+      operationBudget: number,
+      exactCoverage?: ExactDiscoveryCoverage,
+    ) {
       const projectsDir = path.join(homePath, "projects");
       let operationsRemaining = operationBudget;
       let truncated = false;
@@ -1859,7 +1903,11 @@ export const make = Effect.gen(function* () {
           return Effect.succeed<ReadonlyArray<string>>([]);
         }
         operationsRemaining -= 1;
-        return listDirectory(directory, contents);
+        return listDirectory(directory, contents, (cause) => {
+          if (!(directory === projectsDir && isNotFoundFailure(cause))) {
+            if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+          }
+        });
       };
       // Folder names carry no date, so read the newest folders first: a budget that runs out
       // then drops the oldest sessions. Dating has its own allowance, apart from the reads.
@@ -1872,7 +1920,9 @@ export const make = Effect.gen(function* () {
           continue;
         }
         datesRemaining -= 1;
-        const stats = yield* statOption(path.join(projectsDir, name));
+        const stats = yield* statOption(path.join(projectsDir, name), () => {
+          if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+        });
         if (Option.isNone(stats) || stats.value.type !== "Directory") continue;
         dated.push({
           name,
@@ -1908,7 +1958,9 @@ export const make = Effect.gen(function* () {
             break;
           }
           operationsRemaining -= 1;
-          const stats = yield* statOption(filePath);
+          const stats = yield* statOption(filePath, () => {
+            if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+          });
           if (
             Option.isNone(stats) ||
             stats.value.type !== "File" ||
@@ -2039,7 +2091,12 @@ export const make = Effect.gen(function* () {
   });
 
   const discoverCodexTranscripts = Effect.fn("AgentSessionScanner.discoverCodexTranscripts")(
-    function* (homePath: string, providerInstanceId: ProviderInstanceId, operationBudget: number) {
+    function* (
+      homePath: string,
+      providerInstanceId: ProviderInstanceId,
+      operationBudget: number,
+      exactCoverage?: ExactDiscoveryCoverage,
+    ) {
       const sessionsDir = path.join(homePath, "sessions");
 
       const transcripts: Array<TranscriptCandidate> = [];
@@ -2051,7 +2108,11 @@ export const make = Effect.gen(function* () {
           return Effect.succeed<ReadonlyArray<string>>([]);
         }
         operationsRemaining -= 1;
-        return listDirectory(directory, contents);
+        return listDirectory(directory, contents, (cause) => {
+          if (!(directory === sessionsDir && isNotFoundFailure(cause))) {
+            if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+          }
+        });
       };
       for (const year of (yield* readDirectory(sessionsDir, "folders")).toSorted().toReversed()) {
         if (operationsRemaining <= 0) {
@@ -2086,7 +2147,9 @@ export const make = Effect.gen(function* () {
               }
               const filePath = path.join(directory, entry);
               operationsRemaining -= 1;
-              const stats = yield* statOption(filePath);
+              const stats = yield* statOption(filePath, () => {
+                if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+              });
               if (
                 Option.isSome(stats) &&
                 stats.value.type === "File" &&
@@ -2122,6 +2185,7 @@ export const make = Effect.gen(function* () {
     sessionsDir: string,
     providerInstanceId: ProviderInstanceId,
     operationBudget: number,
+    exactCoverage?: ExactDiscoveryCoverage,
   ) {
     let operationsRemaining = operationBudget;
     let truncated = false;
@@ -2131,7 +2195,11 @@ export const make = Effect.gen(function* () {
         return Effect.succeed<ReadonlyArray<string>>([]);
       }
       operationsRemaining -= 1;
-      return listDirectory(directory, directory === sessionsDir ? "pi" : "files");
+      return listDirectory(directory, directory === sessionsDir ? "pi" : "files", (cause) => {
+        if (!(directory === sessionsDir && isNotFoundFailure(cause))) {
+          if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+        }
+      });
     };
     const transcripts: Array<TranscriptCandidate> = [];
     for (const entry of yield* readDirectory(sessionsDir)) {
@@ -2152,7 +2220,9 @@ export const make = Effect.gen(function* () {
           break;
         }
         operationsRemaining -= 1;
-        const stats = yield* statOption(filePath);
+        const stats = yield* statOption(filePath, () => {
+          if (exactCoverage !== undefined) exactCoverage.incomplete = true;
+        });
         if (
           Option.isSome(stats) &&
           stats.value.type === "File" &&
@@ -2260,7 +2330,9 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* () {
+  const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* (
+    only?: Pick<AgentSessionExactLookupInput, "provider" | "providerInstanceId">,
+  ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
@@ -2270,18 +2342,25 @@ export const make = Effect.gen(function* () {
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
     >();
     for (const source of ["claudeAgent", "codex", "pi"] as const) {
+      if (only !== undefined && source !== only.provider) continue;
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
       }> = Object.entries(settings.providerInstances)
         .filter(
-          ([, instance]) => instance.driver === source && resolveProviderInstanceEnabled(instance),
+          ([instanceId, instance]) =>
+            instance.driver === source &&
+            resolveProviderInstanceEnabled(instance) &&
+            (only === undefined || instanceId === only.providerInstanceId),
         )
         .map(([instanceId, config]) => ({
           instanceId: ProviderInstanceId.make(instanceId),
           config,
         }));
-      if (!Object.hasOwn(settings.providerInstances, source)) {
+      if (
+        !Object.hasOwn(settings.providerInstances, source) &&
+        (only === undefined || only.providerInstanceId === source)
+      ) {
         const defaultInstance = {
           instanceId: ProviderInstanceId.make(source),
           config: { driver: ProviderDriverKind.make(source) },
@@ -2343,7 +2422,7 @@ export const make = Effect.gen(function* () {
         }
 
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
+        if (only === undefined && seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });
       }
@@ -2351,6 +2430,114 @@ export const make = Effect.gen(function* () {
       bySource.set(source, homes);
     }
     return bySource;
+  });
+
+  const resolveExact = Effect.fn("AgentSessionScanner.resolveExact")(function* (
+    input: AgentSessionExactLookupInput,
+  ): Effect.fn.Return<AgentSessionExactLookupResult, AgentSessionScanError, never> {
+    const homesBySource = yield* resolveHomes(input);
+    const home = homesBySource
+      .get(input.provider)
+      ?.find(({ providerInstanceId }) => providerInstanceId === input.providerInstanceId);
+    if (home === undefined) {
+      return { _tag: "Incomplete", matches: [] };
+    }
+
+    const exactCoverage: ExactDiscoveryCoverage = { incomplete: false };
+    const homeStats = yield* statOption(home.homePath, () => {
+      exactCoverage.incomplete = true;
+    });
+    if (Option.isNone(homeStats) || homeStats.value.type !== "Directory") {
+      return { _tag: "Incomplete", matches: [] };
+    }
+    const discover =
+      input.provider === "claudeAgent"
+        ? discoverClaudeTranscripts
+        : input.provider === "codex"
+          ? discoverCodexTranscripts
+          : discoverPiTranscripts;
+    const discovered = yield* discover(
+      home.homePath,
+      input.providerInstanceId,
+      MAX_DISCOVERY_OPERATIONS_PER_SOURCE,
+      exactCoverage,
+    );
+    exactCoverage.incomplete ||= discovered.truncated;
+
+    let archivedHasRollouts = false;
+    let archiveUnreadable = false;
+    if (input.provider === "codex") {
+      const archiveDir = path.join(home.homePath, "archived_sessions");
+      const entries = yield* listDirectory(archiveDir, "files", (cause) => {
+        if (!isNotFoundFailure(cause)) archiveUnreadable = true;
+      });
+      archivedHasRollouts = entries.some((entry) => entry.startsWith("rollout-"));
+    }
+
+    const matches: Array<AgentSessionImportSource> = [];
+    const decompressionBudget = { bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE };
+    let bytesRemaining = MAX_METADATA_BYTES_PER_SOURCE;
+    for (const transcript of discovered.transcripts) {
+      const compressed = isCompressedTranscript(transcript.filePath);
+      if (!compressed && transcript.identity.size > bytesRemaining) {
+        exactCoverage.incomplete = true;
+        continue;
+      }
+      if (!compressed) bytesRemaining -= transcript.identity.size;
+      const decompressedBefore = decompressionBudget.bytesRemaining;
+      const expected = {
+        ...transcript.identity,
+        inode: transcript.identity.inode === null ? null : String(transcript.identity.inode),
+      };
+      const snapshot = yield* readTranscript(
+        transcript.filePath,
+        expected,
+        input.provider,
+        decompressionBudget,
+      );
+      if (compressed) bytesRemaining -= decompressedBefore - decompressionBudget.bytesRemaining;
+      if (snapshot === null || snapshot === "limit") {
+        exactCoverage.incomplete = true;
+        continue;
+      }
+
+      const filenameId = path.basename(
+        transcript.filePath,
+        compressed ? COMPRESSED_TRANSCRIPT_SUFFIX : ".jsonl",
+      );
+      const nativeSessionId =
+        input.provider === "pi"
+          ? snapshot.records.find((record) => record.type === "session")?.id?.trim()
+          : input.provider === "codex"
+            ? snapshot.records
+                .find((record) => record.type === "session_meta")
+                ?.payload?.id?.trim() ||
+              snapshot.records
+                .find((record) => record.type === "session_meta")
+                ?.payload?.session_id?.trim()
+            : snapshot.claudeFields.sessionId?.trim() || filenameId;
+      if (!nativeSessionId) {
+        exactCoverage.incomplete = true;
+        continue;
+      }
+      if (nativeSessionId === input.providerSessionId) {
+        matches.push({
+          ...transcript.identity,
+          provider: input.provider,
+          providerInstanceId: input.providerInstanceId,
+          providerSessionId: nativeSessionId,
+        });
+      }
+    }
+
+    if (exactCoverage.incomplete) return { _tag: "Incomplete", matches };
+    if (matches.length === 0) {
+      return archivedHasRollouts || archiveUnreadable
+        ? { _tag: "Incomplete", matches }
+        : { _tag: "Missing" };
+    }
+    if (matches.length > 1) return { _tag: "Ambiguous", matches };
+    return { _tag: "Found", source: matches[0]! };
   });
 
   const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
@@ -2923,7 +3110,7 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  return AgentSessionScanner.of({ scan, resolveExact, recentThreads });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(
