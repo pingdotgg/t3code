@@ -244,6 +244,25 @@ describe("CursorAgentSdkWorkerProtocol", () => {
     assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(restoredResult.error));
     assert.equal(restoredResult.error?.message, "Quota exceeded");
 
+    // Bare capacity/rate-limit signals carry no quota evidence (#67819).
+    for (const transient of [
+      { name: "Error", message: "RESOURCE_EXHAUSTED", code: "RESOURCE_EXHAUSTED" },
+      { name: "RateLimitError", message: "Too many requests", status: 429 },
+      { name: "Error", message: "Slow down", code: "rate_limited" },
+    ]) {
+      assert.isFalse(CursorAgentSdk.isCursorUsageLimitError(transient));
+      assert.isTrue(CursorAgentSdk.isCursorRateLimitError(transient));
+    }
+    // Quota evidence still classifies as a usage limit, even on a 429.
+    assert.isTrue(
+      CursorAgentSdk.isCursorUsageLimitError({
+        name: "RateLimitError",
+        message: "Weekly usage limit reached. It resets in 2 days.",
+        code: "USAGE_PRICING_REQUIRED",
+        status: 429,
+      }),
+    );
+
     const abortInner = Object.assign(new Error("aborted"), { name: "AbortError" });
     const wrappedAbort = new Error("outer", { cause: abortInner });
     const restoredAbort = deserializeWorkerError(serializeWorkerError(wrappedAbort));

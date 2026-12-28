@@ -269,9 +269,9 @@ describe("CursorAdapter", () => {
         status: 429,
       }),
       failure: {
-        class: "usage_limit",
+        class: "provider_error",
         message:
-          "Cursor Agent SDK run.wait failed: Too many requests (resource_exhausted, HTTP 429)",
+          "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
       },
     },
     {

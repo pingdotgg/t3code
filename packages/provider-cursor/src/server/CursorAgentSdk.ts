@@ -49,17 +49,39 @@ export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): strin
 }
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
-const CURSOR_USAGE_LIMIT_CODE =
-  /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
+// Only quota-specific codes/messages prove the account usage limit was reached (#67819): a bare
+// RESOURCE_EXHAUSTED, rate_limited, RateLimitError, or HTTP 429 can be provider capacity or a
+// short rate limit, so those classify as transient rate limits instead.
+const CURSOR_USAGE_LIMIT_CODE = /^(?:usage_pricing_required|\w*_usage_limit)$/i;
+const CURSOR_USAGE_LIMIT_MESSAGE =
+  /\b(?:weekly|monthly|daily|plan|account)?\s*usage limit (?:reached|exceeded)\b|\byou(?:'ve| have) hit your usage limit\b/i;
+const CURSOR_RATE_LIMIT_CODE =
+  /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_rate_limit(?:_exceeded)?)$/i;
+
+export const CURSOR_RATE_LIMIT_MESSAGE =
+  "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.";
+
+function cursorErrorField(cause: unknown, field: string): unknown {
+  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
+  return typeof error === "object" && error !== null ? Reflect.get(error, field) : undefined;
+}
 
 export function isCursorUsageLimitError(cause: unknown): boolean {
-  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
-  if (typeof error !== "object" || error === null) return false;
-  const code = Reflect.get(error, "code");
+  const code = cursorErrorField(cause, "code");
+  const message = cursorErrorField(cause, "message");
   return (
-    Reflect.get(error, "name") === "RateLimitError" ||
-    Reflect.get(error, "status") === 429 ||
-    (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
+    (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code)) ||
+    (typeof message === "string" && CURSOR_USAGE_LIMIT_MESSAGE.test(message))
+  );
+}
+
+export function isCursorRateLimitError(cause: unknown): boolean {
+  if (isCursorUsageLimitError(cause)) return false;
+  const code = cursorErrorField(cause, "code");
+  return (
+    cursorErrorField(cause, "name") === "RateLimitError" ||
+    cursorErrorField(cause, "status") === 429 ||
+    (typeof code === "string" && CURSOR_RATE_LIMIT_CODE.test(code))
   );
 }
 

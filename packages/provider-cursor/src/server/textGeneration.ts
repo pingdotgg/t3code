@@ -39,8 +39,11 @@ function cursorSdkResultDetail(result: RunResult): string {
     case "cancelled":
       return "Cursor SDK request was cancelled.";
     case "error":
-      return CursorAgentSdk.isCursorUsageLimitError(result.error)
-        ? "Grok Build usage limit reached. Try again later or choose another text-generation provider."
+      if (CursorAgentSdk.isCursorUsageLimitError(result.error)) {
+        return "Grok Build usage limit reached. Try again later or choose another text-generation provider.";
+      }
+      return CursorAgentSdk.isCursorRateLimitError(result.error)
+        ? "Grok Build is rate-limiting or temporarily out of capacity. Try again in a moment or choose another text-generation provider."
         : "Cursor SDK request finished with an error.";
     case "finished":
       return "Cursor SDK returned empty output.";
