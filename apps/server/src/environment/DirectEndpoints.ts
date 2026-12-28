@@ -18,6 +18,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
+import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -202,14 +203,14 @@ export const make = Effect.gen(function* () {
     config.loopbackByDefault && platform === "linux"
       ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
       : Effect.succeed(false);
-  const onCloudVm =
+  const [onCloudVm, forgetCloudCheck] = yield* Effect.cachedInvalidateWithTTL(
     config.privateNetworkOnly || config.loopbackByDefault
-      ? yield* Effect.cached(
-          isVirtualMachine.pipe(
-            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
-          ),
+      ? isVirtualMachine.pipe(
+          Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
         )
-      : Effect.succeed(false);
+      : Effect.succeed(false),
+    Duration.infinity,
+  );
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
@@ -252,24 +253,42 @@ export const make = Effect.gen(function* () {
   // The tunnel already publishes this whole server behind the same sign-in, so a device on a
   // shared network may skip it. Each read follows the machine's current addresses.
   let tunnelWanted = false;
+  let someUnopened = false;
   const connectLock = yield* Semaphore.make(1);
   const resolveConnectOnly = Effect.gen(function* () {
     const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
     const listening = yield* listener.listen(
       endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
     );
+    someUnopened = listening.size < endpoints.length;
     return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
   }).pipe(connectLock.withPermits(1));
+  let lastInterfaces: NetworkInterfacesMap | undefined;
+  const refreshConnectOnly = Effect.gen(function* () {
+    const interfaces = tunnelWanted ? networkInterfaces() : undefined;
+    const changed = !NodeUtil.isDeepStrictEqual(interfaces, lastInterfaces);
+    if (tunnelWanted && !changed && !someUnopened) return;
+    // A metadata probe from before the network was up proves nothing about this one.
+    if (lastInterfaces !== undefined && changed && !(yield* onCloudVm)) {
+      yield* forgetCloudCheck;
+    }
+    yield* resolveConnectOnly;
+    lastInterfaces = interfaces;
+  });
   if (config.loopbackByDefault) {
     yield* endpointRuntime.tunnelWanted.pipe(
-      // DHCP can finish after startup with no client to trigger discovery. The first tick
-      // reconciles immediately, then unlinking cancels the timer and closes the listeners.
+      // DHCP can finish after startup, when no client can get in to trigger discovery.
       Stream.switchMap((wanted) =>
         wanted ? Stream.tick("10 seconds").pipe(Stream.map(() => true)) : Stream.succeed(false),
       ),
       Stream.runForEach((wanted) => {
         tunnelWanted = wanted;
-        return resolveConnectOnly;
+        // A failed scan must not end this loop: unlinking still has to close the listeners.
+        return refreshConnectOnly.pipe(
+          Effect.catchDefect((cause) =>
+            Effect.logDebug("Could not refresh direct connection addresses", { cause }),
+          ),
+        );
       }),
       Effect.forkScoped,
     );

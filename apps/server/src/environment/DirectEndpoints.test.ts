@@ -14,7 +14,6 @@ import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -482,7 +481,6 @@ describe("DirectEndpoints over T3 Connect", () => {
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
     interfaces: typeof NodeOS.networkInterfaces = () => INTERFACES,
-    wanted?: Stream.Stream<boolean>,
   ) {
     const tunnelWanted = yield* Queue.unbounded<boolean>();
     const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
@@ -503,7 +501,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             getDescriptor: Effect.die("unused"),
           }),
           // Another process holds the port on the tailnet address.
-          layerConnect(wanted ?? Stream.fromQueue(tunnelWanted), (addresses) =>
+          layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
             Queue.offer(listened, addresses).pipe(
               Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
             ),
@@ -537,36 +535,49 @@ describe("DirectEndpoints over T3 Connect", () => {
     (spy) => Effect.sync(() => spy.mockRestore()),
   );
 
-  effectIt.effect(
-    "opens a late LAN address without client discovery and stops refreshing on unlink",
-    () =>
-      Effect.gen(function* () {
-        yield* skipCloudProbe;
-        const wanted = yield* SubscriptionRef.make(true);
-        let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {};
-        const read = vi.fn(() => interfaces);
-        const { listened } = yield* makeLinked(
-          "linux",
-          { "/proc/cpuinfo": "flags : fpu sse2\n" },
-          read,
-          SubscriptionRef.changes(wanted),
-        );
-        expect(yield* Queue.take(listened)).toEqual([]);
-        yield* TestClock.adjust("9 seconds");
-        expect(read).toHaveBeenCalledTimes(1);
-        expect(yield* Queue.size(listened)).toBe(0);
+  effectIt.effect("opens a late LAN address without a client until T3 Connect is off", () =>
+    Effect.gen(function* () {
+      yield* skipCloudProbe;
+      let read: typeof NodeOS.networkInterfaces = () => ({});
+      const { tunnelWanted, listened } = yield* makeLinked("darwin", {}, () => read());
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
 
-        interfaces = { en0: INTERFACES.en0 };
-        yield* TestClock.adjust("1 second");
-        expect(read).toHaveBeenCalledTimes(2);
-        expect(yield* Queue.take(listened)).toEqual(["192.168.1.10"]);
+      read = () => {
+        throw new Error("uv_interface_addresses failed");
+      };
+      yield* TestClock.adjust("10 seconds");
+      read = () => ({ en0: INTERFACES.en0 });
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.take(listened)).toEqual(["192.168.1.10"]);
 
-        yield* SubscriptionRef.set(wanted, false);
-        expect(yield* Queue.take(listened)).toEqual([]);
-        yield* TestClock.adjust("20 seconds");
-        expect(read).toHaveBeenCalledTimes(2);
-        expect(yield* Queue.size(listened)).toBe(0);
-      }),
+      // Unchanged addresses are not listened on again.
+      yield* TestClock.adjust("30 seconds");
+      yield* Queue.offer(tunnelWanted, false);
+      expect(yield* Queue.take(listened)).toEqual([]);
+
+      read = () => INTERFACES;
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Queue.size(listened)).toBe(0);
+    }),
+  );
+
+  effectIt.effect("stays off a cloud network that comes up after startup", () =>
+    Effect.gen(function* () {
+      const connect = yield* skipCloudProbe;
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {};
+      const { tunnelWanted, listened } = yield* makeLinked("darwin", {}, () => interfaces);
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
+
+      connect.mockImplementation(function (this: NodeNet.Socket) {
+        queueMicrotask(() => this.emit("data", Buffer.from("HTTP/1.0 200 OK")));
+        return this;
+      });
+      interfaces = INTERFACES;
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
+    }),
   );
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
