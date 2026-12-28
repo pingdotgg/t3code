@@ -696,7 +696,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
           Story.Host.requestEnrollment(box, { address }),
           Story.ok(),
           pollExpecting(1),
-          Story.advance("4 seconds"),
+          Story.advance("3 seconds"),
           pollExpecting(1),
         ];
         return story(
@@ -717,7 +717,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
           ...requestAgainWhileSlow,
           ...requestAgainWhileSlow,
 
-          // It may have missed those requests, so the next poll reads again. That result is kept.
+          // It may have missed those requests, so the next poll reads again, though the shortest
+          // lifetime of 10 seconds is not up. That result is kept.
           Story.do("let it finish", () =>
             Effect.gen(function* () {
               finishSlowPoll();
