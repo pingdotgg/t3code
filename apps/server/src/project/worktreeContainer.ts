@@ -4,6 +4,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
@@ -119,10 +120,33 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
   const realPath = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.map(normalizeProjectPathForComparison));
 
-  const relink = Effect.fnUntraced(function* (worktreesDir: string, worktreePath: string) {
+  // Git records real paths. A folder that is gone has none, so resolve the part that still exists.
+  const formerRealPath = (target: string): Effect.Effect<string, PlatformError.PlatformError> =>
+    fileSystem.realPath(target).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound" && path.dirname(target) !== target,
+        () =>
+          Effect.map(formerRealPath(path.dirname(target)), (parent) =>
+            path.join(parent, path.basename(target)),
+          ),
+      ),
+    );
+
+  const relink = Effect.fnUntraced(function* (
+    oldWorktreesDir: string,
+    worktreesDir: string,
+    worktreePath: string,
+  ) {
     const gitFile = path.join(worktreePath, ".git");
     const oldTarget = parseGitfileTarget(yield* fileSystem.readFileString(gitFile)) ?? "";
     const oldTargetPath = path.resolve(worktreePath, oldTarget);
+    // Another repository may own this path by now, and be offline rather than moved.
+    const linkedDir = yield* formerRealPath(path.dirname(oldTargetPath));
+    if (
+      normalizeProjectPathForComparison(linkedDir) !==
+      normalizeProjectPathForComparison(oldWorktreesDir)
+    )
+      return;
     const target = path.join(worktreesDir, path.basename(oldTargetPath));
     const listed = (yield* fileSystem.readFileString(path.join(target, "gitdir"))).trim();
     const listedPath = path.resolve(target, listed);
@@ -134,8 +158,8 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     const linkAt = yield* fileSystem
       .stat(gitFile)
       .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
-    // Another repository, even another clone of this one, may still list a worktree it once had at
-    // this path. Git writes the index after the link, so only the owner's index is newer.
+    // The new folder may hold another repository that still lists a worktree it once had at this
+    // path. Git writes the index after the link, so an index that is not newer is a leftover.
     if (indexedAt <= linkAt) return;
     yield* writeFileStringAtomically({
       filePath: gitFile,
@@ -152,7 +176,8 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
   ) {
     // While the old folder exists, the new one is a copy or another clone.
     if (!(yield* isGone(previousRoot).pipe(Effect.timeout("10 seconds")))) return;
-    const args = ["-C", workspaceRoot, "rev-parse", "--git-common-dir"];
+    const root = yield* fileSystem.realPath(workspaceRoot).pipe(Effect.timeout("10 seconds"));
+    const args = ["-C", root, "rev-parse", "--git-common-dir"];
     const result = yield* processRunner.run({
       command: "git",
       args,
@@ -161,10 +186,16 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
       timeoutBehavior: "timedOutResult",
     });
     if (result.code !== 0 || result.timedOut) return;
-    const commonDir = path.resolve(workspaceRoot, result.stdout.replace(/\r?\n$/, ""));
+    const worktreesDir = path.resolve(root, result.stdout.replace(/\r?\n$/, ""), "worktrees");
+    // The project may be a subfolder of its repository, so the Git directory is found by its
+    // position relative to the project.
+    const oldWorktreesDir = path.resolve(
+      yield* formerRealPath(previousRoot).pipe(Effect.timeout("10 seconds")),
+      path.relative(root, worktreesDir),
+    );
     for (const { worktreePath } of threads)
       if (worktreePath !== null)
-        yield* relink(path.join(commonDir, "worktrees"), worktreePath).pipe(
+        yield* relink(oldWorktreesDir, worktreesDir, worktreePath).pipe(
           Effect.timeout("10 seconds"),
           Effect.ignoreCause({ log: true }),
         );

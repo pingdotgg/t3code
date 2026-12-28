@@ -839,7 +839,8 @@ export const make = Effect.gen(function* () {
         }),
         saveProjectSettings(input.projectId, input),
       );
-      if (workspaceRoot !== previousRoot) {
+      // `moveThreadFolders` is the No project, which is never in a Git repository; it moves at startup.
+      if (workspaceRoot !== previousRoot && input.moveThreadFolders !== true) {
         // The folder change is saved: an unresponsive drive must not hold its answer back. Queue
         // moves per project so an older best-effort relink cannot land after a later move.
         const relink = threadProjections.readShellSnapshot({ projectId: input.projectId }).pipe(

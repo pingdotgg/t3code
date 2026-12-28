@@ -1195,9 +1195,9 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
       yield* eventSink.write({
         events: worktrees.map((worktree) =>
           threadCreatedEvent(
-            `created:${worktree}`,
+            `created:${name}:${worktree}`,
             makeThread(
-              ThreadId.make(`thread:${worktree}`),
+              ThreadId.make(`thread:${name}:${worktree}`),
               DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
               { projectId, worktreePath: at(worktree) },
             ),
@@ -1252,12 +1252,31 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     yield* makeRepository("gone");
     yield* git("gone", "worktree", "add", "-q", "-b", "reused", at("reused"));
     yield* addProject("gone", ["reused"]);
-    // Equal timestamps do not prove ownership either.
-    yield* fileSystem.utimes(at("other", ".git", "worktrees", "reused", "index"), 1_000, 1_000);
-    yield* fileSystem.utimes(at("reused", ".git"), 1_000, 1_000);
-    yield* fileSystem.remove(at("gone"), { recursive: true });
+    yield* addProject("other", ["reused"]);
+    yield* fileSystem.rename(at("gone"), at("gone-offline"));
     const orphaned = yield* link("reused");
-    yield* changeFolder("gone", "other");
+
+    // Copying a repository makes its leftover index newer than the link, which is not its own.
+    yield* fileSystem.rename(at("other"), at("other-moved"));
+    yield* fileSystem.utimes(at("reused", ".git"), 1_000, 1_000);
+    const leftoverIndex = at("other-moved", ".git", "worktrees", "reused", "index");
+    yield* fileSystem.utimes(leftoverIndex, 2_000, 2_000);
+    yield* changeFolder("other", "other-moved");
+    yield* quiescence.awaitIdle;
+    assert.equal(
+      yield* link("reused"),
+      orphaned,
+      "the link belongs to a repository that is offline",
+    );
+
+    // Equal timestamps do not prove ownership either.
+    yield* makeRepository("unrelated");
+    yield* fileSystem.copy(
+      at("other-moved", ".git", "worktrees"),
+      at("unrelated", ".git", "worktrees"),
+    );
+    yield* fileSystem.utimes(at("unrelated", ".git", "worktrees", "reused", "index"), 1_000, 1_000);
+    yield* changeFolder("gone", "unrelated");
     yield* quiescence.awaitIdle;
     assert.equal(yield* link("reused"), orphaned, "a different repository was chosen");
   }).pipe(
