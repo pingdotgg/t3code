@@ -22,6 +22,8 @@ export interface DeviceCopy extends TargetRow {
   readonly aps_environment: "sandbox" | "production" | null;
   readonly push_to_start_token: string | null;
   readonly registered_at: string;
+  /** When Postgres or the object last had the card's token confirmed. */
+  readonly card_registered_at: string | null;
 }
 
 export interface ThreadCopy {
@@ -65,6 +67,9 @@ export interface Watermark {
   readonly provenAt: number;
   readonly waiting: ReadonlyArray<string>;
 }
+
+/** Hosts sign with clocks up to a minute ahead. */
+export const CLOCK_TOLERANCE_MS = 60_000;
 
 // The limit is 30 seconds. Five of them allow for clock differences between Cloudflare machines.
 const COPY_MAX_AGE_MS = 25_000;

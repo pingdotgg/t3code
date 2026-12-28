@@ -8,7 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, gte, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
@@ -78,6 +78,7 @@ export class Devices extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<string>, DeviceRegistrationPersistenceError>;
     /** Takes a push token from every device in Postgres. Returns the accounts that had it. */
     readonly dropPushToken: (input: {
+      readonly userId: string;
       readonly pushToken: string;
     }) => Effect.Effect<ReadonlyArray<string>, DeviceRegistrationPersistenceError>;
     readonly unregister: (input: {
@@ -309,12 +310,14 @@ const make = Effect.gen(function* () {
         );
       return rows.map(clientDeviceRecord);
     }),
-    dropPushToken: Effect.fn("relay.devices.drop_push_token")(function* ({ pushToken }) {
+    dropPushToken: Effect.fn("relay.devices.drop_push_token")(function* ({ userId, pushToken }) {
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* db
         .update(relayMobileDevices)
         .set({ pushToken: null, updatedAt })
-        .where(eq(relayMobileDevices.pushToken, pushToken))
+        .where(
+          and(eq(relayMobileDevices.pushToken, pushToken), ne(relayMobileDevices.userId, userId)),
+        )
         .returning({ userId: relayMobileDevices.userId, deviceId: relayMobileDevices.deviceId })
         .pipe(
           Effect.mapError(

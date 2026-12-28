@@ -86,6 +86,8 @@ export interface EnvironmentCredentialPrincipal {
   readonly sender: "postgres" | "object";
   /** The account's object already gets copies of its permissions. */
   readonly isCopied: boolean;
+  /** Every link issues a new credential, so this is also when the account got the machine. */
+  readonly linkedAt: string;
 }
 
 /** The principal of the current request, for handlers that need more than the shared contract. */
@@ -302,6 +304,7 @@ const make = Effect.gen(function* () {
           credentialId: relayEnvironmentCredentials.credentialId,
           environmentId: relayEnvironmentCredentials.environmentId,
           environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
+          linkedAt: relayEnvironmentCredentials.createdAt,
           userId: ownerOfCredential.userId,
           mode: ownerOfCredential.mode,
         })
@@ -334,6 +337,7 @@ const make = Effect.gen(function* () {
         environmentId: row.environmentId,
         environmentPublicKey: row.environmentPublicKey,
         userId: row.userId,
+        linkedAt: row.linkedAt,
         sender: PermissionOutbox.isSentByObject(row.mode) ? "object" : "postgres",
         isCopied: row.mode !== null && row.mode !== "off",
       };

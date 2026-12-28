@@ -9,7 +9,12 @@ import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
 
 import type { AccountCopy, DeviceCopy, Watermark } from "./accountCopy.ts";
-import type { AccountPublish, AppliedCopy, PublishAnswer } from "./activityAccount.ts";
+import type {
+  AccountPublish,
+  AppliedCopy,
+  PublishAnswer,
+  RegistrationAnswer,
+} from "./activityAccount.ts";
 import type { PresenceVisitor } from "./PresenceStore.ts";
 import type { PublishComparison, PublishObservation } from "./shadowPublish.ts";
 import type { TokenKind } from "./tokenClaims.ts";
@@ -64,21 +69,22 @@ export class ActivityObjects extends Context.Service<
       readonly userId: string;
       readonly publish: AccountPublish;
     }) => Answer<PublishAnswer>;
-    /** False when Postgres still keeps this account's devices. */
     readonly registerDevice: (input: {
       readonly userId: string;
       readonly registration: RelayDeviceRegistrationRequest;
-    }) => Answer<boolean>;
+      readonly registeredAt: number;
+    }) => Answer<RegistrationAnswer>;
     readonly registerLiveActivity: (input: {
       readonly userId: string;
       readonly deviceId: string;
       readonly activityPushToken: string;
-    }) => Answer<"registered" | "device_not_registered" | "not_sender">;
-    /** False when Postgres still keeps this account's devices. */
+      readonly registeredAt: number;
+    }) => Answer<RegistrationAnswer | "device_not_registered">;
     readonly unregisterDevice: (input: {
       readonly userId: string;
       readonly deviceId: string;
-    }) => Answer<boolean>;
+      readonly removedAt: number;
+    }) => Answer<void>;
     /** Null when Postgres still keeps this account's devices and threads. */
     readonly readAccount: (input: { readonly userId: string }) => Answer<{
       readonly aggregate: RelayAgentActivityAggregateState | null;

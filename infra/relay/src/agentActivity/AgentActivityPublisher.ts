@@ -40,7 +40,7 @@ export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60
 
 const OBJECT_ANSWER_TIMEOUT = "6 seconds";
 // Hosts hold every thread for this long, then publish each one's latest state once.
-const OBJECT_RETRY_SECONDS = 10;
+export const OBJECT_RETRY_SECONDS = 10;
 
 export class AgentActivityPublishRateLimiter extends Context.Service<
   AgentActivityPublishRateLimiter,
