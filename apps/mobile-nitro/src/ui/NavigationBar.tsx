@@ -345,7 +345,6 @@ export function NavigationBar(props: {
     search === undefined
       ? undefined
       : (text: string) => {
-          search.field?.recordText(text);
           if (timer.current !== null) clearTimeout(timer.current);
           if (search.debounceMs === undefined) return search.onChange(text);
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
@@ -461,8 +460,6 @@ export function NavigationBar(props: {
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
-  readonly recordText: (text: string) => void;
-  readonly getText: () => string;
   /**
    * Fills the search field, which then reports the text like typing would. A closed Android field
    * takes and reports it on opening.
@@ -473,7 +470,6 @@ export interface SearchField {
 export function useSearchField(): SearchField {
   const [field] = useState(() => {
     let current: NavigationBarItems | null = null;
-    let latestText = "";
     return {
       attach: (view: NavigationBarItems) => {
         current = view;
@@ -481,14 +477,7 @@ export function useSearchField(): SearchField {
       detach: (view: NavigationBarItems) => {
         if (current === view) current = null;
       },
-      recordText: (text: string) => {
-        latestText = text;
-      },
-      getText: () => latestText,
-      setText: (text: string) => {
-        latestText = text;
-        current?.setSearchText(text);
-      },
+      setText: (text: string) => current?.setSearchText(text),
     };
   });
   return field;

@@ -236,17 +236,15 @@ export function pullRequestMenuFilters(
 /**
  * Picking another menu value takes the matching typed qualifier out of the query: left in, it
  * would keep outranking whatever the menu stores. A reset replaces every menu qualifier, including
- * a stored author hidden behind two conflicting typed ones. The menu may still display an older
- * query while the field text is waiting for its debounce.
+ * a stored author hidden behind two conflicting typed ones.
  */
 export function applyPullRequestFilterChange(
   query: string,
   menuFilters: PullRequestListFilters,
   next: PullRequestListFilters,
   reset = false,
-  displayedQuery = query,
 ) {
-  const typed = parsePullRequestQuery(displayedQuery).filters;
+  const typed = parsePullRequestQuery(query).filters;
   const shown = pullRequestMenuFilters(typed, menuFilters);
   const changed = (key: MenuQualifier) =>
     reset || (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
