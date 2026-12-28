@@ -1847,6 +1847,8 @@ export const ServerSettings = Schema.Struct({
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
   studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Labs: the design pattern catalog (recorded interaction and motion patterns) as agent tools. On by default; off hides them. */
+  designCatalogEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
    * them as cards, tables, steps and forms. Off teaches agents nothing and shows blocks as code.
@@ -2682,6 +2684,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   studioEnabled: Schema.optionalKey(Schema.Boolean),
+  designCatalogEnabled: Schema.optionalKey(Schema.Boolean),
   openUiEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),

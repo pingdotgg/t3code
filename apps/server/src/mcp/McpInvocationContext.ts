@@ -190,6 +190,8 @@ export interface McpInvocationScope {
   readonly tandemActor?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
   readonly studio?: boolean;
+  /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
+  readonly designCatalog?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -315,6 +317,13 @@ export const threadsWhileStudioOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (scope.thread !== undefined && scope.studio === true);
+};
+
+/** `McpSchema.EnabledWhen` for design catalog tools: threads only, while it is on. The handler refuses too. */
+export const threadsWhileDesignCatalogOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.designCatalog === true);
 };
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */

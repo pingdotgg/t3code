@@ -72,6 +72,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
+        <DesignCatalogRow />
         <OpenUiRow />
         <BotsRow />
         <BotsProactiveGateRows />
@@ -447,6 +448,29 @@ function OpenUiRow() {
           checked={settings.openUiEnabled}
           onCheckedChange={(checked) => updateSettings({ openUiEnabled: Boolean(checked) })}
           aria-label={gt`Rich answers`}
+        />
+      }
+    />
+  );
+}
+
+function DesignCatalogRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("design-catalog")}
+      settingKeys={["designCatalogEnabled"]}
+      description={gt`Agents can look up 2,400+ recorded real-app interactions, with guides, when they design or build UI: gestures, transitions and motion. The server downloads the catalog from GitHub the first time an agent uses it, then keeps a local copy. Turn off to hide the tools.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["designCatalogEnabled"]}
+          checked={settings.designCatalogEnabled}
+          onCheckedChange={(checked) => updateSettings({ designCatalogEnabled: Boolean(checked) })}
+          aria-label={gt`Design pattern catalog`}
         />
       }
     />

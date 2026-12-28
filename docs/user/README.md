@@ -69,6 +69,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Use T3 Code as your default browser](./default-browser.md) — Opening links and HTML files in T3 Code on macOS.
 - [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
 - [Studio](./studio.md) — Labs: photo, vector, design, video and audio apps beside your threads, with project saves and agent control.
+- [Design pattern catalog](./design-catalog.md) — Labs, on by default: 2,400+ recorded real-app interactions that agents study when they design or build UI.
 - [Tandem](./desktop-control.md) — Beta: agents see your Mac's screen and click, type and open apps.
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
 - [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.

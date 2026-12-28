@@ -81,6 +81,7 @@ import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as PreviewHttp from "./preview/http.ts";
 import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
+import * as DesignCatalogService from "./designCatalog/DesignCatalogService.ts";
 import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
 import * as StudioPacks from "./studio/StudioPacks.ts";
@@ -1082,6 +1083,8 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // One Studio cache for its routes, its RPCs and its agent tools.
   Layer.provideMerge(StudioBundles.layer),
   Layer.provideMerge(StudioPacks.layer),
+  // One design catalog cache for every thread's pattern tools.
+  Layer.provideMerge(DesignCatalogService.layer),
   // One broker for the windows that host Studio and the agent tools that drive it.
   Layer.provideMerge(StudioAutomationBroker.layer),
   Layer.provideMerge(layerUsage),

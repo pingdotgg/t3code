@@ -167,6 +167,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as DesignCatalogHandlers from "./toolkits/designCatalog/handlers.ts";
+import { DesignCatalogToolkit } from "./toolkits/designCatalog/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import {
   StudioInspectAppMetadata,
@@ -414,6 +416,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools: settings.tandemExtendedToolsEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
+      designCatalog: settings.designCatalogEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -425,6 +428,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools: false,
       tandemActor: false,
       studio: false,
+      designCatalog: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -580,6 +584,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools,
       tandemActor,
       studio,
+      designCatalog,
     } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
@@ -604,6 +609,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools: tandemExtendedTools,
       tandemActor,
       studio,
+      designCatalog,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -2014,6 +2020,12 @@ export const layerStudioToolkit = Layer.mergeAll(
   imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
 );
 
+/** The design catalog's agent tools; hidden unless Labs has it on (`threadsWhileDesignCatalogOn`). */
+export const layerDesignCatalogToolkit = servedToolkitRegistration(
+  DesignCatalogToolkit,
+  DesignCatalogHandlers.layer,
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -2139,6 +2151,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerStudioToolkit,
+  layerDesignCatalogToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,

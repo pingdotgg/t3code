@@ -155,6 +155,16 @@ describe("T3 rich answers (OpenUI)", () => {
   });
 });
 
+describe("T3 design catalog routing", () => {
+  it("reaches only agents of a server with the design catalog on", () => {
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "designcatalog_find_patterns");
+    assert.include(
+      t3CodeOrchestrationInstructions({ designCatalogRouting: true }),
+      "designcatalog_find_patterns",
+    );
+  });
+});
+
 describe("T3 device instructions", () => {
   it.each([
     ["device", "## T3 Code devices"],

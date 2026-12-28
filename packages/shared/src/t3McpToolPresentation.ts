@@ -94,6 +94,7 @@ export type T3McpToolSummaryAction =
   | "browser"
   | "device"
   | "studio"
+  | "design-catalog"
   | "html-preview"
   | "html-render"
   | "desktop"
@@ -384,6 +385,28 @@ const T3_MCP_TOOL_DEFINITIONS = {
   studio_list_packs: tool(["List", "Listing", "Listed", "instrument packs"], "studio"),
   studio_run_command: tool(["Run", "Running", "Ran", "a Studio command"], "studio"),
   studio_inspect_app: tool(["Inspect", "Inspecting", "Inspected", "the Studio app"], "studio"),
+  designcatalog_find_patterns: tool(["Find", "Finding", "Found", "UI patterns"], "design-catalog"),
+  designcatalog_search_interactions: tool(
+    ["Search", "Searching", "Searched", "recorded interactions"],
+    "design-catalog",
+  ),
+  designcatalog_get_guide: tool(
+    ["Read", "Reading", "Read", "an interaction guide"],
+    "design-catalog",
+  ),
+  designcatalog_get_media: tool(
+    ["Get", "Getting", "Got", "interaction recording links"],
+    "design-catalog",
+  ),
+  designcatalog_list_apps: tool(["List", "Listing", "Listed", "reference apps"], "design-catalog"),
+  designcatalog_list_tags: tool(
+    ["List", "Listing", "Listed", "interaction tags"],
+    "design-catalog",
+  ),
+  designcatalog_refresh_catalog: tool(
+    ["Refresh", "Refreshing", "Refreshed", "the design catalog"],
+    "design-catalog",
+  ),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",

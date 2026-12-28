@@ -3162,6 +3162,8 @@ export function makeClaudeQueryOptions(input: {
   readonly homeWidgetsAvailable?: boolean;
   /** The server serves `studio_*` because `studioEnabled` is on. */
   readonly studioAvailable?: boolean;
+  /** The server serves `designcatalog_*` because `designCatalogEnabled` is on. */
+  readonly designCatalogAvailable?: boolean;
   /** The `openUiEnabled` setting is on. */
   readonly openUiAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -3358,6 +3360,7 @@ export function makeClaudeQueryOptions(input: {
             : t3CodeOrchestrationInstructions({
                 widgetRouting: input.homeWidgetsAvailable === true,
                 studioRouting: input.studioAvailable === true,
+                designCatalogRouting: input.designCatalogAvailable === true,
                 openUiRouting: input.openUiAvailable === true,
               }) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
@@ -17737,6 +17740,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             studioAvailable: Option.isSome(serverSettings)
               ? yield* serverSettings.value.getSettings.pipe(
                   Effect.map((settings) => settings.studioEnabled),
+                  Effect.orElseSucceed(() => false),
+                )
+              : false,
+            designCatalogAvailable: Option.isSome(serverSettings)
+              ? yield* serverSettings.value.getSettings.pipe(
+                  Effect.map((settings) => settings.designCatalogEnabled),
                   Effect.orElseSucceed(() => false),
                 )
               : false,

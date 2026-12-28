@@ -716,6 +716,17 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "design-catalog",
+    title: msg("Design pattern catalog"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "labs design pattern catalog open-ui interaction motion gesture transition animation patterns ux agent tools catalog",
+      ),
+    ],
+  },
+  {
     id: "openui",
     title: msg("Rich answers"),
     to: "/settings/labs",

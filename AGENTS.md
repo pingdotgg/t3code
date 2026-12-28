@@ -146,6 +146,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Repo & package scripts                     | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
 | Client parity across web and mobile        | [18_client-parity.md](docs/internals/18_client-parity.md)                                                                                                                                         |
 | Studio (embedded Craft apps)               | [21_studio.md](docs/internals/21_studio.md)                                                                                                                                                       |
+| Design pattern catalog (agent tools)       | [23_design-catalog.md](docs/internals/23_design-catalog.md)                                                                                                                                       |
 | OpenUI answers (generative UI in chat)     | [22_openui.md](docs/internals/22_openui.md)                                                                                                                                                       |
 
 ## Taste
