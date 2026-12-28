@@ -1,3 +1,5 @@
+import { TRADITIONAL_CHINESE } from "@t3tools/shared/speech";
+
 /**
  * transcribe.cpp accepts a language only when it equals an entry of the GGUF's
  * `general.languages` byte for byte. Nemotron Streaming 3.5 lists `de-DE` where the catalog
@@ -8,6 +10,7 @@ export function nativeSpeechLanguage(
   language: string,
 ): string | undefined {
   if (language === "auto") return undefined;
+  if (language === TRADITIONAL_CHINESE) return nativeSpeechLanguage(advertised, "zh");
   const tag = (value: string) => value.toLowerCase().replaceAll("_", "-");
   const wanted = tag(language);
   return (

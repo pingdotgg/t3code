@@ -1284,6 +1284,9 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
+      opencc-js:
+        specifier: 1.4.2
+        version: 1.4.2
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
@@ -13786,6 +13789,9 @@ packages:
 
   openapi-sampler@1.7.11:
     resolution: {integrity: sha512-MpdmG+9cm1W5R/BASQNApcZam4RmK7Ahlcn5WqifHsA+Q7FiO/6qwRjopeJ4KY3LjminYyIOfjkz2p7MEmnstg==}
+
+  opencc-js@1.4.2:
+    resolution: {integrity: sha512-EdcspgdROiCCZDM+jZR6Pa670xW+EW2QhctPBQ8gRjg6lrx4IHEl+2s+kt5izk/TkxVRgdWuFgaGkaEdIUfdaw==}
 
   openid-client@6.9.1:
     resolution: {integrity: sha512-wysSRjtNRRpu1S/HCVaQ7LRPSNc42lhS1szB1SihVTcA2kAarpzKyvAd+sjFX41ky7iDblGerORC8ASwpt3zqA==}
@@ -27565,6 +27571,8 @@ snapshots:
       '@types/json-schema': 7.0.15
       fast-xml-parser: 5.7.3
       json-pointer: 0.6.2
+
+  opencc-js@1.4.2: {}
 
   openid-client@6.9.1:
     dependencies:

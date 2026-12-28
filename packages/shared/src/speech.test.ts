@@ -125,6 +125,7 @@ describe("chooseSetupSpeechModel", () => {
     model("english", ["en"], false, true),
     model("fixed", ["en", "de"], false, true),
     model("detecting", ["en", "de", "fr"], true, true),
+    model("chinese", ["en", "zh"], true, true),
   ];
 
   it.each([
@@ -141,6 +142,13 @@ describe("chooseSetupSpeechModel", () => {
       "auto",
       ["de", "en"],
       { id: "detecting", language: "de" },
+    ],
+    [
+      "offers a Chinese model for Traditional Chinese",
+      "english",
+      "zh-Hant",
+      ["en"],
+      { id: "chinese", language: "zh" },
     ],
     [
       "accepts a model without detection for a chosen language",

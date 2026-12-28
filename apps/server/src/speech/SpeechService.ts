@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts/speech";
 import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import { speechPcm16ToFloat32, TRADITIONAL_CHINESE } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -46,6 +46,10 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
+import { loadScriptConverter } from "./traditionalChinese.ts";
+
+const transcriptLanguages = ({ languages }: SpeechModel) =>
+  languages.includes("zh") ? [...languages, TRADITIONAL_CHINESE] : languages;
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
 
@@ -577,7 +581,7 @@ const make = Effect.gen(function* () {
       supportsStreamPcm16: true,
       supportsConcurrentPreparation: true,
       supportsTranslation: definition.supportsTranslation,
-      languages: definition.languages,
+      languages: transcriptLanguages(definition),
       supportsLanguageDetection: definition.supportsLanguageDetection,
       acceleration: settings.speechAcceleration,
       benchmarkTier:
@@ -761,7 +765,11 @@ const make = Effect.gen(function* () {
           if (pcm.length === 0) return "";
           activeTranscriptions += 1;
           return yield* Effect.gen(function* () {
-            const language = effectiveSpeechLanguage(definition, options.speechLanguage);
+            const language = effectiveSpeechLanguage(
+              { ...definition, languages: transcriptLanguages(definition) },
+              options.speechLanguage,
+            );
+            const toScript = yield* attempt("transcription", () => loadScriptConverter(language));
             const translateToEnglish =
               options.speechTranslateToEnglish &&
               definition.supportsTranslation &&
@@ -837,7 +845,7 @@ const make = Effect.gen(function* () {
               options.speechCustomWords,
             );
             return yield* finalizeTranscript(
-              correct(result.text),
+              correct(toScript(result.text)),
               options,
               translateToEnglish ? "en" : language === "auto" ? undefined : language,
               definition.id,
@@ -912,7 +920,11 @@ const make = Effect.gen(function* () {
     const settings = yield* readSettings(operation);
     const definition = selectedModel(settings);
     if (downloading?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
-    const language = effectiveSpeechLanguage(definition, options.speechLanguage);
+    const language = effectiveSpeechLanguage(
+      { ...definition, languages: transcriptLanguages(definition) },
+      options.speechLanguage,
+    );
+    const toScript = yield* attempt(operation, () => loadScriptConverter(language));
     const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
     const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
     let correct: (text: string) => string = (text) => text;
@@ -954,7 +966,11 @@ const make = Effect.gen(function* () {
         ...(vocabulary ? { vocabulary } : {}),
       };
       await streamModel.begin(nativeOptions, options.speechSilenceFiltering, vadPath);
-      correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, options.speechCustomWords);
+      const correctWords = makeSpeechTextCorrector(
+        vocabulary ? [] : customWords,
+        options.speechCustomWords,
+      );
+      correct = (text) => correctWords(toScript(text));
       started = true;
     };
     // Audio already fed is kept only for the final pass or while a CPU restart is still possible.
