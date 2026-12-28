@@ -20,6 +20,8 @@ export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 // Opens a prompt an agent relayed; the extension removes it and loads no skill the text names.
 export const PI_T3_RELAYED_PROMPT_MARK = "<t3-relayed-prompt/>\n";
+// Tells the extension how much of the next prompt is handed-off history: "<history length> <prompt length>".
+export const PI_T3_INLINE_CONTEXT_COMMAND = "t3-inline-context";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
 // point as this status whenever a turn starts or the model changes.
@@ -113,6 +115,7 @@ export const piMcpConfig = {
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
   RELAYED_PROMPT_MARK: PI_T3_RELAYED_PROMPT_MARK,
+  INLINE_CONTEXT_COMMAND: PI_T3_INLINE_CONTEXT_COMMAND,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,
   COMPACTION_POINT_COMMAND: PI_T3_COMPACTION_POINT_COMMAND,

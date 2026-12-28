@@ -1,6 +1,6 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t3tools/contracts/editor";
+import { buildRemoteOpenUrl, type EditorId } from "@t3tools/contracts/editor";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
@@ -10,6 +10,7 @@ import {
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
 import { useFileCopy } from "./components/files/useFileCopy";
+import { editorDisplayName } from "./editorLabels";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
@@ -58,8 +59,6 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
   return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
 
-const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
-
 export interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
   readonly canOpenDefault: boolean;
@@ -97,7 +96,7 @@ function buildFileContextMenuItems(input: {
         const iconImage = input.editorIcons.get(editorId);
         return {
           id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+          label: editorDisplayName(editorId, input.resolve),
           ...(iconImage === undefined ? {} : { iconImage }),
         };
       }),
@@ -143,7 +142,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const editorIcons = useEditorMenuIcons(availableEditors);
 
   const editorFailureTitle = (editor: EditorId) =>
-    resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
+    resolve(msg`Could not open in ${{ editor: editorDisplayName(editor, resolve) }}`);
 
   const copyFile = useFileCopy(environmentId);
 

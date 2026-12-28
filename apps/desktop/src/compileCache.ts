@@ -8,10 +8,14 @@ import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-c
 // AppImage mounts change paths each launch, so Node's path-keyed cache would miss and accumulate copies.
 try {
   if (!process.env.APPIMAGE || process.env.ELECTRON_RUN_AS_NODE === "1") {
+    const xdgCacheHome = process.env.XDG_CACHE_HOME;
     const cacheRoot =
       // oxlint-disable-next-line t3code/no-global-process-runtime -- Loads before any Effect runtime.
       process.platform === "linux"
-        ? process.env.XDG_CACHE_HOME || NodePath.join(NodeOS.homedir(), ".cache")
+        ? // The XDG spec ignores relative paths.
+          xdgCacheHome && NodePath.isAbsolute(xdgCacheHome)
+          ? xdgCacheHome
+          : NodePath.join(NodeOS.homedir(), ".cache")
         : NodeOS.tmpdir();
     const directory = NodePath.join(cacheRoot, "t3code", "compile-cache");
     const prepared =
