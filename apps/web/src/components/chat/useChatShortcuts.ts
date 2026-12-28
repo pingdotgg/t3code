@@ -58,6 +58,20 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
+function isBlockedByOpenLayer(command: KeybindingCommand, doc: Document): boolean {
+  if (command === "threadPanel.toggle")
+    return doc.querySelector(OPEN_LAYER_EXCEPT_THREAD_DETAILS) !== null;
+  return (
+    (command === "rightPanel.close" ||
+      command === "rightPanel.toggle" ||
+      command === "rightPanel.toggleMaximized" ||
+      command === "terminal.toggle" ||
+      command === "diff.toggle" ||
+      command === "thread.copyReference") &&
+    doc.querySelector(OPEN_LAYER) !== null
+  );
+}
+
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
 
@@ -274,18 +288,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-    const isBlockedByOpenLayer =
-      command === "rightPanel.close" ||
-      command === "rightPanel.toggle" ||
-      command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle" ||
-      command === "diff.toggle" ||
-      command === "threadPanel.toggle";
-    if (isBlockedByOpenLayer) {
-      const selector =
-        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
-      if (doc.querySelector(selector)) return;
-    }
+    if (isBlockedByOpenLayer(command, doc)) return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -340,6 +343,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
       readContext: () => input.getShortcutContext(event.target),
     });
+    if (command && isBlockedByOpenLayer(command, pane.ownerDocument)) return;
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (
