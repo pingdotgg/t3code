@@ -165,6 +165,8 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
+  /** This environment's name when the message arrived, so its agent knows which machine it is on. */
+  receiverLabel: Schema.optional(Schema.String),
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
@@ -804,7 +806,7 @@ export function withMessageSenderNote(
   const agent = message.createdBy === "agent";
   const note =
     agent && message.linkedSender !== undefined
-      ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
+      ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user. You are running on ${message.linkedSender.receiverLabel === undefined ? "the machine it was sent to" : JSON.stringify(message.linkedSender.receiverLabel)}, not on that environment.]`
       : agent && message.senderThreadId !== undefined
         ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
         : message.scheduledTaskId !== undefined
@@ -1774,6 +1776,8 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({
       kind: Schema.Literal("monitor"),
       pullRequest: Schema.optional(MonitorPullRequestStamp),
+      /** A snapshot of failing checks can replace an earlier queued one for this head. */
+      failureBatch: Schema.optional(Schema.Literal(true)),
       /** Only for an approval-only notice. Keep the bounded list so later scans can extend it while queued. */
       approvalBatch: Schema.optional(
         Schema.Struct({
@@ -2288,6 +2292,11 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+/** Stored tool starts can lack `input`: a provider may leave the arguments out of its first frame. */
+export const OrchestrationV2DynamicToolInput = Schema.Unknown.pipe(
+  Schema.withDecodingDefault(Effect.succeed({})),
+);
+
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
   const base = {
@@ -2547,7 +2556,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
       /** Read when the tool finished, so clients reserve the image's space before it loads. */
       viewedImageDimensions: Schema.optional(AssetImageDimensions),
-      input: Schema.Unknown,
+      input: OrchestrationV2DynamicToolInput,
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
