@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- entrypoint detection is a Node filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -163,5 +164,24 @@ describe("t3 CLI", () => {
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("ERROR");
+  });
+
+  it("names a taken port without a stack trace", async () => {
+    const dir = makeTempDir();
+    const holder = NodeNet.createServer();
+    onTestFinished(() => void holder.close());
+    await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
+    const { port } = holder.address() as NodeNet.AddressInfo;
+
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "serve", "--host", "127.0.0.1", "--port", String(port), "--base-dir", dir],
+      { cwd: dir, encoding: "utf8", timeout: 30_000 },
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`address already in use 127.0.0.1:${port}`);
+    expect(result.stderr).not.toContain("ServeError");
+    expect(result.stderr).not.toMatch(/^\s+at /m);
   });
 });
