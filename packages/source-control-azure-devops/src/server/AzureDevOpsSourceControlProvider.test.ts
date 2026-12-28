@@ -47,6 +47,12 @@ it("reads the signed-in Azure account and says when az is signed out", () => {
     ).status,
     "unauthenticated",
   );
+  // A response cut off at the probe's output limit must not become an account named "{".
+  assert.strictEqual(
+    parseAuth(processOutput('{\n  "authenticatedUser": {\n    "id": "viewer-id"\n[truncated]'))
+      .status,
+    "unknown",
+  );
 });
 
 it.effect("finds a PAT sign-in without letting one organization revoke an Azure login", () =>

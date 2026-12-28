@@ -38,7 +38,9 @@ function parseAzureAuth(input: SourceControlAuthProbeInput) {
       detail: "Run `az devops login` to authenticate Azure DevOps.",
     });
   }
-  const account = viewer === null ? input.stdout.trim().split(/\r?\n/)[0]?.trim() : viewer.account;
+  const line = input.stdout.trim().split(/\r?\n/)[0]?.trim();
+  // JSON that does not decode is an unreadable connectionData response, not an account name.
+  const account = viewer !== null ? viewer.account : line?.startsWith("{") ? null : line;
 
   if (account) {
     return providerAuth({
