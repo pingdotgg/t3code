@@ -622,6 +622,7 @@ describe("EnvironmentThreads", () => {
           historyCursor: null,
           hasMoreHistory: false,
           latestLocalTurnOrdinal: null,
+          skippedItemTypes: [],
         },
       ]);
     }),
@@ -869,7 +870,7 @@ describe("EnvironmentThreads", () => {
       yield* awaitThreadState(updated.observed, (value) => value.status === "live");
       expect(yield* Ref.get(updated.lastSubscribeAfterSequence)).toBeUndefined();
       yield* TestClock.adjust("2 minutes");
-      expect((yield* Ref.get(updated.savedThreads)).at(-1)).not.toHaveProperty("skippedItemTypes");
+      expect((yield* Ref.get(updated.savedThreads)).at(-1)?.skippedItemTypes).toEqual([]);
 
       // A deleted thread has no snapshot: the failed refresh falls back to the replay.
       const gone = yield* makeHarness({

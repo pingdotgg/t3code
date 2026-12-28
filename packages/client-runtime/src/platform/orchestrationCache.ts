@@ -37,7 +37,8 @@ export const StoredOrchestrationShellSnapshot = Schema.Struct({
 
 /**
  * A thread as saved, with the turn item types its writers dropped as unknown since its last
- * snapshot. The items are behind the saved cursor, so replay does not bring them back.
+ * snapshot. The items are behind the saved cursor, so replay does not bring them back. A stored
+ * copy without the list was written before skips were recorded and reads as unchecked.
  */
 export type SavedThreadSnapshot = OrchestrationV2ThreadDetailSnapshot & {
   readonly skippedItemTypes?: ReadonlyArray<string>;

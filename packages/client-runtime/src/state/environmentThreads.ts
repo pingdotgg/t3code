@@ -184,7 +184,8 @@ function snapshotToPersist(
   const cursor = {
     snapshotSequence,
     ...(eventLogId === undefined ? {} : { eventLogId }),
-    ...(skipped === undefined ? {} : { skippedItemTypes: skipped }),
+    // Always written: a copy without the list is one no app has checked.
+    skippedItemTypes: skipped ?? [],
   };
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.

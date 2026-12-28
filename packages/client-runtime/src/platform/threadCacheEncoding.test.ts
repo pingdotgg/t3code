@@ -163,7 +163,13 @@ const withHiddenLocalItem = (projection: OrchestrationV2ThreadProjection) => ({
 const stored = (projection: OrchestrationV2ThreadProjection) => ({
   environmentId,
   threadId: v2ThreadId,
-  snapshot: { snapshotSequence: 7, projection, historyCursor: null, hasMoreHistory: false },
+  snapshot: {
+    snapshotSequence: 7,
+    projection,
+    historyCursor: null,
+    hasMoreHistory: false,
+    skippedItemTypes: [] as ReadonlyArray<string>,
+  },
 });
 
 describe("cooperative thread cache encoding", () => {
@@ -317,7 +323,13 @@ describe("cooperative thread cache encoding", () => {
         const payload = Option.getOrThrow(
           yield* makeStoredThreadSnapshotEncoder({ format })(stored(projection)),
         );
-        const record = JSON.parse(payload) as { schemaVersion: number };
+        const record = JSON.parse(payload) as {
+          schemaVersion: number;
+          snapshot: { skippedItemTypes?: ReadonlyArray<string> };
+        };
+        expect(record.snapshot.skippedItemTypes).toEqual([]);
+        // An app from before skips were recorded writes no list.
+        delete record.snapshot.skippedItemTypes;
         expect(preDeferredTurnVersions).not.toContain(record.schemaVersion);
         // Their records hold no deferred-turn folds, so this client still reads them.
         const legacy = JSON.stringify({
@@ -326,22 +338,25 @@ describe("cooperative thread cache encoding", () => {
         });
         const read = (yield* decodeStoredThreadSnapshot(legacy)).snapshot;
         expect(read.projection).toEqual(projection);
-        // Their writers could predate the move card and saved no word of skipping it.
+        // Their writers could predate the move card and saved no word of skipping it. Nor did
+        // the app that resumed such a copy and saved it again in the current version.
         expect(read.skippedItemTypes).toContain("handoff_request");
-        expect((yield* decodeStoredThreadSnapshot(payload)).snapshot).not.toHaveProperty(
-          "skippedItemTypes",
-        );
-        const skipped = stored(projection);
-        const marked = Option.getOrThrow(
-          yield* makeStoredThreadSnapshotEncoder({ format })({
-            ...skipped,
-            snapshot: { ...skipped.snapshot, skippedItemTypes: ["hologram"] },
-          }),
-        );
-        expect((yield* decodeStoredThreadSnapshot(marked)).snapshot.skippedItemTypes).toEqual([
-          "hologram",
-        ]);
-        expect(storedThreadIsOlderThan(marked, { snapshotSequence: 8 })).toBe(true);
+        expect(
+          (yield* decodeStoredThreadSnapshot(JSON.stringify(record))).snapshot.skippedItemTypes,
+        ).toContain("handoff_request");
+        const record7 = stored(projection);
+        for (const skippedItemTypes of [[], ["hologram"]]) {
+          const marked = Option.getOrThrow(
+            yield* makeStoredThreadSnapshotEncoder({ format })({
+              ...record7,
+              snapshot: { ...record7.snapshot, skippedItemTypes },
+            }),
+          );
+          expect((yield* decodeStoredThreadSnapshot(marked)).snapshot.skippedItemTypes).toEqual(
+            skippedItemTypes,
+          );
+          expect(storedThreadIsOlderThan(marked, { snapshotSequence: 8 })).toBe(true);
+        }
       }
     }),
   );

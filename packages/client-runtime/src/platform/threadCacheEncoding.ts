@@ -45,7 +45,8 @@ const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields(
   })),
 }));
 
-// Versions 5 and 6 were written only by apps that could predate these types, and recorded no skip.
+// A copy with no list comes from an app that recorded no skip. It may predate these types, or
+// have resumed and saved again a copy from one that did.
 const ITEM_TYPES_ADDED_BEFORE_SKIPS_WERE_SAVED = [
   "link_request",
   "feedback_request",
@@ -441,7 +442,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
   const record = yield* decodeRecord(yield* decodeJson(raw));
   const stored =
-    record.schemaVersion === 5 || record.schemaVersion === 6
+    record.snapshot.skippedItemTypes === undefined
       ? {
           ...record,
           snapshot: {

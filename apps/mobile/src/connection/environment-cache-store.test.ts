@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
+  type SavedThreadSnapshot,
   StoredOrchestrationThreadSnapshot,
 } from "@t3tools/client-runtime/platform";
 import {
@@ -12,10 +13,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadDetailSnapshot,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it, vi } from "@effect/vitest";
@@ -105,8 +103,9 @@ const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   ],
   archivedThreads: [],
 };
-const THREAD_SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = {
+const THREAD_SNAPSHOT: SavedThreadSnapshot = {
   snapshotSequence: 4,
+  skippedItemTypes: [],
   projection: {
     thread: {
       id: THREAD_ID,
@@ -166,7 +165,7 @@ function cacheId(
   return `${environmentId}:${kind}:${cacheKey}`;
 }
 
-function threadSnapshotWithItems(): OrchestrationV2ThreadDetailSnapshot {
+function threadSnapshotWithItems(): SavedThreadSnapshot {
   const local = {
     id: TurnItemId.make("local-notice"),
     threadId: THREAD_ID,
@@ -223,7 +222,7 @@ function threadSnapshotWithItems(): OrchestrationV2ThreadDetailSnapshot {
 function threadSnapshotWithManyItems(
   snapshotSequence: number,
   message = "A settled local notice.",
-): OrchestrationV2ThreadDetailSnapshot {
+): SavedThreadSnapshot {
   const base = threadSnapshotWithItems();
   const turnItems = Array.from({ length: 40 }, (_, index) => ({
     ...base.projection.turnItems[0]!,
