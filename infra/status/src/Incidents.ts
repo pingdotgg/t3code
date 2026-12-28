@@ -1,9 +1,10 @@
-import type * as Workers from "@cloudflare/workers-types";
+import * as D1Client from "@effect/sql-d1/D1Client";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import type * as Statement from "effect/sql/Statement";
 
 export const Service = Schema.Literals(["connect", "other"]);
 export const Level = Schema.Literals(["problems", "down"]);
@@ -52,10 +53,6 @@ export class IncidentNotOpen extends Schema.TaggedError<IncidentNotOpen>()("Inci
   }
 }
 
-export class Database extends Context.Service<Database, Workers.D1Database>()(
-  "@t3tools/status/Incidents/Database",
-) {}
-
 export class Incidents extends Context.Service<
   Incidents,
   {
@@ -83,122 +80,115 @@ export class Incidents extends Context.Service<
   }
 >()("@t3tools/status/Incidents") {}
 
-interface IncidentRow {
-  readonly id: number;
-  readonly service: typeof Service.Type;
-  readonly level: typeof Level.Type;
-  readonly title: string | null;
-  readonly started_at: number;
-  readonly resolved_at: number | null;
-}
-
-interface UpdateRow {
-  readonly incident_id: number;
-  readonly at: number;
-  readonly body: string;
-}
-
-const LISTED = `SELECT id FROM incidents WHERE resolved_at IS NULL
-  UNION SELECT id FROM (
-    SELECT id FROM incidents WHERE resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT ${PAST_INCIDENTS}
-  )`;
+const IncidentRow = Schema.Struct({
+  id: Schema.Int,
+  service: Service,
+  level: Level,
+  title: Schema.NullOr(Schema.String),
+  startedAt: Schema.Int,
+  resolvedAt: Schema.NullOr(Schema.Int),
+});
+const UpdateRow = Schema.Struct({
+  incidentId: Schema.Int,
+  at: Schema.Int,
+  body: Schema.String,
+});
+const decodeListed = Schema.decodeUnknownEffect(
+  Schema.Tuple([Schema.Array(IncidentRow), Schema.Array(UpdateRow)]),
+);
 
 const make = Effect.gen(function* () {
-  const database = yield* Database;
+  const sql = yield* D1Client.D1Client;
+  const storageError = (operation: IncidentsStorageError["operation"]) =>
+    Effect.mapError((cause: unknown) => new IncidentsStorageError({ operation, cause }));
 
-  // D1 runs a batch in one transaction. Each write is a guarded change to `incidents` followed by
-  // an update row that `changes()` adds only when the guard let the change through.
-  const write = Effect.fnUntraced(function* (
-    operation: IncidentsStorageError["operation"],
-    statements: ReadonlyArray<Workers.D1PreparedStatement>,
-  ) {
-    const [change] = yield* Effect.tryPromise({
-      try: () => database.batch([...statements]),
-      catch: (cause) => new IncidentsStorageError({ operation, cause }),
-    });
-    return change?.meta.changes === 1;
+  /**
+   * Makes a guarded change to `incidents` and, only if the guard let it through, adds its update.
+   * D1 has no interactive transactions, so `changes()` carries that decision inside one batch.
+   */
+  const publish = Effect.fnUntraced(function* (input: {
+    readonly change: Statement.Statement<unknown>;
+    readonly incidentId: number | Statement.Fragment;
+    readonly at: number;
+    readonly body: string;
+    readonly author: string;
+  }) {
+    const [changed] = yield* sql.batch([
+      sql`${input.change} RETURNING id`,
+      sql`INSERT INTO updates (incident_id, at, body, author)
+          SELECT ${input.incidentId}, ${input.at}, ${input.body}, ${input.author} WHERE changes() = 1`,
+    ]);
+    return changed.length === 1;
   });
 
-  const list = Effect.tryPromise({
-    try: () =>
-      database.batch([
-        database.prepare(
-          `SELECT id, service, level, title, started_at, resolved_at FROM incidents
-           WHERE id IN (${LISTED}) ORDER BY started_at DESC, id DESC`,
-        ),
-        database.prepare(
-          `SELECT incident_id, at, body FROM updates WHERE incident_id IN (${LISTED}) ORDER BY id DESC`,
-        ),
-      ]),
-    catch: (cause) => new IncidentsStorageError({ operation: "read", cause }),
-  }).pipe(
-    Effect.map(([incidents, updates]) => {
-      const updateRows = (updates?.results ?? []) as ReadonlyArray<UpdateRow>;
-      return ((incidents?.results ?? []) as ReadonlyArray<IncidentRow>).map((row): Incident => ({
-        id: row.id,
-        service: row.service,
-        level: row.level,
-        title: row.title ?? connectTitle(row.level, row.resolved_at !== null),
-        startedAt: row.started_at,
-        resolvedAt: row.resolved_at,
-        updates: updateRows
-          .filter((update) => update.incident_id === row.id)
-          .map(({ at, body }) => ({ at, body })),
-      }));
-    }),
-    Effect.withSpan("Incidents.list"),
-  );
+  const listed = sql`SELECT id FROM incidents WHERE resolved_at IS NULL
+    UNION SELECT id FROM (
+      SELECT id FROM incidents WHERE resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT ${PAST_INCIDENTS}
+    )`;
+
+  const list = sql
+    .batch([
+      sql`SELECT id, service, level, title, started_at AS startedAt, resolved_at AS resolvedAt
+          FROM incidents WHERE id IN (${listed}) ORDER BY started_at DESC, id DESC`,
+      sql`SELECT incident_id AS incidentId, at, body
+          FROM updates WHERE incident_id IN (${listed}) ORDER BY id DESC`,
+    ])
+    .pipe(
+      Effect.flatMap(decodeListed),
+      Effect.map(([incidents, updates]) =>
+        incidents.map((row): Incident => ({
+          ...row,
+          title: row.title ?? connectTitle(row.level, row.resolvedAt !== null),
+          updates: updates
+            .filter((update) => update.incidentId === row.id)
+            .map(({ at, body }) => ({ at, body })),
+        })),
+      ),
+      storageError("read"),
+      Effect.withSpan("Incidents.list"),
+    );
 
   const report = Effect.fn("Incidents.report")(function* (
     input: Parameters<Incidents["Service"]["report"]>[0],
   ) {
-    const now = yield* Clock.currentTimeMillis;
-    const opened = yield* write("report", [
-      database
-        .prepare(
-          "INSERT INTO incidents (service, level, title, started_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        )
-        .bind(input.service, input.level, input.title, now),
-      database
-        .prepare(
-          "INSERT INTO updates (incident_id, at, body, author) SELECT last_insert_rowid(), ?, ?, ? WHERE changes() = 1",
-        )
-        .bind(now, input.body, input.author),
-    ]);
+    const at = yield* Clock.currentTimeMillis;
+    const opened = yield* publish({
+      change: sql`INSERT INTO incidents (service, level, title, started_at)
+        VALUES (${input.service}, ${input.level}, ${input.title}, ${at}) ON CONFLICT DO NOTHING`,
+      incidentId: sql`last_insert_rowid()`,
+      at,
+      body: input.body,
+      author: input.author,
+    }).pipe(storageError("report"));
     if (!opened) return yield* new IncidentAlreadyOpen();
   });
 
   const post = Effect.fn("Incidents.post")(function* (
     input: Parameters<Incidents["Service"]["post"]>[0],
   ) {
-    const now = yield* Clock.currentTimeMillis;
-    const posted = yield* write("post", [
-      database
-        .prepare("UPDATE incidents SET level = ? WHERE id = ? AND resolved_at IS NULL")
-        .bind(input.level, input.incidentId),
-      database
-        .prepare(
-          "INSERT INTO updates (incident_id, at, body, author) SELECT ?, ?, ?, ? WHERE changes() = 1",
-        )
-        .bind(input.incidentId, now, input.body, input.author),
-    ]);
+    const posted = yield* publish({
+      change: sql`UPDATE incidents SET level = ${input.level}
+        WHERE id = ${input.incidentId} AND resolved_at IS NULL`,
+      incidentId: input.incidentId,
+      at: yield* Clock.currentTimeMillis,
+      body: input.body,
+      author: input.author,
+    }).pipe(storageError("post"));
     if (!posted) return yield* new IncidentNotOpen({ incidentId: input.incidentId });
   });
 
   const resolve = Effect.fn("Incidents.resolve")(function* (
     input: Parameters<Incidents["Service"]["resolve"]>[0],
   ) {
-    const now = yield* Clock.currentTimeMillis;
-    const resolved = yield* write("resolve", [
-      database
-        .prepare("UPDATE incidents SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL")
-        .bind(now, input.incidentId),
-      database
-        .prepare(
-          "INSERT INTO updates (incident_id, at, body, author) SELECT ?, ?, ?, ? WHERE changes() = 1",
-        )
-        .bind(input.incidentId, now, input.body, input.author),
-    ]);
+    const at = yield* Clock.currentTimeMillis;
+    const resolved = yield* publish({
+      change: sql`UPDATE incidents SET resolved_at = ${at}
+        WHERE id = ${input.incidentId} AND resolved_at IS NULL`,
+      incidentId: input.incidentId,
+      at,
+      body: input.body,
+      author: input.author,
+    }).pipe(storageError("resolve"));
     if (!resolved) return yield* new IncidentNotOpen({ incidentId: input.incidentId });
   });
 

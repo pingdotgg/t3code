@@ -37,7 +37,10 @@ export interface AppShortcutItem {
 
 /** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
-  /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
+  /**
+   * `text`, `url`, `image`, `video`, `audio`, or `file`. Android also reports `too-large` for a file
+   * over the attachment limit, which it stops reading there and does not keep.
+   */
   readonly shareType: string;
   /** Shared text, URL string, or file:// URI. */
   readonly value: string;
