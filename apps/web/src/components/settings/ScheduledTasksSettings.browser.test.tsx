@@ -198,6 +198,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => state.settings) as never,
 }));
+
 function setupEffortTask() {
   setup();
   const selection = {
