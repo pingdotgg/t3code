@@ -437,6 +437,17 @@ setInterval(() => {}, 1_000);
 
       yield* Effect.promise(() => registerServiceTask(unitPath, "PC\\theo", schtasks));
       assert.equal(created.length, 3);
+
+      // A query that fails for another reason does not mean the old task is gone.
+      const queried: Array<string | undefined> = [];
+      const busy = async (...args: ReadonlyArray<string>) => {
+        queried.push(args[args.indexOf("/TN") + 1]);
+        throw Object.assign(new Error("Task Scheduler is busy"), { code: 1 });
+      };
+      yield* Effect.promise(() =>
+        expect(registerServiceTask(unitPath, "PC\\theo", busy)).rejects.toThrow("busy"),
+      );
+      assert.deepEqual(queried, ["t3code-OLD-PC-theo"]);
     }),
   );
 

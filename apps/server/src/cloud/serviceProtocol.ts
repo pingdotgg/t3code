@@ -73,6 +73,10 @@ export function serviceTaskNameOf(taskXml: string): string | undefined {
   return userId === undefined ? undefined : serviceTaskName(unescapeXmlText(userId));
 }
 
+/** Whether `schtasks /Query /HRESULT` exited with "the task is not registered". */
+export const isWindowsTaskNotFound = (exitCode: unknown): boolean =>
+  Number(exitCode) >>> 0 === 0x80070002;
+
 /** The names the service's task can have, the installed one first. */
 export const serviceTaskNames = (
   taskXml: string | undefined,

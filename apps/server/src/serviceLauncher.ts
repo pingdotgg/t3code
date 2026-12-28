@@ -32,6 +32,7 @@ import {
   parseServiceState,
   serviceTaskForAccount,
   serviceTaskIsDisabled,
+  isWindowsTaskNotFound,
   serviceTaskNames,
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
@@ -168,34 +169,36 @@ export async function registerServiceTask(
   const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
   const query = async (name: string) => ({
     taskName: name,
-    disabled: serviceTaskIsDisabled((await schtasks("/Query", "/TN", name, "/XML")).stdout),
+    disabled: serviceTaskIsDisabled(
+      (await schtasks("/Query", "/TN", name, "/XML", "/HRESULT")).stdout,
+    ),
   });
   const [installed = "", current] = serviceTaskNames(unit, userId);
   const { taskName, disabled } = await query(installed).catch((error) => {
-    if (current === undefined) throw error;
+    if (current === undefined || !isWindowsTaskNotFound(error?.code)) throw error;
     return query(current);
   });
-  const register = async (taskXml: string) => {
-    const xmlPath = `${unitPath}.${process.pid}.register`;
-    try {
-      await NodeFSP.writeFile(
-        xmlPath,
-        encodeServiceTask(disabled ? disabledServiceTask(taskXml) : taskXml),
-      );
-      await schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
-    } finally {
-      // A failed cleanup must not read as Task Scheduler rejecting the file.
-      await NodeFSP.rm(xmlPath, { force: true }).catch(() => undefined);
-    }
-  };
+  const xmlPath = `${unitPath}.${process.pid}.register`;
+  const write = (taskXml: string) =>
+    NodeFSP.writeFile(
+      xmlPath,
+      encodeServiceTask(disabled ? disabledServiceTask(taskXml) : taskXml),
+    );
+  const create = () => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
   try {
-    await register(unit);
-  } catch (error) {
-    // Task Scheduler rejects a file that names the PC as it was called before a rename.
-    const renamed = serviceTaskForAccount(unit, userId, taskName);
-    if (renamed === unit) throw error;
-    await register(renamed);
-    await replaceFileDurably(unitPath, encodeServiceTask(renamed));
+    await write(unit);
+    try {
+      await create();
+    } catch (error) {
+      // Task Scheduler rejects a file that names the PC as it was called before a rename.
+      const renamed = serviceTaskForAccount(unit, userId, taskName);
+      if (renamed === unit) throw error;
+      await write(renamed);
+      await create();
+      await replaceFileDurably(unitPath, encodeServiceTask(renamed));
+    }
+  } finally {
+    await NodeFSP.rm(xmlPath, { force: true }).catch(() => undefined);
   }
 }
 

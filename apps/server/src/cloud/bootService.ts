@@ -52,6 +52,7 @@ import {
   escapeXmlText,
   serviceTaskForAccount,
   serviceTaskIsDisabled,
+  isWindowsTaskNotFound,
   serviceTaskNames,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
@@ -115,8 +116,6 @@ const legacyBootServiceLogPathOf = (
   );
 };
 
-/** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
-const WINDOWS_TASK_NOT_FOUND = 0x80070002;
 /** Task Scheduler keeps its own copy; this one lets status and repair read the task back. */
 const BOOT_SERVICE_TASK_FILE = `${BOOT_SERVICE_NAME}-task.xml`;
 
@@ -1104,11 +1103,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     const registered = yield* runner
       .run({
         command: schtasksPath(systemRoot),
-        args: ["/Query", "/TN", installed],
+        args: ["/Query", "/TN", installed, "/HRESULT"],
         timeout: Duration.seconds(5),
       })
       .pipe(Effect.option);
-    return Option.isSome(registered) && registered.value.code === 0 ? installed : current;
+    return Option.isSome(registered) && isWindowsTaskNotFound(registered.value.code)
+      ? current
+      : installed;
   });
   const windowsSession: WindowsSession = {
     localAppData,
@@ -1131,7 +1132,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       args: ["/Query", ...windowsTask, "/HRESULT"],
       timeout: Duration.seconds(5),
     })
-    .pipe(Effect.map((queried) => Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND));
+    .pipe(Effect.map((queried) => isWindowsTaskNotFound(queried.code)));
   // A task whose record is damaged reads as missing, yet `/Create /F` fails on it until it is
   // deleted. `/Delete` fails on a task that really is missing, so the first error stands then.
   const deleteUnloadableWindowsTask = Effect.gen(function* () {

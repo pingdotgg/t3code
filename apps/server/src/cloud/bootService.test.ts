@@ -1371,6 +1371,12 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         `${SCHTASKS} /Create /XML ${unitPath} /TN ${oldName} /F`,
       ]);
 
+      // A lookup that fails for another reason does not mean the old task is gone.
+      control.failCommand = `${SCHTASKS} /Query /TN ${oldName} /HRESULT`;
+      expect(yield* (yield* rename).restart).toBe("restarted");
+      expect(control.task).toMatchObject({ enabled: true, name: oldName });
+      control.failCommand = undefined;
+
       yield* (yield* rename).install();
       expect(control.task).toMatchObject({ enabled: true, name: oldName });
       expect(yield* (yield* makeService()).uninstall).toBe(true);
