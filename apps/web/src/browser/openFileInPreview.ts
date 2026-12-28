@@ -114,7 +114,7 @@ export async function openUrlInPreview<E>(input: {
   });
 }
 
-interface FileBrowserInput<AssetError> {
+export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
@@ -123,11 +123,8 @@ interface FileBrowserInput<AssetError> {
     readonly environmentId: EnvironmentId;
     readonly input: { readonly resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
-}
-
-export async function openFileInPreview<AssetError, PreviewError>(
-  input: FileBrowserInput<AssetError> & { readonly openPreview: OpenPreviewMutation<PreviewError> },
-): Promise<
+  readonly openPreview: OpenPreviewMutation<PreviewError>;
+}): Promise<
   AtomCommandResult<
     void,
     AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
@@ -146,19 +143,6 @@ export async function openFileInPreview<AssetError, PreviewError>(
   }
   const hostRef = rightPanelHostRef(input.threadRef);
   const openPanel = startPanelOpen();
-  const url = await createFileBrowserUrl(input);
-  if (url._tag === "Failure") return AsyncResult.failure(url.cause);
-  return openUrlInPreview({
-    threadRef: hostRef,
-    url: url.value,
-    openPreview: input.openPreview,
-    openPanel,
-  });
-}
-
-export async function createFileBrowserUrl<AssetError>(
-  input: FileBrowserInput<AssetError>,
-): Promise<AtomCommandResult<string, AssetError>> {
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
@@ -180,5 +164,10 @@ export async function createFileBrowserUrl<AssetError>(
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
-  return AsyncResult.success(assetUrl);
+  return openUrlInPreview({
+    threadRef: hostRef,
+    url: assetUrl,
+    openPreview: input.openPreview,
+    openPanel,
+  });
 }

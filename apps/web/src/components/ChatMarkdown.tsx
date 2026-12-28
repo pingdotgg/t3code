@@ -19,6 +19,7 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { isWebUrl } from "@t3tools/shared/url";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -74,7 +75,7 @@ import {
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { AttachedImagesContext, HostImageUrlContext } from "./chat/hostImageUrl";
@@ -116,6 +117,7 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
+import { workspaceAssetResource } from "./files/filePreviewMode";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
@@ -214,7 +216,6 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import {
-  createFileBrowserUrl,
   isBrowserPreviewFile,
   openFileInPreview,
   openUrlInPreview,
@@ -1083,35 +1084,49 @@ function useChatMarkdownState(
       return result;
     });
   };
-  const openMarkdownFileInBrowser = async (path: string, target: "integrated" | "system") => {
+  const openMarkdownFileInPreview = (path: string) => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
-    if (
-      !threadRef ||
-      (target === "integrated" && !canOperatePreview) ||
-      preparedConnection === null
-    ) {
-      return AsyncResult.failure<void, BrowserPreviewUnavailableError>(
-        Cause.fail(
-          new BrowserPreviewUnavailableError({ message: gt`Environment is not connected.` }),
+    if (!threadRef || !canOperatePreview || preparedConnection === null) {
+      return Promise.resolve(
+        AsyncResult.failure<void, BrowserPreviewUnavailableError>(
+          Cause.fail(
+            new BrowserPreviewUnavailableError({
+              message: gt`Environment is not connected.`,
+            }),
+          ),
         ),
       );
     }
-    const file = {
+    return openFileInPreview({
       threadRef,
       filePath: path,
       workspaceRoot: cwd,
       httpBaseUrl: preparedConnection.httpBaseUrl,
       createAssetUrl,
-    };
-    if (target === "integrated") return openFileInPreview({ ...file, openPreview });
+      openPreview,
+    });
+  };
+  const openFileInSystemBrowser = async (ref: ScopedThreadRef, absolutePath: string) => {
+    const { environmentId } = ref;
     const permitted = () =>
-      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
-      readEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
+      readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+      readEnvironmentScope(environmentId, AuthFilesystemReadScope);
     if (!permitted()) return AsyncResult.failure(Cause.interrupt());
-    const url = await createFileBrowserUrl(file);
-    if (url._tag === "Failure") return AsyncResult.failure(url.cause);
+    const connection = readPreparedConnection(environmentId);
+    if (!connection) throw new Error(gt`Environment is not connected.`);
+    const resource = workspaceAssetResource({
+      kind: "workspace-file",
+      threadRef: ref,
+      draft: false,
+      workspaceRoot: cwd ?? "",
+      absolutePath,
+    });
+    const result = await createAssetUrl({ environmentId, input: { resource } });
+    if (result._tag === "Failure") return result;
     if (!permitted()) return AsyncResult.failure(Cause.interrupt());
-    await openInSystemBrowser(url.value);
+    const url = resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
+    if (!url || !isWebUrl(url)) throw new Error(gt`The file could not be loaded. Try again.`);
+    await openInSystemBrowser(url);
     return AsyncResult.success(undefined);
   };
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
@@ -1281,8 +1296,10 @@ function useChatMarkdownState(
       canOperateHost &&
       availableEditors.includes("file-manager");
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
-    const extension = fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf("."));
-    const canPreviewMedia = mediaMimeTypeFromExtension(extension) !== null;
+    const canPreviewMedia =
+      mediaMimeTypeFromExtension(
+        fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
+      ) !== null;
     const panelPath =
       fileLinkMeta.workspaceRelativePath !== null
         ? projectPanelPath(fileLinkMeta.workspaceRelativePath)
@@ -1370,16 +1387,12 @@ function useChatMarkdownState(
         }
         onOpenInBrowser={
           canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
-            ? () => openMarkdownFileInBrowser(fileLinkMeta.filePath, "integrated")
+            ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
             : undefined
         }
         onOpenInSystemBrowser={
-          canUseShellActions &&
-          canReadFiles &&
-          threadRef &&
-          hostPreviewMimeTypeFromExtension(extension) === "text/html"
-            ? async () =>
-                openMarkdownFileInBrowser((await resolveHostPath()).absolutePath, "system")
+          threadRef && canUseShellActions && canReadFiles && /\.html?$/i.test(fileLinkMeta.filePath)
+            ? async () => openFileInSystemBrowser(threadRef, (await resolveHostPath()).absolutePath)
             : undefined
         }
       >

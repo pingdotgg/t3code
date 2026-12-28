@@ -1,4 +1,8 @@
-import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -8,16 +12,17 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
+import { assetEnvironment } from "../state/assets";
 
 const state = vi.hoisted(() => ({
   allowed: true,
-  remote: false,
+  readable: true,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
   unlink: vi.fn(),
   search: vi.fn(),
-  createAssetUrl: vi.fn(),
+  createUrl: vi.fn(),
   choose: vi.fn(),
   openFile: vi.fn(),
   openExternal: vi.fn(),
@@ -26,14 +31,11 @@ const state = vi.hoisted(() => ({
   pullRequests: [] as ThreadPullRequestLink[],
 }));
 
-vi.mock(import("../state/use-atom-query-runner"), async (original) => {
-  const { assetEnvironment } = await import("../state/assets");
-  return {
-    ...(await original()),
-    useAtomQueryRunner: ((query: unknown) =>
-      query === assetEnvironment.createUrl ? state.createAssetUrl : state.search) as never,
-  };
-});
+vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
+  ...(await original()),
+  useAtomQueryRunner: ((family: unknown) =>
+    family === assetEnvironment.createUrl ? state.createUrl : state.search) as never,
+}));
 vi.mock(import("../state/use-atom-command"), async (original) => {
   const { threadEnvironment } = await import("../state/threads");
   return {
@@ -50,11 +52,12 @@ vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
+    (scope !== AuthFilesystemReadScope || state.readable) &&
     (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
   return {
     ...(await original()),
+    readPreparedConnection: (() => ({ httpBaseUrl: "https://host.test" })) as never,
     readEnvironmentScope,
-    readPreparedConnection: (() => ({ httpBaseUrl: "http://local.test:3773" })) as never,
     useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
       useSyncExternalStore(
         (listener) => {
@@ -84,10 +87,7 @@ vi.mock(import("../state/entities"), async (original) => ({
 }));
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
-  useRemoteOpenResolution: () => ({
-    state: { mode: state.remote ? "remote-unavailable" : "local-exec" },
-    isResolved: true,
-  }),
+  useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
   ...(await original()),
@@ -168,20 +168,20 @@ const serverConfig = {
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
   shellRevealInFileManagerKind: "xdg-open",
-  environment: { platform: { os: "linux" }, capabilities: { serverBrowser: true } },
+  environment: { platform: { os: "linux" }, capabilities: {} },
 };
 
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
-  state.remote = false;
+  state.readable = true;
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  state.createAssetUrl.mockReset();
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
+  state.createUrl.mockReset();
   state.choose.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
   state.openExternal.mockReset().mockResolvedValue(undefined);
@@ -249,46 +249,64 @@ it("removes host actions after revocation while keeping file preview and copying
   expect(state.openEditor).not.toHaveBeenCalled();
 });
 
-it("opens local HTML as a signed browser URL regardless of file associations", async () => {
+it("opens a local HTML link's resolved host file as a signed URL in the system browser", async () => {
   using _setup = setup();
-  const report = "[Report](site/draft%23v2.HTM)";
-  const relativeUrl = "/api/assets/signed/draft%23v2.HTM";
-  state.createAssetUrl.mockResolvedValue(AsyncResult.success({ relativeUrl }));
-  {
-    await using screen = await renderMarkdown(report);
-    state.choose.mockResolvedValueOnce("open-in-system-browser");
-    await screen.openContextMenu();
-    expect(offeredActions()).toContain("open-in-system-browser");
-    await vi.waitFor(() =>
-      expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
-        `http://local.test:3773${relativeUrl}`,
-      ),
-    );
-    expect(state.createAssetUrl).toHaveBeenCalledWith({
-      environmentId: threadRef.environmentId,
-      input: {
-        resource: {
-          _tag: "workspace-file",
-          threadId: threadRef.threadId,
-          path: "/work/site/draft#v2.HTM",
-        },
-      },
-    });
-    expect(state.openEditor).not.toHaveBeenCalled();
-    state.choose.mockImplementationOnce(() => {
-      state.allowed = false;
-      return "open-in-system-browser";
-    });
-    await screen.openContextMenu();
-    expect(state.createAssetUrl).toHaveBeenCalledTimes(1);
-    expect(state.openExternal).toHaveBeenCalledTimes(1);
-  }
-  state.allowed = true;
-  state.remote = true;
-  await using screen = await renderMarkdown(report);
+  const relativeUrl = "/api/assets/signed/Report%20%231.HtM";
+  state.search.mockResolvedValue(
+    AsyncResult.success({ entries: [{ kind: "file", path: "docs/Report #1.HtM" }] }),
+  );
+  state.createUrl.mockResolvedValue(AsyncResult.success({ relativeUrl, expiresAt: 0 }));
+  state.choose.mockResolvedValue("open-in-system-browser");
+  await using screen = await renderMarkdown("[Report](Report%20%231.HtM)");
   await screen.openContextMenu();
-  expect(offeredActions()).toContain("open-in-browser");
-  expect(offeredActions()).not.toContain("open-in-system-browser");
+  expect(offeredActions()).toContain("open-in-system-browser");
+  expect(state.createUrl).toHaveBeenCalledExactlyOnceWith({
+    environmentId: threadRef.environmentId,
+    input: {
+      resource: {
+        _tag: "workspace-file",
+        threadId: threadRef.threadId,
+        path: "/work/docs/Report #1.HtM",
+      },
+    },
+  });
+  expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(`https://host.test${relativeUrl}`);
+  expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("stops before signing if host access is revoked during HTML file lookup", async () => {
+  using _setup = setup();
+  state.search.mockImplementationOnce(async () => {
+    state.allowed = false;
+    return AsyncResult.success({ entries: [{ kind: "file", path: "docs/report.html" }] });
+  });
+  state.choose.mockResolvedValue("open-in-system-browser");
+  await using screen = await renderMarkdown("[Report](report.html)");
+  await screen.openContextMenu();
+  expect(state.search).toHaveBeenCalled();
+  expect(state.createUrl).not.toHaveBeenCalled();
+});
+
+it("stops before opening if read access is revoked while signing an HTML URL", async () => {
+  using _setup = setup();
+  const pending = Promise.withResolvers();
+  state.createUrl.mockReturnValue(pending.promise);
+  state.choose.mockResolvedValue("open-in-system-browser");
+  await using screen = await renderMarkdown("[Report](/tmp/report.html)");
+  await screen.openContextMenu();
+  expect(state.createUrl).toHaveBeenCalledExactlyOnceWith({
+    environmentId: threadRef.environmentId,
+    input: {
+      resource: { _tag: "media-file", threadId: threadRef.threadId, path: "/tmp/report.html" },
+    },
+  });
+  await act(async () => {
+    state.readable = false;
+    pending.resolve(
+      AsyncResult.success({ relativeUrl: "/api/assets/signed/report.html", expiresAt: 0 }),
+    );
+  });
+  expect(state.openExternal).not.toHaveBeenCalled();
 });
 
 it("copies a file link path over plain http, which has no async clipboard", async () => {

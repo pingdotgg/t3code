@@ -152,7 +152,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     handleOpenInEditor();
   };
 
-  const handleOpenInBrowser = (open: MarkdownFileLinkProps["onOpenInBrowser"]) => {
+  const handleOpenInBrowser = (open = onOpenInBrowser) => {
     if (!open) {
       return;
     }
@@ -310,10 +310,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         return;
       }
       if (clicked === "open-in-browser") {
-        handleOpenInBrowser(onOpenInBrowser);
+        handleOpenInBrowser();
         return;
       }
-      if (clicked === "open-in-system-browser") {
+      if (clicked === "open-in-system-browser" && onOpenInSystemBrowser && !isDirectory) {
         handleOpenInBrowser(onOpenInSystemBrowser);
         return;
       }
@@ -382,7 +382,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       return;
     }
     if (useBrowserPrimaryAction) {
-      handleOpenInBrowser(onOpenInBrowser);
+      handleOpenInBrowser();
       return;
     }
     handleOpenInFilePreview();
