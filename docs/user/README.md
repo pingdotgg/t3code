@@ -110,7 +110,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
 - [Home Screen widgets](./home-screen-widgets.md) — Phone widgets that agents build from your data, refreshed by scheduled tasks.
 - [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
-- [Messaging](./team-relay.md) — Signing a server in to your org's Team Relay, and Comms: chat, bots, people and org admin.
+- [Ping](./team-relay.md) — Signing a server in to your org's Team Relay, and Ping: chat, bots, people and org admin.
 - [Import routines](./routine-import.md) — Moving another bot platform's routines into T3 routines owned by your bots.
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to T3 Code over MCP, plus `t3 thread` host scripting.
 - [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.

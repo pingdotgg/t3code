@@ -743,7 +743,7 @@ function OrgRelayBotsSection({
         return;
       }
       void navigate({
-        to: "/messaging/chat",
+        to: "/ping/chat",
         search: { c: conversationKey },
       });
     }

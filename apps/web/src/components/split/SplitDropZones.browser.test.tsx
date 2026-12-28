@@ -229,7 +229,7 @@ describe("SplitDropZones, Context Menus, Palette & Keybindings (Stream S3)", () 
     expect(useSplitViewStore.getState().columns[1]!.panes).toHaveLength(2);
 
     // Drag Messaging #engineering onto outer far-left rail -> creates column 0 full height (4 panes total)
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     const engRow = screen.container.querySelector<HTMLElement>(
       '[data-sidebar-row="conv:g:engineering"]',
     )!;

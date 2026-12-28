@@ -118,9 +118,9 @@ export function SidebarMessagingHeader({
           handleEnter(event.altKey ? (event.shiftKey ? "bottom" : "right") : undefined);
         }
       }}
-      placeholder={gt({ context: "search messaging placeholder" })`Search messaging`}
-      ariaLabel={gt`Search messaging`}
-      clearAriaLabel={gt`Clear messaging search`}
+      placeholder={gt({ context: "search messaging placeholder" })`Search Ping`}
+      ariaLabel={gt`Search Ping`}
+      clearAriaLabel={gt`Clear Ping search`}
       actions={
         <SidebarHeaderIconButton
           label={gt`New message`}
@@ -166,7 +166,7 @@ export function SidebarMessagingNav({
   if (status?.state === "unreachable") {
     return (
       <div className="flex flex-col gap-2 rounded-md border border-sidebar-border/60 p-3 text-sidebar-muted-foreground text-xs">
-        <p>{gt`Couldn't reach your org's Messaging server.`}</p>
+        <p>{gt`Couldn't reach your org's Ping server.`}</p>
         <div>
           <Button size="xs" variant="outline" onClick={() => statusQuery.refresh()}>
             <T>Retry</T>

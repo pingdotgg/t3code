@@ -90,8 +90,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new BotError({
         reason: "not-allowed",
-        message:
-          "Bot memory is unavailable because the Messaging owner session is no longer verified.",
+        message: "Bot memory is unavailable because the Ping owner session is no longer verified.",
       });
     }
     return { botId: bot.botId, scope: askerMemoryFolder(asker) };

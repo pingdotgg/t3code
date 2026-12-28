@@ -39,8 +39,8 @@ export function MessagingScreen() {
     return (
       <EmptyState
         variant="plain"
-        title={gt`Messaging isn't set up here`}
-        detail={gt`Connect to a computer running The Hub that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.`}
+        title={gt`Ping isn't set up here`}
+        detail={gt`Connect to a computer running The Hub that has Ping turned on. Its relay is set in Settings → Ping on that computer.`}
       />
     );
   }
@@ -71,7 +71,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
 
   if (overview.data === null) {
     return overview.error === null ? null : (
-      <EmptyState variant="plain" title={gt`Messaging is unavailable`} detail={overview.error} />
+      <EmptyState variant="plain" title={gt`Ping is unavailable`} detail={overview.error} />
     );
   }
   const data = overview.data;

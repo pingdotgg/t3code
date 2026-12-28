@@ -1,7 +1,23 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { CommsLayout } from "../components/comms/CommsPage";
+import { pingPathForLegacyMessagingPath } from "../components/comms/comms.logic";
 
+/** Messaging is now Ping; old links keep their section and conversation. */
 export const Route = createFileRoute("/_chat/messaging")({
-  component: CommsLayout,
+  validateSearch: (search: Record<string, unknown>): { c?: string; m?: string } =>
+    typeof search.c === "string"
+      ? {
+          c: search.c,
+          ...(typeof search.m === "string" && /^[a-f0-9]{64}$/.test(search.m)
+            ? { m: search.m }
+            : {}),
+        }
+      : {},
+  beforeLoad: ({ location, search }) => {
+    throw redirect({
+      to: pingPathForLegacyMessagingPath(location.pathname),
+      search,
+      replace: true,
+    });
+  },
 });

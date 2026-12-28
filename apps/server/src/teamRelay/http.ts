@@ -29,7 +29,7 @@ const page = (status: number, title: string, detail: string) =>
 
 const NOT_FINISHED = "Sign-in didn’t finish";
 const NOT_FINISHED_FOR = {
-  relay: "Team Relay sign-in didn’t finish",
+  relay: "Ping sign-in didn’t finish",
   trusphere: "TruSphere connection didn’t finish",
 } as const;
 
@@ -74,7 +74,7 @@ export const layer = HttpApiBuilder.group(
         if (outcome._tag === "Success")
           return page(
             200,
-            outcome.success === "trusphere" ? "Connected to TruSphere" : "Signed in to Team Relay",
+            outcome.success === "trusphere" ? "Connected to TruSphere" : "Signed in to Ping",
             "You can close this tab and return to T3 Code.",
           );
         const refused = ["refused", "disabled", "not-configured"].includes(outcome.failure.reason);

@@ -1494,8 +1494,8 @@ export const layerRelayTrustRenewal = Layer.effectDiscard(
 const truSphereBindingFailureDetail = (failure: TruSphereBindingFailure) => {
   if (failure.step === "relay")
     return failure.reason === "unreachable"
-      ? "Messaging couldn't be reached to vouch for this server. Try again."
-      : `Messaging wouldn't vouch for this server (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
+      ? "Ping couldn't be reached to vouch for this server. Try again."
+      : `Ping wouldn't vouch for this server (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
   switch (failure.reason) {
     case "refused":
       return `TruSphere refused the connection (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
@@ -1504,7 +1504,7 @@ const truSphereBindingFailureDetail = (failure: TruSphereBindingFailure) => {
     case "no-trusphere-url":
       return "Set the TruSphere URL first.";
     case "no-relay-key":
-      return "This server has no Messaging key yet. Set the relay URL first.";
+      return "This server has no Ping key yet. Set the relay URL first.";
     case "failed":
       return "Connecting to TruSphere failed. Try again.";
   }

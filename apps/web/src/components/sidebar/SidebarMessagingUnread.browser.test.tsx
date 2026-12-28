@@ -73,7 +73,7 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
     await expect.element(page.getByRole("link", { name: /^busy/ })).toBeVisible();
 

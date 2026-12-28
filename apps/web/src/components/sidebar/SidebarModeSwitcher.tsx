@@ -81,7 +81,7 @@ function CodeSwitcherBadge({
 
   return (
     <span
-      aria-label={gt`Code threads have updates`}
+      aria-label={gt`Threads have updates`}
       data-switcher-badge="code"
       className="size-1.5 shrink-0 rounded-full bg-info"
     />
@@ -153,7 +153,7 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
     return (
       <span
         data-switcher-badge="messaging"
-        aria-label={gt`Messaging has new activity`}
+        aria-label={gt`Ping has new activity`}
         className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 shrink-0 rounded-full bg-primary @min-[280px]:static"
       />
     );
@@ -313,7 +313,7 @@ export function SidebarModeSwitcher({
                 data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
               >
                 <span className="truncate">
-                  <T>Code</T>
+                  <T>Threads</T>
                 </span>
                 <CodeSwitcherBadge
                   threads={codeThreads}
@@ -339,7 +339,7 @@ export function SidebarModeSwitcher({
                 data-open-in-workspace={openWorkspaceSections.has("messaging") ? "true" : undefined}
               >
                 <span className="truncate">
-                  <T>Messaging</T>
+                  <T>Ping</T>
                 </span>
                 <MessagingSwitcherBadge hidden={mode === "messaging"} />
                 {showMessagingBar ? <ActiveWorkspaceBar /> : null}

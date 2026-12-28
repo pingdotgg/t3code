@@ -15,7 +15,12 @@ function isBotsPage(pathname: string) {
 }
 
 function isMessagingPage(pathname: string) {
-  return pathname === "/messaging" || pathname.startsWith("/messaging/");
+  return (
+    pathname === "/ping" ||
+    pathname.startsWith("/ping/") ||
+    pathname === "/messaging" ||
+    pathname.startsWith("/messaging/")
+  );
 }
 
 /** The top-level sections, in the switcher's fixed order. `extension` exists only in a build with one. */
@@ -37,7 +42,7 @@ const sectionHomeHref = (section: AppSection): string => {
     case "code":
       return "/";
     case "messaging":
-      return "/messaging/chat";
+      return "/ping/chat";
     case "bots":
       return "/bots";
     case "extension":

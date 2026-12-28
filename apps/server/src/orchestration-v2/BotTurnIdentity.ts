@@ -77,7 +77,7 @@ const ownerDisconnectedInstruction = (
     status === "unreachable"
       ? "The Hub could not verify their TruSphere identity right now. Do not guess a name or profile."
       : "TruSphere sign-in is not connected, so The Hub could not verify a display name. Do not guess one.";
-  return `${prefix}, but ${reason} Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Messaging.`;
+  return `${prefix}, but ${reason} Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Ping.`;
 };
 
 const unverifiedOwnerDmInstruction = (
@@ -87,7 +87,7 @@ const unverifiedOwnerDmInstruction = (
     status === "unreachable" || status === "unverifiable"
       ? "The Hub could not verify their TruSphere owner identity right now"
       : "TruSphere sign-in is not connected, so The Hub could not verify their owner identity";
-  return `This Messaging turn could not be verified as the current owner (${reason}), so owner access is withheld. Do not guess a name or profile, keep the owner's private memory and personal context separate, and direct them to Settings → Messaging if sign-in is needed.`;
+  return `This Ping turn could not be verified as the current owner (${reason}), so owner access is withheld. Do not guess a name or profile, keep the owner's private memory and personal context separate, and direct them to Settings → Ping if sign-in is needed.`;
 };
 
 const teamDisconnectedInstruction = (
@@ -101,7 +101,7 @@ const teamDisconnectedInstruction = (
     status === "unreachable"
       ? "The Hub could not verify their TruSphere identity right now. Do not guess a name or profile."
       : "TruSphere sign-in is not connected, so The Hub could not verify a display name. Do not guess one.";
-  return `${prefix}, but ${reason} Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.`;
+  return `${prefix}, but ${reason} Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Ping.`;
 };
 
 const verifiedOwnerInstruction = (name: string, guest: boolean, automated: boolean): string => {
@@ -216,7 +216,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
           ownerGatewayEligible: BotThreads.ownerGatewayTurn(asker),
           trusphereState: "verified",
           trusphereGuest,
-          instruction: `This ${automated ? "automated " : ""}turn is for the local owner, but The Hub could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Messaging.`,
+          instruction: `This ${automated ? "automated " : ""}turn is for the local owner, but The Hub could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Ping.`,
         };
       }
       return {
@@ -262,7 +262,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
           trusphereState: "verified",
           trusphereGuest,
           instruction:
-            "This turn is for the owner over Messaging, but The Hub could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.",
+            "This turn is for the owner over Ping, but The Hub could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with what is available. If sign-in is needed, direct them to Settings → Ping.",
         };
       }
       return {
@@ -317,7 +317,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
         trusphereState: "verified",
         trusphereGuest,
         instruction:
-          "This team bot turn is from The Hub, but The Hub could not verify a display name from TruSphere for this turn. Do not guess one. Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.",
+          "This team bot turn is from The Hub, but The Hub could not verify a display name from TruSphere for this turn. Do not guess one. Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Ping.",
       };
     }
     if (trusphereGuest) {

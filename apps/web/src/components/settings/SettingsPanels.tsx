@@ -553,7 +553,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`In-app notifications`]
       : []),
     ...(settings.messagingNotifications !== DEFAULT_UNIFIED_SETTINGS.messagingNotifications
-      ? [gt`Messaging notifications`]
+      ? [gt`Ping notifications`]
       : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]

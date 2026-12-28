@@ -42,16 +42,16 @@ export function MessagingScreen() {
   const environmentId = useMessagingEnvironmentId();
   return (
     <>
-      <NavigationBar title={{ text: m(msg({ context: "navigation tab" })`Messaging`) }} />
+      <NavigationBar title={{ text: m(msg({ context: "navigation tab" })`Ping`) }} />
       {environmentId === null ? (
         <ScrollPage paddingTop={24} paddingHorizontal={16}>
           <ListMessage
             icon="bubble.left.and.bubble.right"
             key="unset"
-            title={m(msg("Messaging isn't set up here"))}
+            title={m(msg("Ping isn't set up here"))}
             detail={m(
               msg(
-                "Connect to a computer running The Hub that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
+                "Connect to a computer running The Hub that has Ping turned on. Its relay is set in Settings → Ping on that computer.",
               ),
             )}
           />
@@ -87,7 +87,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
         <ListMessage
           icon="bubble.left.and.bubble.right"
           key="error"
-          title={m(msg("Messaging is unavailable"))}
+          title={m(msg("Ping is unavailable"))}
           detail={formatQueryError(overviewResult.cause, m)}
         />
       </ScrollPage>
