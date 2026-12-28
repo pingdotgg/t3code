@@ -1185,6 +1185,7 @@ export const make = Effect.gen(function* () {
       runFork(
         Effect.gen(function* () {
           const canHide = yield* linuxTrayHostAvailable;
+          if (canHide) yield* yield* Ref.get(desktopState.restoreTrayIcon);
           if (window.isDestroyed()) return;
           if (canHide && (yield* shouldHideOnClose)) {
             trayHostCheck = "none";

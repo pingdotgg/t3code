@@ -9,7 +9,7 @@ type ReactNativeWebSocketCtor = new (
 
 /**
  * Android ignores a close before the socket opens, and still opens it. Nothing owns that socket by
- * then, such as after a slow upgrade was retried with a ticket, so it is closed when it opens.
+ * then, such as after another route took over, so it is closed when it opens.
  */
 function closingLateOpen(socket: Socket.WebSocketLike): Socket.WebSocketLike {
   const close = socket.close.bind(socket);

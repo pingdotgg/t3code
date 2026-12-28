@@ -85,6 +85,9 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
+// As long as the ticket request that a socket with headers replaces, so that a route that stopped
+// answering makes way for the next one no later.
+const HEADER_SOCKET_OPEN_TIMEOUT = "10 seconds";
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -502,15 +505,35 @@ export const make = Effect.gen(function* () {
           yield* reportProgress({ stage: "synchronizing", prepared, session });
           return { prepared, session };
         });
-        // The upgrade carries a DPoP credential no request showed the host accepts.
-        // When it never opens, the ticket request finds out why: it renews a refused
-        // token, names a revoked one, and connects through whatever dropped the headers.
         const firstScope = yield* Scope.fork(yield* Scope.Scope);
-        const retryWithTicket = Effect.fnUntraced(function* (
-          failed: RpcSession.RpcSession,
-          transportError: ConnectionAttemptError,
-        ) {
-          if (yield* failed.socketOpened) return yield* transportError;
+        const openWithHeaders = Effect.gen(function* () {
+          // Counts as not opened until it does, so an interruption at any point is remembered.
+          if (address !== null) ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+          const opened = yield* open(first).pipe(Scope.provide(firstScope));
+          yield* opened.session.socketOpened.pipe(
+            Effect.timeoutOrElse({
+              duration: HEADER_SOCKET_OPEN_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "timeout",
+                    ...translatableDetail(
+                      msg`${{ host: first.label }} could not establish a WebSocket connection.`,
+                    ),
+                    hop: "server",
+                    via: "direct",
+                  }),
+                ),
+            }),
+          );
+          if (address !== null) ticketAddresses.delete(address);
+          return opened;
+        });
+        // The upgrade carries a DPoP credential no request showed the host accepts. When it is
+        // refused, the ticket request finds out why: it renews a refused token, names a revoked
+        // one, and connects through whatever dropped the headers. An upgrade nobody answers is
+        // not tried again here, because another route may be waiting for its turn.
+        const openWithTicket = Effect.gen(function* () {
           yield* Scope.close(firstScope, Exit.void);
           yield* reportProgress({ stage: "preparing" });
           const ticketed = yield* resolver.prepare(routed, { socketTicket: true });
@@ -518,33 +541,21 @@ export const make = Effect.gen(function* () {
           if (address !== null && dpopToken(ticketed) !== headerDpopToken) {
             ticketAddresses.delete(address);
           }
-          const opened = yield* open(ticketed);
-          yield* opened.session.ready;
-          return opened;
+          return yield* open(ticketed);
         });
         const { prepared, session } = yield* Effect.gen(function* () {
-          // Counts as not opened until it does, so an interruption at any point is remembered.
-          if (address !== null && headerDpopToken !== undefined) {
-            ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
-          }
-          const opened = yield* open(first).pipe(Scope.provide(firstScope));
-          return yield* opened.session.ready.pipe(
-            Effect.onExit(() =>
-              Effect.map(opened.session.socketOpened, (didOpen) => {
-                if (didOpen && address !== null && headerDpopToken !== undefined) {
-                  ticketAddresses.delete(address);
-                }
-              }),
-            ),
-            Effect.as(opened),
-            Effect.catchIf(
-              (error) =>
-                headerDpopToken !== undefined &&
-                error._tag === "ConnectionTransientError" &&
-                error.reason === "transport",
-              (transportError) => retryWithTicket(opened.session, transportError),
-            ),
-          );
+          const opened =
+            headerDpopToken === undefined
+              ? yield* open(first)
+              : yield* openWithHeaders.pipe(
+                  Effect.catchIf(
+                    (error) =>
+                      error._tag === "ConnectionTransientError" && error.reason === "transport",
+                    () => openWithTicket,
+                  ),
+                );
+          yield* opened.session.ready;
+          return opened;
         }).pipe(
           Effect.catchIf(
             (error) =>

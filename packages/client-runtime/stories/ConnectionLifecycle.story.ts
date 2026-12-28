@@ -155,6 +155,40 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "a header upgrade nobody answers makes way for T3 Connect as fast as a ticket did",
+    () => {
+      const relay = "https://two-routes.example.test";
+      const direct = "http://100.64.1.20:3773";
+      const box = Story.Host.define("env-two-routes", {
+        label: "Two Routes",
+        httpBaseUrl: direct,
+        aliasOrigins: [relay],
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "unanswered-header-upgrade-relay-fallback",
+        connection: { directWebSocketHeaders: "dpop" },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.pair(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.setEndpoint(box, { origin: direct, socketOpenSilent: true }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 120,
+          connected: true,
+          preparedUrl: relay,
+        }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
+      );
+    },
+  );
+
+  it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
     () => {
       const direct = Story.Host.define("env-direct", {
