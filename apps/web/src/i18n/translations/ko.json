@@ -11849,7 +11849,7 @@
   "67d8d81163c601bc": [["count", "plural", { "other": ["메모 ", ["count"], "개"] }]],
   "00e01016036ec853": "이 단계의 메모",
   "21f01eabc7b5096e": "검토 둘러보기",
-  "16d94435a8c5fa70": [["total", "plural", { "other": [["total"], "개 중 ", ["reviewed"], "개 읽음"] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "other": [["total"], "개 중 ", ["reviewed"], "개 읽음"] }]],
   "a4d53f024fc1fa78": [["number"], "단계, 읽음"],
   "3c1b7cb5b0ae0669": "자세히 보기",
   "b4c1ea2f33787ddd": "따져 볼 장단점",
