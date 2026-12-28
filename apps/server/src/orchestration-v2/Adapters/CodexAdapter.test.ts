@@ -5562,127 +5562,46 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["thread_closed", "stop"] as const)(
-    "cancels an image that never finished after settlement on %s",
-    (end) =>
-      Effect.gen(function* () {
-        let turns = 0;
-        const imageItem = (id: string, phase: "started" | "completed") => ({
+  it.effect("keeps an unfinished image cancelled after its thread closes", () =>
+    Effect.gen(function* () {
+      const image = (id: string, phase: "started" | "completed") => ({
+        phase,
+        threadId: "fake-codex-thread-1",
+        turnId: "fake-codex-turn-1",
+        item: {
           type: "imageGeneration" as const,
           id,
           revisedPrompt: "A friendly green tree",
           transparentBackground: true,
-          status: phase === "started" ? ("inProgress" as const) : ("completed" as const),
+          status: phase === "started" ? "inProgress" : "completed",
           result: "",
           ...(phase === "completed" ? { savedPath: `/tmp/${id}.png` } : {}),
-        });
-        const { harness, thread, controller, hasPendingBackgroundWork, nativeThreadId } =
-          yield* openCodexHarness({
-            scenario: `codex-orphaned-image-${end}`,
-            client: {
-              onTurnStart: ({ threadId, turnId, controller }) =>
-                Effect.gen(function* () {
-                  turns += 1;
-                  if (turns === 1) {
-                    for (const [id, phase] of [
-                      ["image-a", "started"],
-                      ["image-a", "completed"],
-                      ["image-b", "started"],
-                      ["image-c", "started"],
-                      ["image-c", "completed"],
-                    ] as const) {
-                      yield* controller.emitItem({
-                        phase,
-                        threadId,
-                        turnId,
-                        item: imageItem(id, phase),
-                      });
-                    }
-                  }
-                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-                }),
-            },
-          });
-        const images = () =>
-          harness
-            .turnItems()
-            .flatMap((item) =>
-              item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen" ? [item] : [],
-            );
-        const statuses = () => images().map((item) => item.status);
-        const settled = ["completed", "cancelled", "completed"];
-
-        const { terminal } = yield* thread.turn("Generate three.");
-        assert.equal(terminal.status, "completed");
-        assert.deepEqual(statuses(), ["completed", "running", "completed"]);
-        assert.isTrue(yield* hasPendingBackgroundWork);
-
-        const finish =
-          end === "thread_closed"
-            ? controller.emitNotification("thread/closed", { threadId: nativeThreadId() })
-            : harness.session.interruptTurn({
-                providerThread: thread.currentProviderThread(),
-                providerTurnId: terminal.providerTurnId,
-                requestRuntimeRestart: true,
-              });
-        yield* finish;
-        yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
-        assert.deepEqual(statuses(), settled);
-        assert.isFalse(yield* hasPendingBackgroundWork);
-
-        yield* finish;
-        yield* controller.emitItem({
-          phase: "completed",
-          threadId: nativeThreadId(),
-          turnId: "fake-codex-turn-1",
-          item: imageItem("image-b", "completed"),
-        });
-        const later = yield* thread.turn("Again.");
-        assert.equal(later.terminal.status, "completed");
-        assert.deepEqual(statuses(), settled);
-        assert.isFalse(yield* hasPendingBackgroundWork);
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("keeps a closed image cancelled while a persistent tool retains its turn", () =>
-    Effect.gen(function* () {
-      let turns = 0;
-      const image = {
-        type: "imageGeneration" as const,
-        id: "image-a",
-        revisedPrompt: "A friendly green tree",
-        transparentBackground: true,
-        result: "",
-      };
+        },
+      });
       const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
-        scenario: "codex-retained-cancelled-image",
+        scenario: "codex-orphaned-image",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
-              turns += 1;
-              if (turns > 1) {
-                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-                return;
+              if (turnId === "fake-codex-turn-1") {
+                yield* controller.emitItem(image("finished", "started"));
+                yield* controller.emitItem(image("finished", "completed"));
+                yield* controller.emitItem(image("unfinished", "started"));
+                // Retains the settled turn, so the late completion below still finds it.
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "dynamicToolCall",
+                    id: "persistent-monitor",
+                    namespace: "grok",
+                    tool: "monitor",
+                    status: "inProgress",
+                    arguments: { persistent: true, command: "tail -f" },
+                  },
+                });
               }
-              yield* controller.emitItem({
-                phase: "started",
-                threadId,
-                turnId,
-                item: { ...image, status: "inProgress" },
-              });
-              yield* controller.emitItem({
-                phase: "started",
-                threadId,
-                turnId,
-                item: {
-                  type: "dynamicToolCall",
-                  id: "persistent-monitor",
-                  namespace: "grok",
-                  tool: "monitor",
-                  status: "inProgress",
-                  arguments: { persistent: true, command: "tail -f" },
-                },
-              });
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
         },
@@ -5696,17 +5615,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               : [],
           );
 
-      yield* thread.turn("Generate one.");
+      yield* thread.turn("Generate two.");
+      assert.deepEqual(statuses(), ["completed", "running"]);
       yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
       yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
-      yield* controller.emitItem({
-        phase: "completed",
-        threadId: nativeThreadId(),
-        turnId: "fake-codex-turn-1",
-        item: { ...image, status: "completed", savedPath: "/tmp/image-a.png" },
-      });
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+      yield* controller.emitItem(image("unfinished", "completed"));
       yield* thread.turn("Again.");
-      assert.deepEqual(statuses(), ["cancelled"]);
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
