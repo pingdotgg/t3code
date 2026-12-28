@@ -436,7 +436,7 @@ function HostPressureAgentRow(props: {
             });
           }
         }}
-        layout={{ flex: 1, minWidth: 96, minHeight: 48, justifyContent: "center" }}
+        layout={{ flex: 1, minWidth: 72, minHeight: 48, justifyContent: "center" }}
       >
         <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {name}

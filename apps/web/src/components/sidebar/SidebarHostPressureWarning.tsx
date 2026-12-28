@@ -264,7 +264,7 @@ function HostPressureAgentRow(props: {
           {name}
         </span>
       ) : (
-        <span className="min-w-24 flex-1 truncate *:max-w-full">
+        <span className="min-w-18 flex-1 truncate *:max-w-full">
           <InlineButton
             onClick={() =>
               void navigate({
