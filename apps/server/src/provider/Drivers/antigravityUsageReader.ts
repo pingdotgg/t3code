@@ -520,7 +520,117 @@ function usageCandidates(
       }
     }
   }
-  return records;
+  return deduplicateDatabaseCandidates(records);
+}
+
+function mergeCandidateFields<T extends UsageCandidate & { owner: number }>(
+  target: T,
+  source: T,
+  mergeKeys: boolean,
+): T {
+  const first = target.owner < source.owner ? target : source;
+  const second = first === target ? source : target;
+  const bestModel =
+    source.modelQuality === target.modelQuality
+      ? first
+      : source.modelQuality > target.modelQuality
+        ? source
+        : target;
+  const bestTime =
+    source.timestampQuality > target.timestampQuality ||
+    (source.timestampQuality === target.timestampQuality &&
+      source.record.timestampMs < target.record.timestampMs)
+      ? source
+      : target;
+  const x = target.record.totals;
+  const y = source.record.totals;
+  target.record = {
+    ...first.record,
+    model: bestModel.record.model,
+    timestampMs: bestTime.record.timestampMs,
+    totals: {
+      uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
+      cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
+      cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
+      outputTokens: Math.max(x.outputTokens, y.outputTokens),
+      reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
+    },
+  };
+  target.modelId = bestModel.modelId;
+  target.modelQuality = bestModel.modelQuality;
+  target.timestampQuality = bestTime.timestampQuality;
+  if (mergeKeys) {
+    const keys = [...first.keys];
+    for (const key of second.keys) {
+      if (!keys.includes(key)) keys.push(key);
+    }
+    target.keys = keys;
+  }
+  target.owner = first.owner;
+  return first;
+}
+
+// Each database often records the same request across both `steps` and `gen_metadata`.
+// Collapse identical-key candidates per database before caching so duplicate rows are not
+// persisted or kept in memory, while leaving distinct unlearned `modelId`s separate for
+// cross-database model resolution.
+function deduplicateDatabaseCandidates(candidates: readonly UsageCandidate[]): UsageCandidate[] {
+  if (candidates.length < 2) return [...candidates];
+  const identities = new Map<string, number[]>();
+  const groups: Array<UsageCandidate & { parent: number; size: number; owner: number }> = [];
+  const find = (index: number): number => {
+    let root = index;
+    while (groups[root]!.parent !== root) root = groups[root]!.parent;
+    while (index !== root) {
+      const parent = groups[index]!.parent;
+      groups[index]!.parent = root;
+      index = parent;
+    }
+    return root;
+  };
+  const canMerge = (left: UsageCandidate, right: UsageCandidate): boolean =>
+    left.modelQuality === 4 || right.modelQuality === 4 || left.modelId === right.modelId;
+  const merge = (left: number, right: number): boolean => {
+    let a = find(left);
+    let b = find(right);
+    if (a === b) return true;
+    if (!canMerge(groups[a]!, groups[b]!)) return false;
+    if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
+    const target = groups[a]!;
+    const source = groups[b]!;
+    mergeCandidateFields(target, source, true);
+    target.size += source.size;
+    source.parent = a;
+    return true;
+  };
+  for (const candidate of candidates) {
+    const index = groups.length;
+    groups.push({ ...candidate, parent: index, size: 1, owner: index });
+    for (const key of candidate.keys) {
+      const bucket = identities.get(key);
+      if (bucket === undefined) {
+        identities.set(key, [index]);
+        continue;
+      }
+      let merged = false;
+      for (const existing of bucket) {
+        if (merge(index, existing)) merged = true;
+      }
+      if (!merged) bucket.push(index);
+    }
+  }
+  const roots: Array<UsageCandidate & { owner: number }> = [];
+  for (const [index, group] of groups.entries()) {
+    if (group.parent === index) roots.push(group);
+  }
+  roots.sort((a, b) => a.owner - b.owner);
+  return roots.map(({ record, modelId, modelQuality, keys, timestampQuality }) => ({
+    record,
+    modelId,
+    modelQuality,
+    keys,
+    timestampQuality,
+  }));
 }
 
 export type AntigravityDatabaseData = Effect.Success<ReturnType<typeof readDatabase>>;
@@ -568,7 +678,10 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 3 as const;
+const ANTIGRAVITY_CACHE_VERSION = 4 as const;
+const ANTIGRAVITY_KEY_FIELDS = [11, 12, 7] as const;
+
+type SerializedCandidateKeys = readonly [mask: number, sharedId: string] | readonly string[];
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -579,12 +692,58 @@ type SerializedCandidate = readonly [
   cacheCreationTokens: number,
   outputTokens: number,
   reasoningTokens: number,
-  dedupeKey: string | null,
+  dedupeKey: string | null | 0,
   modelId: number,
   modelQuality: number,
   timestampQuality: number,
-  keys: readonly string[],
+  keys: SerializedCandidateKeys,
 ];
+
+function encodeCandidateKeys(keys: readonly string[]): SerializedCandidateKeys {
+  if (keys.length === 0) return keys;
+  let sharedId: string | undefined;
+  let mask = 0;
+  let fieldCursor = 0;
+  for (const key of keys) {
+    let matched = false;
+    for (let i = fieldCursor; i < ANTIGRAVITY_KEY_FIELDS.length; i += 1) {
+      const prefix = `antigravity:${ANTIGRAVITY_KEY_FIELDS[i]}:`;
+      if (!key.startsWith(prefix)) continue;
+      const id = key.slice(prefix.length);
+      if (id.length === 0) return keys;
+      if (sharedId === undefined) sharedId = id;
+      else if (sharedId !== id) return keys;
+      mask |= 1 << i;
+      fieldCursor = i + 1;
+      matched = true;
+      break;
+    }
+    if (!matched) return keys;
+  }
+  return sharedId !== undefined && mask > 0 ? [mask, sharedId] : keys;
+}
+
+function decodeCandidateKeys(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  if (
+    raw.length === 2 &&
+    typeof raw[0] === "number" &&
+    Number.isSafeInteger(raw[0]) &&
+    raw[0] >= 1 &&
+    raw[0] <= 7 &&
+    typeof raw[1] === "string" &&
+    raw[1].length > 0
+  ) {
+    const mask = raw[0];
+    const sharedId = raw[1];
+    const keys: string[] = [];
+    for (const [i, field] of ANTIGRAVITY_KEY_FIELDS.entries()) {
+      if ((mask & (1 << i)) !== 0) keys.push(`antigravity:${field}:${sharedId}`);
+    }
+    return keys;
+  }
+  return raw.every((key): key is string => typeof key === "string") ? raw : undefined;
+}
 
 interface SerializedDatabaseEntry {
   readonly f: string;
@@ -627,11 +786,13 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
         candidate.record.totals.cacheCreationTokens,
         candidate.record.totals.outputTokens,
         candidate.record.totals.reasoningTokens,
-        candidate.record.dedupeKey,
+        candidate.keys.length > 0 && candidate.record.dedupeKey === candidate.keys[0]
+          ? 0
+          : candidate.record.dedupeKey,
         candidate.modelId,
         candidate.modelQuality,
         candidate.timestampQuality,
-        candidate.keys,
+        encodeCandidateKeys(candidate.keys),
       ]),
     };
   }
@@ -701,14 +862,21 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
         cacheCreationTokens,
         outputTokens,
         reasoningTokens,
-        dedupeKey,
+        rawDedupeKey,
         modelId,
         modelQuality,
         timestampQuality,
-        keys,
+        rawKeys,
       ] = row as readonly unknown[];
       const model = stringAt(modelIndex);
       const sessionId = stringAt(sessionIndex);
+      const keys = decodeCandidateKeys(rawKeys);
+      const dedupeKey =
+        rawDedupeKey === 0
+          ? keys?.[0]
+          : rawDedupeKey === null || typeof rawDedupeKey === "string"
+            ? rawDedupeKey
+            : undefined;
       const isNonNegativeInt = (value: unknown): value is number =>
         typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
       if (
@@ -720,12 +888,11 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
         !isNonNegativeInt(cacheCreationTokens) ||
         !isNonNegativeInt(outputTokens) ||
         !isNonNegativeInt(reasoningTokens) ||
-        (dedupeKey !== null && typeof dedupeKey !== "string") ||
+        dedupeKey === undefined ||
         !isNonNegativeInt(modelId) ||
         !isNonNegativeInt(modelQuality) ||
         !isNonNegativeInt(timestampQuality) ||
-        !Array.isArray(keys) ||
-        !keys.every((key): key is string => typeof key === "string")
+        keys === undefined
       ) {
         valid = false;
         break;
@@ -794,36 +961,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
     if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
     const target = groups[a]!;
     const source = groups[b]!;
-    const first = target.owner < source.owner ? target : source;
-    const bestModel =
-      source.modelQuality === target.modelQuality
-        ? first
-        : source.modelQuality > target.modelQuality
-          ? source
-          : target;
-    const bestTime =
-      source.timestampQuality > target.timestampQuality ||
-      (source.timestampQuality === target.timestampQuality &&
-        source.record.timestampMs < target.record.timestampMs)
-        ? source
-        : target;
-    const x = target.record.totals;
-    const y = source.record.totals;
-    target.record = {
-      ...first.record,
-      model: bestModel.record.model,
-      timestampMs: bestTime.record.timestampMs,
-      totals: {
-        uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
-        cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
-        cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
-        outputTokens: Math.max(x.outputTokens, y.outputTokens),
-        reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
-      },
-    };
-    target.timestampQuality = bestTime.timestampQuality;
-    target.modelQuality = bestModel.modelQuality;
-    target.owner = first.owner;
+    const first = mergeCandidateFields(target, source, false);
     target.fileIndex = first.fileIndex;
     target.size += source.size;
     source.parent = a;

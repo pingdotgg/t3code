@@ -712,4 +712,118 @@ describe("readAntigravityUsage", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "deduplicates repeated step/generation rows per database and compacts shared key ids without breaking cross-database model resolution",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.realPath(yield* tempDir);
+        const stamp = protoNumber(1, 1780000000);
+        const sharedUsage = [
+          ...protoNumber(1, 1532),
+          ...protoNumber(2, 100),
+          ...protoNumber(3, 40),
+          ...protoText(11, "shared-id"),
+          ...protoText(12, "shared-id"),
+          ...protoText(7, "shared-id"),
+        ];
+        // Duplicate step + generation rows for the same request collapse into one cached candidate.
+        const dupFile = path.join(dir, "dup.db");
+        yield* seedDatabase(dupFile, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, sharedUsage),
+                  ...protoText(19, "gemini-4-neon"),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsage), ...protoBytes(8, stamp)]),
+            ]);
+          }),
+        );
+        // Same-DB rows sharing a key with distinct unlearned modelIds stay separate so a model
+        // learned from another DB still wins over an unknown modelId.
+        const splitFile = path.join(dir, "split-model.db");
+        yield* seedDatabase(splitFile, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, [
+                  ...protoNumber(1, 9001),
+                  ...protoNumber(2, 50),
+                  ...protoText(11, "cross-id"),
+                ]),
+                ...protoBytes(8, stamp),
+              ]),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, [
+                    ...protoNumber(1, 9002),
+                    ...protoNumber(2, 50),
+                    ...protoText(11, "cross-id"),
+                  ]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "teacher.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoNumber(3, 9002),
+                  ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, "teacher-id")]),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+
+        const cache = makeAntigravityUsageCache();
+        const first = yield* readAntigravityUsage(dir, 0, cache);
+        assert.strictEqual(cache.databases.get(dupFile)?.data?.candidates.length, 1);
+        assert.strictEqual(cache.databases.get(splitFile)?.data?.candidates.length, 2);
+
+        const encoded = JSON.parse(encodeAntigravityUsageCache(cache)) as {
+          readonly version: number;
+          readonly databases: Record<string, { readonly c?: readonly unknown[][] }>;
+        };
+        assert.strictEqual(encoded.version, 4);
+        const dupRow = encoded.databases[dupFile]?.c?.[0];
+        assert.strictEqual(dupRow?.[8], 0);
+        assert.deepStrictEqual(dupRow?.[12], [7, "shared-id"]);
+
+        const reloaded = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(encoded)) {
+          reloaded.databases.set(canonical, entry);
+        }
+        const fromCache = yield* readAntigravityUsageFromCache([dir], 0, reloaded);
+        assert.deepStrictEqual(fromCache.files, first.files);
+        assert.strictEqual(
+          records(fromCache).find((record) => record.dedupeKey === "antigravity:11:cross-id")
+            ?.model,
+          "gemini-3-pro",
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
