@@ -6,6 +6,8 @@ import * as Cause from "effect/Cause";
 import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 
+import { textDirection } from "~/textDirection";
+
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
 
@@ -20,6 +22,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
 
 function describeSshTarget(request: DesktopSshPasswordPromptRequest): string {
   return request.username ? `${request.username}@${request.destination}` : request.destination;
@@ -98,8 +101,10 @@ function ActiveSshPasswordPrompt({
   const [isResponding, setIsResponding] = useState(false);
   const [responseError, setResponseError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const isRespondingRef = useRef(false);
   const formId = useId();
+  const isNotice = request.kind === "notice";
 
   const expiresAtMs = Date.parse(request.expiresAt);
   const now = useNowSecond();
@@ -155,6 +160,17 @@ function ActiveSshPasswordPrompt({
   };
 
   const target = describeSshTarget(request);
+  const countdown = remainingLabel ? (
+    <span
+      className={
+        isExpired
+          ? "shrink-0 text-xs font-medium text-destructive"
+          : "shrink-0 text-xs text-muted-foreground"
+      }
+    >
+      {isExpired ? gt`Expired` : remainingLabel}
+    </span>
+  ) : null;
 
   return (
     <Dialog
@@ -165,75 +181,127 @@ function ActiveSshPasswordPrompt({
         }
       }}
     >
-      <DialogPopup className="max-w-md" initialFocus={inputRef} showCloseButton={false}>
+      <DialogPopup
+        className="max-w-md"
+        initialFocus={isNotice ? cancelButtonRef : inputRef}
+        showCloseButton={false}
+      >
         <DialogHeader>
           <DialogTitle>
-            <T>SSH verification required</T>
+            {isNotice ? <T>Touch your security key</T> : <T>SSH verification required</T>}
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Enter the password or verification code required by{" "}
-              <code>
-                <Var>{target}</Var>
-              </code>
-              . T3 Code passes your response to the local SSH process and keeps it in memory to
-              reuse for this host. T3 Code does not write it to disk.
-            </T>
+            {isNotice ? (
+              <T>
+                Touch or confirm on your hardware security key to continue connecting to{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . This dialog closes automatically once confirmed.
+              </T>
+            ) : request.cacheable ? (
+              <T>
+                Enter the password or verification code required by{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . T3 Code passes your response to the local SSH process and keeps it in memory to
+                reuse for this host. T3 Code does not write it to disk.
+              </T>
+            ) : (
+              <T>
+                Enter the PIN or verification code required by{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . T3 Code passes your response to the local SSH process once and does not keep it in
+                memory or write it to disk.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel scrollFade={false}>
-          <form
-            className="space-y-3"
-            id={formId}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void respond(password);
-            }}
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-foreground">{request.prompt}</p>
-                {remainingLabel ? (
-                  <span
-                    className={
-                      isExpired
-                        ? "shrink-0 text-xs font-medium text-destructive"
-                        : "shrink-0 text-xs text-muted-foreground"
-                    }
-                  >
-                    {isExpired ? gt`Expired` : remainingLabel}
-                  </span>
-                ) : null}
+          {isNotice ? (
+            <div className="space-y-3">
+              <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/40 px-3 py-2.5">
+                <p
+                  className="min-w-0 wrap-anywhere text-sm font-medium text-foreground"
+                  dir={textDirection(request.prompt)}
+                >
+                  {request.prompt}
+                </p>
+                {countdown}
               </div>
-              <Input
-                ref={inputRef}
-                autoComplete="current-password"
-                disabled={isResponding || isExpired}
-                name="ssh-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
+              {visibleResponseError ? (
+                <p className="text-sm text-destructive">{visibleResponseError}</p>
+              ) : (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <span className="shrink-0">
+                    <Spinner aria-hidden size="sm" tone="muted" />
+                  </span>
+                  <span>
+                    <T>Waiting for hardware security key confirmation…</T>
+                  </span>
+                </div>
+              )}
             </div>
-            {visibleResponseError ? (
-              <p className="text-sm text-destructive">{visibleResponseError}</p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>
-                  SSH keys may replace a password, but your server can still require a verification
-                  code.
-                </T>
-              </p>
-            )}
-          </form>
+          ) : (
+            <form
+              className="space-y-3"
+              id={formId}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void respond(password);
+              }}
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <p
+                    className="min-w-0 wrap-anywhere text-sm font-medium text-foreground"
+                    dir={textDirection(request.prompt)}
+                  >
+                    {request.prompt}
+                  </p>
+                  {countdown}
+                </div>
+                <Input
+                  ref={inputRef}
+                  autoComplete={request.cacheable ? "current-password" : "off"}
+                  disabled={isResponding || isExpired}
+                  name="ssh-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </div>
+              {visibleResponseError ? (
+                <p className="text-sm text-destructive">{visibleResponseError}</p>
+              ) : request.cacheable ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>
+                    SSH keys may replace a password, but your server can still require a
+                    verification code.
+                  </T>
+                </p>
+              ) : null}
+            </form>
+          )}
         </DialogPanel>
         <DialogFooter>
-          <Button disabled={isResponding} type="button" variant="outline" onClick={cancelPrompt}>
+          <Button
+            ref={cancelButtonRef}
+            disabled={isResponding}
+            type="button"
+            variant="outline"
+            onClick={cancelPrompt}
+          >
             {isExpired ? gt`Dismiss` : gt`Cancel`}
           </Button>
-          <Button disabled={isResponding || isExpired} form={formId} type="submit">
-            <T>Continue</T>
-          </Button>
+          {!isNotice ? (
+            <Button disabled={isResponding || isExpired} form={formId} type="submit">
+              <T>Continue</T>
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

@@ -332,6 +332,8 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
       username: input.username,
       prompt: input.prompt,
       expiresAt,
+      kind: input.kind,
+      cacheable: input.cacheable,
     };
     const deferred = yield* Deferred.make<string, DesktopSshPasswordPromptRequestError>();
     const pending: PendingSshPasswordPrompt = {

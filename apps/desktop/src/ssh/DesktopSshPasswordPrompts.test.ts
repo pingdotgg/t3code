@@ -128,6 +128,8 @@ describe("DesktopSshPasswordPrompts", () => {
           username: "julius",
           prompt: "Enter the SSH password.",
           attempt: 1,
+          kind: "secret",
+          cacheable: true,
         })
         .pipe(Effect.forkScoped);
 
@@ -160,6 +162,8 @@ describe("DesktopSshPasswordPrompts", () => {
             username: "julius",
             prompt: "Enter the SSH password.",
             attempt: 1,
+            kind: "secret",
+            cacheable: true,
           })
           .pipe(Effect.exit, Effect.forkScoped);
 
