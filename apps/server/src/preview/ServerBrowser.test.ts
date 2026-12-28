@@ -4085,6 +4085,82 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("status falls back to the remaining tab when the remembered tab closed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId: remainingTab } = yield* ready;
+      yield* broker.invoke({
+        scope,
+        tabId: remainingTab,
+        operation: "navigate",
+        input: { url: "http://localhost:5173/remaining" },
+      });
+      const second = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const closedTab = PreviewTabId.make(second.tabId!);
+      expect(closedTab).not.toBe(remainingTab);
+      // The person closes the tab the agent last picked; the agent's first tab stays open.
+      contexts[1]!.page.emit("close");
+
+      const targets: (PreviewTabId | undefined)[] = [];
+      const onTargetTab = (tabId: PreviewTabId | undefined) => targets.push(tabId);
+
+      // The tool icon read does not update the remembered tab, so the next status still sees it gone.
+      const url = yield* broker.invoke<{ url: string | null }>({
+        scope,
+        operation: "status",
+        input: { urlOnly: true },
+        onTargetTab,
+      });
+      expect(url.url).toBe("http://localhost:5173/remaining");
+      expect(targets).toEqual([closedTab]);
+
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+        onTargetTab,
+      });
+      expect(status.tabId).toBe(remainingTab);
+      expect(status.tabs).toEqual([
+        expect.objectContaining({ tabId: remainingTab, ownedByCaller: true }),
+      ]);
+      // The urlOnly read left the remembered pick on the closed tab, so the implicit status asked
+      // about that stale id; once status reports the remaining tab, later calls without a tabId
+      // follow it.
+      expect(targets).toEqual([closedTab, closedTab]);
+      yield* broker.invoke({ scope, operation: "snapshot", input: {}, onTargetTab });
+      expect(targets).toEqual([closedTab, closedTab, remainingTab]);
+
+      // Naming the closed tab explicitly keeps the existing answer and leaves the current tab alone.
+      const explicit = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: closedTab,
+        operation: "status",
+        input: {},
+        onTargetTab,
+      });
+      expect(explicit).toMatchObject({ available: true, visible: false, tabId: null });
+      expect(explicit.tabs).toBeUndefined();
+      yield* broker.invoke({ scope, operation: "snapshot", input: {}, onTargetTab });
+      expect(targets).toEqual([closedTab, closedTab, remainingTab, closedTab, remainingTab]);
+
+      // Closing the last tab leaves status with no tab to report or list.
+      contexts[0]!.page.emit("close");
+      const none = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(none).toMatchObject({ available: true, visible: false, tabId: null });
+      expect(none.tabs).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "preview_open picks a reported profile by id or name and defaults to the reported one",
   () =>
