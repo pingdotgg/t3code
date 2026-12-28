@@ -142,6 +142,7 @@ import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { RelativeTime } from "./RelativeTime";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
+import { srpPreflightWarningLines } from "@t3tools/client-runtime/srp";
 import {
   isRelativePathInsideFolder,
   repositorySectionForPath,
@@ -2044,6 +2045,16 @@ export default function DiffPanel({
                   : gt`This preview exceeds the size limit. Changes shown are incomplete.`}
               </p>
             )}
+            {selectedTurn &&
+              srpPreflightWarningLines(checkpointDiffData?.srpPreflight).map((line) => (
+                <p
+                  key={messages(line)}
+                  className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs break-words text-muted-foreground"
+                  dir="auto"
+                >
+                  {messages(line)}
+                </p>
+              ))}
             {omittedToolCallFiles > 0 && (
               <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {gt`This tool call changed ${{ recorded: recordedToolCallFileCount }} files. The recorded patch omits ${{ omitted: omittedToolCallFiles }} of them.`}
