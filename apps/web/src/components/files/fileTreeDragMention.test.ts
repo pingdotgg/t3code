@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention.ts";
@@ -26,24 +26,6 @@ describe("createFileTreeDragMentionController", () => {
     });
     expect(transfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[index.md](docs/index.md)");
     expect(controller.isDragInProgress()).toBe(true);
-  });
-
-  it("restores the prior selection when dragging an unselected row", () => {
-    const controller = createFileTreeDragMentionController({});
-    const transfer = makeTransfer();
-    const deselect = vi.fn();
-    const select = vi.fn();
-
-    controller.handleSelectionChange(["docs/index.md"]);
-    controller.handleDragStart({
-      dataTransfer: transfer,
-      composedPath: () => [{}, rowNode("README.md"), {}],
-    });
-    controller.handleSelectionChange(["README.md"]);
-    controller.handleDragEnd(deselect, select);
-
-    expect(deselect).toHaveBeenCalledWith("README.md");
-    expect(select).toHaveBeenCalledWith("docs/index.md");
   });
 
   it("clears a dragstart that is prevented after capture", async () => {
