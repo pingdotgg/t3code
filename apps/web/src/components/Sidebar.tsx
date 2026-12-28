@@ -4408,7 +4408,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <li
                               key="project-folder-drop-end"
                               role="presentation"
-                              className="relative top-2 h-0 list-none"
+                              className="relative top-2 -mb-px h-0 list-none"
                             >
                               <SidebarProjectDropLine />
                             </li>,
