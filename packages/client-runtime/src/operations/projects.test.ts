@@ -78,6 +78,10 @@ describe("add project shared logic", () => {
 
     for (const [pageUrl, repositoryUrl] of [
       [
+        "https://bitbucket.org/workspace/repo#markdown-header-installation",
+        "https://bitbucket.org/workspace/repo",
+      ],
+      [
         "https://bitbucket.org/workspace/repo/pull-requests/5",
         "https://bitbucket.org/workspace/repo",
       ],
@@ -211,6 +215,7 @@ describe("add project shared logic", () => {
 
   it("clones the repository from any page of a Bitbucket repository", () => {
     for (const page of [
+      "?at=main#usage",
       "src",
       "branches/",
       "branch/feature/login",
