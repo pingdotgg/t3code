@@ -565,44 +565,50 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("reports an initial failure without provider output after the last retry", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness({
-        generateTitle: () =>
-          Effect.fail(
-            new TextGenerationError({
-              operation: "generateThreadTitle",
-              detail: "Model unavailable.",
-            }),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const threadId = yield* createThread({
-          command: "command:title:timeout:create",
-          thread: "thread:title:timeout",
+  it.effect.each([
+    ["The model service is temporarily busy. Try again shortly.", 3, "other"],
+    ["Your usage limit with the model provider was reached.\nRequest ID 123", 1, "usage-limit"],
+    ["insufficient_quota", 1, "usage-limit"],
+  ] as const)(
+    "reports the initial failure without provider output for %s",
+    ([detail, attempts, initialFailure]) =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle: () =>
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateThreadTitle",
+                detail,
+              }),
+            ),
         });
-        yield* dispatchUserMessage({
-          command: "command:title:timeout:message",
-          threadId,
-          text: "Fix the flaky login test",
-        });
-        const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
-        const messageId = MessageId.make("command:title:timeout:message:message");
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: "command:title:timeout:create",
+            thread: "thread:title:timeout",
+          });
+          yield* dispatchUserMessage({
+            command: "command:title:timeout:message",
+            threadId,
+            text: "Fix the flaky login test",
+          });
+          const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
+          const messageId = MessageId.make("command:title:timeout:message:message");
 
-        const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-        );
-        yield* TestClock.adjust("1 minute");
-        yield* Fiber.join(fiber);
+          const fiber = yield* Effect.forkChild(
+            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(fiber);
 
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const outcome = (yield* threads.getThreadShell(threadId))?.lastTitleRegeneration;
-        assert.deepInclude(outcome, { requestId, status: "failed", initialFailure: "other" });
-        assert.isUndefined(outcome?.message);
-      }).pipe(Effect.provide(harness.layer));
-    }),
+          assert.equal(harness.generateThreadTitle.mock.calls.length, attempts);
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const outcome = (yield* threads.getThreadShell(threadId))?.lastTitleRegeneration;
+          assert.deepInclude(outcome, { requestId, status: "failed", initialFailure });
+          assert.isUndefined(outcome?.message);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect("clears the initial title marker within a minute when the provider hangs", () =>

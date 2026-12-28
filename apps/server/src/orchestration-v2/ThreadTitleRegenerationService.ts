@@ -66,8 +66,12 @@ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotF
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
+const USAGE_LIMIT =
+  /\b(?:insufficient_quota|usage_limit_reached|usage limit(?: with the model provider)?(?: was)? reached|exceeded your current quota)\b/iu;
+
 const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+  !isTextGenerationError(error) ||
+  !(PROVIDER_REFUSAL.test(error.detail) || USAGE_LIMIT.test(error.detail));
 
 function failureMessage(cause: Cause.Cause<unknown>, initial: boolean): string {
   const error = Cause.squash(cause);
@@ -80,8 +84,6 @@ function failureMessage(cause: Cause.Cause<unknown>, initial: boolean): string {
   return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
-const USAGE_LIMIT =
-  /\b(?:insufficient_quota|usage_limit_reached|usage limit reached|exceeded your current quota)\b/iu;
 function initialFailure(message: string) {
   const limit = USAGE_LIMIT.test(message);
   const reason = limit ? "usage-limit" : /\btimed out\b/iu.test(message) ? "timeout" : "other";
