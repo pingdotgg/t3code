@@ -1,4 +1,5 @@
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestFilterTargets } from "@t3tools/client-runtime/pull-request-list";
+import { pullRequestLabelTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -318,12 +319,7 @@ function useHostedFilterOptions(
 ) {
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, OPTION_SEARCH_DEBOUNCE_MS);
-  const hosted = usePullRequestFilterOptions(
-    scope.map(({ environmentId, input }) => ({
-      environmentId,
-      input: { ...input, kind, ...(sent ? { query: sent } : {}) },
-    })),
-  );
+  const hosted = usePullRequestFilterOptions(pullRequestFilterTargets(scope, kind, sent));
   // Until the search catches up with the typing, the host's answers are for older text.
   return sent === typed ? hosted : { labels: [], authors: [], error: null, isPending: true };
 }
@@ -467,6 +463,7 @@ function PullRequestLabelChoices({
     ),
     ...choices,
   ];
+  const labelTitle = pullRequestLabelTitles(visible.map((label) => label.name));
   return (
     <>
       <MenuSearchInput
@@ -487,7 +484,7 @@ function PullRequestLabelChoices({
         {visible.map((option) => {
           const key = option.name.toLowerCase();
           const dot = pullRequestLabelColor(option.color);
-          const name = expandGithubEmojiAliases(option.name);
+          const name = labelTitle(option.name);
           return (
             <MenuCheckboxItem
               key={key}

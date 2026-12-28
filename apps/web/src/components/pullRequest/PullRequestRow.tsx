@@ -53,6 +53,7 @@ function PullRequestRowLabels({ labels }: { labels: EnvironmentPullRequestEntry[
         const remaining = labels.length - index - 1;
         return (
           <PullRequestLabelChip
+            expandEmoji
             key={label.name}
             label={label}
             className={

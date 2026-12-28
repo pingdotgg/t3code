@@ -434,6 +434,7 @@ export function PullRequestDetailGhost({
                   entry.labels.length > 0 ? (
                     entry.labels.map((label) => (
                       <PullRequestLabelChip
+                        expandEmoji
                         key={label.name}
                         label={label}
                         size="default"

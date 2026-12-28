@@ -1,4 +1,4 @@
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestLabelTitles } from "@t3tools/client-runtime/pull-request-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PR_LIST_CONTROLS,
@@ -237,6 +237,7 @@ export function usePullRequestListFilters(props: {
       : []),
   ];
   const labels = distinctIgnoringCase([...selectedLabels, ...props.labels]).slice(0, 60);
+  const labelTitle = pullRequestLabelTitles(labels);
   const authors = distinctIgnoringCase([
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
@@ -252,7 +253,7 @@ export function usePullRequestListFilters(props: {
     },
     ...labels.map((label) => ({
       id: id("label", label),
-      title: expandGithubEmojiAliases(label),
+      title: labelTitle(label),
       group: m(msg({ context: "filter menu" })`Labels`),
       on: includesIgnoringCase(selectedLabels, label),
     })),

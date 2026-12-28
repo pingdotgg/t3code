@@ -1,3 +1,4 @@
+import { pullRequestFilterMatcher } from "@t3tools/client-runtime/pull-request-list";
 import {
   pullRequestAuthorPriority,
   pullRequestMergeReadinessTier,
@@ -76,13 +77,6 @@ function normalize(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function filterQueryMatcher(query: string): (value: string) => boolean {
-  const plain = query.trim().toLowerCase();
-  const folded = foldPullRequestCompletionSearch(query.trim());
-  return (value) =>
-    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
-}
-
 export function pullRequestLabelColor(color: string | null): string | null {
   const hex = color?.trim().replace(/^#/, "") ?? "";
   return /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex}` : null;
@@ -149,7 +143,7 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const matches = filterQueryMatcher(query);
+  const matches = pullRequestFilterMatcher("authors", query);
   const loaded = facets.filter(
     (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
@@ -267,12 +261,13 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const matches = filterQueryMatcher(query);
+  const matches = pullRequestFilterMatcher("labels", query);
   const loaded = facets.filter((facet) => matches(facet.name));
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];
   for (const label of hosted) {
+    if (!matches(label.name)) continue;
     const key = normalize(label.name);
     if (seen.has(key)) continue;
     seen.add(key);

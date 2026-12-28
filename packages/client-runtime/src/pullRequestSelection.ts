@@ -59,6 +59,24 @@ export function changeBatches<T>(items: ReadonlyArray<T>): ReadonlyArray<Readonl
   return batches;
 }
 
+/** Show the host spelling alongside an emoji only when two distinct choices look alike. */
+export function pullRequestLabelTitles(names: readonly string[]) {
+  const titles = new Map<string, string>();
+  const seen = new Set<string>();
+  const collisions = new Set<string>();
+  for (const name of names) {
+    if (titles.has(name)) continue;
+    const title = expandGithubEmojiAliases(name);
+    titles.set(name, title);
+    if (seen.has(title)) collisions.add(title);
+    seen.add(title);
+  }
+  return (name: string) => {
+    const title = titles.get(name) ?? name;
+    return title !== name && collisions.has(title) ? `${title} (${name})` : title;
+  };
+}
+
 /** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
 export function matchingPullRequestLabels<
   T extends Pick<PullRequestLabelCandidate, "name" | "description">,

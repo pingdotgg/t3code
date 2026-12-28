@@ -1,4 +1,4 @@
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestLabelTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
@@ -266,6 +266,7 @@ export function usePullRequestListFilters(props: {
     },
   });
   const labels = distinctIgnoringCase([...selectedLabels, ...props.labels]).slice(0, 60);
+  const labelTitle = pullRequestLabelTitles(labels);
   const authors = distinctIgnoringCase([
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
@@ -302,7 +303,7 @@ export function usePullRequestListFilters(props: {
       const color = Object.hasOwn(props.labelColors, key) ? props.labelColors[key] : undefined;
       return {
         id: id("label", label),
-        title: expandGithubEmojiAliases(label),
+        title: labelTitle(label),
         state: includesIgnoringCase(selectedLabels, label) ? ("on" as const) : ("off" as const),
         ...(color ? { image: "circle.fill", imageColor: color } : {}),
       };

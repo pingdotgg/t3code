@@ -36,6 +36,7 @@ import { PullRequestGlyph } from "./pullRequestGlyphs";
 
 /** A label as list rows show it: small, tinted by its color, truncating. */
 export function ListRowLabel(props: {
+  readonly expandEmoji?: boolean;
   readonly label: { readonly name: string; readonly color: string | null };
   readonly textClassName: string;
 }) {
@@ -49,7 +50,7 @@ export function ListRowLabel(props: {
         <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
       ) : null}
       <Text className={cn("shrink text-2xs font-t3-medium", props.textClassName)} numberOfLines={1}>
-        {expandGithubEmojiAliases(props.label.name)}
+        {props.expandEmoji ? expandGithubEmojiAliases(props.label.name) : props.label.name}
       </Text>
     </View>
   );
@@ -223,7 +224,12 @@ export const PullRequestListRow = memo(
               <View className="min-h-[20px] flex-row items-center gap-1.5">
                 <View className="min-w-0 flex-1 flex-row items-center gap-1">
                   {item.labels.slice(0, 2).map((label) => (
-                    <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />
+                    <ListRowLabel
+                      expandEmoji
+                      key={label.name}
+                      label={label}
+                      textClassName={mutedForeground}
+                    />
                   ))}
                   {item.labels.length > 2 ? (
                     <Text className={cn("shrink-0 text-2xs", tertiaryForeground)}>

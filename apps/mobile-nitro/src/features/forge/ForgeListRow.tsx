@@ -166,6 +166,7 @@ export const PullRequestAvatar = memo(function PullRequestAvatar(props: {
 /** apps/mobile's ListRowLabel: a label as list rows show it, small, tinted by its color, truncating. */
 const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
   readonly label: { readonly name: string; readonly color: string | null } | undefined;
+  readonly expandEmoji?: boolean;
   readonly gapBefore?: boolean;
 }) {
   const theme = useTheme();
@@ -192,7 +193,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
-        {label ? expandGithubEmojiAliases(label.name) : ""}
+        {label && props.expandEmoji ? expandGithubEmojiAliases(label.name) : (label?.name ?? "")}
       </Text>
     </View>
   );
@@ -215,6 +216,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly meta?: ReactNode;
   readonly updatedAt: string;
   readonly title: string;
+  readonly expandLabelEmoji?: boolean;
   readonly labels: ReadonlyArray<{ readonly name: string; readonly color: string | null }>;
   readonly trailing?: ReactNode;
   /** Allows callers with an always-mounted trailing slot to signal when it has visible content. */
@@ -279,8 +281,8 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
         </Text>
         <View layout={hasFooter ? FOOTER_ROW_LAYOUT : COLLAPSED_FOOTER_LAYOUT}>
           <View layout={LABELS_ROW_LAYOUT}>
-            <ListRowLabelSlot label={labels[0]} />
-            <ListRowLabelSlot label={labels[1]} gapBefore />
+            <ListRowLabelSlot expandEmoji={props.expandLabelEmoji} label={labels[0]} />
+            <ListRowLabelSlot expandEmoji={props.expandLabelEmoji} label={labels[1]} gapBefore />
             <Text
               fontSize={11}
               color={theme.tertiary}

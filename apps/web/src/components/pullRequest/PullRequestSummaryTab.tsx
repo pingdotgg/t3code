@@ -1117,6 +1117,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 ) : (
                   detail.labels.map((label) => (
                     <PullRequestLabelChip
+                      expandEmoji
                       key={label.name}
                       label={label}
                       size="default"

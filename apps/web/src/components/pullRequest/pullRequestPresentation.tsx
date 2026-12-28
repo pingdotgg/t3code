@@ -45,11 +45,13 @@ import {
 
 export function PullRequestLabelChip({
   label,
+  expandEmoji = false,
   size = "sm",
   className,
   focusable = false,
   children,
 }: {
+  expandEmoji?: boolean;
   label: Pick<PullRequestLabel, "name" | "color" | "description">;
   size?: "sm" | "default";
   className?: string;
@@ -57,7 +59,7 @@ export function PullRequestLabelChip({
   children?: ReactNode;
 }) {
   const color = pullRequestLabelColor(label.color);
-  const name = expandGithubEmojiAliases(label.name);
+  const name = expandEmoji ? expandGithubEmojiAliases(label.name) : label.name;
   const badge = (
     <Badge
       size={size}
