@@ -299,3 +299,65 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
   expect(onMoveSurfaces).not.toHaveBeenCalled();
   expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
 });
+
+// regression: #67674
+it("activates the tab when a stray move interrupts a press that never left it", async () => {
+  const onActivate = vi.fn();
+  const onMoveSurfaces = vi.fn();
+  await using screen = await render(
+    panel(BROWSER_SURFACE, undefined, { onActivate, onMoveSurfaces }),
+  );
+  const tab = screen.getByRole("button", { name: "Diff", exact: true }).element();
+  const { x, y } = tab.getBoundingClientRect();
+  const pointer = (type: string, clientX: number, clientY: number) =>
+    tab.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerType: "mouse",
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+        clientY,
+      }),
+    );
+  // macOS fullscreen on a secondary display reports one move offset by that display's position.
+  await act(() => pointer("pointerdown", x + 5, y + 5));
+  await act(() => pointer("pointermove", x + 245, y + 905));
+  await act(() => {
+    pointer("pointerup", x + 5, y + 5);
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+  expect(onMoveSurfaces).not.toHaveBeenCalled();
+  expect(onActivate).toHaveBeenCalledOnce();
+});
+
+it("reorders the tab when the final move already reports the button released", async () => {
+  const onMoveSurfaces = vi.fn();
+  await using screen = await render(panel(BROWSER_SURFACE, undefined, { onMoveSurfaces }));
+  const tab = screen.getByRole("button", { name: "Diff", exact: true }).element();
+  const target = screen.getByRole("button", { name: "Browser", exact: true }).element();
+  const { x, y } = tab.getBoundingClientRect();
+  const end = target.getBoundingClientRect().x;
+  const pointer = (type: string, clientX: number, buttons: number) =>
+    act(() => {
+      tab.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerType: "mouse",
+          buttons,
+          clientX,
+          clientY: y + 5,
+        }),
+      );
+    });
+  await pointer("pointerdown", x + 5, 1);
+  await pointer("pointermove", x - 5, 1);
+  await pointer("pointermove", x - 15, 1);
+  await pointer("pointermove", end, 1);
+  await pointer("pointermove", end, 0);
+  await pointer("pointerup", end, 0);
+  expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE.id], BROWSER_SURFACE.id);
+});
