@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, vi } from "vite-plus/test";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -21,7 +22,12 @@ import { EnvironmentRegistry } from "./connection/index.ts";
 import { ManagedRelay } from "./relay/index.ts";
 import { layerRemoteHttpClient } from "./rpc/index.ts";
 
-import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./cloudLink.ts";
+import {
+  cloudLinkChangeFailure,
+  readCloudLinkState,
+  reconcileCloudLink,
+  unlinkEnvironmentFromCloud,
+} from "./cloudLink.ts";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -234,4 +240,90 @@ describe("unlinkEnvironmentFromCloud", () => {
       expect(requested).toEqual([TARGET.httpBaseUrl]);
     }),
   );
+});
+
+describe("reconcileCloudLink", () => {
+  const run = (
+    input: {
+      readonly owner: string;
+      readonly desired: { readonly managedTunnel: boolean; readonly publish: boolean };
+      readonly setUp?: boolean;
+    },
+    commands: {
+      readonly link: () => void;
+      readonly updatePreferences: () => void;
+    },
+  ) =>
+    reconcileCloudLink(
+      {
+        environmentId: EnvironmentId.make(TARGET.environmentId),
+        desired: input.desired,
+        relayProviderKind: undefined,
+        accountId: "account-new",
+        ...(input.setUp === undefined ? {} : { setUp: input.setUp }),
+      },
+      {
+        resolve: mSource,
+        hasScope: () => true,
+        canConfigureRelay: () => true,
+        readState: () => ({
+          linked: true,
+          cloudUserId: input.owner,
+          relayUrl: null,
+          relayIssuer: null,
+          managedTunnelActive: true,
+          publishAgentActivity: true,
+        }),
+        refreshState: () => {},
+        readClerkToken: async () => "token",
+        link: async () => {
+          commands.link();
+          return AsyncResult.success({});
+        },
+        unlink: async () => AsyncResult.success({}),
+        updatePreferences: async () => {
+          commands.updatePreferences();
+          return AsyncResult.success({});
+        },
+        refreshRelayEnvironments: async () => AsyncResult.success({}),
+        onTunnelsChanged: () => {},
+      },
+    );
+
+  it("never asks the relay to replace another account's link", async () => {
+    const link = vi.fn();
+    const updatePreferences = vi.fn();
+    // Turning the tunnel off while activity stays on is a new, publish-only link.
+    const desired = { managedTunnel: false, publish: true };
+
+    const refused = await run({ owner: "account-old", desired }, { link, updatePreferences });
+    expect(cloudLinkChangeFailure(refused, mSource)).toContain("t3 connect unlink");
+    expect(link).not.toHaveBeenCalled();
+
+    expect(await run({ owner: "account-new", desired }, { link, updatePreferences })).toEqual({
+      kind: "saved",
+    });
+    expect(link).toHaveBeenCalledOnce();
+  });
+
+  it("does not report another account's link as set up for the signed-in one", async () => {
+    const link = vi.fn();
+    const updatePreferences = vi.fn();
+    const desired = { managedTunnel: true, publish: true };
+
+    expect(
+      await run({ owner: "account-old", desired, setUp: true }, { link, updatePreferences }),
+    ).toMatchObject({ kind: "failed" });
+    expect(updatePreferences).not.toHaveBeenCalled();
+
+    // Turning activity off is how the old link gets taken apart, so it still goes through.
+    expect(
+      await run(
+        { owner: "account-old", desired: { managedTunnel: true, publish: false } },
+        { link, updatePreferences },
+      ),
+    ).toEqual({ kind: "saved" });
+    expect(updatePreferences).toHaveBeenCalledOnce();
+    expect(link).not.toHaveBeenCalled();
+  });
 });

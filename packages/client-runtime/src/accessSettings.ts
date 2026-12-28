@@ -7,6 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   connectReachabilityHelpUrl,
   type EnvironmentCloudLinkStateResult,
+  t3ConnectTroubleshootingUrl,
 } from "@t3tools/contracts/environmentHttp";
 import {
   allowsPreviewTunnel,
@@ -42,7 +43,13 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
+import {
+  cloudChangeReplacesLink,
+  CONNECT_ACCOUNT_MISMATCH,
+  CONNECT_ACCOUNT_RECOVERY,
+  isLinkedToOtherAccount,
+  isManagedTunnelActive,
+} from "./t3ConnectState.ts";
 
 export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
 
@@ -85,6 +92,7 @@ export interface AccessSettingsEnvironment {
   readonly config: EnvironmentPresentation["serverConfig"];
   /** Null until it has answered, and for a client that may not read it. */
   readonly link: EnvironmentCloudLinkStateResult | null;
+  readonly accountMismatch: boolean;
   /** The first answer is still on its way. */
   readonly linkPending: boolean;
   readonly linkFailure: { readonly error: unknown; readonly retrying: boolean } | null;
@@ -181,6 +189,7 @@ export function createAccessSettingsAtom(input: {
 }): Atom.Atom<ReadonlyArray<AccessSettingsEnvironment>> {
   return Atom.make((get) => {
     const discovery = get(input.relayDiscoveryAtom).environments;
+    const accountId = get(managedRelaySessionAtom)?.accountId;
     const changes = get(pendingAccessChangesAtom);
     return get(input.accessEnvironmentsAtom).flatMap((environment): AccessSettingsEnvironment[] => {
       const { environmentId, online, scopes } = environment;
@@ -190,15 +199,17 @@ export function createAccessSettingsAtom(input: {
         input.cloudConfigured() && scopes?.includes(AuthRelayReadScope)
           ? get(input.linkStateAtom(environmentId))
           : null;
+      const link =
+        result === null || result._tag === "Failure"
+          ? null
+          : AsyncResult.getOrElse(result, () => null);
       return [
         withPendingChanges(
           {
             environment,
             config: presentation.serverConfig,
-            link:
-              result === null || result._tag === "Failure"
-                ? null
-                : AsyncResult.getOrElse(result, () => null),
+            link,
+            accountMismatch: isLinkedToOtherAccount(link, accountId),
             linkPending: result?._tag === "Initial",
             linkFailure:
               result?._tag === "Failure"
@@ -274,6 +285,7 @@ function reportedTarget(
   const tunnel = isManagedTunnelActive(link, relayProviderKind);
   const publish = link.publishAgentActivity;
   const relay = scopes.includes(AuthRelayWriteScope) ? null : NOT_YOURS;
+  const mismatch = input.accountMismatch ? CONNECT_ACCOUNT_MISMATCH : null;
   // Only a session with the relay configuration permission can link, and phones rarely have it.
   const relinks = (desired: { readonly managedTunnel: boolean; readonly publish: boolean }) =>
     !scopes.includes(AuthRelayConfigureScope) &&
@@ -294,14 +306,20 @@ function reportedTarget(
         environment,
         on: tunnel,
         blocked: {
-          on: denied ?? relay ?? (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
+          on:
+            denied ??
+            relay ??
+            mismatch ??
+            (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
           // Keeping activity on means a new link, which can't be finished through the old tunnel.
           off:
             relay ??
             (publish && denied !== null
               ? denied
               : publish &&
-                  (input.connection.throughTunnel || relinks({ managedTunnel: false, publish }))
+                  (input.accountMismatch ||
+                    input.connection.throughTunnel ||
+                    relinks({ managedTunnel: false, publish }))
                 ? msg("Turn off Agent activity first")
                 : null),
         },
@@ -314,6 +332,7 @@ function reportedTarget(
           on:
             denied ??
             relay ??
+            mismatch ??
             (relinks({ managedTunnel: tunnel, publish: true }) ? HOST_ONLY : null),
           off: denied ?? relay,
         },
@@ -366,36 +385,54 @@ export function tunnelOffQuestion(
   };
 }
 
-/** Tunnels that are on but that other devices can't get through. */
+/**
+ * Tunnels that are on but that the signed-in account's devices can't get through. Another
+ * account's link comes first: its tunnel can be up and still be of no use to this account.
+ */
 export const tunnelProblems = (
   environments: ReadonlyArray<AccessSettingsEnvironment>,
   resolve: M,
 ): ReadonlyArray<{
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly title: string;
   readonly message: string;
   readonly helpUrl: string;
 }> =>
-  environments.flatMap(({ environment: { environmentId, label }, link, relayProviderKind }) => {
-    const found = link?.reachability;
-    if (
-      !link ||
-      found?.status !== "unreachable" ||
-      !isManagedTunnelActive(link, relayProviderKind)
-    ) {
-      return [];
-    }
-    return [
-      {
-        environmentId,
-        label,
-        message: [found.reason, found.hint, resolve(msg`Fix: ${{ fix: found.fix }}`)]
-          .filter(Boolean)
-          .join("\n\n"),
-        helpUrl: connectReachabilityHelpUrl(found.cause),
-      },
-    ];
-  });
+  environments.flatMap(
+    ({ environment: { environmentId, label }, link, relayProviderKind, accountMismatch }) => {
+      if (accountMismatch) {
+        return [
+          {
+            environmentId,
+            label,
+            title: resolve(CONNECT_ACCOUNT_MISMATCH),
+            message: resolve(CONNECT_ACCOUNT_RECOVERY),
+            helpUrl: t3ConnectTroubleshootingUrl("sign-in-account-or-link-problems"),
+          },
+        ];
+      }
+      const found = link?.reachability;
+      if (
+        !link ||
+        found?.status !== "unreachable" ||
+        !isManagedTunnelActive(link, relayProviderKind)
+      ) {
+        return [];
+      }
+      return [
+        {
+          environmentId,
+          label,
+          title: resolve(msg("Tunnel not working")),
+          message: [found.reason, found.hint, resolve(msg`Fix: ${{ fix: found.fix }}`)]
+            .filter(Boolean)
+            .join("\n\n"),
+          helpUrl: connectReachabilityHelpUrl(found.cause),
+        },
+      ];
+    },
+  );
 
 const quiet = { reportFailure: false } as const;
 
@@ -517,6 +554,7 @@ export function createAccessSettingWriter(app: {
         },
         relayProviderKind,
         throughTunnel: id === "tunnel" && !on && current.connection.throughTunnel,
+        accountId: registry.get(managedRelaySessionAtom)?.accountId,
       },
       {
         resolve,

@@ -38,7 +38,12 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "./state/runtime.ts";
-import { cloudChangeReplacesLink } from "./t3ConnectState.ts";
+import {
+  cloudChangeReplacesLink,
+  CONNECT_ACCOUNT_MISMATCH,
+  CONNECT_ACCOUNT_RECOVERY,
+  isLinkedToOtherAccount,
+} from "./t3ConnectState.ts";
 
 export class CloudEnvironmentLinkError extends Schema.TaggedError<CloudEnvironmentLinkError>()(
   "CloudEnvironmentLinkError",
@@ -556,6 +561,13 @@ export async function reconcileCloudLink(
     readonly desired: CloudLinkDesiredState;
     readonly relayProviderKind: RelayManagedEndpointProviderKind | undefined;
     readonly throughTunnel?: boolean;
+    /** The signed-in T3 Connect account. */
+    readonly accountId: string | null | undefined;
+    /**
+     * Turning T3 Connect on for `accountId`. A link that already matches `desired` is kept
+     * without asking the environment, so another account's link has to be refused here.
+     */
+    readonly setUp?: boolean;
   },
   client: {
     readonly resolve: M;
@@ -625,9 +637,19 @@ export async function reconcileCloudLink(
   } else {
     const state = client.readState();
     if (state === null) return refused(unread);
+    const relinks = cloudChangeReplacesLink(state, relayProviderKind, desired);
+    // A link request moves the environment to this account at the relay before the environment
+    // can refuse it, so another account's link is never asked to be replaced.
+    if ((relinks || input.setUp === true) && isLinkedToOtherAccount(state, input.accountId)) {
+      // Unlinking happens on the host, so a retry needs a fresh read.
+      client.refreshState();
+      return refused(
+        `${client.resolve(CONNECT_ACCOUNT_MISMATCH)}. ${client.resolve(CONNECT_ACCOUNT_RECOVERY)}`,
+      );
+    }
     if (token._tag === "Failure") return failure(token);
     if (!token.value) return refused(msg("Sign in to T3 Connect before enabling this."));
-    if (cloudChangeReplacesLink(state, relayProviderKind, desired)) {
+    if (relinks) {
       if (!client.canConfigureRelay()) {
         return refused(
           msg("This connection needs the relay configuration permission to configure T3 Connect."),

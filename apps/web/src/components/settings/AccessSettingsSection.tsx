@@ -149,10 +149,10 @@ export function AccessSettingsSection() {
               />
             );
           })}
-          {tunnelProblems(settings, m).map(({ environmentId, label, message, helpUrl }) => (
+          {tunnelProblems(settings, m).map(({ environmentId, label, title, message, helpUrl }) => (
             <SettingsRow
               key={environmentId}
-              title={gt`Tunnel not working`}
+              title={title}
               description={label}
               status={
                 <span className="block whitespace-pre-line text-destructive">

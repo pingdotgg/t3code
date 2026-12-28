@@ -21,6 +21,7 @@ import {
   createAccessSettingsAtom,
   createAccessSettingWriter,
   tunnelOffQuestion,
+  tunnelProblems,
   tunnelUse,
 } from "./accessSettings.ts";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
@@ -172,6 +173,21 @@ describe("createAccessSettingWriter", () => {
       });
       yield* AtomRegistry.getResult(registry, linkState);
 
+      setManagedRelaySession(registry, {
+        accountId: "other",
+        readClerkToken: async () => "other-token",
+      });
+      expect(tunnelProblems(registry.get(settingsAtom), mSource)).toMatchObject([
+        { label: "mini", message: expect.stringContaining("t3 connect unlink") },
+      ]);
+      yield* Effect.promise(() => save("activity", [mini], true, mSource));
+      expect(current.publishAgentActivity).toBe(false);
+      setManagedRelaySession(registry, {
+        accountId: "account",
+        readClerkToken: async () => "token",
+      });
+      expect(tunnelProblems(registry.get(settingsAtom), mSource)).toEqual([]);
+
       // Another device turns activity on, and this one still has the old answer.
       current = { ...current, publishAgentActivity: true };
       expect(registry.get(settingsAtom)[0]?.link?.publishAgentActivity).toBe(false);
@@ -253,6 +269,7 @@ describe("the managed tunnel", () => {
       publishAgentActivity,
     },
     linkPending: false,
+    accountMismatch: false,
     linkFailure: null,
     relayProviderKind: "cloudflare_tunnel",
     connection,
@@ -279,5 +296,20 @@ describe("the managed tunnel", () => {
       accessSettingTarget("tunnel", settings(use(relay), publish, admin))?.blocked.off;
     expect(off(true)).toBe("Turn off Agent activity first");
     expect(off(false)).toBeNull();
+  });
+
+  it("lets the host turn off activity before unlinking a different account", () => {
+    const entry = {
+      ...settings(use(address("paired", false)), true, [...PHONE, AuthRelayConfigureScope]),
+      accountMismatch: true,
+    };
+    expect(accessSettingTarget("tunnel", entry)?.blocked.off).toBe("Turn off Agent activity first");
+    expect(accessSettingTarget("activity", entry)?.blocked.off).toBeNull();
+    expect(
+      accessSettingTarget("tunnel", {
+        ...entry,
+        link: entry.link && { ...entry.link, publishAgentActivity: false },
+      })?.blocked.off,
+    ).toBeNull();
   });
 });
