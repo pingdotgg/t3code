@@ -78,6 +78,10 @@ final class PillBackground: NSView {
     get { content.onDragStateChanged }
     set { content.onDragStateChanged = newValue }
   }
+  var onDragMove: ((NSPoint) -> Void)? {
+    get { content.onDragMove }
+    set { content.onDragMove = newValue }
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -137,6 +141,11 @@ final class FlippedDragContainer: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var onReset: (() -> Void)?
   var onDragStateChanged: ((Bool) -> Void)?
+  var onDragMove: ((NSPoint) -> Void)?
+  private var dragStartScreen: NSPoint = .zero
+  private var dragOriginWindow: NSPoint = .zero
+  private var trackingDrag = false
+  private var dragging = false
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
@@ -147,12 +156,37 @@ final class FlippedDragContainer: NSView {
   override func mouseDown(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
     if event.clickCount == 2 {
+      trackingDrag = false
+      dragging = false
       onReset?()
-    } else {
-      onDragStateChanged?(true)
-      window?.performDrag(with: event)
-      onDragStateChanged?(false)
+      return
     }
+    guard let window else { return }
+    dragStartScreen = NSEvent.mouseLocation
+    dragOriginWindow = window.frame.origin
+    trackingDrag = true
+    dragging = false
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    guard trackingDrag else { return }
+    let cur = NSEvent.mouseLocation
+    if !dragging {
+      dragging = true
+      onDragStateChanged?(true)
+    }
+    onDragMove?(NSPoint(
+      x: dragOriginWindow.x + (cur.x - dragStartScreen.x),
+      y: dragOriginWindow.y + (cur.y - dragStartScreen.y)))
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    trackingDrag = false
+    guard dragging else { return }
+    dragging = false
+    onDragStateChanged?(false)
   }
 }
 
@@ -642,6 +676,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private var failed = false
   private var draggingPill = false
+  private var layoutDeferredDuringDrag = false
   private var hoveringPill = false
   private var hiddenForMissionControl = false
   private var passthroughActive = false
@@ -649,6 +684,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var top: CGPoint?
   private var pinned: CGPoint?
   private var placing = false
+  private var snapGeneration = 0
   private var generation = 0
   private(set) var composing = false
   private var status = ""
@@ -714,17 +750,31 @@ final class Launcher: NSObject, NSTextViewDelegate {
     for view in [blossom, badge, label, divider, meter, editorScroll, mic, send, stop, close] as [NSView] {
       background.addContentSubview(view)
     }
-    background.onReset = { [weak self] in self?.place(at: nil) }
-    background.onDragStateChanged = { [weak self] dragging in
-      self?.draggingPill = dragging
+    let handleDragState: (Bool) -> Void = { [weak self] dragging in
+      guard let self else { return }
+      self.draggingPill = dragging
       if dragging {
+        self.snapGeneration += 1
+        self.placing = false
         PrivateAPI.shared.setBackgroundCursor(.closedHand)
       } else {
-        self?.snapToTopRailIfClose()
+        if self.layoutDeferredDuringDrag {
+          self.layoutDeferredDuringDrag = false
+          self.layout()
+        }
+        self.snapToTopRailIfClose()
         PrivateAPI.shared.setBackgroundCursor(.arrow)
       }
     }
+    let handleDragMove: (NSPoint) -> Void = { [weak self] origin in
+      self?.dragMoved(to: origin)
+    }
+    background.onReset = { [weak self] in self?.place(at: nil) }
+    background.onDragStateChanged = handleDragState
+    background.onDragMove = handleDragMove
     card.onReset = { [weak self] in self?.place(at: nil) }
+    card.onDragStateChanged = handleDragState
+    card.onDragMove = handleDragMove
 
     answerView.isEditable = false
     answerView.isSelectable = true
@@ -806,7 +856,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let inside = panel.frame.contains(cocoa)
     if inside != hoveringPill {
       hoveringPill = inside
-      if !composing { layout() }
+      if !composing && !draggingPill { layout() }
     }
     if inside {
       let desired = cursorShape(at: globalPoint)
@@ -959,6 +1009,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func layout() {
+    // Never fight the user's pointer by rewriting panel.frame while a drag is active.
+    if draggingPill {
+      layoutDeferredDuringDrag = true
+      return
+    }
     let big = composing
     let done = !working && status == "Done"
     let stopped = !working && status == "Stopped"
@@ -1410,8 +1465,20 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if panel.isVisible { layout() }
   }
 
+  private func dragMoved(to origin: NSPoint) {
+    snapGeneration += 1
+    placing = true
+    panel.setFrameOrigin(origin)
+    shadowPanel.setFrameOrigin(NSPoint(x: origin.x - Self.shadowBleed, y: origin.y - Self.shadowBleed))
+    placing = false
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let p = CGPoint(x: panel.frame.midX, y: mainHeight - panel.frame.maxY)
+    top = p
+    pinned = fraction(of: p, on: panel.screen ?? screenUnderPointer())
+  }
+
   private func userMoved() {
-    guard !placing, panel.isVisible else { return }
+    guard !placing, !draggingPill, panel.isVisible else { return }
     let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
     let p = CGPoint(x: panel.frame.midX, y: mainHeight - panel.frame.maxY)
     top = p
@@ -1436,7 +1503,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let target = CGPoint(x: snappedX, y: railY)
     top = target
     pinned = fraction(of: target, on: screen)
-    NSAnimationContext.runAnimationGroup { ctx in
+    snapGeneration += 1
+    let mine = snapGeneration
+    placing = true
+    NSAnimationContext.runAnimationGroup({ ctx in
       ctx.duration = 0.22
       ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.15, 0.36, 1)
       let fullW = panel.frame.width
@@ -1444,10 +1514,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
       let dest = NSRect(
         origin: cocoaPoint(CGPoint(x: target.x - fullW / 2, y: target.y + fullH)),
         size: NSSize(width: fullW, height: fullH))
-      placing = true
       panel.animator().setFrame(dest, display: true)
       shadowPanel.animator().setFrame(dest.insetBy(dx: -Self.shadowBleed, dy: -Self.shadowBleed), display: true)
-      placing = false
+    }) { [weak self] in
+      if self?.snapGeneration == mine { self?.placing = false }
     }
   }
 
