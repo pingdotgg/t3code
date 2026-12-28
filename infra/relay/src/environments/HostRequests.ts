@@ -442,7 +442,15 @@ const encodeDigests = Schema.encodeSync(DigestsJson);
 export class AccountAddresses extends Context.Service<
   AccountAddresses,
   {
+    /** Possibly out of date, so only good for deciding whether to look further. */
     readonly listDigests: (
+      userId: string,
+    ) => Effect.Effect<
+      ReadonlyArray<string>,
+      HostRequestDirectoryError | HostRequestPersistenceError
+    >;
+    /** From Postgres, or Clerk once that is 10 minutes old. Account deletion clears it. */
+    readonly storedDigests: (
       userId: string,
     ) => Effect.Effect<
       ReadonlyArray<string>,
@@ -471,10 +479,30 @@ export const layerAccountAddresses = Layer.effect(
         Effect.mapError((error) => new HostRequestDirectoryError({ cause: error.cause })),
       );
     });
+    const stored = Effect.fn("AccountAddresses.stored")(function* (userId: string) {
+      const now = yield* DateTime.now;
+      const [cached] = yield* db
+        .select()
+        .from(cache)
+        .where(and(eq(cache.userId, userId), gt(cache.expiresAt, DateTime.formatIso(now))))
+        .pipe(persistence("read-addresses"));
+      if (cached) return cached;
+
+      const digests = yield* verifiedDigests(userId);
+      const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      yield* db
+        .insert(cache)
+        .values({ userId, digests, expiresAt })
+        .onConflictDoUpdate({ target: cache.userId, set: { digests, expiresAt } })
+        .pipe(persistence("cache-addresses"));
+      return { digests, expiresAt };
+    });
     return AccountAddresses.of({
       verifiedDigests,
+      storedDigests: Effect.fnUntraced(function* (userId) {
+        return (yield* stored(userId)).digests;
+      }),
       listDigests: Effect.fn("AccountAddresses.listDigests")(function* (userId) {
-        const now = yield* DateTime.now;
         const key = `host-request-addresses:${userId}`;
         const shared = decodeDigests(yield* sharedCache.get(key));
         yield* Effect.annotateCurrentSpan({
@@ -482,32 +510,11 @@ export const layerAccountAddresses = Layer.effect(
         });
         if (Option.isSome(shared)) return shared.value;
 
-        const share = Effect.fnUntraced(function* (
-          digests: ReadonlyArray<string>,
-          expiresAt: string,
-        ) {
-          const ttlMs = Date.parse(expiresAt) - (yield* Clock.currentTimeMillis);
-          if (ttlMs < 1_000) return;
+        const { digests, expiresAt } = yield* stored(userId);
+        const ttlMs = Date.parse(expiresAt) - (yield* Clock.currentTimeMillis);
+        if (ttlMs >= 1_000) {
           yield* sharedCache.put(key, encodeDigests(digests), Math.floor(ttlMs / 1_000));
-        });
-        const [cached] = yield* db
-          .select()
-          .from(cache)
-          .where(and(eq(cache.userId, userId), gt(cache.expiresAt, DateTime.formatIso(now))))
-          .pipe(persistence("read-addresses"));
-        if (cached) {
-          yield* share(cached.digests, cached.expiresAt);
-          return cached.digests;
         }
-
-        const digests = yield* verifiedDigests(userId);
-        const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-        yield* db
-          .insert(cache)
-          .values({ userId, digests, expiresAt })
-          .onConflictDoUpdate({ target: cache.userId, set: { digests, expiresAt } })
-          .pipe(persistence("cache-addresses"));
-        yield* share(digests, expiresAt);
         return digests;
       }),
     });
@@ -861,11 +868,10 @@ const make = Effect.gen(function* () {
       const now = yield* nowIso;
       const rows = yield* store.listActive(yield* addresses.listDigests(userId), now);
       if (rows.length === 0) return [];
-      // Cached digests can outlive a removed address or a deleted account, and a request shows
-      // someone's machine, so check again before returning any.
-      const verified = yield* addresses.verifiedDigests(userId);
+      // The shared cache can outlive a deleted account, and a request shows someone's machine.
+      const stored = yield* addresses.storedDigests(userId);
       return rows
-        .filter((row) => verified.includes(row.addressDigest))
+        .filter((row) => stored.includes(row.addressDigest))
         .map((row) => toClientRecord(row, now));
     },
   );

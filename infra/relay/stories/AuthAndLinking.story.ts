@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -550,39 +550,60 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     },
   );
 
-  it.effect(
-    "shares lookups between empty polls but rechecks addresses before showing a machine",
-    () => {
-      const owner = Story.User.ref("user_list", { email: "owner@example.test" });
-      const box = Story.Host.ref("env-list");
-      return story(
-        Story.User.exists(owner),
-        Story.User.listHostRequests(owner),
-        Story.ok({ requests: [] }),
-        Story.User.listHostRequests(owner),
-        Story.ok({ requests: [] }),
-        Story.expect("two empty polls share one lookup", ({ ctx }) => {
-          expect(ctx.identity.emailLookups).toEqual([owner.userId]);
-        }),
-        Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
-        Story.ok(),
-        Story.User.listHostRequests(owner),
-        Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
-        Story.do("remove the address from the account", ({ ctx }) =>
-          Effect.sync(() => {
-            ctx.identity.users.set(owner.userId, { primaryEmail: null, verifiedEmails: [] });
-          }),
+  it.effect("shares list lookups but rechecks verified addresses before decisions", () => {
+    const owner = Story.User.ref("user_list", { email: "owner@example.test" });
+    const box = Story.Host.ref("env-list");
+    return story(
+      Story.User.exists(owner),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [] }),
+      Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
+      Story.ok(),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
+      Story.expect("every poll shares one lookup, with or without a request", ({ ctx }) => {
+        expect(ctx.identity.emailLookups).toEqual([owner.userId]);
+        ctx.identity.users.set(owner.userId, { primaryEmail: null, verifiedEmails: [] });
+      }),
+      Story.User.approveHostRequest(owner, box),
+      Story.status(404),
+      Story.User.rejectHostRequest(owner, box),
+      Story.status(404),
+
+      // Account deletion clears the stored digests, but not Cloudflare's copy.
+      Story.do("clear the stored digests", ({ ctx }) =>
+        Effect.promise(() => ctx.db.delete(RelaySchema.relayHostRequestAddresses)),
+      ),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [] }),
+    );
+  });
+
+  it.effect("finds a request among more than the shared list remembers", () => {
+    const owner = Story.User.ref("user_flooded", { email: "owner@example.test" });
+    const other = Story.User.ref("user_other", { email: "other@example.test" });
+    return story(
+      Story.User.exists(owner),
+      Story.User.exists(other),
+      Story.do("file 2,001 requests for other addresses", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db.execute(sql`insert into relay_host_requests
+            (request_id, environment_id, environment_public_key, host_key_thumbprint, address_digest,
+             managed_tunnels_enabled, reported_json, status, created_at, last_seen_at, expires_at)
+            select 'flood-' || i, 'env-' || i, 'key', 'thumbprint-' || i, 'digest-' || i,
+              true, '{}', 'pending', '2026', '2026', '2099' from generate_series(1, 2001) i`),
         ),
-        // The digests are still cached here.
-        Story.User.listHostRequests(owner),
-        Story.ok({ requests: [] }),
-        Story.User.approveHostRequest(owner, box),
-        Story.status(404),
-        Story.User.rejectHostRequest(owner, box),
-        Story.status(404),
-      );
-    },
-  );
+      ),
+      Story.Host.requestEnrollment(Story.Host.ref("env-flooded"), { hostName: "box" }),
+      Story.ok(),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ reported: { hostName: "box" } }] }),
+      Story.User.listHostRequests(other),
+      Story.ok({ requests: [] }),
+    );
+  });
 
   it.effect("lets one cold poll refresh the waiting addresses without failing the others", () => {
     const address = "owner@example.test";
