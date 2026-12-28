@@ -5,10 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Cause from "effect/Cause";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SrpService from "./SrpService.ts";
 
 const layerTest = Layer.empty.pipe(
+  Layer.provideMerge(TestClock.layer()),
   Layer.provideMerge(SrpService.layer),
   Layer.provideMerge(NodeServices.layer),
 );
@@ -151,6 +153,24 @@ it.layer(layerTest)("SrpService", (it) => {
         if (replayed._tag === "Failure") {
           expect(Cause.squash(replayed.cause)).toBeInstanceOf(SrpService.SrpProposalNotFoundError);
         }
+      }),
+    );
+    it.effect("expires a proposal left unreviewed", () =>
+      Effect.gen(function* () {
+        const srp = yield* SrpService.SrpService;
+        const root = yield* makeFixtureRepo();
+
+        const proposal = yield* srp.generateProposal(root);
+        yield* TestClock.adjust("31 minutes");
+
+        const refused = yield* Effect.exit(
+          srp.applyProposal({ proposalId: proposal.proposalId, approved: true }),
+        );
+        expect(refused._tag).toBe("Failure");
+        if (refused._tag === "Failure") {
+          expect(Cause.squash(refused.cause)).toBeInstanceOf(SrpService.SrpProposalNotFoundError);
+        }
+        expect((yield* srp.projectState(root)).status).toBe("no-declaration");
       }),
     );
   });
