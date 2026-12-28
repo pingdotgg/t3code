@@ -391,6 +391,10 @@ export class PullRequestService extends Context.Service<
     readonly setLabels: (
       input: PullRequestLabelChangeInput,
     ) => Effect.Effect<void, PullRequestError>;
+    /** Propagate lookup failures when the next read must be fresh. */
+    readonly invalidateReference: (
+      reference: PullRequestRef,
+    ) => Effect.Effect<void, PullRequestError>;
     readonly invalidate: (
       input: PullRequestInvalidateInput,
       options?: { readonly notifyReaders?: boolean },
@@ -4856,6 +4860,19 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const invalidateReference = Effect.fn("PullRequestService.invalidateReference")(function* (
+    reference: PullRequestRef,
+    notifyReaders = false,
+  ) {
+    const { project, ref } = yield* resolveCanonicalRef(reference);
+    yield* forgetProviderReads({ repository: ref.repository, number: ref.number });
+    yield* invalidateRefAndEmit(ref, "invalidate", {
+      emit: notifyReaders,
+      project,
+      inputRef: reference,
+    });
+  });
+
   const invalidate: PullRequestService["Service"]["invalidate"] = Effect.fn(
     "PullRequestService.invalidate",
   )(function* (input, options) {
@@ -4869,18 +4886,7 @@ const make = Effect.gen(function* () {
           );
     }
     if (reference !== undefined) {
-      yield* resolveCanonicalRef(reference).pipe(
-        Effect.flatMap(({ project, ref }) =>
-          forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
-            Effect.andThen(
-              invalidateRefAndEmit(ref, "invalidate", {
-                emit: options?.notifyReaders === true,
-                project,
-                inputRef: reference,
-              }),
-            ),
-          ),
-        ),
+      yield* invalidateReference(reference, options?.notifyReaders).pipe(
         Effect.catch(() =>
           options?.notifyReaders === true
             ? emitRefresh(
@@ -5434,6 +5440,7 @@ const make = Effect.gen(function* () {
     requestReviewers: invalidatedByMutation(requestReviewers),
     labelCandidates,
     setLabels: invalidatedByMutation(setLabels),
+    invalidateReference,
     invalidate,
   });
 });

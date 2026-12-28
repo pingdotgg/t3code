@@ -165,6 +165,7 @@ export function pullRequestServiceTestLayer(
     requestReviewers: unused("PullRequestService.requestReviewers"),
     labelCandidates: unused("PullRequestService.labelCandidates"),
     setLabels: unused("PullRequestService.setLabels"),
+    invalidateReference: unused("PullRequestService.invalidateReference"),
     invalidate: () => Effect.void,
     ...overrides,
   });

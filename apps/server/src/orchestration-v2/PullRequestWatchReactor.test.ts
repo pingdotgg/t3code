@@ -109,6 +109,7 @@ const layerWatchSource = (
     checks: () => Effect.die("unused PullRequestWatchSource.checks"),
     pollsChecks: () => false,
     watchFingerprint: () => Effect.succeed(null),
+    invalidateReference: () => Effect.void,
     invalidate: () => Effect.void,
     changes: () => Effect.succeed(Stream.never),
     withSharedProjectReads: (effect) => effect,
@@ -1468,7 +1469,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("reports an identical bot save on a concurrent retry or incomplete reviews", () =>
+  it.effect("reports an identical bot save on a concurrent retry or unverified evidence", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key, watch } = yield* createWatchedThread("bot-retry");
@@ -1490,10 +1491,17 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       };
       let status: "success" | "pending" | "failure" = "success";
       let startRetry = false;
+      let failRefresh = false;
       let reviewsTruncated = false;
       let attemptFingerprint = "first";
       let editedAt: string | null = null;
       const source = layerWatchSource({
+        invalidateReference: () =>
+          failRefresh
+            ? Effect.fail(
+                new PullRequestOperationError({ operation: "listProjects", detail: "Unavailable" }),
+              )
+            : Effect.void,
         watchFingerprint: () =>
           Effect.succeed(
             status === "success" ? { status: attemptFingerprint, remarks: editedAt ?? "" } : null,
@@ -1540,13 +1548,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       reviewsTruncated = false;
       yield* save(4);
 
+      // A failed invalidation leaves a readable but stale detail in the cache.
+      failRefresh = true;
+      yield* save(5);
+      failRefresh = false;
+      yield* save(5);
+
       // Only the post-comment refresh sees this retry start. No fingerprint announces its failure.
       startRetry = true;
-      yield* save(5);
+      yield* save(6);
       startRetry = false;
       status = "failure";
       yield* reactor.sweep;
-      assert.lengthOf((yield* records).runs, 6);
+      assert.lengthOf((yield* records).runs, 7);
     }),
   );
 

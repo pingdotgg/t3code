@@ -313,6 +313,7 @@ export class PullRequestWatchSource extends Context.Service<
     | "checks"
     | "pollsChecks"
     | "watchFingerprint"
+    | "invalidateReference"
     | "invalidate"
     | "changes"
     | "withSharedProjectReads"
@@ -885,7 +886,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // same post-comment detail, even if only one watch would skip the save.
     if (reports.values().some((report) => report.repeatedSave)) {
       const latest = yield* pullRequests
-        .invalidate({ reference })
+        .invalidateReference(reference)
         .pipe(
           Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
           Effect.option,
