@@ -122,7 +122,7 @@ const formAttrs = [
 const svgAttrs = (
   "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio transform d points " +
   "fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
-  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility color font-size " +
+  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility overflow color font-size " +
   "font-family font-weight font-style text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
   "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity clip-path " +
   "clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform startOffset " +
