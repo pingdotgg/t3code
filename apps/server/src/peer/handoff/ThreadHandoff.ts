@@ -565,48 +565,45 @@ const make = Effect.gen(function* () {
     return newestFirst;
   });
 
+  /** Picks the messages a move carries. Without context, its room goes to older messages. */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     shownMessages(threadId).pipe(
-      Effect.flatMap((items) =>
-        DateTime.now.pipe(
-          Effect.map((now) => {
-            const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-              role: "assistant",
-              text,
-              createdAt: DateTime.formatIso(now),
-            }));
-            const sizeOf = (message: OrchestratorMcpImportedMessage) =>
-              Buffer.byteLength(JSON.stringify(message)) + 1;
-            let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
-            // Newest first, so recent context outlasts old messages. The cap keeps it from
-            // taking the whole conversation's place.
-            let contextRoom = 2 * 1024 * 1024;
-            const messages: Array<OrchestratorMcpImportedMessage> = [];
-            for (const item of items) {
-              if (messages.length + chunks.length === 2_000) break;
-              const { context, ...textOnly } = item;
-              const textBytes = sizeOf(textOnly);
-              if (textBytes > room) break;
-              room -= textBytes;
-              const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
-              if (contextBytes > Math.min(room, contextRoom)) {
-                messages.push(textOnly);
-                continue;
-              }
-              room -= contextBytes;
-              contextRoom -= contextBytes;
-              messages.push(item);
-            }
-            if (chunks.length > 0) {
-              // Both import budgets favor recent messages. Keep the last exchange after the reports.
-              const user = messages.findIndex((message) => message.role === "user");
-              const assistant = messages.findIndex((message) => message.role === "assistant");
-              messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-            }
-            return messages.reverse();
-          }),
-        ),
-      ),
+      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+          role: "assistant",
+          text,
+          createdAt: DateTime.formatIso(now),
+        }));
+        const sizeOf = (message: OrchestratorMcpImportedMessage) =>
+          Buffer.byteLength(JSON.stringify(message)) + 1;
+        let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+        // Newest first, so recent context outlasts old messages. The cap keeps it from
+        // taking the whole conversation's place.
+        let contextRoom = 2 * 1024 * 1024;
+        const messages: Array<OrchestratorMcpImportedMessage> = [];
+        for (const item of items) {
+          if (messages.length + chunks.length === 2_000) break;
+          const { context, ...textOnly } = item;
+          const textBytes = sizeOf(textOnly);
+          if (textBytes > room) break;
+          room -= textBytes;
+          const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
+          if (!withContext || contextBytes > Math.min(room, contextRoom)) {
+            messages.push(textOnly);
+            continue;
+          }
+          room -= contextBytes;
+          contextRoom -= contextBytes;
+          messages.push(item);
+        }
+        if (chunks.length > 0) {
+          // Both import budgets favor recent messages. Keep the last exchange after the reports.
+          const user = messages.findIndex((message) => message.role === "user");
+          const assistant = messages.findIndex((message) => message.role === "assistant");
+          messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+        }
+        return messages.reverse();
+      }),
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
@@ -889,6 +886,7 @@ const make = Effect.gen(function* () {
             : "";
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
+      const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -900,7 +898,7 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        messages: messagesToMove(true),
         continuationPrompt: promptWith(lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
@@ -935,7 +933,10 @@ const make = Effect.gen(function* () {
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
               ...(refusesArgument(error, "messageContext")
-                ? { continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE) }
+                ? {
+                    messages: messagesToMove(false),
+                    continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE),
+                  }
                 : messageContext
                   ? { messageContext }
                   : {}),
