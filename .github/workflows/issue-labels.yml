@@ -14,7 +14,7 @@ permissions: {}
 jobs:
   sync:
     name: Sync issue labels
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       issues: write
     steps:
