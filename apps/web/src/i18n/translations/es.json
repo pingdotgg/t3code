@@ -14632,7 +14632,6 @@
   "87ab4fefa7f7d7db": "Los MD confidenciales son uno a uno.",
   "1c3561a9f35e75b0": "Los bots no pueden unirse a MD confidenciales.",
   "5913eb7e8dd09729": "Solo tú y esta persona pueden leerlo. No está incluido en los registros de tu organización.",
-  "e0306de6157c31fb": "Tu organización puede leer los MD estándar. Los mensajes se conservan para siempre y se aplican las retenciones legales.",
   "bbba289849c2fec3": "Buscar personas y bots",
   "5fa848c75da03853": ["Elige hasta ", ["max"], " personas o bots."],
   "104fe20dc5367745": [["picked"], " de ", ["max"], " elegidos"],
