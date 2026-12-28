@@ -1,14 +1,11 @@
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { IncomingSharePayload } from "app-t3platform";
 
 export interface ParsedIncomingShare {
   readonly fingerprint: string;
   readonly text: string;
   readonly fileURLs: ReadonlyArray<string>;
-  /** Files over the attachment limit, which are not in `fileURLs`. */
+  /** Files over the attachment limit, which native code did not keep. */
   readonly oversizedNames: ReadonlyArray<string>;
   readonly allFileURIs: ReadonlyArray<string>;
 }
@@ -45,30 +42,25 @@ export function parseIncomingSharePayloads(
   if (payloads.length === 0) return null;
   const text = sharedTextFromPayloads(payloads);
   const allFileURIs: string[] = [];
-  const fileURLs: string[] = [];
   const oversizedNames: string[] = [];
   for (const payload of payloads) {
-    if (
+    if (payload.shareType === "too-large") {
+      oversizedNames.push(payload.originalName);
+    } else if (
       payload.shareType === "image" ||
       payload.shareType === "video" ||
       payload.shareType === "audio" ||
       payload.shareType === "file"
     ) {
       const uri = payload.value.trim();
-      if (!uri) continue;
-      allFileURIs.push(uri);
-      if (payload.shareType !== "image" && payload.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-        oversizedNames.push(payload.originalName);
-      } else {
-        fileURLs.push(uri);
-      }
+      if (uri) allFileURIs.push(uri);
     }
   }
-  if (!text && allFileURIs.length === 0) return null;
+  if (!text && allFileURIs.length === 0 && oversizedNames.length === 0) return null;
   return {
     fingerprint: incomingShareFingerprint(payloads),
     text,
-    fileURLs: fileURLs.slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 1),
+    fileURLs: allFileURIs.slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 1),
     oversizedNames,
     allFileURIs,
   };

@@ -37,7 +37,10 @@ export interface AppShortcutItem {
 
 /** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
-  /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
+  /**
+   * `text`, `url`, `image`, `video`, `audio`, or `file`. Android also reports `too-large` for a file
+   * over the attachment limit, which it stops reading there and does not keep.
+   */
   readonly shareType: string;
   /** Shared text, URL string, or file:// URI. */
   readonly value: string;
@@ -45,10 +48,7 @@ export interface IncomingSharePayload {
   readonly mimeType: string;
   /** Original filename when known, or empty string. */
   readonly originalName: string;
-  /**
-   * Byte size when known, or -1. Android stops reading a file (not an image) one byte past the
-   * attachment limit and keeps no copy of it, so `value` then names a missing file.
-   */
+  /** Byte size when known, or -1. */
   readonly sizeBytes: number;
 }
 

@@ -21,6 +21,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -310,11 +311,15 @@ internal object T3AndroidIncomingShareStore {
       .replace('/', '_')
       .replace(':', '_')
     val dest = File(batchDir, "$index-$safeName")
+    // The importer (T3UIKit's AttachmentImporter) knows the staged file only by its extension, and
+    // shrinks an image to fit. Providers may report an image as a generic type.
+    val isImage = MimeTypeMap.getSingleton()
+      .getMimeTypeFromExtension(safeName.substringAfterLast('.', "").lowercase(Locale.ROOT))
+      ?.startsWith("image/") == true
     val copied = runCatching {
       resolver.openInputStream(uri)?.use { input ->
         FileOutputStream(dest).use { output ->
-          // An image is shrunk to fit after this, so its source has no limit.
-          if (shareType == "image") input.copyTo(output)
+          if (isImage) input.copyTo(output)
           else copyAtMost(input, output, MAX_FILE_BYTES + 1)
         }
         true
@@ -325,10 +330,10 @@ internal object T3AndroidIncomingShareStore {
       return null
     }
     val sizeBytes = dest.length()
-    // JS reports the file as too large from its size and never opens it.
-    if (shareType != "image" && sizeBytes > MAX_FILE_BYTES) dest.delete()
+    val tooLarge = !isImage && sizeBytes > MAX_FILE_BYTES
+    if (tooLarge) dest.delete()
     return IncomingSharePayload(
-      shareType = shareType,
+      shareType = if (tooLarge) "too-large" else shareType,
       value = Uri.fromFile(dest).toString(),
       mimeType = mime,
       originalName = safeName,

@@ -70,29 +70,18 @@ describe("incomingShareModel", () => {
     expect(parsed?.fingerprint).toBeTruthy();
   });
 
-  it("reports an oversized file instead of importing it, but still imports a large image", () => {
-    const sizeBytes = 50 * 1024 * 1024 + 1;
-    const parsed = parseIncomingSharePayloads([
-      {
-        shareType: "video",
-        value: "file:///tmp/0-video.mp4",
-        mimeType: "video/mp4",
-        originalName: "video.mp4",
-        sizeBytes,
-      },
-      {
-        shareType: "image",
-        value: "file:///tmp/1-photo.png",
-        mimeType: "image/png",
-        originalName: "photo.png",
-        sizeBytes,
-      },
-    ]);
-    expect(parsed).toMatchObject({
-      oversizedNames: ["video.mp4"],
-      fileURLs: ["file:///tmp/1-photo.png"],
-      allFileURIs: ["file:///tmp/0-video.mp4", "file:///tmp/1-photo.png"],
-    });
+  it("reports a file that native code found too large instead of importing it", () => {
+    expect(
+      parseIncomingSharePayloads([
+        {
+          shareType: "too-large",
+          value: "file:///tmp/0-video.mp4",
+          mimeType: "video/mp4",
+          originalName: "video.mp4",
+          sizeBytes: 50 * 1024 * 1024 + 1,
+        },
+      ]),
+    ).toMatchObject({ oversizedNames: ["video.mp4"], fileURLs: [] });
   });
 
   it("returns null for empty or whitespace-only payloads", () => {
