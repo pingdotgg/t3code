@@ -621,8 +621,8 @@ const selectsModel = (selection: ModelSelection, provider: ServerProvider, model
     (advertisedModel(provider, model)?.slug ?? model);
 
 /**
- * The options the user saved with their default or fallback model, when a delegated task runs that
- * model. An agent's own mode is left out: a saved one must not widen what the task may do.
+ * The options the user saved with their default or fallback model, when an agent starts work on that
+ * model. An agent's own mode is left out: a saved one must not widen what that work may do.
  */
 export function savedModelOptions(
   settings: Pick<ServerSettingsValues, "defaultModelSelection" | "fallbackModelSelection">,

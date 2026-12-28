@@ -1261,6 +1261,18 @@ export function buildTiptapContent(
   return blocks;
 }
 
+/** Text appended to such a value belongs on the next line, or it breaks the divider or reopens the block. */
+export function endsWithDividerOrClosedCodeBlock(value: string): boolean {
+  const lastLine = value.slice(value.lastIndexOf("\n") + 1);
+  if (!RULE_LINE.test(lastLine) && !isClosingFence(lastLine, lastLine.slice(0, 3))) return false;
+  // Only the whole document tells them from a deleted `---` in a diff or a line of code.
+  const last = buildTiptapContent(value, () => null).at(-1);
+  return (
+    last?.type === "horizontalRule" ||
+    (last?.type === "codeBlock" && (last.attrs as { close: string }).close !== "")
+  );
+}
+
 export function buildDocJson(
   value: string,
   skillLabelFor: (name: string) => SkillMeta | null,
@@ -1939,7 +1951,17 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
       depth -= 1;
     }
   }
-  return serializeEditorDoc(doc.type.create(null, content)).value;
+  const { runs, value } = serializeEditorDoc(doc.type.create(null, content));
+  if (!endsBeforeMarkedText(doc.resolve(to))) return value;
+  // Nothing of the last block is selected, so keep the line break before it but not its markers.
+  const lineBreak = runs.findLast((run) => run.kind === "break");
+  return lineBreak ? value.slice(0, lineBreak.mdStart + lineBreak.mdLen) : value;
+}
+
+function endsBeforeMarkedText($to: ResolvedPos): boolean {
+  const { parent } = $to;
+  if (!parent.isTextblock || parent.content.size === 0 || $to.parentOffset > 0) return false;
+  return $to.depth > 1 || parent.type.name !== "paragraph";
 }
 
 // Docs are immutable, and one keystroke serializes the same doc from the marker
