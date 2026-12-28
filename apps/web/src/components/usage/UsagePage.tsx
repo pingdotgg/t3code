@@ -515,7 +515,7 @@ export function UsagePage() {
             size="toolbar"
             className="shrink-0"
             aria-label={gt`Chart view`}
-            value={[preferences.chartView ?? "share"]}
+            value={[preferences.chartView ?? "daily"]}
             onValueChange={(next) => {
               const chartView = next[0];
               if (chartView === "share" || chartView === "daily") updatePreferences({ chartView });
@@ -617,7 +617,7 @@ export function UsagePage() {
                 <UsageOverview
                   pinned={pinned}
                   setPinned={setPinned}
-                  chartView={preferences.chartView ?? "share"}
+                  chartView={preferences.chartView ?? "daily"}
                   merged={merged}
                   shownWindow={shownWindow}
                   hour12={hour12}

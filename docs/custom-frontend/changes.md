@@ -11,6 +11,7 @@ nobody sees. Don't reword a line once it is published: it would show up as new a
 - Memory and disk show a percentage beside longer bars. Hover them for the amounts
 - Compact appears in place of the context percentage when you point at it
 - Long model names slide into view when you point at them or reach them with the arrow keys
+- The Usage page opens on bars of the amounts you used. Switch to shares with the % button
 - Compare every transcription model by accuracy, speed and size in Settings → Voice
 - Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
 - Put the page links left of the sidebar or at its bottom
