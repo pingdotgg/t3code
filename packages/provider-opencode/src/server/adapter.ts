@@ -1019,6 +1019,21 @@ function toolStatus(part: ToolPart): {
     case "running":
       return { node: "running", item: "running" };
     case "completed":
+      // OpenCode 1 returns a completed Bash part with a null exit for both timeout and abort.
+      if (part.tool === "bash" && part.state.metadata["exit"] === null) {
+        const output = part.state.output;
+        if (output.endsWith("\n\n<bash_metadata>\nUser aborted the command\n</bash_metadata>")) {
+          return { node: "interrupted", item: "interrupted" };
+        }
+        if (
+          output.endsWith(" ms\n</bash_metadata>") &&
+          output.includes(
+            "\n\n<bash_metadata>\nbash tool terminated command after exceeding timeout ",
+          )
+        ) {
+          return { node: "failed", item: "failed" };
+        }
+      }
       return openCodeCommandFailed(part.tool, part.state.metadata)
         ? { node: "failed", item: "failed" }
         : { node: "completed", item: "completed" };
