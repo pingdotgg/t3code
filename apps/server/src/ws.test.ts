@@ -3263,7 +3263,7 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("thread resume replays a deleted thread's deletion and nothing recorded before it", () =>
+it.effect("thread resume replays only a deletion, or a snapshot when a skipped card is held", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const now = "2026-10-13T00:00:00.000Z";
@@ -3293,17 +3293,42 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     );
 
     yield* seedReplay(yield* OrchestrationEventStore.OrchestrationEventStore, 0, 3);
-    const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
-      Effect.flatMap(Stream.runCollect),
-      provideServiceOverride(ThreadManagement.ThreadManagementService, {
-        ensureLegacyTranscript: () => Effect.void,
-        streamStoredEventsFrom: () => Stream.empty,
-      }),
-    );
-    assert.deepEqual(
-      Array.from(items).map((item) => item.kind === "event" && item.event.type),
-      ["thread.deleted"],
-    );
+    // A client that may have skipped a card resumes with the types it did not know.
+    const resume = (deletedAt: DateTime.Utc | null, cards: ReadonlyArray<string>) =>
+      subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        requestCompletionMarker: true,
+        missedTurnItemTypes: ["handoff_request", "not_a_type"],
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.empty,
+          getThreadSnapshot: () => Effect.die("snapshot"),
+          getThreadRecords: ((_threadId, _fields, filter) =>
+            Effect.succeed({
+              thread: { deletedAt },
+              turnItems: cards.filter((type) =>
+                filter?.turnItemTypes?.some((wanted) => wanted === type),
+              ),
+            })) as ThreadManagement.ThreadManagementService["Service"]["getThreadRecords"],
+        }),
+        Effect.exit,
+      );
+    const outcome = (exit: Effect.Success<ReturnType<typeof resume>>) =>
+      Exit.isFailure(exit)
+        ? Cause.squash(exit.cause)
+        : Array.from(exit.value).map((item) =>
+            item.kind === "event"
+              ? item.event.type
+              : item.kind === "synchronized" && item.missedTurnItemTypesChecked,
+          );
+    const deletedAt = DateTime.makeUnsafe(now);
+    const replay = ["thread.deleted", true];
+    assert.deepEqual(outcome(yield* resume(deletedAt, ["handoff_request"])), replay);
+    assert.deepEqual(outcome(yield* resume(null, ["link_request"])), replay);
+    assert.deepEqual(outcome(yield* resume(null, ["handoff_request"])), "snapshot");
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

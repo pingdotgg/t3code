@@ -74,6 +74,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
   OrchestrationV2SearchThreadError,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
@@ -1608,6 +1609,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       readonly acceptCompactItemBodies?: boolean;
       readonly acceptPrunedOffWindowMessages?: boolean;
       readonly acceptHistoryGap?: boolean;
+      readonly missedTurnItemTypes?: ReadonlyArray<string>;
     },
     preloadAdapter?: ProviderRegistry.ProviderRegistry["Service"]["preloadAdapter"],
   ) {
@@ -1658,6 +1660,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         );
 
     const { eventLogId } = applicationEvents;
+    let missedTurnItemTypesChecked = false;
     // The marker shares the initial chunk, so RPC sends it without waiting for an Ack.
     const initialThenLive = (
       items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
@@ -1671,6 +1674,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               {
                 kind: "synchronized" as const,
                 ...(input.eventLogId === eventLogId ? {} : { eventLogId }),
+                ...(missedTurnItemTypesChecked ? { missedTurnItemTypesChecked } : {}),
               },
             ]
           : items,
@@ -1767,6 +1771,21 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           );
         // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
         if (shell !== null) return yield* snapshotThenLive();
+      }
+      const missedTypes = OrchestrationV2TurnItem.members
+        .map((member) => member.fields.type.literal)
+        .filter((type) => input.missedTurnItemTypes?.includes(type));
+      if (missedTypes.length > 0) {
+        const held = yield* threadManagement
+          .getThreadRecords(input.threadId, ["turnItems"], { turnItemTypes: missedTypes })
+          .pipe(Effect.option);
+        if (Option.isSome(held)) {
+          // A deleted thread keeps its rows but has no snapshot; replay delivers the deletion.
+          if (held.value.thread.deletedAt === null && held.value.turnItems.length > 0) {
+            return yield* snapshotThenLive();
+          }
+          missedTurnItemTypesChecked = true;
+        }
       }
       const replayed = events.map((stored) => ({
         kind: "event" as const,

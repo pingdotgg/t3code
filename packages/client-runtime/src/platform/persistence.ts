@@ -14,7 +14,7 @@ import { MarkedText } from "../errors/translatable.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import type { ShellCacheOrigin } from "./orchestrationCache.ts";
+import type { CachedThreadSnapshot, ShellCacheOrigin } from "./orchestrationCache.ts";
 
 export type { ShellCacheOrigin };
 
@@ -126,11 +126,6 @@ export class ConnectionRegistrationStore extends Context.Service<
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}
 
-export type CachedThreadSnapshot = OrchestrationV2ThreadDetailSnapshot & {
-  /** The writer did not know every turn item type this client does. Replay never resends those. */
-  readonly mayMissItems?: true;
-};
-
 export class EnvironmentCacheStore extends Context.Service<
   EnvironmentCacheStore,
   {
@@ -149,7 +144,7 @@ export class EnvironmentCacheStore extends Context.Service<
     ) => Effect.Effect<Option.Option<CachedThreadSnapshot>, ConnectionPersistenceError>;
     readonly saveThread: (
       environmentId: EnvironmentId,
-      snapshot: OrchestrationV2ThreadDetailSnapshot,
+      snapshot: CachedThreadSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * Saves a copy fetched for a thread nobody is reading. It writes only while

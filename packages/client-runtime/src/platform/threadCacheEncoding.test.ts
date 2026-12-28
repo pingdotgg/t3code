@@ -419,25 +419,27 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("a copy whose writer skipped item types this client knows is marked", () =>
+  it.effect("a copy names the item types its writer skipped, and saving it again keeps them", () =>
     Effect.gen(function* () {
+      const cards = ["feedback_request", "handoff_request", "link_request", "secret_request"];
       for (const format of ["full", "compact"] as const) {
-        const raw = Option.getOrThrow(
-          yield* makeStoredThreadSnapshotEncoder({ format })(stored(projectionWith(3))),
-        );
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        const raw = Option.getOrThrow(yield* encode(stored(projectionWith(3))));
         const { turnItemTypes, ...record } = JSON.parse(raw);
-        const mayMissItems = (saved: object) =>
-          Effect.map(
-            decodeStoredThreadSnapshot(JSON.stringify(saved)),
-            ({ snapshot }) => "mayMissItems" in snapshot,
+        const missed = (saved: string) =>
+          Effect.map(decodeStoredThreadSnapshot(saved), ({ snapshot }) =>
+            "missedTurnItemTypes" in snapshot ? snapshot.missedTurnItemTypes?.toSorted() : [],
           );
-        const older = turnItemTypes.filter((type: string) => type !== "handoff_request");
-        expect(yield* mayMissItems({ ...record, turnItemTypes: older })).toBe(true);
-        // Clients before the list existed skipped types too.
-        expect(yield* mayMissItems(record)).toBe(true);
+        const listing = (types: ReadonlyArray<string>) =>
+          JSON.stringify({ ...record, turnItemTypes: types });
+        const older = listing(turnItemTypes.filter((type: string) => type !== "handoff_request"));
+        expect(yield* missed(older)).toEqual(["handoff_request"]);
+        const savedAgain = yield* encode(yield* decodeStoredThreadSnapshot(older));
+        expect(yield* missed(Option.getOrThrow(savedAgain))).toEqual(["handoff_request"]);
+        // Clients before the list existed can have skipped any card added since they began to.
+        expect(yield* missed(JSON.stringify(record))).toEqual(cards);
         // A newer client skipped nothing this one knows.
-        const newer = [...turnItemTypes, "future_item"];
-        expect(yield* mayMissItems({ ...record, turnItemTypes: newer })).toBe(false);
+        expect(yield* missed(listing([...turnItemTypes, "future_item"]))).toEqual([]);
       }
     }),
   );
