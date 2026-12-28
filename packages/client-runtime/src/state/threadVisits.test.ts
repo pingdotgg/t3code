@@ -198,7 +198,7 @@ it("keeps the viewing atom alive through mount and releases the tracker on unmou
 
   unmount();
   vi.advanceTimersByTime(1);
-  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  t.update({ updatedAt: at(30), latestRun: { completedAt: at(30) } });
   expect(t.visits).toHaveLength(1);
 });
 
