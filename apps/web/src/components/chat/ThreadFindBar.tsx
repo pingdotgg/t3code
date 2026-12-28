@@ -59,11 +59,11 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const hasQuery = props.query.trim().length > 0;
   const noResults = hasQuery && !props.status && props.matchCount === 0;
   let label = "";
-  if (props.activeIndex === null) {
-    // A search result filled in the query, so a red 0/0 would report a find nobody asked for.
-    if (props.matchCount > 0 && !props.counting) label = `0/${props.matchCount}`;
-  } else if (hasQuery) {
-    label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
+  if (hasQuery) {
+    const position = props.activeIndex === null ? 0 : 1;
+    label = props.counting
+      ? `${position}/…`
+      : formatThreadFindCount(props.activeIndex, props.matchCount);
   }
   if (props.status === "loading") label = gt`Searching…`;
   if (props.status === "error") label = gt`Search failed`;

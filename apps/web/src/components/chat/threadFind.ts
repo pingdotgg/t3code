@@ -83,8 +83,10 @@ export function stepThreadFindIndex(index: number, total: number, delta: number)
   return (((clamped + delta) % total) + total) % total;
 }
 
-export function formatThreadFindCount(index: number, total: number): string {
-  return total <= 0 ? "0/0" : `${clampThreadFindIndex(index, total) + 1}/${total}`;
+/** A null index counts from the message a search result opened, before any match is selected. */
+export function formatThreadFindCount(index: number | null, total: number): string {
+  if (total <= 0) return "0/0";
+  return `${index === null ? 0 : clampThreadFindIndex(index, total) + 1}/${total}`;
 }
 
 export interface ThreadFindAnnouncement {
