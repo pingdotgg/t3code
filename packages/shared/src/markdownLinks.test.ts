@@ -491,7 +491,11 @@ describe("absoluteFilePathMatches", () => {
       ["file:///home/u/a.md", "file:///home/u/b.md:3"],
     ],
     ["see file:////host/share/a.md now", []],
-  ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
+    ["I opened C:\\Program Files\\app today", []],
+    ["C:\\Users\\me\\folder is broken", []],
+    ["C:\\repo contains src/a.ts", []],
+    ["C:\\a\\b.ts imports src\\c.ts", ["C:\\a\\b.ts"]],
+  ])("skips what is not clearly one file path in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });

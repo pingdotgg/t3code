@@ -986,7 +986,10 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
-  const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
+  const paths =
+    walk.options.localFileLinks === false
+      ? []
+      : absoluteFilePathMatches(value, undefined, false, walk.source);
   for (const { index, path, href, isDrivePath } of paths) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host

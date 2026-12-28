@@ -21,7 +21,7 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
   // text nodes below no longer hold them.
   if (
     absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
-    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
+    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths, true).length === 0
   )
     return markdown;
   // remark-parse leaves one leading BOM out of its offsets.

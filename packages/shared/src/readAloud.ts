@@ -559,7 +559,12 @@ function speechOf(
       const at = text.sources[index];
       return at === undefined || at === ADDED ? undefined : at;
     };
-    for (const { index, path } of absoluteFilePathMatches(text.text, words.windowsDrivePaths)) {
+    for (const { index, path } of absoluteFilePathMatches(
+      text.text,
+      words.windowsDrivePaths,
+      false,
+      markdown,
+    )) {
       const file = spokenFile(path);
       if (!file) continue;
       const end = index + path.length;
