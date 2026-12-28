@@ -68,7 +68,11 @@ import {
   TrackMapGestures,
 } from "./connections/mapGestures.ts";
 import type { MapGesture } from "./connections/mapGestures.ts";
-import { savedStatus, transportText } from "./connections/savedEnvironmentView.ts";
+import {
+  savedStatus,
+  shownHostVersion,
+  transportText,
+} from "./connections/savedEnvironmentView.ts";
 
 // Port of apps/web's EnvironmentsMap and EnvironmentsMapDetails over the same graph and layout
 // logic (@t3tools/client-runtime/environments-map): routes, links, stacks, drag-to-link and details.
@@ -2081,7 +2085,7 @@ const NodeDetails = <M, RS, RC>(
                   : [
                       transportText(entry, m),
                       savedStatus(entry, m).text,
-                      options.versionOf(node.environmentId),
+                      shownHostVersion(entry, options.versionOf(node.environmentId), m),
                     ]
                       .filter((part) => part !== null && part !== "")
                       .join(" · "),

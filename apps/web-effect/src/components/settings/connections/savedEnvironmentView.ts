@@ -41,6 +41,16 @@ export interface SavedMachine {
 }
 
 /** apps/web's savedBackendStatus, over the supervisor phase this client keeps. */
+/** A host's version as apps/web shows it: marked as last known while the host is not connected. */
+export function shownHostVersion(
+  env: Pick<EnvironmentEntry, "phase">,
+  version: string | null,
+  m: Messages,
+): string | null {
+  if (version === null) return null;
+  return env.phase === "connected" ? version : m(msg`Last known host version ${{ version }}`);
+}
+
 export function savedStatus(
   env: EnvironmentEntry,
   m: Messages,
@@ -165,12 +175,13 @@ export const SavedRow = <M>(
   const routes = env.routes ?? [];
   const serverVersion = state.machine?.version ?? null;
   const behind = enabled && serverVersion !== null && serverIsBehind(serverVersion, CLIENT_VERSION);
+  const lastKnown = env.phase === "connected" ? null : shownHostVersion(env, serverVersion, m);
   // apps/web: transport · status (the diagnosis headline names a failure) · version when behind.
   const transport = transportText(env, m);
   const subtitle = [
     transport,
     diagnosis === null ? status.text : null,
-    behind ? serverVersion : null,
+    behind ? (lastKnown ?? serverVersion) : null,
   ]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ");
@@ -178,7 +189,7 @@ export const SavedRow = <M>(
     env.unsupported === true || enabled ? status.text : m(msg("Switched off"))
   }${
     behind
-      ? `\n${m(msg`Update available: ${{ serverVersion }} → ${{ clientVersion: CLIENT_VERSION }}`)}`
+      ? `\n${lastKnown ?? m(msg`Update available: ${{ serverVersion }} → ${{ clientVersion: CLIENT_VERSION }}`)}`
       : ""
   }`;
   const pinned = env.pinned === true;

@@ -200,3 +200,17 @@ it.effect("a failed update to a release the server refused offers no Retry, as a
       .toHaveCount(1);
   }).pipe(Effect.provide(behindBoxApp)),
 );
+
+it.effect("a disconnected machine's version reads as last known, as apps/web (#67360)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const { host } = (yield* PlayServers).get(BEHIND);
+    yield* play.click(HtmlLocator.role("button", { name: "List" }));
+    yield* play.expect(Locator.text("Connected · 0.0.1", { exact: false })).toExist();
+
+    host.endpointBehavior().failSocketOpen = true;
+    host.dropSockets();
+    yield* play.expect(Locator.text("Last known host version 0.0.1", { exact: false })).toExist();
+    yield* play.expect(Locator.text("· 0.0.1", { exact: false })).toHaveCount(0);
+  }).pipe(Effect.provide(behindBoxApp)),
+);
