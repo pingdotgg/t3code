@@ -60,6 +60,11 @@ export interface AuthorizedRemoteEnvironment {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /**
+   * With `socketHeaders`: goes on with a ticket for the same token instead, with the limits it
+   * would have had from the start. Checks the address again first, because a token follows.
+   */
+  readonly withTicket?: Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
 }
 
 export interface RemoteEnvironmentAuthorizationOptions {
@@ -718,17 +723,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      if (dpopSocketHeaders && input.socketTicket !== true) {
-        const credential = yield* directDpopToken(connection);
-        return {
-          environmentId: descriptor.environmentId,
-          label: descriptor.label,
-          httpBaseUrl: input.httpBaseUrl,
-          ...(yield* dpopHeaderSocket(input.wsBaseUrl, credential.accessToken)),
-          descriptor,
-          httpAuthorization: directHttpAuthorization(connection, credential),
-        };
-      }
+      let credential = yield* directDpopToken(connection);
+      const authorized = (
+        socket: Pick<AuthorizedRemoteEnvironment, "socketUrl" | "socketHeaders">,
+      ) => ({
+        environmentId: descriptor.environmentId,
+        label: descriptor.label,
+        httpBaseUrl: input.httpBaseUrl,
+        ...socket,
+        descriptor,
+        httpAuthorization: directHttpAuthorization(connection, credential),
+      });
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
@@ -738,32 +743,33 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           clientMetadata: presentation.metadata,
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
-      let credential = yield* directDpopToken(connection);
-      let socket = yield* openSocket(credential);
-      // A token the host refuses before its expiry, such as after a clock jump, renews once.
-      if (
-        Result.isFailure(socket) &&
-        socket.failure._tag === "EnvironmentAuthInvalidError" &&
-        socket.failure.reason === "invalid_credential" &&
-        socket.failure.credentialFailureReason !== "session_revoked" &&
-        socket.failure.dpopFailureReason === undefined
-      ) {
-        credential = yield* directDpopToken(connection, credential.accessToken);
-        socket = yield* openSocket(credential);
-      }
-      if (Result.isFailure(socket)) {
-        const failure = socket.failure;
-        return yield* failure._tag === "ConnectionBlockedError"
-          ? failure
-          : mapRemoteDpopEnvironmentError(failure, "direct");
-      }
+      const withTicket = Effect.gen(function* () {
+        let socket = yield* openSocket(credential);
+        // A token the host refuses before its expiry, such as after a clock jump, renews once.
+        if (
+          Result.isFailure(socket) &&
+          socket.failure._tag === "EnvironmentAuthInvalidError" &&
+          socket.failure.reason === "invalid_credential" &&
+          socket.failure.credentialFailureReason !== "session_revoked" &&
+          socket.failure.dpopFailureReason === undefined
+        ) {
+          credential = yield* directDpopToken(connection, credential.accessToken);
+          socket = yield* openSocket(credential);
+        }
+        if (Result.isFailure(socket)) {
+          const failure = socket.failure;
+          return yield* failure._tag === "ConnectionBlockedError"
+            ? failure
+            : mapRemoteDpopEnvironmentError(failure, "direct");
+        }
+        return authorized({ socketUrl: socket.success });
+      });
+      if (!dpopSocketHeaders || input.socketTicket === true) return yield* withTicket;
       return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        httpBaseUrl: input.httpBaseUrl,
-        socketUrl: socket.success,
-        descriptor,
-        httpAuthorization: directHttpAuthorization(connection, credential),
+        ...authorized(yield* dpopHeaderSocket(input.wsBaseUrl, credential.accessToken)),
+        withTicket: verifyDirectEndpoint({ ...input, connectionMethod: "direct" }).pipe(
+          Effect.andThen(withTicket),
+        ),
       };
     },
   );
@@ -804,23 +810,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       expectedEnvironmentId: input.expectedEnvironmentId,
       ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
     };
-    // Only on a direct address. On a tunnel, the ticket request is what finds a retired
-    // tunnel or a refused token before a socket opens, without waiting on the descriptor.
-    if (
-      endpoint !== undefined &&
-      directDescriptor !== undefined &&
-      dpopSocketHeaders &&
-      input.socketTicket !== true
-    ) {
-      const { token, identity, descriptor } = yield* getDpopToken(request);
-      const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, token.accessToken);
-      yield* assertSession(identity);
-      return {
-        ...httpAuthorization(token, endpoint.httpBaseUrl),
-        ...socket,
-        descriptor: descriptor ?? directDescriptor,
-      };
-    }
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
@@ -860,37 +849,61 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
     let selected = yield* getDpopToken(request);
-    if (selected.fromCache) {
-      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
-      if (Result.isSuccess(cachedSocket)) {
+    const withTicket = Effect.gen(function* () {
+      if (selected.fromCache) {
+        const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+        if (Result.isSuccess(cachedSocket)) {
+          yield* assertSession(selected.identity);
+          return cachedSocket.success;
+        }
+        if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
+          return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
+        }
+        // An unreachable direct address says nothing about the token, so keep
+        // it for the T3 Connect route rather than forcing a relay round trip.
+        if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
+          return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
+        }
         yield* assertSession(selected.identity);
-        return cachedSocket.success;
+        selected = yield* getDpopToken({
+          ...request,
+          rejectedAccessToken: selected.token.accessToken,
+        });
       }
-      if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
-        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
-      }
-      // An unreachable direct address says nothing about the token, so keep
-      // it for the T3 Connect route rather than forcing a relay round trip.
-      if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
-        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
+      const socket = yield* openSocket(selected);
+      if (Result.isFailure(socket)) {
+        if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
+          yield* tokenLock.withPermits(1)(
+            removeRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
+          );
+        }
+        return yield* mapDpopSocketError(socket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
-      selected = yield* getDpopToken({
-        ...request,
-        rejectedAccessToken: selected.token.accessToken,
-      });
+      return socket.success;
+    });
+    // Only on a direct address. On a tunnel, the ticket request is what finds a retired
+    // tunnel or a refused token before a socket opens, without waiting on the descriptor.
+    if (
+      endpoint === undefined ||
+      directDescriptor === undefined ||
+      !dpopSocketHeaders ||
+      input.socketTicket === true
+    ) {
+      return yield* withTicket;
     }
-    const socket = yield* openSocket(selected);
-    if (Result.isFailure(socket)) {
-      if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
-        yield* tokenLock.withPermits(1)(
-          removeRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
-        );
-      }
-      return yield* mapDpopSocketError(socket.failure, connectionMethod);
-    }
+    const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, selected.token.accessToken);
     yield* assertSession(selected.identity);
-    return socket.success;
+    return {
+      ...httpAuthorization(selected.token, endpoint.httpBaseUrl),
+      ...socket,
+      descriptor: selected.descriptor ?? directDescriptor,
+      withTicket: verifyDirectEndpoint({
+        expectedEnvironmentId: input.expectedEnvironmentId,
+        httpBaseUrl: endpoint.httpBaseUrl,
+        connectionMethod: "direct",
+      }).pipe(Effect.andThen(withTicket)),
+    };
   });
 
   return RemoteEnvironmentAuthorization.of({

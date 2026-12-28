@@ -176,6 +176,43 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
+  // A ticket for a new token has 10 s, one for a cached token 3 s. The header socket mints the
+  // token, and its ticket must not count that as cached.
+  it.effect(
+    "the ticket after an ignored header upgrade keeps the time a new token gives it",
+    () => {
+      const relay = "https://slow-ticket.example.test";
+      const lan = "http://192.168.1.62:3773";
+      const box = Story.Host.define("env-slow-ticket", {
+        label: "Slow Ticket",
+        httpBaseUrl: relay,
+        aliasOrigins: [lan],
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "ignored-header-upgrade-new-token-slow-ticket",
+        connection: { directWebSocketHeaders: "dpop" },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, preparedUrl: lan }),
+        Story.advance("31 seconds"),
+        Auth.setRelayDpop(box, null),
+        Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "4 seconds" } }),
+        Connection.setEndpoint(box, { origin: relay, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: lan, ignoreSocketHeaders: true }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 70, connected: true }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrlContains: lan } }),
+      );
+    },
+  );
+
   it.effect(
     "a route that answers no upgrade makes way for T3 Connect after its ticket socket",
     () => {
