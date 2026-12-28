@@ -5,6 +5,7 @@ import {
   PullRequestListState,
   resolvePullRequestAuthorFilter,
   type PullRequestListEntry,
+  type PullRequestListInput,
   type PullRequestListResult,
 } from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
@@ -432,4 +433,144 @@ export function pullRequestListRowsAreEqual(
           label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
       ))
   );
+}
+
+export const PR_LIST_PAGE_SIZE = 30;
+const PR_LIST_MAX_LIMIT = 500;
+
+export function mergePullRequestListEntries(
+  previous: ReadonlyArray<PullRequestListEntry>,
+  incoming: ReadonlyArray<PullRequestListEntry>,
+): ReadonlyArray<PullRequestListEntry> {
+  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
+  for (const entry of incoming) {
+    const key = pullRequestListKey(entry);
+    const held = entries.get(key);
+    if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
+  }
+  return sortByUpdatedAtDesc([...entries.values()]);
+}
+
+/** A list's first page (`head`) and the rows of every page loaded after it. */
+export interface PullRequestListPages {
+  readonly head: PullRequestListResult;
+  readonly entries: ReadonlyArray<PullRequestListEntry>;
+  readonly nextCursors: PullRequestListResult["nextCursors"];
+  readonly truncated: boolean;
+  readonly limit: number;
+  readonly continued: boolean;
+  /** A refreshed head landed on later pages, which it says nothing about: read them again. */
+  readonly stale?: boolean;
+}
+
+/**
+ * The rows a refreshed head leaves standing. A list is newest update first, so a row the head
+ * lacks, though it is newer than the oldest one the head has of its repository, has left the list.
+ */
+function heldPastPullRequestListHead(
+  held: ReadonlyArray<PullRequestListEntry>,
+  head: ReadonlyArray<PullRequestListEntry>,
+) {
+  const repositoryOf = (entry: PullRequestListEntry) =>
+    `${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}`;
+  const updatedAtOf = (entry: PullRequestListEntry) => Date.parse(entry.updatedAt) || 0;
+  const listed = new Set(head.map(pullRequestListKey));
+  const oldest = new Map<string, number>();
+  for (const entry of head) {
+    const repository = repositoryOf(entry);
+    oldest.set(repository, Math.min(oldest.get(repository) ?? Infinity, updatedAtOf(entry)));
+  }
+  return held.filter(
+    (entry) =>
+      listed.has(pullRequestListKey(entry)) ||
+      updatedAtOf(entry) <= (oldest.get(repositoryOf(entry)) ?? Infinity),
+  );
+}
+
+export function pullRequestListHead(
+  previous: PullRequestListPages | null,
+  head: PullRequestListResult,
+): PullRequestListPages {
+  if (previous?.head === head) return previous;
+  return previous?.continued
+    ? {
+        ...previous,
+        head,
+        entries: mergePullRequestListEntries(
+          heldPastPullRequestListHead(previous.entries, head.entries),
+          head.entries,
+        ),
+        stale: true,
+      }
+    : {
+        head,
+        entries: head.entries,
+        nextCursors: head.nextCursors,
+        truncated: head.truncated,
+        limit: PR_LIST_PAGE_SIZE,
+        continued: false,
+      };
+}
+
+/** The recorded pages with the current list head on top; before any answer is recorded, the head alone. */
+export function shownPullRequestListPages(
+  recorded: PullRequestListPages | null,
+  head: PullRequestListResult | null,
+): PullRequestListPages | null {
+  return head ? pullRequestListHead(recorded, head) : recorded;
+}
+
+export function nextPullRequestListInput(
+  pages: PullRequestListPages,
+  input: PullRequestListInput,
+): PullRequestListInput | null {
+  if (Object.keys(pages.nextCursors).length > 0) {
+    return { ...input, limit: PR_LIST_PAGE_SIZE, cursors: pages.nextCursors };
+  }
+  return pages.truncated && pages.limit < PR_LIST_MAX_LIMIT
+    ? { ...input, limit: Math.min(pages.limit + PR_LIST_PAGE_SIZE, PR_LIST_MAX_LIMIT) }
+    : null;
+}
+
+export function appendPullRequestListPage(
+  previous: PullRequestListPages,
+  page: PullRequestListResult,
+  input: PullRequestListInput,
+): PullRequestListPages {
+  return {
+    ...previous,
+    entries: mergePullRequestListEntries(previous.entries, page.entries),
+    nextCursors: page.nextCursors,
+    truncated: page.truncated,
+    limit: input.limit ?? PR_LIST_PAGE_SIZE,
+    continued: true,
+  };
+}
+
+/** One read of everything loaded, for pages a refreshed head left stale. */
+export function reloadPullRequestListInput(
+  pages: PullRequestListPages,
+  input: PullRequestListInput,
+): PullRequestListInput {
+  const loaded = Math.ceil(pages.entries.length / PR_LIST_PAGE_SIZE) * PR_LIST_PAGE_SIZE;
+  return { ...input, limit: Math.min(Math.max(loaded, PR_LIST_PAGE_SIZE), PR_LIST_MAX_LIMIT) };
+}
+
+/** The pages after {@link reloadPullRequestListInput} answered: a row it lacks has left the list. */
+export function reloadedPullRequestListPages(
+  previous: PullRequestListPages,
+  page: PullRequestListResult,
+  input: PullRequestListInput,
+): PullRequestListPages {
+  const listed = new Set(page.entries.map(pullRequestListKey));
+  return {
+    head: previous.head,
+    entries: mergePullRequestListEntries(previous.entries, page.entries).filter((entry) =>
+      listed.has(pullRequestListKey(entry)),
+    ),
+    nextCursors: page.nextCursors,
+    truncated: page.truncated,
+    limit: input.limit ?? PR_LIST_PAGE_SIZE,
+    continued: true,
+  };
 }

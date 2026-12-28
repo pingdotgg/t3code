@@ -5,6 +5,7 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  reloadStalePullRequestListPages,
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   executeAtomQuery,
@@ -191,6 +192,32 @@ const refreshLoadFamily = Atom.family((scopeKey: string) => {
   );
 });
 
+const reloadFamily = Atom.family((scopeKey: string) => {
+  const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(scopeKey);
+  return Atom.fn((_: void, get) =>
+    Effect.promise((signal) =>
+      reloadStalePullRequestListPages(
+        get.registry,
+        targets,
+        {
+          list: pullRequests.list,
+          pages: (target) => pullRequestListPagesFamily(pullRequestListPagesKey(target)),
+        },
+        signal,
+      ),
+    ),
+  );
+});
+
+// Changes when any of the scope's lists answers with a new head.
+const headsFamily = Atom.family((scopeKey: string) =>
+  Atom.make((get) =>
+    (JSON.parse(scopeKey) as ReadonlyArray<PullRequestListTarget>).map((target) =>
+      currentHead(get, target),
+    ),
+  ),
+);
+
 const sessionsFamily = Atom.family((scopeKey: string) =>
   Atom.make((get) =>
     (JSON.parse(scopeKey) as ReadonlyArray<PullRequestListTarget>)
@@ -236,10 +263,26 @@ export function usePullRequestList(
     }
   });
 
+  // A head that refreshes on its own (a reconnect, an action) says nothing about the pages loaded
+  // after it, so those are read again. Pull to refresh starts over from the head instead.
+  const reloadAtom = reloadFamily(scopeKey);
+  useAtomMount(reloadAtom);
+  useAtomMount(headsFamily(scopeKey));
+  useAtomSubscribe(headsFamily(scopeKey), () => {
+    if (appAtomRegistry.get(refreshAtom).waiting || appAtomRegistry.get(reloadAtom).waiting) return;
+    if (
+      targets.some((target) => currentPages((atom) => appAtomRegistry.get(atom), target)?.stale)
+    ) {
+      appAtomRegistry.set(reloadAtom, undefined);
+    }
+  });
+
   const loadMore = (retry = false) => {
     const pageResult = appAtomRegistry.get(pageAtom);
     const refreshResult = appAtomRegistry.get(refreshAtom);
-    if (pageResult.waiting || refreshResult.waiting) return;
+    if (pageResult.waiting || refreshResult.waiting || appAtomRegistry.get(reloadAtom).waiting) {
+      return;
+    }
     if (!retry && settledError(pageResult) !== null) return;
     if (continuations(appAtomRegistry, targets).length === 0) return;
     appAtomRegistry.set(refreshAtom, Atom.Reset);

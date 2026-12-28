@@ -4,6 +4,7 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  reloadStalePullRequestListPages,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
@@ -186,6 +187,30 @@ const refreshLoadFamily = Atom.family((scopeKey: string) => {
   );
 });
 
+const reloadFamily = Atom.family((scopeKey: string) => {
+  const targets: readonly ListTarget[] = JSON.parse(scopeKey);
+  return Atom.fn((_: void, get) =>
+    Effect.promise((signal) =>
+      reloadStalePullRequestListPages(
+        get.registry,
+        targets,
+        {
+          list: composerPullRequests.list,
+          pages: (target) => pullRequestListPagesFamily(pullRequestListPagesKey(target)),
+        },
+        signal,
+      ),
+    ),
+  );
+});
+
+// Changes when any of the scope's lists answers with a new head.
+const headsFamily = Atom.family((scopeKey: string) =>
+  Atom.make((get) =>
+    (JSON.parse(scopeKey) as readonly ListTarget[]).map((target) => currentHead(get, target)),
+  ),
+);
+
 // Changes when any of the scope's environments brings up a new session.
 const sessionsFamily = Atom.family((scopeKey: string) =>
   Atom.make((get) =>
@@ -222,12 +247,23 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
       registry.set(pageAtom, true);
   });
 
+  // A head that refreshes on its own (a reconnect, an action) says nothing about the pages loaded
+  // after it, so those are read again. Pull to refresh starts over from the head instead.
+  const reloadAtom = reloadFamily(scopeKey);
+  useAtomMount(reloadAtom);
+  useAtomMount(headsFamily(scopeKey));
+  useAtomSubscribe(headsFamily(scopeKey), () => {
+    if (registry.get(refreshAtom).waiting || registry.get(reloadAtom).waiting) return;
+    if (targets.some((target) => currentPages((atom) => registry.get(atom), target)?.stale))
+      registry.set(reloadAtom, undefined);
+  });
+
   // Read from the registry, not the render: a second onEndReached before React re-renders must
   // see the load the first one started.
   const loadMore = (retry = false) => {
     const pageResult = registry.get(pageAtom);
     const refreshResult = registry.get(refreshAtom);
-    if (pageResult.waiting || refreshResult.waiting) return;
+    if (pageResult.waiting || refreshResult.waiting || registry.get(reloadAtom).waiting) return;
     if (!retry && settledError(pageResult)) return;
     if (!continuations(registry, targets).length) return;
     registry.set(refreshAtom, Atom.Reset);

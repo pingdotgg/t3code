@@ -158,6 +158,42 @@ query PullRequestMergeability($ids: [ID!]!) {
   }
 }
 
+# Which checks reported, for listed rows whose rollup is green on a branch that requires checks.
+# The rollup counts only checks that reported, so one that never started leaves it green.
+query PullRequestReportedChecks($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id
+      state
+      statusCheckRollup {
+        ...ReportedChecks
+      }
+      potentialMergeCommit {
+        statusCheckRollup {
+          ...ReportedChecks
+        }
+      }
+    }
+  }
+}
+
+fragment ReportedChecks on StatusCheckRollup {
+  state
+  contexts(first: 100) {
+    nodes {
+      ... on CheckRun {
+        name
+      }
+      ... on StatusContext {
+        context
+      }
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }
+}
+
 query PullRequestStats($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {

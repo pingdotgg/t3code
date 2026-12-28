@@ -50,6 +50,7 @@ import type {
   TreeEntry,
   PullRequestCommitRollup,
   PullRequestSummaryFieldsBase,
+  PullRequestReportedChecksNodesPullRequest,
   PullRequestSummaryWithStacksRepositoryPullRequestPullRequest as LinkedPullRequest,
   PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
 } from "./pullRequestBatches.graphql.ts";
@@ -808,24 +809,40 @@ type CheckRules = Partial<PullRequestRefUpdateRule> & {
   readonly rules?: PullRequestMergeRules | null;
 };
 
+export function requiredCheckNames(
+  ref:
+    | {
+        readonly refUpdateRule?:
+          | { readonly requiredStatusCheckContexts?: ReadonlyArray<string | null> | null }
+          | null
+          | undefined;
+        readonly rules?: PullRequestMergeRules | null | undefined;
+      }
+    | null
+    | undefined,
+): Set<string> {
+  const required = new Set<string>();
+  for (const context of ref?.refUpdateRule?.requiredStatusCheckContexts ?? []) {
+    const name = trimmed(context);
+    if (name !== null) required.add(name);
+  }
+  for (const { parameters } of nodesOf(ref?.rules)) {
+    if (parameters?.__typename !== "RequiredStatusChecksParameters") continue;
+    for (const { context } of parameters.requiredStatusChecks) {
+      const name = trimmed(context);
+      if (name !== null) required.add(name);
+    }
+  }
+  return required;
+}
+
 // GitHub's rollup only lists checks that reported. Compare the raw names before deduplication
 // qualifies jobs with their workflow names. A skipped matrix can leave every shard unreported.
 function missingRequiredChecks(
   ref: CheckRules | null | undefined,
   reported: ReadonlyArray<CheckFields>,
 ): ReadonlyArray<CheckFields> {
-  const missing = new Set<string>();
-  for (const context of ref?.refUpdateRule?.requiredStatusCheckContexts ?? []) {
-    const name = trimmed(context);
-    if (name !== null) missing.add(name);
-  }
-  for (const { parameters } of nodesOf(ref?.rules)) {
-    if (parameters?.__typename !== "RequiredStatusChecksParameters") continue;
-    for (const { context } of parameters.requiredStatusChecks) {
-      const name = trimmed(context);
-      if (name !== null) missing.add(name);
-    }
-  }
+  const missing = requiredCheckNames(ref);
   for (const check of reported) {
     const name = trimmed(check.name) ?? trimmed(check.context);
     if (name !== null) missing.delete(name);
@@ -1202,6 +1219,30 @@ function linkedChecksState(pr: LinkedPullRequest) {
   // A rollup without its contexts cannot establish which required checks reported.
   if (source.statusCheckRollup !== null && contexts === undefined) return null;
   return contexts?.pageInfo.hasNextPage ? undefined : "pending";
+}
+
+/**
+ * Whether a listed row's green rollup leaves out a required check that never reported. Undefined
+ * when the answer cannot tell: its checks are unreadable, or the name may be on a later page.
+ */
+export function hasUnreportedRequiredCheck(
+  required: Iterable<string>,
+  pr: PullRequestReportedChecksNodesPullRequest,
+): boolean | undefined {
+  const contexts = (checkedMergeCommit(pr) ?? pr).statusCheckRollup?.contexts;
+  if (contexts == null) return undefined;
+  const missing = new Set(required);
+  for (const node of nodesOf(contexts)) {
+    const name =
+      node.__typename === "CheckRun"
+        ? trimmed(node.name)
+        : node.__typename === "StatusContext"
+          ? trimmed(node.context)
+          : null;
+    if (name !== null) missing.delete(name);
+  }
+  if (missing.size === 0) return false;
+  return contexts.pageInfo.hasNextPage ? undefined : true;
 }
 
 export function toPullRequestSummary(

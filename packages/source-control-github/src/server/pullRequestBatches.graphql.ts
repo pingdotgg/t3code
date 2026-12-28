@@ -220,6 +220,19 @@ export const SummaryChecks = Schema.Struct({
 })
 export interface SummaryChecks extends Schema.Struct.Type<typeof SummaryChecks.fields> {}
 
+/**
+ * `fragment ReportedChecks on StatusCheckRollup`
+ *
+ * Represents the rollup for both the check runs and status for a commit.
+ */
+export const ReportedChecks = Schema.Struct({
+  /** The combined status for the commit. */
+  state: GraphQL.enumLiterals(Shared.StatusState.literals),
+  /** A list of status contexts and check runs for this commit. */
+  contexts: SummaryChecksContextsStatusCheckRollupContextConnection
+})
+export interface ReportedChecks extends Schema.Struct.Type<typeof ReportedChecks.fields> {}
+
 /** Represents a comment on an Issue. */
 export const IssueComment = Schema.Struct({
   /** The moment the editor made the last edit */
@@ -471,11 +484,11 @@ export const Ref = Schema.Struct({
 export interface Ref extends Schema.Struct.Type<typeof Ref.fields> {}
 
 /** Represents a Git commit. */
-export const PotentialMergeCommitCommit = Schema.Struct({
+export const PullRequestPotentialMergeCommitCommit = Schema.Struct({
   /** Check and Status rollup information for this commit. */
   statusCheckRollup: Schema.NullOr(SummaryChecks)
 })
-export interface PotentialMergeCommitCommit extends Schema.Struct.Type<typeof PotentialMergeCommitCommit.fields> {}
+export interface PullRequestPotentialMergeCommitCommit extends Schema.Struct.Type<typeof PullRequestPotentialMergeCommitCommit.fields> {}
 
 /** A stack of PullRequests */
 export const PullRequestStack = Schema.Struct({
@@ -510,7 +523,7 @@ export const PullRequestSummaryWithStacksRepositoryPullRequestPullRequest = Sche
    * merged, or if the test merge commit is still being generated. See the
    * `mergeable` field for more details on the mergeability of the pull request.
    */
-  potentialMergeCommit: Schema.NullOr(PotentialMergeCommitCommit),
+  potentialMergeCommit: Schema.NullOr(PullRequestPotentialMergeCommitCommit),
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
   stack: Schema.NullOr(PullRequestStack),
   /** The stack entry for this Pull Request, or null if it is not part of a stack */
@@ -562,7 +575,7 @@ export declare namespace PullRequestSummaryWithStacks {
 }
 
 /** A repository pull request. */
-export const NodesPullRequest = Schema.Struct({
+export const PullRequestMergeabilityNodesPullRequest = Schema.Struct({
   __typename: Schema.Literal("PullRequest"),
   /** The Node ID of the PullRequest object */
   id: Shared.ID,
@@ -577,7 +590,7 @@ export const NodesPullRequest = Schema.Struct({
   /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
   baseRefName: Schema.String
 })
-export interface NodesPullRequest extends Schema.Struct.Type<typeof NodesPullRequest.fields> {}
+export interface PullRequestMergeabilityNodesPullRequest extends Schema.Struct.Type<typeof PullRequestMergeabilityNodesPullRequest.fields> {}
 
 /** An object with an ID. */
 export const NodeOther = Schema.Struct({
@@ -602,7 +615,7 @@ export const PullRequestMergeability = GraphQL.query("PullRequestMergeability", 
   result: Schema.Struct({
     /** Lookup nodes by a list of IDs. */
     nodes: Schema.Array(Schema.NullOr(Schema.Union([
-      NodesPullRequest,
+      PullRequestMergeabilityNodesPullRequest,
       NodeOther
     ])))
   })
@@ -610,6 +623,61 @@ export const PullRequestMergeability = GraphQL.query("PullRequestMergeability", 
 export declare namespace PullRequestMergeability {
   export type Variables = typeof PullRequestMergeability.variables.Type
   export type Result = typeof PullRequestMergeability.result.Type
+}
+
+/** Represents a Git commit. */
+export const NodesPotentialMergeCommitCommit = Schema.Struct({
+  /** Check and Status rollup information for this commit. */
+  statusCheckRollup: Schema.NullOr(ReportedChecks)
+})
+export interface NodesPotentialMergeCommitCommit extends Schema.Struct.Type<typeof NodesPotentialMergeCommitCommit.fields> {}
+
+/** A repository pull request. */
+export const PullRequestReportedChecksNodesPullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID,
+  /** Identifies the state of the pull request. */
+  state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
+  /** Check and Status rollup information for the PR's head ref. */
+  statusCheckRollup: Schema.NullOr(ReportedChecks),
+  /**
+   * The commit that GitHub automatically generated to test if this pull request
+   * could be merged. This field will not return a value if the pull request is
+   * merged, or if the test merge commit is still being generated. See the
+   * `mergeable` field for more details on the mergeability of the pull request.
+   */
+  potentialMergeCommit: Schema.NullOr(NodesPotentialMergeCommitCommit)
+})
+export interface PullRequestReportedChecksNodesPullRequest extends Schema.Struct.Type<typeof PullRequestReportedChecksNodesPullRequest.fields> {}
+
+/** `query PullRequestReportedChecks` */
+export const PullRequestReportedChecks = GraphQL.query("PullRequestReportedChecks", {
+  document: {
+    variables: [
+      { name: "ids", body: "[ID!]!" }
+    ],
+    selections: [
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on PullRequest{id state statusCheckRollup{...ReportedChecks}potentialMergeCommit{statusCheckRollup{...ReportedChecks}}}}"] }
+    ],
+    fragments: [
+      { name: "ReportedChecks", body: ["on StatusCheckRollup{state contexts(first:100){nodes{__typename...on CheckRun{name}...on StatusContext{context}}pageInfo{hasNextPage}}}"] }
+    ]
+  },
+  variables: {
+    ids: Schema.Array(Shared.ID)
+  },
+  result: Schema.Struct({
+    /** Lookup nodes by a list of IDs. */
+    nodes: Schema.Array(Schema.NullOr(Schema.Union([
+      PullRequestReportedChecksNodesPullRequest,
+      NodeOther
+    ])))
+  })
+})
+export declare namespace PullRequestReportedChecks {
+  export type Variables = typeof PullRequestReportedChecks.variables.Type
+  export type Result = typeof PullRequestReportedChecks.result.Type
 }
 
 /** A repository pull request. */
@@ -876,4 +944,4 @@ export declare namespace DiffFileEntry {
 }
 
 /** Every operation in pullRequestBatches.graphql. */
-export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, DiffFileEntry)
+export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestReportedChecks, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, DiffFileEntry)

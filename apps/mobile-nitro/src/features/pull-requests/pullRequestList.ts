@@ -1,7 +1,9 @@
 import {
+  PR_LIST_PAGE_SIZE,
   pullRequestListKey,
   sortByUpdatedAtDesc,
   type PullRequestListControls,
+  type PullRequestListPages,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
   boundPullRequestFilters,
@@ -13,14 +15,21 @@ import type {
   PullRequestDiffStat,
   PullRequestListEntry,
   PullRequestListInput,
-  PullRequestListResult,
   PullRequestListStatsInput,
 } from "@t3tools/contracts/pullRequest";
 
-export { pullRequestListKey };
-
-export const PR_LIST_PAGE_SIZE = 30;
-const PR_LIST_MAX_LIMIT = 500;
+export {
+  PR_LIST_PAGE_SIZE,
+  appendPullRequestListPage,
+  mergePullRequestListEntries,
+  nextPullRequestListInput,
+  pullRequestListHead,
+  pullRequestListKey,
+  reloadPullRequestListInput,
+  reloadedPullRequestListPages,
+  shownPullRequestListPages,
+  type PullRequestListPages,
+} from "@t3tools/client-runtime/pull-request-list";
 
 export type EnvironmentPullRequestListEntry = PullRequestListEntry & {
   readonly environmentId: EnvironmentId;
@@ -138,56 +147,6 @@ export function withShownPullRequestStats(
   return changed ? next : entries;
 }
 
-export function mergePullRequestListEntries(
-  previous: ReadonlyArray<PullRequestListEntry>,
-  incoming: ReadonlyArray<PullRequestListEntry>,
-): ReadonlyArray<PullRequestListEntry> {
-  const entries = new Map<string, PullRequestListEntry>();
-  for (const entry of previous) {
-    entries.set(pullRequestListKey(entry), entry);
-  }
-  for (const entry of incoming) {
-    const key = pullRequestListKey(entry);
-    const held = entries.get(key);
-    if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
-  }
-  return sortByUpdatedAtDesc([...entries.values()]);
-}
-
-export interface PullRequestListPages {
-  readonly head: PullRequestListResult;
-  readonly entries: ReadonlyArray<PullRequestListEntry>;
-  readonly nextCursors: PullRequestListResult["nextCursors"];
-  readonly truncated: boolean;
-  readonly limit: number;
-  readonly continued: boolean;
-}
-
-export function pullRequestListHead(
-  previous: PullRequestListPages | null,
-  head: PullRequestListResult,
-): PullRequestListPages {
-  if (previous?.head === head) return previous;
-  return previous?.continued
-    ? { ...previous, head, entries: mergePullRequestListEntries(previous.entries, head.entries) }
-    : {
-        head,
-        entries: head.entries,
-        nextCursors: head.nextCursors,
-        truncated: head.truncated,
-        limit: PR_LIST_PAGE_SIZE,
-        continued: false,
-      };
-}
-
-/** The recorded pages with the current list head on top; before any answer is recorded, the head alone. */
-export function shownPullRequestListPages(
-  recorded: PullRequestListPages | null,
-  head: PullRequestListResult | null,
-): PullRequestListPages | null {
-  return head ? pullRequestListHead(recorded, head) : recorded;
-}
-
 /**
  * The head query input: fixed `limit: PR_LIST_PAGE_SIZE` so the persisted head cache key stays
  * stable across pagination, with query qualifiers (`author:`, `label:`, `is:draft`) layered on top.
@@ -204,33 +163,6 @@ export function pullRequestListInput(
     limit: PR_LIST_PAGE_SIZE,
     ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
     ...(parsed.text ? { query: parsed.text } : {}),
-  };
-}
-
-export function nextPullRequestListInput(
-  pages: PullRequestListPages,
-  input: PullRequestListInput,
-): PullRequestListInput | null {
-  if (Object.keys(pages.nextCursors).length > 0) {
-    return { ...input, limit: PR_LIST_PAGE_SIZE, cursors: pages.nextCursors };
-  }
-  return pages.truncated && pages.limit < PR_LIST_MAX_LIMIT
-    ? { ...input, limit: Math.min(pages.limit + PR_LIST_PAGE_SIZE, PR_LIST_MAX_LIMIT) }
-    : null;
-}
-
-export function appendPullRequestListPage(
-  previous: PullRequestListPages,
-  page: PullRequestListResult,
-  input: PullRequestListInput,
-): PullRequestListPages {
-  return {
-    ...previous,
-    entries: mergePullRequestListEntries(previous.entries, page.entries),
-    nextCursors: page.nextCursors,
-    truncated: page.truncated,
-    limit: input.limit ?? PR_LIST_PAGE_SIZE,
-    continued: true,
   };
 }
 

@@ -71,7 +71,7 @@ import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubPullRequestLists from "./gitHubPullRequestLists.ts";
 import {
   PullRequestBatchesGraphQLGroup,
-  type NodesPullRequest,
+  type PullRequestMergeabilityNodesPullRequest as NodesPullRequest,
 } from "./pullRequestBatches.graphql.ts";
 import {
   PullRequestMutationsGraphQLGroup,
@@ -115,7 +115,9 @@ import {
   LenientPullRequestSearchLegacy,
   LenientPullRequestSearchWithStacks,
   pageRows,
+  hasUnreportedRequiredCheck,
   pullRequestLookup,
+  requiredCheckNames,
   toLabelCandidates,
   toRepositoryAuthors,
   toRepositoryReferences,
@@ -577,6 +579,8 @@ const FILES_VIEWED_PER_REQUEST = 100;
 const NODE_ID_CACHE_CAPACITY = 128;
 const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
 const SEARCH_SLICE_ROWS = 25;
+const REQUIRED_CHECKS_ROWS_PER_REQUEST = 10;
+const REQUIRED_CHECKS_TIMEOUT = Duration.seconds(3);
 
 const REVIEW_THREAD_PAGES = 10;
 const CHECK_CONTEXT_PAGES = 10;
@@ -1290,7 +1294,13 @@ function resolveGitHubMergeMethod(
 
 interface MergeRuleRef {
   readonly rules?: PullRequestMergeRules | null | undefined;
-  readonly refUpdateRule?: { readonly requiresLinearHistory: boolean } | null | undefined;
+  readonly refUpdateRule?:
+    | {
+        readonly requiresLinearHistory: boolean;
+        readonly requiredStatusCheckContexts?: ReadonlyArray<string | null> | null;
+      }
+    | null
+    | undefined;
 }
 
 // graphqlgen omits introspection fields. GHES 3.12 added this type alongside review
@@ -2163,6 +2173,115 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
+  // Most branches require no check, and their rows then cost no further read.
+  const requiredChecksByBranch = yield* Cache.make({
+    capacity: 256,
+    timeToLive: "5 minutes",
+    lookup: (_key: string) => Effect.succeed<ReadonlyArray<string>>([]),
+  });
+  // A check that reported stays reported until a push, which moves `updatedAt`.
+  const reportedRequiredChecks = yield* Cache.make({
+    capacity: 1024,
+    lookup: (_key: string) => Effect.void,
+  });
+
+  /**
+   * GitHub's rollup is green while a required check has never reported, where the pull request's
+   * own page says pending. Only green open rows on a branch that requires checks are read again,
+   * after the list, so nothing is asked about a pull request this host and account did not list.
+   * A row that cannot be settled keeps the rollup's answer.
+   */
+  const withRequiredChecks = Effect.fn("GitHubPullRequestApi.withRequiredChecks")(function* <
+    Item extends GitHubPullRequestListItem,
+  >(
+    input: { readonly cwd: string; readonly host: string },
+    items: ReadonlyArray<Item>,
+    repositoryOf: (item: Item) => string,
+  ) {
+    const green = items.flatMap((item) =>
+      item.state === "open" && item.checksState === "passing" && item.nodeId !== undefined
+        ? [{ item, nodeId: item.nodeId }]
+        : [],
+    );
+    if (input.host.toLowerCase() !== "github.com" || green.length === 0) return items;
+    const target = { ...input, operation: "listRequiredChecks" };
+    const unread = (error: { readonly _tag: string }) =>
+      Effect.logWarning("Pull request required checks enrichment failed", {
+        operation: target.operation,
+        host: input.host,
+        error: error._tag,
+      });
+    const host = normalizeHost(input.host);
+    const { fingerprint } = yield* api.credential(host);
+    const scope = `${fingerprint}\0${host}`;
+    const branchKey = (item: Item) =>
+      `${scope}\0${repositoryOf(item).toLowerCase()}\0${item.baseBranch}`;
+    const required = new Map(
+      yield* Effect.forEach(
+        new Map(green.map(({ item }) => [branchKey(item), item])),
+        ([key, item]) =>
+          Cache.getOption(requiredChecksByBranch, key).pipe(
+            Effect.flatMap(
+              Option.match({
+                onSome: (names) => Effect.succeed(names),
+                onNone: () =>
+                  readBranchRules(
+                    { ...target, repository: repositoryOf(item) },
+                    item.baseBranch,
+                  ).pipe(
+                    Effect.map(({ ref, rules }) => [...requiredCheckNames({ ...ref, rules })]),
+                    Effect.tap((names) => Cache.set(requiredChecksByBranch, key, names)),
+                    Effect.catch((error) => unread(error).pipe(Effect.as([]))),
+                  ),
+              }),
+            ),
+            Effect.map((names) => [key, names] as const),
+          ),
+        { concurrency: "unbounded" },
+      ),
+    );
+    const unsettled = yield* Effect.filter(
+      green.flatMap(({ item, nodeId }) => {
+        const names = required.get(branchKey(item)) ?? [];
+        const key = `${scope}\0${nodeId}\0${item.updatedAt}\0${names.join("\n")}`;
+        return names.length === 0 ? [] : [{ nodeId, names, key }];
+      }),
+      ({ key }) => Effect.map(Cache.has(reportedRequiredChecks, key), (reported) => !reported),
+    );
+    if (unsettled.length === 0) return items;
+    // GitHub takes about as long as it has rows to resolve, so the rows are read side by side.
+    const answers = yield* Effect.forEach(
+      Arr.chunksOf(unsettled, REQUIRED_CHECKS_ROWS_PER_REQUEST),
+      (rows) =>
+        client
+          .PullRequestReportedChecks({ ids: rows.map(({ nodeId }) => nodeId) }, { partial: true })
+          .pipe(
+            graphql(target),
+            Effect.map(({ data }) => data.nodes),
+            Effect.timeout(REQUIRED_CHECKS_TIMEOUT),
+            Effect.catch((error) => unread(error).pipe(Effect.as([]))),
+          ),
+      { concurrency: "unbounded" },
+    );
+    const answered = new Map(
+      answers
+        .flat()
+        .flatMap((node) => (node?.__typename === "PullRequest" ? [[node.id, node] as const] : [])),
+    );
+    const pending = new Set<string>();
+    for (const { nodeId, names, key } of unsettled) {
+      const node = answered.get(nodeId);
+      const unreported = node && hasUnreportedRequiredCheck(names, node);
+      if (unreported === false) yield* Cache.set(reportedRequiredChecks, key, undefined);
+      else if (unreported) pending.add(nodeId);
+    }
+    return items.map((item) =>
+      item.nodeId !== undefined && pending.has(item.nodeId)
+        ? { ...item, checksState: "pending" as const }
+        : item,
+    );
+  });
+
   const readHeadChecks = (subject: {
     readonly owner: string;
     readonly name: string;
@@ -2875,6 +2994,11 @@ export const make = Effect.gen(function* () {
               Effect.map((items) => ({ ...batch, items })),
             ),
         ),
+        Effect.flatMap((batch) =>
+          withRequiredChecks(input, batch.items, () => input.repository).pipe(
+            Effect.map((items) => ({ ...batch, items })),
+          ),
+        ),
       );
       // GitHub answers a private repository the token cannot see as missing, and its error names
       // the credential that request carried. A personal credential is pinned for the whole
@@ -2964,7 +3088,11 @@ export const make = Effect.gen(function* () {
           !seenAt.has(`${item.repository.trim().toLowerCase()}#${item.number}`),
       );
       return {
-        items: items.slice(0, input.limit),
+        items: yield* withRequiredChecks(
+          input,
+          items.slice(0, input.limit),
+          (item) => item.repository,
+        ),
         truncated:
           truncated || endedShort || rawCount - (rawItems.length - items.length) > input.limit,
       };

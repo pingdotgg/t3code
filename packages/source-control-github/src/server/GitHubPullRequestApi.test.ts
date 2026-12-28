@@ -1649,7 +1649,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
       mockedExecute.mockImplementation((call) => {
         assert(call.kind === "graphql");
         const operation = call.operationName?.replace("PullRequestSearch", "");
-        asked.push(operation);
+        // Green rows also ask for their branch's required checks, which is not a search.
+        if (call.operationName?.startsWith("PullRequestSearch")) asked.push(operation);
         // The first row stands for all that `moved` brings along.
         const search = { pageInfo: lastPage, nodes: [row(1), row(2)] };
         const body = encodeJson({ data: { search, moved: { nodes: [row(1)] } } });
@@ -1712,40 +1713,77 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("does not list checks as passing while a required check has not reported", () =>
     Effect.gen(function* () {
-      const rollup = {
-        state: "SUCCESS",
-        contexts: {
-          nodes: [checkRun({ name: "Label", conclusion: "SUCCESS" })],
-          pageInfo: lastPage,
-        },
-      };
-      mockedExecute.mockReturnValue(
-        Effect.succeed(
-          searchPage([
+      const answer = (...reported: ReadonlyArray<string>) =>
+        route(
+          [
+            "PullRequestSearch",
             {
-              ...searchItem(7, "acme/web", "2026-07-03T00:00:00Z"),
-              state: "OPEN",
-              baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule("Check")]) },
-              potentialMergeCommit: null,
-              statusCheckRollup: rollup,
-              commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
-              stack: null,
-              stackEntry: null,
+              data: {
+                search: {
+                  pageInfo: lastPage,
+                  nodes: [
+                    {
+                      ...searchItem(7, "acme/guarded", "2026-07-03T00:00:00Z"),
+                      statusCheckRollup: { state: "SUCCESS" },
+                      stack: null,
+                      stackEntry: null,
+                    },
+                  ],
+                },
+              },
             },
-          ]),
-        ),
-      );
+          ],
+          [
+            "PullRequestBaseMergeRules",
+            branchMergeRules(branchRules([requiredChecksRule("Check")])),
+          ],
+          [
+            "PullRequestReportedChecks",
+            {
+              data: {
+                nodes: [
+                  {
+                    __typename: "PullRequest",
+                    id: "PR_7",
+                    state: "OPEN",
+                    statusCheckRollup: {
+                      state: "SUCCESS",
+                      contexts: {
+                        nodes: reported.map((name) => checkRun({ name, conclusion: "SUCCESS" })),
+                        pageInfo: lastPage,
+                      },
+                    },
+                    potentialMergeCommit: null,
+                  },
+                ],
+              },
+            },
+          ],
+        );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const batch = yield* cli.searchPullRequests({
-        cwd: "/w",
-        host: "github.com",
-        repositories: ["acme/web"],
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-        limit: 10,
-      });
-      expect(batch.items.map((item) => item.checksState)).toEqual(["pending"]);
+      const listed = cli
+        .searchPullRequests({
+          cwd: "/w",
+          host: "github.com",
+          repositories: ["acme/guarded"],
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 10,
+        })
+        .pipe(Effect.map((batch) => batch.items.map((item) => item.checksState)));
+
+      answer("Label");
+      expect(yield* listed).toEqual(["pending"]);
+      answer("Label", "Check");
+      expect(yield* listed).toEqual(["passing"]);
+      expect(yield* listed).toEqual(["passing"]);
+      // The rules are read once, and a row whose required checks all reported is not read again.
+      expect(variablesOf("PullRequestBaseMergeRules")).toHaveLength(1);
+      expect(variablesOf("PullRequestReportedChecks")).toEqual([
+        { ids: ["PR_7"] },
+        { ids: ["PR_7"] },
+      ]);
     }),
   );
 

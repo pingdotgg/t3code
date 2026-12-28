@@ -56,11 +56,18 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  executeAtomQuery,
   queryPersistenceKey,
   type QueryAnswerHandler,
   revalidateOnMount,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import {
+  reloadPullRequestListInput,
+  reloadedPullRequestListPages,
+  shownPullRequestListPages,
+  type PullRequestListPages,
+} from "../pullRequestList.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
@@ -246,6 +253,51 @@ export function pullRequestPendingEditsFor(
 
 export function pullRequestHostAnswer<A>(reader: Atom.Atom<A>): Atom.Atom<A> {
   return (uneditedReaders.get(reader) ?? reader) as Atom.Atom<A>;
+}
+
+/**
+ * A refreshed head only vouches for a list's first page. Reads again, in one request per list,
+ * everything loaded past it, so a row merged or closed on a later page leaves and the others show
+ * their current status.
+ */
+export async function reloadStalePullRequestListPages<
+  Target extends { readonly input: PullRequestListInput },
+>(
+  registry: AtomRegistry.AtomRegistry,
+  targets: ReadonlyArray<Target>,
+  atoms: {
+    readonly list: (
+      target: Target,
+    ) => Atom.Atom<AsyncResult.AsyncResult<PullRequestListResult, unknown>>;
+    readonly pages: (target: Target) => Atom.Writable<PullRequestListPages | null>;
+  },
+  signal: AbortSignal,
+): Promise<void> {
+  const shown = (target: Target) =>
+    shownPullRequestListPages(
+      registry.get(atoms.pages(target)),
+      AsyncResult.getOrElse(registry.get(pullRequestHostAnswer(atoms.list(target))), () => null),
+    );
+  await Promise.all(
+    targets.map(async (target) => {
+      const stale = shown(target);
+      if (!stale?.stale) return;
+      const input = reloadPullRequestListInput(stale, target.input);
+      const response = await executeAtomQuery(
+        registry,
+        pullRequestHostAnswer(atoms.list({ ...target, input })),
+        { signal, refresh: true, reportFailure: false },
+      );
+      const pages = shown(target);
+      // An environment that could not read a project answers without its rows, which are kept.
+      if (signal.aborted || response._tag === "Failure" || response.value.errors.length > 0) return;
+      if (pages)
+        registry.set(
+          atoms.pages(target),
+          reloadedPullRequestListPages(pages, response.value, input),
+        );
+    }),
+  );
 }
 
 function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) {

@@ -13,6 +13,8 @@ import {
   pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
+  reloadPullRequestListInput,
+  reloadedPullRequestListPages,
   scopedPullRequestListKey,
 } from "./pullRequestList";
 
@@ -118,6 +120,41 @@ describe("mobile PR list pagination", () => {
     // #3 merged on the host, so the open list's head now reaches down to #2.
     const refreshed = pullRequestListHead(continued, page([entry(4), entry(2)], { repo: "next" }));
     expect(refreshed.entries.map((row) => row.number)).toEqual([4, 2, 1]);
+  });
+  it("keeps another repository's later pages when a head refreshes", () => {
+    const other = { repository: "org/other" };
+    const first = pullRequestListHead(null, page([entry(9), entry(8)], { repo: "first" }));
+    const continued = appendPullRequestListPage(first, page([entry(5, other)]), {
+      state: "open",
+      cursors: first.nextCursors,
+    });
+    const refreshed = pullRequestListHead(continued, page([entry(9), entry(2)]));
+    expect(refreshed.entries.map((row) => row.number)).toEqual([9, 5, 2]);
+    expect(refreshed.stale).toBe(true);
+  });
+  it("reads the loaded pages again after a head refresh and drops the rows that left", () => {
+    const first = pullRequestListHead(null, page([entry(4), entry(3)], { repo: "first" }));
+    const continued = appendPullRequestListPage(first, page([entry(2), entry(1)]), {
+      state: "open",
+      cursors: first.nextCursors,
+    });
+    const stale = pullRequestListHead(continued, page([entry(4), entry(3)], { repo: "next" }));
+    const input = reloadPullRequestListInput(stale, { state: "open", limit: PR_LIST_PAGE_SIZE });
+    expect(input).toEqual({ state: "open", limit: PR_LIST_PAGE_SIZE });
+    // #2 merged on the host: it was on the second page, which the head says nothing about.
+    const reloaded = reloadedPullRequestListPages(
+      stale,
+      page([entry(4), entry(3), entry(1, { checksState: "failing" })], { repo: "after" }),
+      input,
+    );
+    expect(reloaded.entries.map((row) => [row.number, row.checksState])).toEqual([
+      [4, undefined],
+      [3, undefined],
+      [1, "failing"],
+    ]);
+    expect(reloaded.stale).toBeUndefined();
+    expect(reloaded.nextCursors).toEqual({ repo: "after" });
+    expect(pullRequestListHead(reloaded, stale.head)).toBe(reloaded);
   });
 });
 
