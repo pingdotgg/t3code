@@ -7,6 +7,8 @@ export function deriveMenuHorizontalPlacement(input: {
   readonly overlayWidth: number;
   readonly desiredWidth: number;
   readonly margin: number;
+  /** Keeps a menu at the start of an anchor that fills most of the width, such as a title. */
+  readonly startAligned?: boolean;
   /** In the overlay's coordinates. */
   readonly hinge: VerticalHinge | null;
 }) {
@@ -18,8 +20,12 @@ export function deriveMenuHorizontalPlacement(input: {
     else start = input.hinge.x + input.hinge.width;
   }
   const width = Math.min(input.desiredWidth, Math.max(0, end - start - 2 * input.margin));
+  // A menu over a whole row belongs to the value at the row's end.
+  const overRow = input.startAligned !== true && input.anchorWidth > (end - start) / 2;
   const preferredLeft =
-    center <= (start + end) / 2 ? input.anchorX : input.anchorX + input.anchorWidth - width;
+    center <= (start + end) / 2 && !overRow
+      ? input.anchorX
+      : input.anchorX + input.anchorWidth - width;
   const left = Math.min(Math.max(preferredLeft, start + input.margin), end - width - input.margin);
   return { left, width };
 }

@@ -26,6 +26,7 @@ export function Sheet(props: SheetProps) {
       isOpen={isOpen}
       detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
       prefersGrabberVisible={false}
+      preferredCornerRadius={36}
       // Back and a swipe leave the pushed page first.
       preventNativeDismiss={
         props.dismissDisabled || page !== undefined || props.onCloseRequest !== undefined
@@ -57,7 +58,7 @@ export function Sheet(props: SheetProps) {
                 hideBottomBorder
                 {...(confirm
                   ? { confirm, onClose: close, closeAccessibilityLabel: gt`Cancel` }
-                  : { onBack: close })}
+                  : { onClose: close })}
               />
             )}
             <ScreenContent avoidsKeyboard={confirm !== undefined || page?.confirm !== undefined}>
@@ -77,10 +78,6 @@ export function Sheet(props: SheetProps) {
                 ))}
               </SheetOpenContext>
             </ScreenContent>
-            <View
-              pointerEvents="none"
-              className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
-            />
           </View>
         </RoutedFormSheetContext>
       </BottomSheetContext>

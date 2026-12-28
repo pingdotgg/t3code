@@ -158,6 +158,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const titleMenu = props.titleMenu?.items;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
+      startAligned
       // The popup retains its submenu until the available actions or their date change.
       key={titleMenu
         .flatMap((item) =>

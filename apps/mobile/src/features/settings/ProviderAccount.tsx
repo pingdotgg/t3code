@@ -33,6 +33,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { RowButton } from "../../components/ui/RowButton";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { Menu } from "../../components/ui/Menu";
 import { Progress } from "../../components/ui/Progress";
@@ -358,8 +359,8 @@ export function ProviderAccount({
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
   ) : install?.kind === "offer" && !active ? (
-    <ControlPill
-      variant="primary"
+    <RowButton
+      primary
       label={
         install.retry
           ? gt({ context: "verb, installs again after it failed" })`Retry`
@@ -370,8 +371,7 @@ export function ProviderAccount({
       onPress={() => void run(() => startInstall(target))}
     />
   ) : install?.kind === "running" && install.operationId !== null ? (
-    <ControlPill
-      variant="pill"
+    <RowButton
       label={gt`Cancel`}
       accessibilityLabel={gt`Cancel installing ${{ provider: providerName }}`}
       onPress={() => {
@@ -380,10 +380,9 @@ export function ProviderAccount({
       }}
     />
   ) : documentationUrl && !signOutOfAgent ? (
-    <ControlPill variant="pill" label={gt`Docs`} onPress={() => openDocs(documentationUrl)} />
+    <RowButton label={gt`Docs`} onPress={() => openDocs(documentationUrl)} />
   ) : active && state?.flowId ? (
-    <ControlPill
-      variant="pill"
+    <RowButton
       label={gt`Cancel`}
       accessibilityLabel={gt`Cancel ${{ provider: name }} sign-in`}
       disabled={disabled}
@@ -411,15 +410,15 @@ export function ProviderAccount({
       actions={[...methodActions, ...removeActions]}
       onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
     >
-      <ControlPill
-        variant="primary"
+      <RowButton
+        primary
         label={gt`Sign in`}
         accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
       />
     </Menu>
   ) : canSignIn && !signedIn ? (
-    <ControlPill
-      variant="primary"
+    <RowButton
+      primary
       label={usesCredentials ? gt`Connect` : gt`Sign in`}
       accessibilityLabel={
         usesCredentials
