@@ -215,8 +215,13 @@ function repositoryPathOf(canonicalKey: string, remoteUrl: string): string {
 // A leading `-` on the user or host would be read by ssh as an option.
 const SSH_REMOTE = /^((?:ssh:\/\/)?)((?:[^-@/:][^@/:]*@)?)([A-Za-z0-9][A-Za-z0-9._-]*)([:/].*)$/su;
 const SSH_HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/u;
-const SSH_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
+// `@`, `/`, `:` and spaces would change how the URL splits.
+const SSH_USER = /^[^-@/:\s][^@/:\s]*$/u;
 const IPV4 = /^[\d.]+$/u;
+
+// Git decodes `%XX` in an ssh:// URL but sends an scp login and path as typed, and a URL parser
+// reads `#` and `?` as delimiters.
+const escapeForUrl = (text: string) => text.replace(/[%#?]/gu, encodeURIComponent);
 
 // Points an SSH remote at the host its ssh config alias (`Host github.com-personal`) stands for:
 // `keyUrl` keys the repository, and `cloneUrl` adds the alias's port so it clones anywhere.
@@ -258,7 +263,9 @@ export const sshResolvedRemoteUrls = Effect.fn("RepositoryIdentityResolver.sshRe
       return unresolved;
     }
     const configUser = config.get("user") ?? "";
-    const login = user || (SSH_LOGIN.test(configUser) ? `${configUser}@` : "");
+    const configLogin = SSH_USER.test(configUser) ? `${configUser}@` : "";
+    const uriLogin = scheme !== "" && user !== "" ? user : escapeForUrl(user || configLogin);
+    const login = scheme === "" ? user || configLogin : uriLogin;
     const port = config.get("port") ?? "22";
     const keyUrl = `${scheme}${login}${hostName}${rest}`;
     // scp syntax cannot carry a port, and an ssh:// URL's own port overrides the config's.
@@ -266,9 +273,9 @@ export const sshResolvedRemoteUrls = Effect.fn("RepositoryIdentityResolver.sshRe
       return { keyUrl, cloneUrl: keyUrl };
     }
     // Forges such as Gitea and GitLab read `/owner/repo` but not `~/owner/repo`, so a relative
-    // scp path becomes absolute. Git decodes `%XX` in a URL path and sends scp paths as typed.
-    const path = scheme === "" ? rest.slice(1).replaceAll("%", "%25").replace(/^\/?/u, "/") : rest;
-    return { keyUrl, cloneUrl: `ssh://${login}${hostName}:${port}${path}` };
+    // scp path becomes absolute.
+    const path = scheme === "" ? escapeForUrl(rest.slice(1)).replace(/^\/?/u, "/") : rest;
+    return { keyUrl, cloneUrl: `ssh://${uriLogin}${hostName}:${port}${path}` };
   },
 );
 

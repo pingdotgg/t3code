@@ -10,6 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const normalizeResolvedPath = (value: string) => value.replaceAll("\\", "/");
@@ -70,14 +71,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       yield* git(plainDir, ["init"]);
       yield* git(plainDir, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
       yield* git(forkDir, ["init"]);
-      yield* git(forkDir, ["remote", "add", "upstream", "gitea:team/repo#2%20.git"]);
+      yield* git(forkDir, ["remote", "add", "upstream", "gitea:team/repo#2?%20.git"]);
       yield* git(forkDir, ["remote", "add", "origin", "ssh://git@github.com-personal/me/repo.git"]);
 
       const runner = yield* ProcessRunner.ProcessRunner;
       // Stands in for these `Host` entries in ~/.ssh/config.
       const sshConfig: Record<string, string> = {
         "github.com-personal": "user git\nhostname github.com\nport 22\n",
-        gitea: "user git\nhostname git.example.com\nport 2222\n",
+        gitea: "user build+ci%41\nhostname git.example.com\nport 2222\n",
       };
       const resolver = yield* RepositoryIdentityResolver.make().pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, {
@@ -109,12 +110,15 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(aliasIdentity?.locator.remoteUrl).toBe("git@github.com-personal:owner/repo.git");
       expect(aliasIdentity?.locator.cloneUrl).toBe("git@github.com:owner/repo.git");
       // A userless remote takes the alias's login, and scp syntax turns into a URL for its port.
-      // The key reads the path as scp sends it, so `#` and `%20` stay part of the name.
-      expect(forkIdentity?.canonicalKey).toBe("git.example.com/team/repo%232%2520");
+      // The key reads the path as scp sends it, so `#`, `?` and `%20` stay part of the name.
+      expect(forkIdentity?.canonicalKey).toBe("git.example.com/team/repo%232%3f%2520");
       expect(forkIdentity?.locator).toMatchObject({
-        remoteUrl: "gitea:team/repo#2%20.git",
-        cloneUrl: "ssh://git@git.example.com:2222/team/repo#2%2520.git",
+        remoteUrl: "gitea:team/repo#2?%20.git",
+        cloneUrl: "ssh://build+ci%2541@git.example.com:2222/team/repo%232%3F%2520.git",
       });
+      expect(
+        sourceControlDefinitions.repositoryKeyFromRemote(forkIdentity?.locator.cloneUrl ?? ""),
+      ).toBe(forkIdentity?.canonicalKey);
       expect(forkIdentity?.origin).toMatchObject({
         canonicalKey: "github.com/me/repo",
         remoteUrl: "ssh://git@github.com-personal/me/repo.git",

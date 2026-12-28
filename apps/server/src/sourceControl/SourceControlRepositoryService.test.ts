@@ -527,7 +527,18 @@ it.effect.each([
     "git@github.com:me/repo.git",
     "git@github.com:me/repo.git",
   ],
-] as const)("%s", ([, sshConfig, remoteUrl, resolvedRemoteUrl, cloneUrl]) =>
+  [
+    "keeps the protocol a provider lookup picked",
+    undefined,
+    {
+      provider: SourceControlProviderKind.make("github"),
+      repository: "octocat/t3code",
+      protocol: "https",
+    },
+    CLONE_URLS.sshUrl,
+    CLONE_URLS.url,
+  ],
+] as const)("%s", ([, sshConfig, remote, resolvedRemoteUrl, cloneUrl]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -535,7 +546,7 @@ it.effect.each([
     const result = yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       return yield* service.prepareClone({
-        remoteUrl,
+        ...(typeof remote === "string" ? { remoteUrl: remote } : remote),
         resolvedRemoteUrl,
         destinationPath: path.join(parent, "repo"),
       });

@@ -385,7 +385,9 @@ export const make = Effect.gen(function* () {
 
     // Only this machine knows whether its ssh config has the alias, with its own identity. A login
     // the URL leaves to ssh config is each machine's own, so only the endpoint has to match.
+    // A provider lookup picks its own URL and protocol, so it skips this.
     if (
+      !repository &&
       remoteUrl &&
       input.resolvedRemoteUrl &&
       withoutSshLogin(
