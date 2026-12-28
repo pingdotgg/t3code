@@ -11,6 +11,21 @@ const decodeHistory = Schema.decodeEffect(History);
 const MAX_BUILDS = 64;
 const MAX_PER_THREAD = 12;
 
+// Older builds restarted the parent clock during recovery. A shared lane start
+// distinguishes that correction from a separate attempt using the same build ID.
+function reconcileHistory(rows: readonly ProgressTaskSnapshot[]) {
+  const completed = new Set<string>();
+  return rows.filter((row) => {
+    const build = row.id.slice(row.startedAt.length + 1);
+    const key = (lane: ProgressTaskSnapshot["lanes"][number]) =>
+      JSON.stringify([row.threadId, build, lane.id, lane.startedAt]);
+    if (row.state === "completed") {
+      for (const lane of row.lanes) completed.add(key(lane));
+    }
+    return row.state !== "error" || !row.lanes.some((lane) => completed.has(key(lane)));
+  });
+}
+
 export const makeProgressHistory = Effect.fn("ProgressHistory.make")(function* (stateDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -18,6 +33,7 @@ export const makeProgressHistory = Effect.fn("ProgressHistory.make")(function* (
   const dirty = yield* Queue.sliding<void>(1);
   let builds: readonly ProgressTaskSnapshot[] = yield* fs.readFileString(file).pipe(
     Effect.flatMap(decodeHistory),
+    Effect.map(reconcileHistory),
     Effect.orElseSucceed(() => []),
   );
   const save = Effect.fn("ProgressHistory.save")(function* () {
@@ -32,6 +48,15 @@ export const makeProgressHistory = Effect.fn("ProgressHistory.make")(function* (
   );
 
   return {
+    reopen(task: ProgressTaskSnapshot) {
+      const id = task.startedAt + "/" + task.id;
+      const remaining = builds.filter(
+        (item) => item.threadId !== task.threadId || item.id !== id || item.state !== "error",
+      );
+      if (remaining.length === builds.length) return;
+      builds = remaining;
+      Queue.offerUnsafe(dirty, undefined);
+    },
     record(task: ProgressTaskSnapshot) {
       if (!task.threadId || (task.state !== "completed" && task.state !== "error")) return;
       // A terminal can contain arbitrary command text. Only keep the short labels and measurements.

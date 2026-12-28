@@ -124,14 +124,38 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
     prune(nowMs);
     const prior = tasks.get(input.id);
+    const resuming =
+      prior?.snapshot.state === "error" &&
+      (input.threadId === undefined || input.threadId === prior.snapshot.threadId) &&
+      prior.snapshot.lanes.some(
+        (lane) =>
+          lane.state === "error" &&
+          (lane.id === input.laneId ||
+            input.lanes?.some((next) => next.id === lane.id && next.state !== "error")),
+      );
     const fresh =
       prior &&
+      !resuming &&
       (isComplete(prior.snapshot) || prior.snapshot.state === "error") &&
       input.state !== "completed" &&
       input.state !== "error" &&
       (input.percent ?? 0) < 100;
     const existing = fresh ? undefined : prior;
-    const previous = existing?.snapshot;
+    // A corrected lane belongs to the same attempt, including its completed siblings and start time.
+    const previous =
+      resuming && existing
+        ? {
+            ...existing.snapshot,
+            state: "normal" as const,
+            percent: null,
+            etaSeconds: null,
+            detail: null,
+            current: null,
+            total: null,
+            rate: null,
+            rateUnit: null,
+          }
+        : existing?.snapshot;
     const build = existing?.build ?? { ewma: null, peak: 0 };
     const lanes = existing?.lanes ?? new Map<string, Tracker>();
 
@@ -162,6 +186,8 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
         report.state ??
         (isExactlyDone ? "completed" : percent == null ? "indeterminate" : "normal");
       const running = state === "normal" || state === "indeterminate";
+      const corrected = prev?.state === "error" && state !== "error";
+      const priorRow = corrected ? undefined : prev;
       const restarting =
         running &&
         (prev?.state === "paused" || prev?.state === "completed" || prev?.state === "error");
@@ -184,21 +210,22 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
             ...report.resources,
             sampledAt: report.resources.sampledAt ?? nowIso,
           }
-        : report.resources === undefined && (report.pid === undefined || report.pid === prev?.pid)
-          ? (prev?.resources ?? null)
+        : report.resources === undefined &&
+            (report.pid === undefined || report.pid === priorRow?.pid)
+          ? (priorRow?.resources ?? null)
           : null;
       return {
         id: report.id,
         label: report.label,
-        detail: report.detail ?? prev?.detail ?? null,
+        detail: report.detail ?? priorRow?.detail ?? null,
         percent,
         state,
-        current: report.current ?? prev?.current ?? null,
-        total: report.total ?? prev?.total ?? null,
-        unit: report.unit ?? prev?.unit ?? null,
-        rate: report.rate === undefined ? (prev?.rate ?? null) : report.rate,
-        rateUnit: report.rateUnit ?? prev?.rateUnit ?? null,
-        pid: report.pid === undefined ? (prev?.pid ?? null) : report.pid,
+        current: report.current ?? priorRow?.current ?? null,
+        total: report.total ?? priorRow?.total ?? null,
+        unit: report.unit ?? priorRow?.unit ?? null,
+        rate: report.rate === undefined ? (priorRow?.rate ?? null) : report.rate,
+        rateUnit: report.rateUnit ?? priorRow?.rateUnit ?? null,
+        pid: report.pid === undefined ? (priorRow?.pid ?? null) : report.pid,
         resources: withPeak(resources, tracker),
         etaSeconds:
           state === "completed"
@@ -254,6 +281,8 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     };
     tasks.set(input.id, { snapshot, build, lanes, updatedAtMs: nowMs });
     const result = summarizeBuild(snapshot, build, nowMs);
+    if (resuming && result.state !== "error" && result.state !== "completed")
+      history.reopen(snapshot);
     if (result.state === "completed" || (snapshot.state === "error" && !input.laneId)) {
       const peak = (row: ProgressLaneSnapshot, tracker: Tracker) =>
         tracker.peak

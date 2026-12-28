@@ -201,6 +201,47 @@ it.effect("uses fresh reports before falling back to cached Linux process sample
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("retries a failed lane in place and replaces the failed history entry on recovery", () =>
+  Effect.gen(function* () {
+    const svc = yield* ProgressReporterService.ProgressReporterService;
+    const build = { id: "release", label: "Release", threadId: "retry-thread" };
+    const history = () => svc.listTasks({ threadId: build.threadId, includeHistory: true });
+    const failed = yield* svc.reportHttp({
+      ...build,
+      state: "error",
+      detail: "Build failed",
+      lanes: [
+        { id: "linux", label: "Linux", state: "completed" },
+        {
+          id: "mac",
+          label: "Mac",
+          state: "error",
+          detail: "Connection lost",
+          pid: 1234,
+          current: 3,
+          total: 4,
+        },
+      ],
+    });
+    assert.strictEqual((yield* history()).tasks.length, 1);
+    yield* TestClock.adjust("1 second");
+    const retry = yield* svc.reportHttp({ ...build, laneId: "mac", state: "normal", percent: 0 });
+    assert.strictEqual(retry.startedAt, failed.startedAt);
+    assert.strictEqual(retry.state, "normal");
+    assert.isNull(retry.detail);
+    assert.strictEqual(retry.lanes[0]?.state, "completed");
+    assert.isNull(retry.lanes[1]?.detail);
+    assert.isNull(retry.lanes[1]?.pid);
+    assert.isNull(retry.lanes[1]?.current);
+    assert.isEmpty((yield* history()).tasks);
+    yield* svc.reportHttp({ ...build, laneId: "mac", state: "completed", detail: "Accepted" });
+    assert.deepEqual(
+      (yield* history()).tasks.map((t) => t.state),
+      ["completed"],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect(
   "keeps unfinished lanes active, resets reused build ids, and propagates lane errors",
   () =>
