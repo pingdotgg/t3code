@@ -120,10 +120,14 @@ export function issueAssigneeSelection(
   draft: SelectionDraft<IssueAssigneeCandidate>,
 ) {
   const single = detail !== null && singleAssignee(detail);
+  // A refresh can make a pending removal obsolete. Show the same choice that closing would write.
+  const target = single ? issueAssigneesAfterPicks(detail, draft) : null;
   const held = (candidate: IssueAssigneeCandidate) =>
     detail !== null && issueAssigneeHeld(detail, candidate);
   const selected = (candidate: IssueAssigneeCandidate) =>
-    isSelected(draft, candidate.id, single && draft.size > 0 ? false : held(candidate));
+    single
+      ? (target?.includes(candidate.id) ?? held(candidate))
+      : isSelected(draft, candidate.id, held(candidate));
   return {
     selected,
     toggle(candidate: IssueAssigneeCandidate): SelectionDraft<IssueAssigneeCandidate> {

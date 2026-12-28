@@ -50,8 +50,11 @@ describe("issue picker picks", () => {
     const initial = issueAssigneeSelection(detail, emptySelection());
     expect(initial.selected(sam)).toBe(true);
     const cleared = initial.toggle(sam);
+    expect(issueAssigneeSelection(detail, cleared).selected(sam)).toBe(false);
     expect(issueAssigneesAfterPicks(detail, cleared)).toEqual([]);
-    expect(issueAssigneesAfterPicks({ ...detail, assignees: [bob] }, cleared)).toBeNull();
+    const refreshed = { ...detail, assignees: [bob] };
+    expect(issueAssigneesAfterPicks(refreshed, cleared)).toBeNull();
+    expect(issueAssigneeSelection(refreshed, cleared).selected(bob)).toBe(true);
 
     const draft = initial.toggle(alice);
     const picked = issueAssigneeSelection(detail, draft);
