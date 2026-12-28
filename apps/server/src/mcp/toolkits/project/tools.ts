@@ -238,7 +238,9 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     group: Schema.optional(
-      OrchestratorMcpLaunchGroup.annotate({ description: "Omit: join yours. null: ungrouped." }),
+      Schema.NullOr(
+        OrchestratorMcpLaunchGroup.annotate({ description: "Omit: join yours. null: ungrouped." }),
+      ),
     ).annotateKey({ advertiseNull: true }),
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({

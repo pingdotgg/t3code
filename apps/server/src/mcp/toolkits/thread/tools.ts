@@ -94,7 +94,7 @@ const commandTool = {
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
   description:
-    'Omit `threadId` for this thread. A `group` id spans projects and machines. Reuse a group exactly as `t3_thread_list` shows it, or pass a new UUID, a short topic name and `icon` {kind: "lucide", name, color}: a fitting lucide.dev name and a color no group uses. A new name or icon updates one thread: apply it to every member. To organize loose threads, list `allProjects` and group only ungrouped ones. `ungroup` before moving.',
+    'Omit `threadId` for this thread. A `group` id spans projects and machines. Reuse a group\'s id, name and icon exactly as `t3_thread_list` shows them, or pass a new UUID, short topic name and `icon` {kind: "lucide", name, color}: a fitting lucide.dev name and a color no group uses. A new name or icon updates one thread: apply to every member. To organize, list `allProjects` and group only ungrouped threads. `ungroup` before moving.',
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
