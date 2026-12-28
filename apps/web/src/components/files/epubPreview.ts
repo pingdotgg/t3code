@@ -523,6 +523,10 @@ async function readChapter(archive: JSZip, path: string, mime: string): Promise<
   };
 }
 
+const commentRest = /[\s\S]*?\*\//y;
+const doubleQuotedRest = /(?:\\[\s\S]|[^"\\])*"/y;
+const singleQuotedRest = /(?:\\[\s\S]|[^'\\])*'/y;
+
 function cssUnescape(value: string) {
   return value.replace(
     /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/gi,
@@ -1012,10 +1016,23 @@ export async function openEpub(archive: JSZip) {
     async function cssUrls(css: string, base: string) {
       let result = "";
       let end = 0;
-      for (const match of css.matchAll(
-        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi,
-      )) {
-        const raw = match[1] ?? match[2] ?? match[3];
+      // Once a comment or string has no end, no later one of its kind has one either. Searching again
+      // from each opener is quadratic.
+      const unclosed = new Set<string>();
+      const tokens =
+        /(\/\*|["'])|\burl\(\s*(?!\s)(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi;
+      for (let match = tokens.exec(css); match; match = tokens.exec(css)) {
+        const opener = match[1];
+        if (opener) {
+          if (unclosed.has(opener)) continue;
+          const rest =
+            opener === "/*" ? commentRest : opener === '"' ? doubleQuotedRest : singleQuotedRest;
+          rest.lastIndex = tokens.lastIndex;
+          if (rest.test(css)) tokens.lastIndex = rest.lastIndex;
+          else unclosed.add(opener);
+          continue;
+        }
+        const raw = match[2] ?? match[3] ?? match[4];
         if (raw === undefined) continue;
         const href = /^data:/i.test(raw) ? raw : cssUnescape(raw);
         if (href.startsWith("#")) continue;
