@@ -288,7 +288,7 @@ const resolveBaseDir = Effect.fn("dev-runner.resolveBaseDir")(function* (
     return yield* HostProcess.HomeDirectory;
   }
   if (configured?.startsWith("~/") || configured?.startsWith("~\\")) {
-    return path.join(yield* HostProcess.HomeDirectory, configured.slice(2));
+    return path.resolve(path.join(yield* HostProcess.HomeDirectory, configured.slice(2)));
   }
   if (configured) {
     return path.resolve(configured);
