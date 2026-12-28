@@ -160,6 +160,7 @@ import {
   composerDraftKey,
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
+  isQueuedRunEditSaving,
   keptQueuedEditAttachments,
   readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
@@ -609,7 +610,21 @@ export async function insertComposerCitation(
   if (hasQueuedDictationSend(key)) return false;
   const shell = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));
   const parent = subagentCitationParent(shell);
-  const local = !shell || !isProviderNativeSubagentThread(shell.source);
+  const localDraftKey =
+    !shell || !isProviderNativeSubagentThread(shell.source) ? composerDraftKey(ref) : null;
+  const citeHere = () => {
+    if (localDraftKey === null) return false;
+    // A queued run can start and return the composer to the thread draft while the picker is open.
+    if (
+      composerDraftKey(ref) !== localDraftKey ||
+      isQueuedRunEditSaving(ref) ||
+      hasQueuedDictationSend(key)
+    ) {
+      void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+      return false;
+    }
+    return insertLocalCitation(localDraftKey, citation);
+  };
   if (
     parent &&
     readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) &&
@@ -620,15 +635,9 @@ export async function insertComposerCitation(
     const choice = await showAlert(mNow(msg("Cite selection")), "", [
       { title: mNow(msg("Cancel")), style: "cancel" },
       { title: mNow(msg("Cite in parent chat")) },
-      ...(local ? [{ title: mNow(msg("Cite in this chat")) }] : []),
+      ...(localDraftKey !== null ? [{ title: mNow(msg("Cite in this chat")) }] : []),
     ]);
-    if (choice === 2 && local) {
-      if (hasQueuedDictationSend(key)) {
-        void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
-        return false;
-      }
-      return insertLocalCitation(key, citation);
-    }
+    if (choice === 2) return citeHere();
     if (choice !== 1) return false;
     const target = draftKeyOf(parent);
     if (
@@ -658,7 +667,7 @@ export async function insertComposerCitation(
     queueComposerDraft(parent, text, "append");
     return true;
   }
-  return local && insertLocalCitation(key, citation);
+  return citeHere();
 }
 
 function insertLocalCitation(key: string, citation: AssistantCitation) {
@@ -1971,10 +1980,10 @@ export const Composer = memo(function Composer(props: {
       ref={(view) => {
         if (view === null) return;
         draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        citationInserters.set(draftKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
-          citationInserters.delete(composerKey);
+          citationInserters.delete(draftKey);
         };
       }}
       layout={outerLayout}
