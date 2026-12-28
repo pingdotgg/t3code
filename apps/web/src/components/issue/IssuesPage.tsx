@@ -4,10 +4,12 @@ import {
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
+  issueHostTrackers,
   issueMoreFailureForHost,
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  rememberIssueTrackers,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -228,14 +230,22 @@ export function IssuesPage() {
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
-  const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
-  const filterProjects = issueFilterProjects(
-    projects.filter((project) =>
-      capableEnvironments.some((e) => e.environmentId === project.environmentId),
-    ),
-    environmentLabels,
+  const capableEnvironmentIds = new Set(
+    capableEnvironments.map((environment) => environment.environmentId),
   );
+  const capableProjects = projects.filter((project) =>
+    capableEnvironmentIds.has(project.environmentId),
+  );
+  const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
+  const filterProjects = issueFilterProjects(capableProjects, environmentLabels);
   const hiddenProjects = issueProjectKeys(search.hideProjects);
+  const hiddenEnvironmentIds = new Set(
+    filterProjects.length > 0
+      ? filterProjects
+          .filter((project) => hiddenProjects.has(pullRequestProjectKey(project)))
+          .map((project) => project.environmentId)
+      : (search.hideProjects ?? []).map(([environmentId]) => environmentId),
+  );
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
@@ -393,8 +403,20 @@ export function IssuesPage() {
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
   );
 
+  const [rememberedTrackers, setRememberedTrackers] = useState<
+    ReadonlyMap<EnvironmentId, ReadonlyArray<IssueTrackerSummary>>
+  >(() => new Map());
+  const nextRememberedTrackers = rememberIssueTrackers(
+    rememberedTrackers,
+    held,
+    capableEnvironmentIds,
+    hiddenEnvironmentIds,
+  );
+  if (nextRememberedTrackers !== rememberedTrackers) {
+    setRememberedTrackers(nextRememberedTrackers);
+  }
   const hostOptions = hostOptionsFor(
-    [...held.values()].flatMap((page) => page.answer.trackers),
+    issueHostTrackers(nextRememberedTrackers, capableProjects),
     search.host,
     resolve,
   );
