@@ -29,14 +29,23 @@ export function ColorRow(props: ColorRowProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const last = useRef<string | null>(null);
 
+  const saving = useRef(false);
   const save = useEffectEvent(async () => {
     timer.current = null;
-    const color = last.current;
-    if (color === null) return;
-    last.current = null;
-    // The well only follows a color that changes, so it needs this one to go back from if refused.
-    setWellColor(color);
-    if (color !== value) await props.onPick(color);
+    // The save under way takes the color that rested meanwhile, once it is done.
+    if (saving.current) return;
+    saving.current = true;
+    let current: string | undefined | null = value;
+    while (last.current !== null && timer.current === null) {
+      const color = last.current;
+      last.current = null;
+      // The well only follows a color that changes, so it needs this one to go back from if refused.
+      setWellColor(color);
+      if (color !== current) await props.onPick(color);
+      // Unknown from here: that save may have been refused.
+      current = null;
+    }
+    saving.current = false;
     if (last.current === null) setPicked(null);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves a color that has not rested yet when the page closes

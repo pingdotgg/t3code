@@ -74,12 +74,13 @@ import {
   footerOf,
   providerConfigSections,
   ProviderEnvironmentSection,
-  providerSetupSections,
+  providerSignInKeyRow,
 } from "./ProviderFields.tsx";
 import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
-import { ProviderAccount } from "./ProvidersScreen.tsx";
+import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
+import { ProviderAccount, ProviderSignInKeySection } from "./ProvidersScreen.tsx";
 import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
@@ -222,7 +223,7 @@ function ProviderDetail(props: {
   if (!row) {
     return (
       <ProviderPage>
-        <Note>{m(msg("This provider instance is no longer available on this device."))}</Note>
+        <Note>{m(msg("This provider is no longer available on this device."))}</Note>
       </ProviderPage>
     );
   }
@@ -288,11 +289,13 @@ function ProviderDetail(props: {
   const savedName = savedProviderText(instance, "displayName");
   const canRemove = !row.isDefault || row.explicitInstance !== undefined;
 
-  const status = providerPageStatus(provider, enablement, m);
+  const status = providerPageStatus(provider, enablement, instance.config, m);
   const restartNotice =
     provider && enablement.enabled && !isProviderUpdateActive(provider)
       ? getProviderRestartNotice(provider)
       : null;
+
+  const signInKey = providerSignInKeyRow({ description, disabled, onOpenSecret: openSecret });
 
   // One array, not components of several sections: the page spaces and scrolls to its own children.
   const sections: ReadonlyArray<ReactNode> = [
@@ -323,6 +326,7 @@ function ProviderDetail(props: {
       )}
     >
       <StatusRow
+        mark={<ProviderStatusDot tone={status.dot} />}
         title={status.text}
         value={description.versionLabel ?? undefined}
         line={status.line ?? undefined}
@@ -364,33 +368,17 @@ function ProviderDetail(props: {
         locked={locked}
       />
     ) : null,
-    <GroupedSection key="appearance" title={m(msg("Appearance"))} separated>
-      <FieldRow
-        key={`name:${draft.revision}:${savedName}`}
-        label={m(msg("Name"))}
-        placeholder={description.definition?.label ?? m(msg("Instance label"))}
-        defaultValue={draft.texts.displayName ?? savedName}
-        verbatim
-        disabled={textLocked}
-        onChange={(text) => changeText("displayName", text)}
-      />
-      <ColorRow
-        key="color"
-        label={m(msg("Accent color"))}
-        value={color}
-        canClear
-        disabled={disabled}
-        onPick={pickColor}
-      />
-    </GroupedSection>,
     !locked && provider && canManageProviderAccount(provider) ? (
       <ProviderAccount
         key="account"
         environmentId={environmentId}
         environmentLabel={environment.label}
         provider={provider}
+        signInKey={signInKey}
       />
-    ) : null,
+    ) : signInKey === null ? null : (
+      <ProviderSignInKeySection key="account" signInKey={signInKey} />
+    ),
     <ProviderUsageAccess
       key="usage-access"
       instance={instance}
@@ -423,7 +411,6 @@ function ProviderDetail(props: {
         locked={locked}
       />
     ),
-    ...providerSetupSections(m, { description, disabled, onOpenSecret: openSecret }),
     ...(managedCodex
       ? [
           <ProviderProgramSection
@@ -451,7 +438,7 @@ function ProviderDetail(props: {
               footer={
                 (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
                 m(
-                  msg`This instance uses ${{ driver: String(row.driver) }}, which is not available in this build. Its configuration is preserved.`,
+                  msg`This provider uses ${{ driver: String(row.driver) }}, which this version of T3 Code doesn't include. Its settings are kept.`,
                 )
               }
             >
@@ -484,12 +471,31 @@ function ProviderDetail(props: {
         navigation.push("ProviderVariable", { environmentId, instanceId, name: variable })
       }
     />,
+    <GroupedSection key="appearance" title={m(msg("Appearance"))} separated>
+      <FieldRow
+        key={`name:${draft.revision}:${savedName}`}
+        label={m(msg("Name"))}
+        placeholder={description.definition?.label ?? m(msg("Instance label"))}
+        defaultValue={draft.texts.displayName ?? savedName}
+        verbatim
+        disabled={textLocked}
+        onChange={(text) => changeText("displayName", text)}
+      />
+      <ColorRow
+        key="color"
+        label={m(msg("Accent color"))}
+        value={color}
+        canClear
+        disabled={disabled}
+        onPick={pickColor}
+      />
+    </GroupedSection>,
     canRemove ? (
       <GroupedSection key="remove" {...footerOf(description.removalDenial)}>
         <ActionRow
           icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
           destructive
-          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Delete provider"))}
+          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Remove provider"))}
           disabled={disabled || description.removalDenial !== undefined}
           onPress={() => void confirmRemoval()}
         />

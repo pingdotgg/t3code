@@ -1,10 +1,14 @@
-import { assert, it } from "@effect/vitest";
+import * as NodeSqlite from "node:sqlite";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
   NodeId,
   EventId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -14,13 +18,17 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  makeProviderThread,
+  providerThreadUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -321,6 +329,10 @@ it.effect.each(["sqlite"] as const)(
         occurredAt: now,
         payload: { ...item, id: resultId },
       });
+      // Past its limit the sum no longer matters, so later items stay unread.
+      let visited = 0;
+      yield* store.sumTurnStartHistory(threadId, () => ++visited, 1);
+      assert.equal(visited, 1);
       assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
@@ -542,6 +554,166 @@ it.effect.each(["sqlite"] as const)(
         "message-file",
         recordingId,
       ]);
+
+      // Omitted IDs reach the start only from a handoff it can deliver, count as covered or write back.
+      const here = ProviderThreadId.make("provider-thread:here");
+      const elsewhere = ProviderThreadId.make("provider-thread:elsewhere");
+      yield* store.apply(
+        providerThreadUpdatedEvent(
+          "event:provider-thread:here",
+          makeProviderThread(threadId, here, now, {
+            nativeThreadRef: {
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: "native:here",
+              strength: "strong",
+            },
+          }),
+        ),
+      );
+      const earlierRunId = RunId.make("run:earlier");
+      const forkTransferId = ContextTransferId.make("transfer:fork");
+      yield* store.apply({
+        id: EventId.make("event:transfer:fork"),
+        type: "context-transfer.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: forkTransferId,
+          type: "fork",
+          sourceThreadId: other,
+          targetThreadId: threadId,
+          sourcePoint: { threadId: other },
+          basePoint: null,
+          sourceProviderInstanceId: instanceId,
+          targetProviderInstanceId: instanceId,
+          targetRunId: earlierRunId,
+          status: "resolved_portable",
+          resolution: null,
+          createdBy: "user",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          consumedAt: null,
+        },
+      });
+      const omitted = [TurnItemId.make("item:omitted")];
+      const taken = (nativeThreadId = "native:earlier") => ({
+        nativeThreadId,
+        status: "inline" as const,
+        itemIds: [item.id],
+        omittedItemIds: omitted,
+      });
+      const handoffCases = [
+        ["elsewhere", earlierRunId, elsewhere, taken()],
+        ["here", earlierRunId, here, taken()],
+        ["for this run", runId, elsewhere, taken()],
+        ["undelivered", earlierRunId, elsewhere, undefined],
+        ["fork history", earlierRunId, elsewhere, taken(), forkTransferId],
+        ["in this session", earlierRunId, elsewhere, taken("native:here")],
+      ] as const;
+      for (const [name, targetRunId, toProviderThreadId, delivery, transferId] of handoffCases) {
+        yield* store.apply({
+          id: EventId.make(`event:handoff:${name}`),
+          type: "context-handoff.updated",
+          threadId,
+          runId: targetRunId,
+          occurredAt: now,
+          payload: {
+            id: ContextHandoffId.make(name),
+            transferId,
+            threadId,
+            targetRunId,
+            fromProviderThreadIds: [],
+            toProviderThreadId,
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "Earlier work",
+            history: { messages: [], coverage: "", omittedItems: 1, omittedItemIds: omitted },
+            delivery,
+            createdByProviderInstanceId: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      yield* putRun({ ...run, ordinal: 3, providerThreadId: here });
+      const { contextHandoffs } = yield* store.getTurnStartContext(threadId, runId);
+      for (const [name, , , delivery] of handoffCases) {
+        const read = contextHandoffs.find((handoff) => handoff.id === name)!;
+        const ids = name === "elsewhere" ? undefined : omitted;
+        assert.equal(read.history?.omittedItems, 1, name);
+        assert.deepEqual(read.history?.omittedItemIds, ids, name);
+        assert.deepEqual(read.delivery?.omittedItemIds, delivery && ids, name);
+        assert.deepEqual(read.delivery?.itemIds, delivery && [item.id], name);
+      }
+    }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect(
+  "finds a thread's attachments without loading every tool output that names a marker",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:marker-text");
+      const pageId = "thread-marker-text-0b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f";
+      const putTool = (ordinal: number, toolName: string, output: unknown) =>
+        store.apply({
+          id: EventId.make(`marker-text:event:${ordinal}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`marker-text:${ordinal}`),
+            threadId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "dynamic_tool",
+            toolName,
+            input: {},
+            output,
+          },
+        });
+      // Source code an agent read, which names the marker but renders nothing.
+      const content = `const htmlRender = 1;${"x".repeat(120_000)}`;
+      yield* Effect.forEach(
+        Array.from({ length: 200 }, (_, index) => index + 1),
+        (ordinal) => putTool(ordinal, "Read", { type: "text", file: { content } }),
+        { discard: true },
+      );
+      yield* putTool(201, "mcp__t3-code__html_render", {
+        htmlRender: { attachmentId: pageId, title: "Page", height: 400 },
+      });
+
+      const all = NodeSqlite.StatementSync.prototype.all;
+      let largestRead = 0;
+      const spy = vi.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
+        this: NodeSqlite.StatementSync,
+        ...params
+      ) {
+        const rows = Reflect.apply(all, this, params);
+        largestRead = Math.max(largestRead, JSON.stringify(rows).length);
+        return rows;
+      });
+      const attachmentIds = yield* store
+        .getThreadAttachmentIds(threadId)
+        .pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
+
+      assert.deepEqual(attachmentIds, [pageId]);
+      // The outputs total 24 MB. A page of them may be in memory, never all of them.
+      assert.isBelow(largestRead, 10_000_000);
     }).pipe(Effect.provide(layerDatabase)),
 );
 

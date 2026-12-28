@@ -32,7 +32,12 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
-import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
+import {
+  TextGeneratorFormScreen,
+  TextGeneratorModelsScreen,
+  TextGeneratorScreen,
+} from "./TextGeneratorScreens.tsx";
+import { UsageSourceFormScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -300,13 +305,28 @@ export function SettingsTab() {
         options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
+        name="TextGenerator"
+        component={TextGeneratorScreen}
+        options={{ title: m(msg("Text generator")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGeneratorModels"
+        component={TextGeneratorModelsScreen}
+        options={{ title: m(msg("Models")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGeneratorForm"
+        component={TextGeneratorFormScreen}
+        options={{ title: m(msg("Text generator")) }}
+      />
+      <SettingsStack.Screen
         name="UsageSource"
         component={UsageSourceScreen}
         options={{ title: m(msg("Usage source")) }}
       />
       <SettingsStack.Screen
-        name="AddUsageSource"
-        component={AddUsageSourceScreen}
+        name="UsageSourceForm"
+        component={UsageSourceFormScreen}
         options={{ title: m(msg("Add usage source")) }}
       />
       <SettingsStack.Screen

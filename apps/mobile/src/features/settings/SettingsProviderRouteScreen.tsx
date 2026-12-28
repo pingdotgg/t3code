@@ -55,6 +55,7 @@ import { useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { useReasonAlert } from "./components/ProblemRow";
+import { ProviderStatusDot } from "./components/ProviderStatusDot";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -62,7 +63,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   ProviderConfigSections,
   ProviderEnvironmentSection,
-  ProviderSetupSections,
+  providerSignInKeyRow,
 } from "./ProviderFields";
 import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
@@ -252,7 +253,7 @@ function ProviderDetail(props: {
     return (
       <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
         <Text className="px-2 text-foreground-muted">
-          {gt`This provider instance is no longer available on this device.`}
+          {gt`This provider is no longer available on this device.`}
         </Text>
       </ProviderPage>
     );
@@ -327,7 +328,12 @@ function ProviderDetail(props: {
   const { enablementNote, enableDenial, enablement } = description;
   // Off in some checkouts only: the switch can still turn off the rest.
   const denied = !enablement.enabled && !enablement.mixed && enableDenial !== undefined;
-  const status = providerPageStatus(provider, enablement, m);
+  const status = providerPageStatus(provider, enablement, instance.config, m);
+  const signInKey = providerSignInKeyRow({
+    description,
+    disabled,
+    onOpenSecret: ({ id }) => setSheet({ kind: "secret", id }),
+  });
   const restartNotice =
     provider && enablement.enabled && !isProviderUpdateActive(provider)
       ? getProviderRestartNotice(provider)
@@ -365,9 +371,14 @@ function ProviderDetail(props: {
       >
         <SettingsSection title={environment.label} separated footer={footer || undefined}>
           {status.full === null ? (
-            <ListRowLayout label={status.text} detail={description.versionLabel ?? undefined} />
+            <ListRowLayout
+              mark={<ProviderStatusDot tone={status.dot} />}
+              label={status.text}
+              detail={description.versionLabel ?? undefined}
+            />
           ) : (
             <ListRow
+              mark={<ProviderStatusDot tone={status.dot} />}
               label={status.text}
               detail={description.versionLabel ?? undefined}
               problem={status.line ?? undefined}
@@ -407,28 +418,13 @@ function ProviderDetail(props: {
             locked={locked}
           />
         ) : null}
-        <SettingsSection title={gt`Appearance`} separated>
-          <ListInputRow
-            label={gt`Name`}
-            accessibilityLabel={gt`Display name`}
-            placeholder={description.definition?.label ?? gt`Instance label`}
-            value={draft.texts.displayName ?? savedProviderText(instance, "displayName")}
-            keyboard="verbatim"
-            disabled={textLocked}
-            onChangeText={(text) => changeText("displayName", text)}
-          />
-          <ColorRow
-            label={gt`Accent color`}
-            value={color}
-            canClear
-            disabled={disabled}
-            saves
-            onPick={pickColor}
-          />
-        </SettingsSection>
         {!locked && provider && canManageProviderAccount(provider) ? (
-          <ProviderAccount environment={environment} provider={provider} />
-        ) : null}
+          <ProviderAccount environment={environment} provider={provider} signInKey={signInKey} />
+        ) : signInKey === null ? null : (
+          <SettingsSection title={gt`Account`} footer={signInKey.footer}>
+            {signInKey.row}
+          </SettingsSection>
+        )}
         <ProviderUsageAccess
           instance={instance}
           disabled={disabled}
@@ -458,12 +454,6 @@ function ProviderDetail(props: {
             locked={locked}
           />
         )}
-        <ProviderSetupSections
-          description={description}
-          locked={locked}
-          disabled={disabled}
-          onOpenSecret={({ id }) => setSheet({ kind: "secret", id })}
-        />
         {managedCodex ? (
           <ProviderProgramSection
             environment={environment}
@@ -484,7 +474,7 @@ function ProviderDetail(props: {
             title={gt`Runtime`}
             footer={
               (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
-              gt`This instance uses ${{ driver: String(row.driver) }}, which is not available in this build. Its configuration is preserved.`
+              gt`This provider uses ${{ driver: String(row.driver) }}, which this version of T3 Code doesn't include. Its settings are kept.`
             }
           >
             <ListRowLayout label={gt`Driver`} detail={String(row.driver)} />
@@ -515,12 +505,31 @@ function ProviderDetail(props: {
           disabled={disabled}
           onOpenVariable={(variable) => setSheet({ kind: "variable", name: variable })}
         />
+        <SettingsSection title={gt`Appearance`} separated>
+          <ListInputRow
+            label={gt`Name`}
+            accessibilityLabel={gt`Display name`}
+            placeholder={description.definition?.label ?? gt`Instance label`}
+            value={draft.texts.displayName ?? savedProviderText(instance, "displayName")}
+            keyboard="verbatim"
+            disabled={textLocked}
+            onChangeText={(text) => changeText("displayName", text)}
+          />
+          <ColorRow
+            label={gt`Accent color`}
+            value={color}
+            canClear
+            disabled={disabled}
+            saves
+            onPick={pickColor}
+          />
+        </SettingsSection>
         {row.isDefault && row.explicitInstance === undefined ? null : (
           <SettingsSection footer={description.removalDenial}>
             <ListActionRow
               icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
               tone="danger"
-              label={row.isDefault ? gt`Reset to defaults` : gt`Delete provider`}
+              label={row.isDefault ? gt`Reset to defaults` : gt`Remove provider`}
               disabled={disabled || description.removalDenial !== undefined}
               onPress={confirmRemoval}
             />

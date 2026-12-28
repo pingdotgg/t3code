@@ -40,6 +40,8 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
       popover.permittedArrowDirections = []
     }
     presenter.present(picker, animated: true)
+    // UIKit refuses one while another sheet moves; the next tap has to work.
+    guard picker.presentingViewController != nil else { return delegate.finish() }
     picker.presentationController?.delegate = delegate
   }
 

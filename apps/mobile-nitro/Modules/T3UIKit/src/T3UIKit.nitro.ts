@@ -27,6 +27,10 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  /**
+   * Caps a recorded video. Android also stops copying a picked file one byte past it, so a
+   * `sizeBytes` above it means the file is too large and its copy is cut short.
+   */
   readonly maxVideoBytes: number;
   readonly shutterLabel: string;
   readonly recordingLabel: string;
