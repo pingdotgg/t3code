@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/worktree-base-branch";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,

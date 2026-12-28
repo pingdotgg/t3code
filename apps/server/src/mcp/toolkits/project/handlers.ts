@@ -34,6 +34,7 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -69,9 +70,14 @@ import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isMissingFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotExistsError);
+const isNotFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotDirectoryError);
 
 function projectFailure(error: Project.ProjectServiceError) {
-  if (error._tag === "ProjectOperationError") return unavailable();
+  if (error._tag === "ProjectOperationError")
+    return isMissingFolderError(error.cause) || isNotFolderError(error.cause)
+      ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.cause.message })
+      : unavailable();
   const message =
     error._tag === "ProjectInvalidError"
       ? error.detail
@@ -174,6 +180,8 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
       cwd: workspaceRoot,
       // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
       args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+      // NON_REPOSITORY_FATAL reads English.
+      env: { LANGUAGE: "C" },
       allowNonZeroExit: true,
       timeoutMs: 5_000,
     })
@@ -471,12 +479,8 @@ const launchesThread = McpToolAccess.startsThreads(
           if (optionCatalogModel === undefined) {
             yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
           }
-          // A task delegated over a link takes this environment's saved options, as a local one does.
           const savedOptions =
-            requestedSelection.options === undefined &&
-            linkOrigin !== undefined &&
-            input.delegatedFrom !== undefined &&
-            projectSettings !== undefined
+            requestedSelection.options === undefined && projectSettings !== undefined
               ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
               : undefined;
           if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };

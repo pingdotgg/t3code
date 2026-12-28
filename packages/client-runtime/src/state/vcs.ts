@@ -34,6 +34,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
+import { resolveDefaultWorktreeBaseBranch } from "./vcsRef.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import {
   invalidateCachedVcsRefs,
@@ -510,8 +511,9 @@ export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
 export * as VcsStatuses from "./vcsStatuses.ts";
 
 /**
- * Whether the checkout has the named ref. A remote start can also fetch a branch the
- * checkout hasn't seen, so leave that case to the server along with unavailable machines.
+ * Whether the checkout has the named ref, for a base branch a draft carries to another machine.
+ * Null when the machine could not answer, or has no branch to replace it with. A remote start can
+ * also fetch a branch the checkout hasn't seen, so that case is null too and left to the server.
  */
 export async function readRefExists<E>(
   registry: AtomRegistry.AtomRegistry,
@@ -565,7 +567,18 @@ export async function readRefExists<E>(
       cursor = page.value.nextCursor ?? undefined;
     } while (cursor !== undefined);
   }
-  return target.selectedRepositories === null ? null : false;
+  if (target.selectedRepositories === null) return null;
+  const { environmentId, cwd } = target;
+  const defaults = await runAtomCommand(
+    registry,
+    readRefs,
+    { environmentId, input: { cwd, limit: 2 } },
+    { signal, reportFailure: false },
+  );
+  if (defaults._tag !== "Success") return null;
+  return !defaults.value.isRepo || resolveDefaultWorktreeBaseBranch(defaults.value.refs) !== null
+    ? false
+    : null;
 }
 
 /** Call on each edit of a draft that will start in a new worktree, so it is ready on send. */

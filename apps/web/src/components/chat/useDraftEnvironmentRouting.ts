@@ -43,7 +43,7 @@ import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
-import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/worktree-base-branch";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
@@ -88,7 +88,8 @@ function readDestinationWorkspace(draft: DraftSessionState, projectRef: ScopedPr
   return retargetDraftWorkspace(draft, projectRef, AbortSignal.timeout(5_000));
 }
 
-// The base a new worktree starts from follows the draft to another machine when it exists there.
+// The base a new worktree starts from follows the draft to another machine unless that machine
+// answers without it. An unreadable or empty branch list is no reason to drop the user's pick.
 function worktreeBase(draft: DraftSessionState) {
   return draft.envMode === "worktree" && draft.worktreePath === null ? draft.branch : null;
 }
@@ -233,9 +234,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       } while (cursor !== undefined && !call.signal.aborted);
     }
     const configured = projectBase(projectRef);
-    if (configured !== null) return configured;
+    if (branch === null && configured !== null) return configured;
     const result = await readRefs({ environmentId, input: { cwd, limit: 2 } }, call);
-    return result._tag === "Success" ? resolveDefaultWorktreeBaseBranch(result.value.refs) : null;
+    return result._tag === "Success" && result.value.refs.length > 0
+      ? resolveDefaultWorktreeBaseBranch(result.value.refs, configured)
+      : null;
   };
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
   const refreshBeforeSend = (isGitRepo = true) => {
@@ -346,7 +349,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
       const branch =
         isWorktree && (moved || originalDraft.branch === null)
-          ? await readWorktreeBase(projectRef, originalDraft.branch)
+          ? ((await readWorktreeBase(projectRef, originalDraft.branch)) ??
+            worktreeBase(originalDraft) ??
+            projectBase(projectRef))
           : moved
             ? null
             : originalDraft.branch;
@@ -614,10 +619,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const moved = changesProject(currentDraft, projectRef);
       const keptBase =
         moved &&
-        resolvedBase !== null &&
+        base !== null &&
         (workspace.envMode ?? currentDraft.envMode) === "worktree" &&
         worktreeBase(currentDraft) === base
-          ? { branch: resolvedBase }
+          ? { branch: resolvedBase ?? base }
           : {};
       carryFanoutSelections(currentDraft, target.environmentId);
       if (activeProjectIsScratch) {
