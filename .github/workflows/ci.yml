@@ -1,10 +1,10 @@
 name: CI
 
+# The fork runs the full suite only when someone starts it (Actions → CI → Run workflow).
+# Changes are checked with tests targeted at what they touch, run locally. A manual run
+# has no pull request to diff against, so change detection runs every job.
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
