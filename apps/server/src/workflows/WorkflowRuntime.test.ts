@@ -558,6 +558,63 @@ it.live("a load that cannot find a helper counts it among the files it imports",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+// The entry file edits the helper once it is imported, which is an edit made while the load runs.
+it.live("a rescan takes a helper edit made while the file that imports it was loading", () =>
+  Effect.gen(function* () {
+    const { at, directory, fileSystem } = yield* makeFolder();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.makeDirectory(at("helpers"));
+    yield* fileSystem.writeFileString(at("helpers/value.ts"), "export const version = 1;\n");
+    yield* fileSystem.writeFileString(
+      at("demo.ts"),
+      `import * as NodeFS from "node:fs";
+import { version } from "./helpers/value.ts";
+if (version === 1) NodeFS.writeFileSync(new URL("./helpers/value.ts", import.meta.url), "export const version = 2;\\n");
+T3.workflow("demo", { version, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(String(version)));
+`,
+    );
+    const rescan = `
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Context from "effect/Context";
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+      import * as WorkflowRuntime from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      import * as Workflows from ${JSON.stringify(new URL("./Workflows.ts", import.meta.url).href)};
+      let installed = [];
+      const program = Effect.gen(function* () {
+        const made = yield* WorkflowRuntime.make(
+          Effect.succeed((definitions) => {
+            installed = definitions.map((definition) => definition.name + "@" + definition.version);
+            return Layer.succeed(Workflows.Workflows, Workflows.disabled);
+          }),
+          process.argv.at(-1),
+          Effect.succeed(false),
+        );
+        const saved = yield* Context.get(made, WorkflowRuntime.WorkflowDefinitions).save("other.ts", "export {};\\n");
+        return [saved, installed];
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.scoped(Effect.provide(program, NodeServices.layer)))));
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, ["--input-type=module", "--eval", rescan, directory], {
+        cwd: import.meta.dirname,
+      }),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.equal(
+      stdout.trim().split("\n").at(-1),
+      JSON.stringify([{ changed: true, problems: [] }, ["demo@2"]]),
+      stderr,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("with no engine up, a change still keeps a version a waiting run needs", () =>
   Effect.gen(function* () {
     const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
