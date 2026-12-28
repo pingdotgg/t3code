@@ -55,11 +55,17 @@ describe("toChecks", () => {
           description: "Passed",
           url: `${job.runUrl}?job=test+%28shard%3A+1%29`,
           required: true,
-          attemptId: "new/5/2",
+          attemptFingerprint: "new/5/2",
         },
         { name: "synced", status: "success", description: null, url: null },
         { name: "CodeRabbit", status: "pending", description: null, url: "https://coderabbit.ai" },
-        { name: "lint", status: "failure", description: null, url: null, attemptId: "unread/0/2" },
+        {
+          name: "lint",
+          status: "failure",
+          description: null,
+          url: null,
+          attemptFingerprint: "unread/0/2",
+        },
       ]),
     );
     expect(checks).toHaveLength(4);

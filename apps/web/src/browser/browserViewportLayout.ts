@@ -196,6 +196,22 @@ export function resolveBrowserDeviceViewportLayout(
 const clampViewportDimension = (value: number): number =>
   Math.min(PREVIEW_VIEWPORT_MAX_DIMENSION, Math.max(PREVIEW_VIEWPORT_MIN_DIMENSION, value));
 
+const fitViewportSize = (width: number, height: number): PreviewViewportSize => {
+  const scale = Math.min(
+    1,
+    PREVIEW_VIEWPORT_MAX_DIMENSION / width,
+    PREVIEW_VIEWPORT_MAX_DIMENSION / height,
+    Math.sqrt(PREVIEW_VIEWPORT_MAX_AREA / (width * height)),
+  );
+  let fittedWidth = clampViewportDimension(Math.round(width * scale));
+  let fittedHeight = clampViewportDimension(Math.round(height * scale));
+  while (fittedWidth * fittedHeight > PREVIEW_VIEWPORT_MAX_AREA) {
+    if (fittedWidth >= fittedHeight) fittedWidth -= 1;
+    else fittedHeight -= 1;
+  }
+  return { width: fittedWidth, height: fittedHeight };
+};
+
 const validAspectRatio = (aspectRatio: number | undefined): aspectRatio is number =>
   aspectRatio !== undefined && Number.isFinite(aspectRatio) && aspectRatio > 0;
 
@@ -356,11 +372,5 @@ export function resolveResponsiveBrowserViewportSize(
 ): PreviewViewportSize {
   const area = resolveBrowserDeviceViewportArea(container);
   const normalizedZoomFactor = normalizeZoomFactor(zoomFactor);
-  return resizeFreeformViewport(
-    {
-      width: area.width / normalizedZoomFactor,
-      height: area.height / normalizedZoomFactor,
-    },
-    { x: 0, y: 0 },
-  );
+  return fitViewportSize(area.width / normalizedZoomFactor, area.height / normalizedZoomFactor);
 }

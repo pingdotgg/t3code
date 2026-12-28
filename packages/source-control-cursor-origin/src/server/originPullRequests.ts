@@ -341,7 +341,7 @@ export function originCheck(
     description: run.output?.title ?? null,
     url: run.detailsUrl ?? null,
     // An app can answer a re-request by updating the same run, so its ID alone is not enough.
-    ...(run.id && run.updatedAt ? { attemptId: `${run.id}/${run.updatedAt}` } : {}),
+    ...(run.id && run.updatedAt ? { attemptFingerprint: `${run.id}/${run.updatedAt}` } : {}),
   };
 }
 

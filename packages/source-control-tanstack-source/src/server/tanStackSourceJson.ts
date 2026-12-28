@@ -365,7 +365,7 @@ export function toChecks(input: {
         ...(input.required.has(name) ? { required: true } : {}),
         // Synced checks can share timestamps across retries without a Source job ID.
         ...(run.jobId?.trim() && run.startedAt != null && run.completedAt != null
-          ? { attemptId: `${run.jobId}/${run.startedAt}/${run.completedAt}` }
+          ? { attemptFingerprint: `${run.jobId}/${run.startedAt}/${run.completedAt}` }
           : {}),
       };
     }),

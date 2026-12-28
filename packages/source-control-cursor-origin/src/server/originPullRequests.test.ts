@@ -37,7 +37,7 @@ describe("originCheck", () => {
         status: "completed",
         conclusion: "success",
         updatedAt,
-      }).attemptId;
+      }).attemptFingerprint;
     const first = attempt("2026-10-08T04:06:10Z");
     assert.isDefined(first);
     assert.notStrictEqual(attempt("2026-10-08T04:08:10Z"), first);

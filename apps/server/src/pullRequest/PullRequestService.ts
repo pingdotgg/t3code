@@ -197,7 +197,7 @@ const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
-/** Clients never receive `attemptId`: the contract does not declare it, so encoding drops it. */
+/** Clients never receive `attemptFingerprint`: the contract does not declare it, so encoding drops it. */
 export type ServerPullRequestDetail = Omit<PullRequestDetail, "checks"> & {
   readonly checks: ReadonlyArray<Omit<ProviderCheck, "nativeId">>;
 };

@@ -79,6 +79,8 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
 export interface ProviderChangeRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  /** A retry outside the page of check IDs can leave the status unchanged. */
+  readonly checksTruncated?: boolean;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
 }
@@ -225,7 +227,7 @@ export interface ProviderCheckReference {
 export type ProviderCheck = PullRequestCheck &
   ProviderCheckReference & {
     /** Differs between executions of this check. Omitted when a retry cannot be distinguished. */
-    readonly attemptId?: string | undefined;
+    readonly attemptFingerprint?: string | undefined;
   };
 
 export interface ProviderCheckLog {

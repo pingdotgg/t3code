@@ -360,7 +360,9 @@ const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
 // mode, escapes or braced syntax like a{1, 2}.
 function preserveRegexWhitespace(query: string): string {
   if (!SIGNIFICANT_REGEX_WHITESPACE.test(query) || !query.trim()) return query;
-  if (/\(\?[A-Za-z]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  if (/\(\?[A-Za-z]*x|\\[ \t]/.test(query)) return query;
+  // A literal \{ starts no quantifier. Pair off escaped backslashes before checking the brace.
+  if (/(?<!\\)\{[^{}]*[ \t]/.test(query.replaceAll("\\\\", "_"))) return query;
 
   let result = "";
   let index = 0;
@@ -373,7 +375,7 @@ function preserveRegexWhitespace(query: string): string {
       result += raw;
     } else {
       const encoded = raw.replaceAll(" ", "\\x20").replaceAll("\t", "\\x09");
-      result += isGrepFilterWord(encoded) ? raw : encoded;
+      result += isGrepFilterWord(encoded) ? `\\x00{0}${encoded}` : encoded;
     }
     runStart = -1;
     hasFilterEscape = false;
@@ -712,11 +714,18 @@ function mapContentMatchRanges(
     return byteRanges.map(([start, end]) => ({ start: clamp(start), end: clamp(end) }));
   }
   const lineBytes = rawLine ?? Buffer.from(line);
-  const toStringIndex = (byteOffset: number) =>
-    Math.min(
-      line.length,
-      lineBytes.subarray(0, Math.max(0, Math.min(lineBytes.length, byteOffset))).toString().length,
-    );
+  let decodedBytes = 0;
+  let decodedLength = 0;
+  const toStringIndex = (byteOffset: number) => {
+    const end = Math.max(0, Math.min(lineBytes.length, byteOffset));
+    // Reuse the previous prefix only at a UTF-8 boundary. A partial character decodes as U+FFFD.
+    if (end < decodedBytes || (end < lineBytes.length && (lineBytes[end]! & 0xc0) === 0x80)) {
+      return Math.min(line.length, lineBytes.toString("utf8", 0, end).length);
+    }
+    decodedLength += lineBytes.toString("utf8", decodedBytes, end).length;
+    decodedBytes = end;
+    return Math.min(line.length, decodedLength);
+  };
   return byteRanges.map(([startByte, endByte]) => ({
     start: toStringIndex(startByte),
     end: toStringIndex(endByte),
