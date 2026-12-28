@@ -7,7 +7,6 @@ import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import type { EnvironmentProject } from "./models.ts";
 import {
   deriveLogicalProjectKeyFromSettings,
-  findSameRepositoryFolderProject,
   isPickableProjectMember,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
@@ -59,8 +58,7 @@ export function projectHasReadyProvider(
 
 /**
  * The checkout a new thread opens on when nobody picked a machine: `project`, unless its machine
- * has no ready provider and another of the group's `members` is on one that does. That member is
- * the one at `project`'s folder of the repository, else the group's default.
+ * has no ready provider and another of the group's `members` is on one that does.
  */
 export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   project: TProject,
@@ -68,14 +66,15 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   hasReadyProvider: (project: TProject) => boolean | null,
 ): TProject {
   if (hasReadyProvider(project) !== false) return project;
-  const ready = members.filter(
-    (member) =>
-      member.environmentId !== project.environmentId &&
-      isPickableProjectMember(member) &&
-      hasReadyProvider(member) === true,
-  );
   return (
-    findSameRepositoryFolderProject(project, ready) ?? selectGroupDefaultProject(ready) ?? project
+    selectGroupDefaultProject(
+      members.filter(
+        (member) =>
+          member.environmentId !== project.environmentId &&
+          isPickableProjectMember(member) &&
+          hasReadyProvider(member) === true,
+      ),
+    ) ?? project
   );
 }
 

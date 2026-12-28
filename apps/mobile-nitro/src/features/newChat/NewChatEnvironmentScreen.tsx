@@ -164,7 +164,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   );
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-      // The same folder of the repository on the other machine, else the same title.
+      // An open project at the same folder of the repository on the other machine, else the same title.
       const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
       const match =
         (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??

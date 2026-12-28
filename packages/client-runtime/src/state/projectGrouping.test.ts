@@ -11,6 +11,7 @@ import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadPro
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  findSameRepositoryFolderProject,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
   resolveGroupDefaultProject,
@@ -456,10 +457,11 @@ describe("project pins and archives", () => {
 });
 
 describe("a new chat moving between machines", () => {
-  const at = (machine: string, rootPath: string, folder: string) =>
-    makeProject(`${machine}:${folder}`, `${rootPath}${folder}`, {
+  const at = (machine: string, rootPath: string, folder: string, archived = false) =>
+    makeProject(`${machine}:${rootPath}${folder}`, `${rootPath}${folder}`, {
       environmentId: EnvironmentId.make(machine),
       repositoryIdentity: { ...repositoryIdentity, rootPath },
+      ...(archived ? { archivedAt: "2026-07-01T00:00:00.000Z" } : {}),
     });
   const byRepository: ProjectGroupingSettings = {
     sidebarProjectGroupingMode: "repository",
@@ -471,7 +473,7 @@ describe("a new chat moving between machines", () => {
     projects: ReadonlyArray<EnvironmentProject>,
     settings = byRepository,
   ) =>
-    selectGroupProjectPerEnvironment(from, projects, settings).find(
+    selectGroupProjectPerEnvironment(from, projects, settings, { sameFolder: true }).find(
       (project) => project.environmentId === machine,
     );
 
@@ -509,19 +511,27 @@ describe("a new chat moving between machines", () => {
     expect(moveTo(lowercase, "windows", withLowercase, byPath)).toBe(windows);
   });
 
-  it("opens a chat whose machine has no ready provider in the same folder elsewhere", () => {
+  it("passes over an archived checkout of the folder for a live one", () => {
+    const macRoot = at("mac", "/work/demo", "");
+    const retired = at("server", "/srv/demo-old", "", true);
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+    const live = at("server", "/srv/demo", "");
+    const onServer = [retired, serverApp, live];
+
+    expect(findSameRepositoryFolderProject(macRoot, onServer)).toBe(live);
+    expect(findSameRepositoryFolderProject(macRoot, [retired, serverApp])).toBeUndefined();
+    expect(moveTo(macRoot, "server", [macRoot, ...onServer])).toBe(live);
+  });
+
+  it("lists a started thread's machines by their first member", () => {
     const macApp = at("mac", "/work/demo", "/apps/web");
     const serverRoot = at("server", "/srv/demo", "");
     const serverApp = at("server", "/srv/demo", "/apps/web");
-    const opensOn = (projects: ReadonlyArray<EnvironmentProject>) =>
-      resolveNewThreadProject({
-        project: macApp,
-        projects,
-        settings: byRepository,
-        hasReadyProvider: (project) => project !== macApp,
-      });
 
-    expect(opensOn([macApp, serverRoot, serverApp])).toBe(serverApp);
-    expect(opensOn([macApp, serverRoot])).toBe(serverRoot);
+    expect(
+      selectGroupProjectPerEnvironment(macApp, [macApp, serverRoot, serverApp], byRepository, {
+        sameFolder: false,
+      }),
+    ).toEqual([macApp, serverRoot]);
   });
 });

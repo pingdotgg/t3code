@@ -110,11 +110,10 @@ function repositoryFolderMatcher(project: RepositoryFolderProject) {
   };
 }
 
-/** The candidate in `project`'s repository at the same folder inside it, if there is one. */
-export function findSameRepositoryFolderProject<TProject extends RepositoryFolderProject>(
-  project: RepositoryFolderProject,
-  candidates: ReadonlyArray<TProject>,
-): TProject | undefined {
+/** The open candidate in `project`'s repository at the same folder inside it, if there is one. */
+export function findSameRepositoryFolderProject<
+  TProject extends RepositoryFolderProject & Pick<EnvironmentProject, "archivedAt">,
+>(project: RepositoryFolderProject, candidates: ReadonlyArray<TProject>): TProject | undefined {
   const repositoryKey = project.repositoryIdentity
     ? repositoryGroupingKeyOf(project.repositoryIdentity)
     : null;
@@ -122,6 +121,7 @@ export function findSameRepositoryFolderProject<TProject extends RepositoryFolde
   if (isSameFolder === null) return undefined;
   return candidates.find(
     (candidate) =>
+      isPickableProjectMember(candidate) &&
       candidate.repositoryIdentity != null &&
       repositoryGroupingKeyOf(candidate.repositoryIdentity) === repositoryKey &&
       isSameFolder(candidate),
@@ -292,17 +292,18 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
 }
 
 /**
- * The checkout an unsent chat in `project` moves to on each machine that has one of its group:
- * `project` on its own machine, elsewhere the member at the same folder of the repository, else
- * the machine's first member.
+ * `project`'s group on each machine that has a member of it: `project` on its own machine and the
+ * machine's first member elsewhere. With `sameFolder`, for an unsent chat that may move there, an
+ * open member at `project`'s folder of the repository comes before that first member.
  */
 export function selectGroupProjectPerEnvironment<TProject extends EnvironmentProject>(
   project: TProject,
   projects: ReadonlyArray<TProject>,
   settings: ProjectGroupingSettings,
+  options: { readonly sameFolder: boolean },
 ): TProject[] {
   const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
-  const isSameFolder = repositoryFolderMatcher(project);
+  const isSameFolder = options.sameFolder ? repositoryFolderMatcher(project) : null;
   const picked = new Map<EnvironmentId, TProject>([[project.environmentId, project]]);
   // A settled machine costs one lookup per further project, so only a machine whose members so
   // far are in another folder is searched to the end.
@@ -310,7 +311,8 @@ export function selectGroupProjectPerEnvironment<TProject extends EnvironmentPro
   for (const candidate of projects) {
     if (settled.has(candidate.environmentId)) continue;
     if (deriveLogicalProjectKeyFromSettings(candidate, settings) !== groupKey) continue;
-    const sameFolder = isSameFolder === null || isSameFolder(candidate);
+    const sameFolder =
+      isSameFolder === null || (isPickableProjectMember(candidate) && isSameFolder(candidate));
     if (sameFolder || !picked.has(candidate.environmentId)) {
       picked.set(candidate.environmentId, candidate);
     }

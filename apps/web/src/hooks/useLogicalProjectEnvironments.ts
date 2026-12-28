@@ -16,6 +16,8 @@ import { useClientSettings } from "./useSettings";
 export function useLogicalProjectEnvironments(
   activeProject: EnvironmentProject | null,
   scratchDraft: boolean,
+  /** An unsent chat can move machine, so each machine offers the chat's own folder of the repository. */
+  unsentChat = false,
 ): readonly EnvironmentOption[] {
   const { environments } = useEnvironments();
   const allProjects = useProjects();
@@ -60,6 +62,7 @@ export function useLogicalProjectEnvironments(
       activeProject,
       allProjects,
       projectGroupingSettings,
+      { sameFolder: unsentChat },
     )) {
       pushEnvironment(project.environmentId, project.id);
     }
