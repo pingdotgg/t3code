@@ -524,7 +524,7 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 // A launch wrapper that rotates accounts refuses before Claude Code runs, so its stderr is the
 // only sign of the limit. Quota wording without a refusal can come from a hook or an MCP server.
 const CLAUDE_LAUNCH_QUOTA_REFUSAL =
-  /(?:\bno (?:other )?accounts? (?:has|have) room under\b.*\bthreshold\b|\b(?:quota|(?:usage|rate) limits?)\b.*\b(?:exhausted|exceeded|reached)\b).*\brefus(?:ed|es|ing) to (?:launch|run|start)\b/i;
+  /^(?=.*\brefus(?:ed|es|ing) to (?:launch|run|start)\b).*(?:\bno (?:other )?accounts? (?:has|have) room under\b.*\bthreshold\b|\b(?:quota|(?:usage|rate) limits?)\b.*\b(?:exhausted|exceeded|reached)\b)/im;
 const CLAUDE_LAUNCH_SIGN_IN_NEEDED =
   /\bre-?login\b|\bno credentials\b|\bnot (?:logged|signed) in\b|\b(?:login|token) expired\b|\bunauthori[sz]ed\b/i;
 const CLAUDE_LAUNCH_QUOTA_RESET =
