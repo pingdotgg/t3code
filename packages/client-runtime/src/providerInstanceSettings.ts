@@ -387,10 +387,18 @@ export const isLocalAcpRow = ({
 
 /** Returns "Local command" for local ACP rows that share a displayed name with a non-local row. */
 export function localAcpRowLabels(
-  rows: ReadonlyArray<{ readonly name: string; readonly local: boolean }>,
+  rows: ReadonlyArray<{
+    readonly name: string;
+    readonly local: boolean;
+    readonly aliases?: ReadonlyArray<string>;
+  }>,
   resolve: M = mSource,
 ): ReadonlyArray<string | undefined> {
-  const nonLocal = new Set(rows.filter((row) => !row.local).map((row) => row.name.toLowerCase()));
+  const nonLocal = new Set(
+    rows.flatMap((row) =>
+      row.local ? [] : [row.name, ...(row.aliases ?? [])].map((name) => name.toLowerCase()),
+    ),
+  );
   return rows.map((row) =>
     row.local && nonLocal.has(row.name.toLowerCase()) ? resolve(msg("Local command")) : undefined,
   );

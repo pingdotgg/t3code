@@ -228,6 +228,7 @@ describe("provider accounts across environments", () => {
           providerInstances: {
             codex: { driver: "codex", enabled: false },
             claudeAgent: { driver: "claudeAgent", enabled: true },
+            claude_work: { driver: "claudeAgent", enabled: true, displayName: "Work" },
             "acp-local-match": {
               driver: "acpRegistry",
               enabled: true,
@@ -264,6 +265,12 @@ describe("provider accounts across environments", () => {
               displayName: "Claude",
               config: { source: "local", commandPath: "/usr/local/bin/local-claude" },
             },
+            "acp-local-grid-alias": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Work",
+              config: { source: "local", commandPath: "/usr/local/bin/work" },
+            },
           } as unknown as Record<string, ProviderInstanceConfig>,
         },
       } as unknown as ProvidersEnvironment["config"],
@@ -272,25 +279,23 @@ describe("provider accounts across environments", () => {
 
     const acpRows = buildProviderRows([env], [], null)
       .filter(({ driver }) => driver === "acpRegistry")
-      .map(({ name, grid }) => ({ name, grid }));
+      .map(({ name, detail, grid }) => ({ name, detail, grid }));
     expect(acpRows).toEqual([
-      {
-        name: "Alpha Agent · Local command",
-        grid: { name: "Alpha Agent", detail: "Local command" },
-      },
-      { name: "Unique Local", grid: undefined },
-      { name: "Twin Local", grid: undefined },
-      { name: "Twin Local", grid: undefined },
-      { name: "Claude · Local command", grid: { name: "Claude", detail: "Local command" } },
-      { name: "alpha agent", grid: undefined },
+      { name: "Alpha Agent", detail: "Local command", grid: undefined },
+      { name: "Unique Local", detail: undefined, grid: undefined },
+      { name: "Twin Local", detail: undefined, grid: undefined },
+      { name: "Twin Local", detail: undefined, grid: undefined },
+      { name: "Claude", detail: "Local command", grid: undefined },
+      { name: "Work", detail: "Local command", grid: undefined },
+      { name: "alpha agent", detail: undefined, grid: undefined },
     ]);
 
     const german = ((value: unknown) =>
       value === "Local command" ? "Lokaler Befehl" : mSource(value as never)) as M;
     const localized = buildProviderRows([env], [], null, german)
       .filter(({ driver }) => driver === "acpRegistry")
-      .find(({ name }) => name.startsWith("Alpha Agent"));
-    expect(localized?.name).toBe("Alpha Agent · Lokaler Befehl");
-    expect(localized?.grid).toEqual({ name: "Alpha Agent", detail: "Lokaler Befehl" });
+      .find(({ name }) => name === "Alpha Agent");
+    expect(localized?.name).toBe("Alpha Agent");
+    expect(localized?.detail).toBe("Lokaler Befehl");
   });
 });
