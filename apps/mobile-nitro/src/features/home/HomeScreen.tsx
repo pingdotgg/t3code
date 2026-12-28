@@ -26,7 +26,7 @@ import {
   createThreadGroupDestinationsCache,
   toggleThreadGroupCollapse,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { threadJumpHintLabels } from "@t3tools/client-runtime/thread-jump-hints";
+import { threadJumpHintLabels, threadJumpRowKey } from "@t3tools/client-runtime/thread-jump-hints";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
@@ -1737,7 +1737,7 @@ function ChatsContent() {
     if (index < 0) return false;
     const order =
       submittedJumpOrder.current ?? threadJumpHints.order(jumpRows.map((row) => row.key));
-    const key = order[index];
+    const key = threadJumpRowKey(order, index);
     const entry = jumpRows.find((row) => row.key === key);
     if (entry === undefined) return false;
     if (selectionMode) cancelSelection();

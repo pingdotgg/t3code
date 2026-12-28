@@ -81,6 +81,8 @@ vi.mock(import("../state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
+    { key: "mod+8", command: "thread.jump.8" },
+    { key: "mod+9", command: "thread.jump.9" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -343,6 +345,18 @@ describe("sidebar numbered jumps", () => {
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`),
     );
+
+    // Like browser tabs: 9 is always the last row, and so is a number past the end.
+    for (const key of ["9", "8"]) {
+      await userEvent.keyboard(`{Control>}${key}{/Control}`);
+      await vi.waitFor(() =>
+        expect(screen.router!.state.location.pathname).toBe(`/local/${thread.id}`),
+      );
+      await userEvent.keyboard("{Control>}1{/Control}");
+      await vi.waitFor(() =>
+        expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`),
+      );
+    }
   });
 });
 
