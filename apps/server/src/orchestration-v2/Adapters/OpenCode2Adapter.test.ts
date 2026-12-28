@@ -2154,7 +2154,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         thread.currentProviderThread();
       yield* session.unloadThread!({ providerThread });
       const reloaded = yield* harness.ensureThread({ existingProviderThread: providerThread });
-      const second = yield* reloaded.startTurn("two", { appContext });
+      // The reloaded handle counts runs from one again.
+      const second = yield* reloaded.startTurn("two", { appContext, runOrdinal: 2 });
       assert.equal((yield* second.awaitTerminal()).status, "completed");
       assert.deepEqual(
         prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),

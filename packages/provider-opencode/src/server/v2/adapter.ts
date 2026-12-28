@@ -120,6 +120,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   appNotesText,
+  makeAppNoteRecords,
   recordAppNotes,
   unseenAppNotes,
   type AppNotes,
@@ -395,6 +396,8 @@ interface ThreadState {
   /** What this thread's native subagents are told, and the sessions that have it. */
   subagentInstructions: { readonly value: string; readonly sessions: Set<string> } | undefined;
   readonly deliveredAppNotes: DeliveredAppNotes;
+  /** The notes each prompt carried, by its inbox ID, until OpenCode reads or drops that prompt. */
+  readonly promptAppNotes: Map<string, AppNotes>;
 }
 
 type AskedRequest =
@@ -943,6 +946,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
+  const appNoteRecords = makeAppNoteRecords();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -1172,7 +1176,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       userMcp: [],
       instructions: undefined,
       subagentInstructions: undefined,
-      deliveredAppNotes: new Map(),
+      deliveredAppNotes: appNoteRecords.of(sessionId),
+      promptAppNotes: new Map(),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -2926,7 +2931,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
       if (delivered) {
-        recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
+        appNoteRecords.record(state.sessionId, state.deliveredAppNotes, steer.appNotes ?? []);
         yield* emit({
           ...steer.event,
           status: "completed",
@@ -4493,7 +4498,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (event.type === "session.compaction.ended") {
-        threads.get(event.data.sessionID)?.deliveredAppNotes.clear();
+        appNoteRecords.forget(event.data.sessionID);
       }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
@@ -4668,6 +4673,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.reports.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
+        const promptNotes = state.promptAppNotes.get(event.data.inboxID);
+        if (promptNotes !== undefined) {
+          state.promptAppNotes.delete(event.data.inboxID);
+          // A prompt dropped unread took its notes with it; one still queued delivers them.
+          if (event.type === "session.inbox.delivered") {
+            appNoteRecords.record(state.sessionId, state.deliveredAppNotes, promptNotes);
+          } else {
+            for (const note of promptNotes) {
+              if (state.deliveredAppNotes.get(note.key) === note.text) {
+                state.deliveredAppNotes.delete(note.key);
+              }
+            }
+          }
+        }
         const turn = state.active;
         if (
           event.type === "session.inbox.delivered" &&
@@ -5194,11 +5213,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
+      // The gap may have hidden a compaction.
+      appNoteRecords.forgetAll();
       for (const state of threads.values()) {
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
-        // The gap may have hidden a compaction.
-        state.deliveredAppNotes.clear();
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -6566,6 +6585,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const appNotes = turnInput.resume
             ? []
             : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
+          if (appNotes.length > 0) state.promptAppNotes.set(id, appNotes);
           yield* client.session.prompt({
             sessionID,
             id,
@@ -6575,7 +6595,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ? {}
               : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
           });
-          recordAppNotes(state.deliveredAppNotes, appNotes);
+          // An inbox event that came first has already settled them.
+          if (state.promptAppNotes.has(id)) {
+            appNoteRecords.record(state.sessionId, state.deliveredAppNotes, appNotes);
+          }
         }),
       );
     });
