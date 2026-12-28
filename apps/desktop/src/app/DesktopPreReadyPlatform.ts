@@ -99,7 +99,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 // Electron leaves X11 launches busy until timeout. GDK retains the startup ID even
 // when Chromium has removed it from the environment before JavaScript starts.
 function finishX11UrlLaunch(scheme: string): void {
-  if (!process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return;
+  if (!process.env.DISPLAY) return;
   if (!process.argv.some((arg) => arg.toLowerCase().startsWith(`${scheme}://`))) return;
   Electron.app.once("ready", () => {
     try {
@@ -108,6 +108,9 @@ function finishX11UrlLaunch(scheme: string): void {
       const gdk = koffi.load(null);
       const display = gdk.func("void *gdk_display_get_default()")();
       if (!display) return;
+      // XWayland sessions can export both display variables. Only complete X11 sequences.
+      const x11 = gdk.func("uintptr_t gdk_x11_display_get_type()")();
+      if (!gdk.func("int g_type_check_instance_is_a(void *, uintptr_t)")(display, x11)) return;
       gdk.func("void gdk_display_notify_startup_complete(void *, const char *)")(display, null);
       gdk.func("void gdk_display_flush(void *)")(display);
     } catch {
