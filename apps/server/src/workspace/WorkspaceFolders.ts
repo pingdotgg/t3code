@@ -35,6 +35,7 @@ import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
+import * as WorkspacePaths from "./WorkspacePaths.ts";
 
 /** A tracked folder a thread works in, besides its own cwd. */
 export interface ThreadFolder {
@@ -89,7 +90,8 @@ const DETECTION_CONCURRENCY = 8;
 // Every scan in the process shares Node's 4 libuv workers. A folder macOS privacy protection
 // guards holds one for about 5 s per call, so at most 2 probes run at once, leaving the rest free.
 const probePermits = Semaphore.makeUnsafe(2);
-const probe = probePermits.withPermits(1);
+const probe = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+  probePermits.withPermit(WorkspacePaths.folderCall(call));
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => graphemePrefix(name.trim(), FOLDER_NAME_MAX).trimEnd();
