@@ -4761,7 +4761,6 @@
   "e9cc11706d0f04d4": "More thread actions",
   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
   "f3867dc4375508d8": "Side chats",
-  "89dbdb4e59a009c0": [{ "i": 1, "v": "v" }, " failed"],
   "df5fdc7a4d8c2be3": ["on ", { "i": 1, "v": "v" }],
   "3237699bd13dd4bb": "Stop subagent",
   "075398ac562d74b0": "Disconnect agent session",
