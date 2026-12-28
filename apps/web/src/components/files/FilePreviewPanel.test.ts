@@ -61,40 +61,65 @@ describe("file comment annotations", () => {
     ]);
   });
 
-  it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
-    expect(
-      remapFileCommentAnnotations([
-        {
-          lineNumber: 20,
-          metadata: {
-            entries: [
-              {
-                id: "comment-1",
-                kind: "comment",
-                startLine: 7,
-                endLine: 16,
-                text: "Keep this guarded.",
-              },
-            ],
-          },
-        },
-      ]),
-    ).toEqual([
-      {
-        lineNumber: 20,
-        metadata: {
-          entries: [
-            {
-              id: "comment-1",
-              kind: "comment",
-              startLine: 11,
-              endLine: 20,
-              text: "Keep this guarded.",
-            },
-          ],
-        },
+  const annotated = (startLine: number, endLine: number, lineNumber = endLine) => [
+    {
+      lineNumber,
+      metadata: {
+        entries: [{ id: "comment", kind: "comment" as const, startLine, endLine, text: "Check" }],
       },
-    ]);
+    },
+  ];
+  // Every line of the file is "line N"; the comment covers lines 3 to 5.
+  const contents = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`).join("\n");
+
+  it.each([
+    ["a line inserted above", [[1, 0, 1, 0, "new\n"]], [4, 6]],
+    ["Enter at the start of the first line", [[2, 0, 2, 0, "\n"]], [4, 6]],
+    ["Enter inside the last line", [[4, 2, 4, 2, "\n"]], [3, 6]],
+    ["Enter after the last line", [[4, 6, 4, 6, "\n"]], [3, 5]],
+    ["a line deleted inside", [[3, 0, 4, 0, ""]], [3, 4]],
+    ["its first line deleted from the line above", [[1, 6, 2, 6, ""]], [3, 4]],
+    ["its last line deleted", [[4, 0, 5, 0, ""]], [3, 4]],
+    ["whole lines replaced by more", [[3, 0, 5, 0, "a\nb\nc\n"]], [3, 6]],
+    ["a replacement that ends inside the first line", [[0, 0, 2, 2, "a\nb\nc\n"]], [4, 6]],
+    ["the end deleted with the line below", [[4, 2, 5, 2, ""]], [3, 5]],
+    [
+      "edits above, inside and below",
+      [
+        [0, 0, 0, 0, "a\n"],
+        [3, 0, 3, 0, "b\n"],
+        [7, 0, 7, 0, "c\n"],
+      ],
+      [4, 7],
+    ],
+    ["the commented lines deleted from the line above", [[1, 6, 4, 6, ""]], null],
+    ["fewer lines pasted over it and the line above", [[1, 0, 5, 0, "merged\n"]], null],
+    ["more lines pasted over it and the line above", [[1, 0, 5, 0, "a\nb\nc\nd\ne\n"]], [3, 5]],
+    ["the commented lines deleted whole", [[2, 0, 5, 0, ""]], null],
+  ] as const)("maps a comment range through %s", (_label, edits, expected) => {
+    const current = annotated(3, 5);
+    // Lines are "line N" and a break, seven characters each.
+    const offsetAt = (line: number, character: number) => line * 7 + character;
+    const changes = edits.map(([startLine, startCharacter, endLine, endCharacter, text]) => ({
+      range: {
+        start: { line: startLine, character: startCharacter },
+        end: { line: endLine, character: endCharacter },
+      },
+      start: offsetAt(startLine, startCharacter),
+      end: offsetAt(endLine, endCharacter),
+      text,
+    }));
+    const edited = changes.reduceRight(
+      (text, change) => text.slice(0, change.start) + change.text + text.slice(change.end),
+      contents,
+    );
+    const editedText = {
+      charAt: (offset: number) => edited.charAt(offset),
+      positionAt: (offset: number) => ({ line: edited.slice(0, offset).split("\n").length - 1 }),
+    };
+    expect(remapFileCommentAnnotations(current, current, changes, editedText)).toEqual(
+      expected ? annotated(expected[0], expected[1]) : [],
+    );
   });
 });
 
@@ -1796,9 +1821,10 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape and Cairo text needs in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape, Cairo and Observable Plot text needs in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
     // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
+    // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1810,7 +1836,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g></svg></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1818,6 +1844,8 @@ describe("document preview contents", () => {
       '<text x="0" y="15" xml:space="preserve"><tspan x="0" y="15">Total:    42</tspan></text>',
     );
     expect(html).toContain('<symbol id="glyph0-1" overflow="visible">');
+    expect(html).toMatch(/<g [^>]*paint-order="stroke"/);
+    expect(html).toMatch(/<g [^>]*font-variant="tabular-nums"/);
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
