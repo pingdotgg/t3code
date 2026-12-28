@@ -8723,7 +8723,7 @@
   "deac3ea8d60804a3": "Wyłącz",
   "568aae4a722512f5": "Nadane zakresy",
   "95e792b0c8b0121a": "Utwórz nowy link do udostępnienia z tego klienta.",
-  "3d47dbc5dcc630a6": "This desktop backend is only reachable on this machine, so there is no QR code to scan. Turn on Network access in Sharing & access, restart T3 Code, then create a new link.",
+  "666bc9bb5be4d10c": ["Dostęp sieciowy jest wyłączony, więc nie ma kodu QR do zeskanowania. Aby sparować przez sieć lokalną, włącz go w sekcji „Udostępnianie i dostęp”, a po ponownym uruchomieniu ", { "i": 1, "v": "v" }, " utwórz nowy link."],
   "c70997735272aa6c": "Skopiuj token i sparuj z innego klienta, używając osiągalnego hosta tego backendu.",
   "13488d9b83ff07dc": "Udostępnij",
   "5adbfd44f824ee4e": "Można dotrzeć do tego komputera przez",

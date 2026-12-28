@@ -23,7 +23,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
@@ -304,9 +304,9 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
             <p className="text-2xs text-muted-foreground/70">
               {canEnableNetworkAccess ? (
                 <T>
-                  This desktop backend is only reachable on this machine, so there is no QR code to
-                  scan. Turn on Network access in Sharing &amp; access, restart T3 Code, then create
-                  a new link.
+                  Network access is off, so there is no QR code to scan. To pair over your local
+                  network, turn it on in Sharing &amp; access, then create a new link after{" "}
+                  <Var>T3 Code</Var> restarts.
                 </T>
               ) : (
                 <T>

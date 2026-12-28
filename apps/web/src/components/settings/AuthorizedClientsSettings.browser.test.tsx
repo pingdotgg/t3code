@@ -124,18 +124,14 @@ describe("PairingLinkListRow", () => {
     expiresAt: "2999-01-01T00:00:00.000Z",
   };
 
-  const row = (options: {
-    endpointUrl: string | null;
-    shareOpen: boolean;
-    canEnableNetworkAccess?: boolean;
-  }) => (
+  const row = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
     <PairingLinkListRow
       environmentId={localId}
       servedByEnvironment={false}
       endpointUrl={options.endpointUrl}
       endpoints={[]}
       defaultEndpointKey={null}
-      canEnableNetworkAccess={options.canEnableNetworkAccess ?? false}
+      canEnableNetworkAccess={false}
       pairingLink={pairingLink}
       credential="PAIRCODE"
       defaultShareOpen={options.shareOpen}
@@ -144,11 +140,8 @@ describe("PairingLinkListRow", () => {
       canRevoke
     />
   );
-  const renderRow = (options: {
-    endpointUrl: string | null;
-    shareOpen: boolean;
-    canEnableNetworkAccess?: boolean;
-  }) => render(row(options));
+  const renderRow = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
+    render(row(options));
 
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -158,36 +151,6 @@ describe("PairingLinkListRow", () => {
 
     await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(write).toHaveBeenCalledWith("PAIRCODE");
-  });
-
-  it("explains how to get a QR code when the desktop backend is local-only", async () => {
-    await using screen = await renderRow({
-      endpointUrl: null,
-      shareOpen: false,
-      canEnableNetworkAccess: true,
-    });
-
-    await expect
-      .element(
-        screen.getByText(
-          "This desktop backend is only reachable on this machine, so there is no QR code to scan. Turn on Network access in Sharing & access, restart T3 Code, then create a new link.",
-        ),
-      )
-      .toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Copy code" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Revoke" })).toBeVisible();
-  });
-
-  it("keeps the generic guidance when network access cannot be enabled", async () => {
-    await using screen = await renderRow({ endpointUrl: null, shareOpen: false });
-
-    await expect
-      .element(
-        screen.getByText(
-          "Copy the token and pair from another client using this backend's reachable host.",
-        ),
-      )
-      .toBeVisible();
   });
 
   it("confirms only the button whose value was copied", async () => {

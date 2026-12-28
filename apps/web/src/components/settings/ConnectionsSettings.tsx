@@ -1168,10 +1168,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               endpoints: pairingEndpoints,
               defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
               canEnableNetworkAccess:
-                desktopBridge !== null &&
-                isPrimaryAccess &&
-                canManageLocalBackend &&
-                desktopServerExposureState?.mode === "local-only",
+                desktopServerExposureState?.mode === "local-only" &&
+                remoteClientsDenial === undefined,
             },
           })}
           {canReadAccess && connectDeviceRequests.length > 0 ? (
