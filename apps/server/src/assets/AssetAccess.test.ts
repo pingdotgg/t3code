@@ -1578,53 +1578,79 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("issues and serves no project icon from a Linux FUSE mount without a file call", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-fuse-" });
-      yield* fileSystem.writeFileString(path.join(root, "favicon.svg"), "<svg>a</svg>");
-      const issuedBefore = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
-      });
-      const [token, fileName] = issuedBefore.relativeUrl
-        .slice(`${ASSET_ROUTE_PREFIX}/`.length)
-        .split("/");
-
-      const canonicalRoot = yield* fileSystem.realPath(root);
-      const enteredMount = (file: string) =>
-        file.startsWith(root) || file.startsWith(canonicalRoot)
-          ? Effect.die(`file call into ${file}`)
-          : undefined;
-      const mounted = FileSystem.FileSystem.of({
-        ...fileSystem,
-        stat: (file) => enteredMount(file) ?? fileSystem.stat(file),
-        realPath: (file) => enteredMount(file) ?? fileSystem.realPath(file),
-        readFile: (file) => enteredMount(file) ?? fileSystem.readFile(file),
-        readFileString: (file, encoding) =>
-          file === "/proc/self/mountinfo"
-            ? Effect.succeed(
-                [root, canonicalRoot]
-                  .map(
-                    (mountPoint) =>
-                      `98 27 0:51 / ${mountPoint.replaceAll("\\", "\\134")} rw - fuse.rclone gdrive: rw\n`,
-                  )
-                  .join(""),
-              )
-            : fileSystem.readFileString(file, encoding),
-      });
-
-      yield* Effect.gen(function* () {
-        const issued = yield* issueAssetUrl({
+  it.effect(
+    "issues no icon from a Linux FUSE mount without a file call, except one chosen off the mount",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-fuse-" });
+        yield* fileSystem.writeFileString(path.join(root, "favicon.svg"), "<svg>a</svg>");
+        const issuedBefore = yield* issueAssetUrl({
           resource: { _tag: "project-favicon", cwd: root },
         });
-        expect(issued.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
-        expect(yield* resolveAsset(token!, fileName!)).toBeNull();
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, mounted),
-        Effect.provideService(HostProcess.Platform, "linux"),
-      );
-    }).pipe(Effect.provide(layerTest)),
+        const [token, fileName] = issuedBefore.relativeUrl
+          .slice(`${ASSET_ROUTE_PREFIX}/`.length)
+          .split("/");
+
+        const chosenIcon = path.join(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-chosen-" }),
+          "logo.svg",
+        );
+        yield* fileSystem.writeFileString(chosenIcon, "<svg>b</svg>");
+        const canonicalRoot = yield* fileSystem.realPath(root);
+        const enteredMount = (file: string) =>
+          file.startsWith(root) || file.startsWith(canonicalRoot)
+            ? Effect.die(`file call into ${file}`)
+            : undefined;
+        const mounted = FileSystem.FileSystem.of({
+          ...fileSystem,
+          stat: (file) => enteredMount(file) ?? fileSystem.stat(file),
+          realPath: (file) => enteredMount(file) ?? fileSystem.realPath(file),
+          readFile: (file) => enteredMount(file) ?? fileSystem.readFile(file),
+          readFileString: (file, encoding) =>
+            file === "/proc/self/mountinfo"
+              ? Effect.succeed(
+                  [root, canonicalRoot]
+                    .map(
+                      (mountPoint) =>
+                        `98 27 0:51 / ${mountPoint.replaceAll("\\", "\\134")} rw - fuse.rclone gdrive: rw\n`,
+                    )
+                    .join(""),
+                )
+              : fileSystem.readFileString(file, encoding),
+        });
+
+        yield* Effect.gen(function* () {
+          const issued = yield* issueAssetUrl({
+            resource: { _tag: "project-favicon", cwd: root },
+          });
+          expect(issued.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
+          expect(yield* resolveAsset(token!, fileName!)).toBeNull();
+
+          const chosen = yield* issueAssetUrl({
+            resource: { _tag: "project-favicon", cwd: root },
+            projectFaviconPath: chosenIcon,
+          });
+          const [chosenToken, chosenFileName] = chosen.relativeUrl
+            .slice(`${ASSET_ROUTE_PREFIX}/`.length)
+            .split("/");
+          expect(yield* resolveAsset(chosenToken!, chosenFileName!)).toEqual({
+            kind: "file",
+            path: yield* fileSystem.realPath(chosenIcon),
+          });
+        }).pipe(
+          // Fresh: the suite's resolver is already built on the real file system.
+          Effect.provide(
+            Layer.fresh(ProjectFaviconResolver.layer).pipe(
+              Layer.provide(Layer.fresh(WorkspacePaths.layer)),
+              Layer.provide(Layer.fresh(T3ProjectFileLoader.layer)),
+            ),
+          ),
+          Effect.provideService(FileSystem.FileSystem, mounted),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("serves a host's credentialed media through that host's driver", () => {

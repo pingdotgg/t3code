@@ -789,27 +789,20 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
-      // No file call may enter a FUSE mount for an icon; the project shows the fallback icon.
-      if (yield* WorkspacePaths.isOnFuseMount(input.resource.cwd)) {
-        claims = {
-          version: 1,
-          kind: "project-favicon",
-          workspaceRoot: input.resource.cwd,
-          relativePath: null,
-          expiresAt,
-        };
-        fileName = PROJECT_FAVICON_FALLBACK_MARKER;
-        break;
-      }
-      const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AssetWorkspaceRootNormalizationError({
-              resource: input.resource,
-              cause,
-            }),
-        ),
-      );
+      // No file call may enter a FUSE mount for an icon, so its root is taken as given. The
+      // resolver then finds at most a chosen image stored off the mount.
+      const onFuseMount = yield* WorkspacePaths.isOnFuseMount(input.resource.cwd);
+      const workspaceRoot = onFuseMount
+        ? input.resource.cwd
+        : yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AssetWorkspaceRootNormalizationError({
+                  resource: input.resource,
+                  cause,
+                }),
+            ),
+          );
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
@@ -875,15 +868,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           : {
               version: 1,
               kind: "project-favicon",
-              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetWorkspaceResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
-                ),
-              ),
+              workspaceRoot: onFuseMount
+                ? workspaceRoot
+                : yield* canonicalPath(workspaceRoot).pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new AssetWorkspaceResolutionError({
+                          resource: input.resource,
+                          cause,
+                        }),
+                    ),
+                  ),
               relativePath,
               expiresAt,
             };

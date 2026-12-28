@@ -90,29 +90,34 @@ const layerFuseMounted = (mountPoint: string) =>
         }),
       ),
     ),
-    Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+    Layer.provideMerge(Layer.succeed(HostProcess.Platform, "linux")),
   );
 
 it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
   describe("FUSE mounts", () => {
-    it.effect("makes no file call for a project or chosen icon on a Linux FUSE mount", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const mountPoint = path.join(yield* makeTempDir, "Google Drive");
-        const cwd = path.join(mountPoint, "project");
-        yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
-        const local = yield* makeTempDir;
-        yield* writeTextFile(local, "favicon.svg", "<svg>favicon</svg>");
+    it.effect(
+      "makes no file call into a Linux FUSE mount and keeps a chosen icon stored off it",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const mountPoint = path.join(yield* makeTempDir, "Google Drive");
+          const cwd = path.join(mountPoint, "project");
+          yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
+          const local = yield* makeTempDir;
+          yield* writeTextFile(local, "favicon.svg", "<svg>favicon</svg>");
 
-        yield* Effect.gen(function* () {
-          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-          expect(yield* resolver.resolvePath(cwd)).toBeNull();
-          // A sibling whose name starts with the mount point's is not on the mount.
-          expect(yield* resolver.resolvePath(local, path.join(cwd, "favicon.svg"))).toBe(
-            path.join(local, "favicon.svg"),
-          );
-        }).pipe(Effect.provide(layerFuseMounted(mountPoint)));
-      }),
+          yield* Effect.gen(function* () {
+            const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+            expect(yield* resolver.resolvePath(cwd)).toBeNull();
+            expect(yield* resolver.resolvePath(cwd, path.join(local, "favicon.svg"))).toBe(
+              path.join(local, "favicon.svg"),
+            );
+            // A sibling whose name starts with the mount point's is not on the mount.
+            expect(yield* resolver.resolvePath(local, path.join(cwd, "favicon.svg"))).toBe(
+              path.join(local, "favicon.svg"),
+            );
+          }).pipe(Effect.provide(layerFuseMounted(mountPoint)));
+        }),
     );
   });
 

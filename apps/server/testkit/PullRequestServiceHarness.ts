@@ -141,6 +141,7 @@ export function makePullRequestServiceHarness(
           ),
         ),
       ),
+      Layer.provide(NodeServices.layer),
     );
 
     const layerStores = Layer.mergeAll(

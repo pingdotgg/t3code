@@ -5,14 +5,17 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
 import { withoutParentSpan } from "../serverActivation.ts";
+import { isOnFuseMount } from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
@@ -109,6 +112,8 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
 ) {
   const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const cacheCapacity = Math.max(1, options.cacheCapacity ?? DEFAULT_CACHE_CAPACITY);
   const maxPending = Math.max(1, options.maxPending ?? DEFAULT_MAX_PENDING);
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
@@ -237,6 +242,17 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     },
   );
 
+  // Background lookups stay out of FUSE mounts: a file call into a stalled one never returns.
+  // Such a project gets its identity when a turn ends or a handoff reads it, and keeps the last one.
+  // Untraced: `resolveRepositoryIdentity` spans the work.
+  const enrichRepositoryIdentity = Effect.fnUntraced(function* (workspaceRoot: string) {
+    const onFuseMount = yield* isOnFuseMount(workspaceRoot).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    if (!onFuseMount) yield* resolveRepositoryIdentity(workspaceRoot);
+  });
+
   const resolveFavicon = Effect.fn("ProjectEnrichmentService.resolveFavicon")(function* (
     workspaceRoot: string,
   ) {
@@ -268,7 +284,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   };
   yield* Effect.all(
     [
-      startWorkers(repositoryIdentityLane, resolveRepositoryIdentity),
+      startWorkers(repositoryIdentityLane, enrichRepositoryIdentity),
       startWorkers(faviconLane, resolveFavicon),
     ],
     { concurrency: "unbounded", discard: true },

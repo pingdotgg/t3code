@@ -668,9 +668,14 @@ const make = Effect.gen(function* () {
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
     "ProjectFaviconResolver.resolvePath",
   )(function* (cwd, faviconPath) {
-    // Icons are optional, and a file call into a stalled FUSE mount never returns.
+    // Icons are optional, and a file call into a stalled FUSE mount never returns. Only a chosen
+    // image stored off the mount can be checked without one.
     if (yield* isOnFuseMount(cwd)) {
-      return null;
+      return faviconPath !== undefined &&
+        path.isAbsolute(faviconPath) &&
+        !(yield* isOnFuseMount(faviconPath))
+        ? yield* findExistingFile(cwd, [faviconPath], "filesystem")
+        : null;
     }
     const key = faviconCacheKey(cwd, faviconPath);
     const cached = yield* Cache.get(faviconCache, key);
