@@ -38,8 +38,8 @@ export function resolveSelectionToolbarPosition(
     minLeft,
     Math.min(release ? release.x - FIRST_ACTION_INSET : anchorLeft, maxLeft),
   );
-  const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
-  const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
+  const above = Math.min(maxTop, selection.top - SELECTION_TOOLBAR_GAP - size.height);
+  const below = Math.max(minTop, selection.bottom + SELECTION_TOOLBAR_GAP);
   const preferBelow = release && release.y > (selection.top + selection.bottom) / 2;
   if (below <= maxTop && (preferBelow || above < minTop)) return { x, y: below };
   if (above >= minTop) return { x, y: above };
