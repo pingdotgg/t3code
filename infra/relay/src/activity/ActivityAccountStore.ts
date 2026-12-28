@@ -47,7 +47,8 @@ export const migrate = Effect.gen(function* () {
       environment_public_key TEXT NOT NULL,
       notifications_enabled INTEGER NOT NULL,
       live_activities_enabled INTEGER NOT NULL,
-      credentials TEXT NOT NULL
+      credentials TEXT NOT NULL,
+      left_other_account_at TEXT
     ) WITHOUT ROWID
   `;
   yield* sql`
@@ -100,6 +101,7 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
             notifications_enabled: link.notificationsEnabled ? 1 : 0,
             live_activities_enabled: link.liveActivitiesEnabled ? 1 : 0,
             credentials: encodeCredentials(link.credentials),
+            left_other_account_at: link.leftOtherAccountAt,
           })}
         `;
       }
@@ -154,6 +156,7 @@ export const links = Effect.gen(function* () {
     readonly notifications_enabled: number;
     readonly live_activities_enabled: number;
     readonly credentials: string;
+    readonly left_other_account_at: string | null;
   }>`SELECT * FROM links`;
   return rows.map((row): LinkCopy => ({
     environmentId: row.environment_id,
@@ -161,6 +164,7 @@ export const links = Effect.gen(function* () {
     notificationsEnabled: row.notifications_enabled === 1,
     liveActivitiesEnabled: row.live_activities_enabled === 1,
     credentials: decodeCredentials(row.credentials),
+    leftOtherAccountAt: row.left_other_account_at,
   }));
 });
 
