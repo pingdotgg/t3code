@@ -93,7 +93,7 @@ function candidate(
       providerSessionId,
       title: "Imported thread",
       model: modelSelection.model,
-      contextTokens: null,
+      contextTokens: null as number | null,
       createdAt: timestamp,
       updatedAt: timestamp,
       omittedMessageCount: 0,
@@ -606,6 +606,7 @@ it.effect("re-import brings a continued transcript into an import thread with no
       "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
       "claudeAgent",
     );
+    first.thread.contextTokens = 100_000;
     const threadId = importId(first);
     yield* (yield* makeImporter([first])).run;
     expect((yield* projections.getThreadRecords(threadId, ["runs"])).runs).toEqual([]);
@@ -617,17 +618,24 @@ it.effect("re-import brings a continued transcript into an import thread with no
     );
     continued.source.size = 200;
     continued.source.mtimeMs = 3;
+    continued.thread.contextTokens = 300_000;
     continued.thread.messages.push(
       { role: "user", text: "Continue in the terminal", createdAt: timestamp },
       { role: "assistant", text: "Continued in the terminal", createdAt: timestamp },
     );
 
     expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 0 });
-    expect(
-      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
-        (message) => message.text,
-      ),
-    ).toEqual(["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"]);
+    const reimported = yield* projections.getThreadRecords(threadId, [
+      "messages",
+      "providerThreads",
+    ]);
+    expect(reimported.messages.map((message) => message.text)).toEqual([
+      "Fix it",
+      "Fixed",
+      "Continue in the terminal",
+      "Continued in the terminal",
+    ]);
+    expect(reimported.providerThreads[0]?.contextUsage?.usedTokens).toBe(300_000);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
