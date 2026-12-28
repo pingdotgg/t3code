@@ -455,8 +455,6 @@ const CLONED_BACKUP_HEADROOM_FRACTION = 0.1;
 const REFLINK_METADATA_BYTES_PER_EXTENT = 144;
 // The smallest btrfs block, so a file never has more extents than this many bytes each.
 const MIN_EXTENT_BYTES = 4096;
-// Leaves most of UPDATE_SELECTION_BUDGET_MS for the rest of the update request.
-const COUNT_EXTENTS_TIMEOUT_MS = 10_000;
 // While the online backup holds its snapshot, the live WAL and its copy can each reach the server's 128 MiB gate.
 const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
@@ -593,6 +591,7 @@ export async function countExtents(
 async function readCloneMetadataSpace(
   dbPath: string,
   backupRoot: string,
+  signal?: AbortSignal,
 ): Promise<{ readonly free: number; readonly needed: number } | undefined> {
   const free = await readBtrfsMetadataFreeBytes(backupRoot);
   if (free === undefined) return undefined;
@@ -603,7 +602,6 @@ async function readCloneMetadataSpace(
   const maxNeeded = maxExtents * REFLINK_METADATA_BYTES_PER_EXTENT;
   // Counting reads every extent's metadata, which on a fragmented file and a slow disk can outlast the request.
   if (free >= maxNeeded) return { free, needed: maxNeeded };
-  const signal = AbortSignal.timeout(COUNT_EXTENTS_TIMEOUT_MS);
   const resolved = await NodeFSP.realpath(dbPath);
   let extents = 0;
   for (const suffix of DB_FILE_SUFFIXES) {
@@ -624,6 +622,7 @@ export interface BackupSpaceProbe {
   readonly readCloneMetadataSpace: (
     dbPath: string,
     backupRoot: string,
+    signal?: AbortSignal,
   ) => Promise<{ readonly free: number; readonly needed: number } | undefined>;
 }
 
@@ -634,8 +633,8 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
   },
   canClone: backupCanClone,
   cloneBlocksReads,
-  readCloneMetadataSpace: (dbPath, backupRoot) =>
-    readCloneMetadataSpace(dbPath, backupRoot).catch(() => undefined),
+  readCloneMetadataSpace: (dbPath, backupRoot, signal) =>
+    readCloneMetadataSpace(dbPath, backupRoot, signal).catch(() => undefined),
 };
 
 // A new update request means the previous server got through startup. A local install can
@@ -672,6 +671,7 @@ export async function databaseBackupBlocker(
   baseDir: string,
   dbPath: string,
   probe: Partial<BackupSpaceProbe> = {},
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   const { readFreeBytes, canClone, readCloneMetadataSpace } = {
     ...filesystemBackupSpaceProbe,
@@ -684,8 +684,12 @@ export async function databaseBackupBlocker(
   const [files, free, metadata] = await Promise.all([
     statDatabaseFiles(dbPath),
     readFreeBytes(backupRoot),
-    readCloneMetadataSpace(dbPath, backupRoot),
+    readCloneMetadataSpace(dbPath, backupRoot, signal),
   ]);
+  // Unlike a missing filefrag, a retry can finish: the aborted count leaves extents it read in the page cache.
+  if (metadata === undefined && signal?.aborted) {
+    return "Checking that the database backup fits took too long. The server was not stopped. Retry the update.";
+  }
   const size = files.reduce((total, file) => total + file.size, 0);
   const gb = (bytes: number) => (bytes / GIB).toFixed(1);
   // Only a reflink copies every extent reference; a full copy writes few, large extents.
@@ -2043,6 +2047,9 @@ export class Launcher {
       this.#baseDir,
       message.dbPath,
       this.#backupSpaceProbe,
+      AbortSignal.timeout(
+        Math.max(0, Math.ceil(UPDATE_SELECTION_BUDGET_MS - (performance.now() - receivedAt))),
+      ),
     ).catch(
       (error: unknown) =>
         `Could not check that the database backup fits before updating: ${error instanceof Error ? error.message : String(error)}. The server was not stopped.`,
