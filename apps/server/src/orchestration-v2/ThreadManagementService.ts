@@ -1326,12 +1326,11 @@ const make = Effect.gen(function* () {
     const forgotten =
       owing !== undefined &&
       records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
-      contextBoundaryOrdinal({
-        runs: records.runs,
-        turnItems: (yield* orchestrator.getThreadRecords(input.threadId, ["turnItems"], {
+      contextBoundaryOrdinal(
+        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"], {
           turnItemTypes: ["user_message"],
-        })).turnItems,
-      }) > owing.ordinal;
+        }),
+      ) > owing.ordinal;
     const owed = forgotten ? undefined : owing;
     const run = active?.outputSchema !== undefined ? active : owed;
     if (active === undefined || run?.outputSchema === undefined) {
