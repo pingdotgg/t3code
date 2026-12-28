@@ -1,13 +1,16 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+// oxlint-disable effecttsgo/node-builtin-import -- fixture repositories are synchronous temp folders; no Effect runtime in this package.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProposal,
   buildAgentContext,
+  changedPathsFromDiff,
+  preflightDiff,
   findClearTextSecret,
   generateProposal,
   parseYamlSubset,
@@ -16,27 +19,27 @@ import {
   validateSrp,
 } from "./engine.ts";
 
-const forkRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const forkRoot = NodeURL.fileURLToPath(new URL("../../..", import.meta.url));
 
 const fixtureRepo = (): string => {
-  const root = mkdtempSync(join(tmpdir(), "srp-engine-"));
-  writeFileSync(
-    join(root, "package.json"),
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "srp-engine-"));
+  NodeFS.writeFileSync(
+    NodePath.join(root, "package.json"),
     JSON.stringify({
       name: "fixture-monorepo",
       scripts: { build: "make build", test: "make test" },
     }),
   );
-  writeFileSync(join(root, "AGENTS.md"), "# Fixture\nRead me first.\n");
-  writeFileSync(join(root, "LICENSE"), "MIT\n");
-  mkdirSync(join(root, "packages", "contracts"), { recursive: true });
-  writeFileSync(
-    join(root, "packages", "contracts", "package.json"),
+  NodeFS.writeFileSync(NodePath.join(root, "AGENTS.md"), "# Fixture\nRead me first.\n");
+  NodeFS.writeFileSync(NodePath.join(root, "LICENSE"), "MIT\n");
+  NodeFS.mkdirSync(NodePath.join(root, "packages", "contracts"), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(root, "packages", "contracts", "package.json"),
     JSON.stringify({ name: "@fixture/contracts", exports: { ".": "./src/index.ts" } }),
   );
-  mkdirSync(join(root, "apps", "server"), { recursive: true });
-  writeFileSync(
-    join(root, "apps", "server", "package.json"),
+  NodeFS.mkdirSync(NodePath.join(root, "apps", "server"), { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(root, "apps", "server", "package.json"),
     JSON.stringify({
       name: "@fixture/server",
       dependencies: { "@fixture/contracts": "workspace:*" },
@@ -84,11 +87,14 @@ describe("srp-engine", () => {
   it("preserves human edits as conflicts instead of overwriting", () => {
     const root = fixtureRepo();
     applyProposal(root, generateProposal(root), { approved: true });
-    const identityPath = join(root, ".srp", "identity", "server.json");
-    writeFileSync(identityPath, '{"identity":"urn:srp:example.com:component:fixture/server","name":"human"}\n');
+    const identityPath = NodePath.join(root, ".srp", "identity", "server.json");
+    NodeFS.writeFileSync(
+      identityPath,
+      '{"identity":"urn:srp:example.com:component:fixture/server","name":"human"}\n',
+    );
     const result = applyProposal(root, generateProposal(root), { approved: true });
     expect(result.conflicts).toContain(".srp/identity/server.json");
-    expect(readFileSync(identityPath, "utf8")).toContain('"human"');
+    expect(NodeFS.readFileSync(identityPath, "utf8")).toContain('"human"');
   });
 
   it("preflight warns on a declared contract path without a System Change, quiet with one", () => {
@@ -97,9 +103,9 @@ describe("srp-engine", () => {
     const warned = preflight(root, ["packages/contracts/src/index.ts"]);
     expect(warned.touchedContracts.length).toBe(1);
     expect(warned.warnings.length).toBe(1);
-    mkdirSync(join(root, ".srp", "changes"), { recursive: true });
-    writeFileSync(
-      join(root, ".srp", "changes", "add-field.json"),
+    NodeFS.mkdirSync(NodePath.join(root, ".srp", "changes"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "changes", "add-field.json"),
       JSON.stringify({
         identity: "urn:srp:srp.example.org:system-change:fixture-monorepo/add-field",
         title: "Add optional field",
@@ -135,9 +141,9 @@ describe("srp-engine", () => {
     const proposal = generateProposal(root);
     const evil = { ...proposal, files: { "../escape.json": "{}", ...proposal.files } };
     expect(() => applyProposal(root, evil, { approved: true })).toThrow();
-    expect(existsSync(join(root, "..", "escape.json"))).toBe(false);
-    const outside = mkdtempSync(join(tmpdir(), "srp-outside-"));
-    symlinkSync(outside, join(root, ".srp"));
+    expect(NodeFS.existsSync(NodePath.join(root, "..", "escape.json"))).toBe(false);
+    const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "srp-outside-"));
+    NodeFS.symlinkSync(outside, NodePath.join(root, ".srp"));
     const result = applyProposal(root, proposal, { approved: true });
     expect(result.written).toEqual([]);
     expect(result.conflicts.length).toBeGreaterThan(0);
@@ -150,12 +156,18 @@ describe("srp-engine", () => {
     expect(findClearTextSecret('api_key: "example-key-here"')).toBe(undefined);
     const root = fixtureRepo();
     applyProposal(root, generateProposal(root), { approved: true });
-    writeFileSync(join(root, ".srp", "knowledge", "leak.json"), '{"access_token": "tok_123456789"}\n');
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "knowledge", "leak.json"),
+      '{"access_token": "tok_123456789"}\n',
+    );
     expect(validateSrp(root).ok).toBe(false);
   });
 
   it("yaml subset: inline lists parse, duplicate keys and nested maps error", () => {
-    expect(parseYamlSubset("a: [1, two]\nb:\n  c: true\n")).toEqual({ a: [1, "two"], b: { c: true } });
+    expect(parseYamlSubset("a: [1, two]\nb:\n  c: true\n")).toEqual({
+      a: [1, "two"],
+      b: { c: true },
+    });
     expect(parseYamlSubset("empty:\nother: 1\n")).toEqual({ empty: null, other: 1 });
     expect(() => parseYamlSubset("a: 1\na: 2\n")).toThrow();
     expect(() => parseYamlSubset("items:\n  - name: x\n")).toThrow();
@@ -163,9 +175,9 @@ describe("srp-engine", () => {
 
   it("slug collisions get distinct identities and files", () => {
     const root = fixtureRepo();
-    mkdirSync(join(root, "packages", "server"), { recursive: true });
-    writeFileSync(
-      join(root, "packages", "server", "package.json"),
+    NodeFS.mkdirSync(NodePath.join(root, "packages", "server"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "packages", "server", "package.json"),
       JSON.stringify({ name: "@fixture/server-pkg" }),
     );
     const proposal = generateProposal(root);
@@ -181,7 +193,7 @@ describe("srp-engine", () => {
   it("rejects invalid authority and missing repository root", () => {
     const root = fixtureRepo();
     expect(() => generateProposal(root, { authority: "Example Org" })).toThrow();
-    expect(() => generateProposal(join(root, "does-not-exist"))).toThrow();
+    expect(() => generateProposal(NodePath.join(root, "does-not-exist"))).toThrow();
   });
 
   it("preflight: prefix boundary, traversal and pending change do not cover", () => {
@@ -193,10 +205,10 @@ describe("srp-engine", () => {
       preflight(root, ["./packages/contracts/src/index.ts", "packages/contracts/src/index.ts"])
         .warnings.length,
     ).toBe(1);
-    mkdirSync(join(root, ".srp", "changes"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(root, ".srp", "changes"), { recursive: true });
     const touched = preflight(root, ["packages/contracts/src/index.ts"]).touchedContracts;
-    writeFileSync(
-      join(root, ".srp", "changes", "pending.json"),
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "changes", "pending.json"),
       JSON.stringify({
         identity: "urn:srp:srp.example.org:system-change:fixture-monorepo/pending",
         title: "Pending change",
@@ -210,16 +222,16 @@ describe("srp-engine", () => {
   it("human file merely mentioning srp-engine is preserved; stale generated reported", () => {
     const root = fixtureRepo();
     applyProposal(root, generateProposal(root), { approved: true });
-    const identityPath = join(root, ".srp", "identity", "server.json");
-    writeFileSync(identityPath, '{"note":"hand-written, mentions srp-engine in prose"}\n');
-    writeFileSync(
-      join(root, ".srp", "knowledge", "old.json"),
+    const identityPath = NodePath.join(root, ".srp", "identity", "server.json");
+    NodeFS.writeFileSync(identityPath, '{"note":"hand-written, mentions srp-engine in prose"}\n');
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "knowledge", "old.json"),
       '{"generated_by": "srp-engine", "id": "old"}\n',
     );
     const result = applyProposal(root, generateProposal(root), { approved: true });
     expect(result.conflicts).toContain(".srp/identity/server.json");
     expect(result.stale).toContain(".srp/knowledge/old.json");
-    expect(existsSync(join(root, ".srp", "knowledge", "old.json"))).toBe(true);
+    expect(NodeFS.existsSync(NodePath.join(root, ".srp", "knowledge", "old.json"))).toBe(true);
   });
 
   it("generation is deterministic", () => {
@@ -227,7 +239,7 @@ describe("srp-engine", () => {
     const a = generateProposal(root);
     const b = generateProposal(root);
     expect(a.files).toEqual(b.files);
-    expect(Object.keys(a.files)).toEqual([...Object.keys(a.files)].sort());
+    expect(Object.keys(a.files)).toEqual(Object.keys(a.files).toSorted());
     expect(a.unknowns).toEqual(b.unknowns);
   });
 
@@ -242,5 +254,22 @@ describe("srp-engine", () => {
     const none = buildAgentContext(root);
     expect(none.status).toBe("no-declaration");
     expect(none.text).toContain("Absence is not permission");
+  });
+
+  it("preflights a unified diff against declared contracts", () => {
+    const root = fixtureRepo();
+    applyProposal(root, generateProposal(root), { approved: true });
+    const diff = [
+      "diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts",
+      "--- a/packages/contracts/src/index.ts",
+      "+++ b/packages/contracts/src/index.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "diff --git a/README.md b/README.md",
+      "+++ b/README.md",
+    ].join("\n");
+    expect(changedPathsFromDiff(diff)).toEqual(["README.md", "packages/contracts/src/index.ts"]);
+    expect(preflightDiff(root, diff).warnings.length).toBe(1);
   });
 });

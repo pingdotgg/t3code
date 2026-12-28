@@ -1,20 +1,11 @@
-// SRP generator engine — unofficial fork addition.
-// SRP (Smart Repository Protocol) created by Marcus Frossard Teixeira.
-// Specification/documentation CC BY 4.0; schemas/validator Apache-2.0.
-// This engine is deterministic and read-only until applyProposal is called
-// with explicit human approval. It never executes target-repository code.
-// Inference is not owner truth: generated contracts are candidates with
-// compatibility "unknown" until the repository owner confirms consumers.
+// SRP generator engine, unofficial fork addition. SRP (Smart Repository
+// Protocol) created by Marcus Frossard Teixeira; specification CC BY 4.0,
+// schemas/validator Apache-2.0. Deterministic and read-only until apply
+// is called with explicit human approval; never executes target code.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous standalone engine: the agent-context path and the demo have no Effect runtime to supply FileSystem/Path, and symlink checks need lstatSync.
 
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 export const SRP_GENERATED_BY = "srp-engine";
 export const PROVISIONAL_AUTHORITY = "srp.example.org";
@@ -110,8 +101,6 @@ export interface PreflightResult {
   readonly coveredBy: readonly string[];
 }
 
-// ---------------------------------------------------------------- utilities
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -127,20 +116,20 @@ const slug = (value: string): string =>
 
 const stableJson = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
-const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
+const readJson = (path: string): unknown => JSON.parse(NodeFS.readFileSync(path, "utf8"));
 
 const listFiles = (dir: string, suffix: string): string[] => {
-  if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return [];
-  return readdirSync(dir)
+  if (!NodeFS.existsSync(dir) || NodeFS.lstatSync(dir).isSymbolicLink()) return [];
+  return NodeFS.readdirSync(dir)
     .filter((name) => name.endsWith(suffix))
     .sort()
-    .map((name) => join(dir, name))
-    .filter((path) => !lstatSync(path).isSymbolicLink());
+    .map((name) => NodePath.join(dir, name))
+    .filter((path) => !NodeFS.lstatSync(path).isSymbolicLink());
 };
 
 const assertDirectory = (root: string): string => {
-  const resolved = resolve(root);
-  if (!existsSync(resolved) || !lstatSync(resolved).isDirectory()) {
+  const resolved = NodePath.resolve(root);
+  if (!NodeFS.existsSync(resolved) || !NodeFS.lstatSync(resolved).isDirectory()) {
     throw new Error(`repository root is not an existing directory: ${root}`);
   }
   return resolved;
@@ -201,7 +190,8 @@ export const parseYamlSubset = (text: string): Record<string, unknown> => {
       const items: unknown[] = [];
       while (index < lines.length) {
         const line = lines[index];
-        if (line === undefined || indentOf(line) !== indent || !line.trimStart().startsWith("- ")) break;
+        if (line === undefined || indentOf(line) !== indent || !line.trimStart().startsWith("- "))
+          break;
         const item = line.trimStart().slice(2).trim();
         if (/^[^"'][^:]*:\s/.test(item)) {
           throw new Error(`unsupported YAML list of maps: ${item}`);
@@ -246,29 +236,23 @@ export const parseYamlSubset = (text: string): Record<string, unknown> => {
   return result;
 };
 
-// ------------------------------------------------------------------- reader
-
-const readJsonDir = (
-  root: string,
-  subdir: string,
-  errors: string[],
-): Record<string, unknown>[] => {
+const readJsonDir = (root: string, subdir: string, errors: string[]): Record<string, unknown>[] => {
   const records: Record<string, unknown>[] = [];
-  for (const file of listFiles(join(root, ".srp", subdir), ".json")) {
+  for (const file of listFiles(NodePath.join(root, ".srp", subdir), ".json")) {
     try {
       const value = readJson(file);
-      if (isRecord(value)) records.push({ ...value, __file: relative(root, file) });
-      else errors.push(`${relative(root, file)}: record is not an object`);
+      if (isRecord(value)) records.push({ ...value, __file: NodePath.relative(root, file) });
+      else errors.push(`${NodePath.relative(root, file)}: record is not an object`);
     } catch (cause) {
-      errors.push(`${relative(root, file)}: invalid JSON (${String(cause)})`);
+      errors.push(`${NodePath.relative(root, file)}: invalid JSON (${String(cause)})`);
     }
   }
   return records;
 };
 
 export const readSrp = (root: string): SrpReadResult => {
-  const manifestPath = join(root, ".srp", "manifest.yaml");
-  if (!existsSync(manifestPath)) {
+  const manifestPath = NodePath.join(root, ".srp", "manifest.yaml");
+  if (!NodeFS.existsSync(manifestPath)) {
     return {
       status: "no-declaration",
       identities: [],
@@ -285,7 +269,7 @@ export const readSrp = (root: string): SrpReadResult => {
   const errors: string[] = [];
   let manifest: Record<string, unknown> = {};
   try {
-    manifest = parseYamlSubset(readFileSync(manifestPath, "utf8"));
+    manifest = parseYamlSubset(NodeFS.readFileSync(manifestPath, "utf8"));
   } catch (cause) {
     errors.push(`.srp/manifest.yaml: ${String(cause)}`);
   }
@@ -372,8 +356,6 @@ export const readSrp = (root: string): SrpReadResult => {
   };
 };
 
-// ---------------------------------------------------------------- validator
-
 const URN_PATTERN = /^urn:srp:[a-z0-9.-]+:[a-z-]+:[a-z0-9][a-z0-9/_-]*$/;
 
 export const validateSrp = (root: string): ValidationResult => {
@@ -389,42 +371,46 @@ export const validateSrp = (root: string): ValidationResult => {
   const errors: string[] = [...read.errors];
   const warnings: string[] = [];
 
-  const srpDir = join(root, ".srp");
+  const srpDir = NodePath.join(root, ".srp");
   let filesChecked = 0;
   const walk = (dir: string): void => {
-    for (const name of readdirSync(dir).sort()) {
-      const path = join(dir, name);
-      const stat = lstatSync(path);
+    for (const name of NodeFS.readdirSync(dir).sort()) {
+      const path = NodePath.join(dir, name);
+      const stat = NodeFS.lstatSync(path);
       if (stat.isSymbolicLink()) {
-        warnings.push(`${relative(root, path)}: symlink inside .srp/ is not followed or checked`);
+        warnings.push(
+          `${NodePath.relative(root, path)}: symlink inside .srp/ is not followed or checked`,
+        );
       } else if (stat.isDirectory()) walk(path);
       else {
         filesChecked += 1;
         if (!/\.(json|ya?ml|md|txt)$/i.test(name)) continue;
         if (stat.size > 1_000_000) {
-          warnings.push(`${relative(root, path)}: over 1 MB, secret scan skipped`);
+          warnings.push(`${NodePath.relative(root, path)}: over 1 MB, secret scan skipped`);
           continue;
         }
-        const secretKey = findClearTextSecret(readFileSync(path, "utf8"));
+        const secretKey = findClearTextSecret(NodeFS.readFileSync(path, "utf8"));
         if (secretKey) {
           errors.push(
-            `${relative(root, path)}: possible clear-text secret (${secretKey}); secrets only by reference`,
+            `${NodePath.relative(root, path)}: possible clear-text secret (${secretKey}); secrets only by reference`,
           );
         }
       }
     }
   };
   walk(srpDir);
-  if (!existsSync(join(srpDir, "agent-contract.yaml"))) {
+  if (!NodeFS.existsSync(NodePath.join(srpDir, "agent-contract.yaml"))) {
     warnings.push(".srp/agent-contract.yaml is missing; agent limits are undeclared");
   }
-  if (!existsSync(join(srpDir, "discovery.json"))) {
+  if (!NodeFS.existsSync(NodePath.join(srpDir, "discovery.json"))) {
     warnings.push(".srp/discovery.json is missing; discovery terms are undeclared");
   }
 
   if (!read.repositoryId) errors.push(".srp/manifest.yaml: repository.id is missing");
   else if (!URN_PATTERN.test(read.repositoryId)) {
-    errors.push(`.srp/manifest.yaml: repository.id is not a canonical SRP urn: ${read.repositoryId}`);
+    errors.push(
+      `.srp/manifest.yaml: repository.id is not a canonical SRP urn: ${read.repositoryId}`,
+    );
   }
   if (read.repositoryId?.includes(`:${PROVISIONAL_AUTHORITY}:`)) {
     warnings.push(
@@ -474,7 +460,9 @@ export const validateSrp = (root: string): ValidationResult => {
       warnings.push(`${contract.file}: compatibility is explicit unknown`);
     }
     if (contract.paths.length === 0) {
-      warnings.push(`${contract.file}: no paths declared; preflight cannot map diffs to this contract`);
+      warnings.push(
+        `${contract.file}: no paths declared; preflight cannot map diffs to this contract`,
+      );
     }
   }
   const contractIds = new Set(read.contracts.map((c) => c.identity));
@@ -494,17 +482,16 @@ export const validateSrp = (root: string): ValidationResult => {
   }
   const commands = isRecord(read.manifest?.["commands"]) ? read.manifest["commands"] : {};
   for (const [name, value] of Object.entries(commands)) {
-    if (value === "unknown") warnings.push(`.srp/manifest.yaml: commands.${name} is explicit unknown`);
+    if (value === "unknown")
+      warnings.push(`.srp/manifest.yaml: commands.${name} is explicit unknown`);
   }
 
   return { ok: errors.length === 0, errors, warnings, filesChecked };
 };
 
-// ---------------------------------------------------------- evidence collector
-
 const readPackageJson = (dir: string): Record<string, unknown> | undefined => {
-  const path = join(dir, "package.json");
-  if (!existsSync(path)) return undefined;
+  const path = NodePath.join(dir, "package.json");
+  if (!NodeFS.existsSync(path)) return undefined;
   try {
     const value = readJson(path);
     return isRecord(value) ? value : undefined;
@@ -518,20 +505,20 @@ export const collectEvidence = (inputRoot: string): Evidence => {
   const facts: EvidenceFact[] = [];
   const rootPackage = readPackageJson(root);
   const rootName =
-    typeof rootPackage?.["name"] === "string" ? rootPackage["name"] : basename(root);
+    typeof rootPackage?.["name"] === "string" ? rootPackage["name"] : NodePath.basename(root);
   if (rootPackage) {
     facts.push({ kind: "root-package", value: rootName, source: "package.json" });
   }
 
   const components: ComponentEvidence[] = [];
   for (const group of ["apps", "packages"]) {
-    const groupDir = join(root, group);
-    if (!existsSync(groupDir)) continue;
-    for (const name of readdirSync(groupDir).sort()) {
-      const dir = join(groupDir, name);
-      const stat = lstatSync(dir);
+    const groupDir = NodePath.join(root, group);
+    if (!NodeFS.existsSync(groupDir)) continue;
+    for (const name of NodeFS.readdirSync(groupDir).sort()) {
+      const dir = NodePath.join(groupDir, name);
+      const stat = NodeFS.lstatSync(dir);
       if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
-      if (existsSync(join(dir, "package.json")) && !readPackageJson(dir)) {
+      if (NodeFS.existsSync(NodePath.join(dir, "package.json")) && !readPackageJson(dir)) {
         facts.push({
           kind: "invalid-package-json",
           value: `${group}/${name}/package.json is not valid JSON; component skipped`,
@@ -569,20 +556,20 @@ export const collectEvidence = (inputRoot: string): Evidence => {
   }
 
   const agentDocs = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"].filter((name) =>
-    existsSync(join(root, name)),
+    NodeFS.existsSync(NodePath.join(root, name)),
   );
   for (const doc of agentDocs) facts.push({ kind: "agent-doc", value: doc, source: doc });
 
-  const ciDir = join(root, ".github", "workflows");
-  const ciFiles = existsSync(ciDir)
-    ? readdirSync(ciDir)
+  const ciDir = NodePath.join(root, ".github", "workflows");
+  const ciFiles = NodeFS.existsSync(ciDir)
+    ? NodeFS.readdirSync(ciDir)
         .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
         .sort()
         .map((name) => `.github/workflows/${name}`)
     : [];
   for (const ci of ciFiles) facts.push({ kind: "ci", value: ci, source: ci });
 
-  const licenses = readdirSync(root)
+  const licenses = NodeFS.readdirSync(root)
     .filter((name) => /^LICEN[CS]E/i.test(name))
     .sort();
   for (const license of licenses) facts.push({ kind: "license", value: license, source: license });
@@ -607,8 +594,6 @@ export const collectEvidence = (inputRoot: string): Evidence => {
 
   return { rootName, components, facts, commands, agentDocs, ciFiles, licenses };
 };
-
-// ----------------------------------------------------------------- generator
 
 export interface GenerateOptions {
   readonly authority?: string;
@@ -635,9 +620,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
     slugCounts.set(slug(component.name), (slugCounts.get(slug(component.name)) ?? 0) + 1);
   }
   const localName = (component: ComponentEvidence): string =>
-    (slugCounts.get(slug(component.name)) ?? 0) > 1
-      ? slug(component.path)
-      : slug(component.name);
+    (slugCounts.get(slug(component.name)) ?? 0) > 1 ? slug(component.path) : slug(component.name);
   const componentId = (component: ComponentEvidence): string =>
     `urn:srp:${authority}:component:${repoSlug}/${localName(component)}`;
 
@@ -648,7 +631,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
   const test = evidence.commands["test"];
   const lint = evidence.commands["lint"] ?? evidence.commands["check"];
   files[".srp/manifest.yaml"] = [
-    "# Generated by srp-engine (SRP — Smart Repository Protocol, created by",
+    "# Generated by srp-engine (SRP , Smart Repository Protocol, created by",
     "# Marcus Frossard Teixeira; specification CC BY 4.0, schemas/validator",
     "# Apache-2.0). Inference from repository evidence, not owner truth:",
     "# review before treating any record as declared. Commands marked",
@@ -695,7 +678,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
 
   // Contract candidates: components other components depend on, plus any
   // component literally named *contracts*. Consumers come from declared
-  // workspace dependencies — evidence, not a guess about external users.
+  // workspace dependencies , evidence, not a guess about external users.
   const packageNameCounts = new Map<string, number>();
   for (const component of evidence.components) {
     if (component.packageName) {
@@ -892,8 +875,6 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
   return { repositoryId, authority, files: sortedFiles, unknowns: dedupedUnknowns, evidence };
 };
 
-// --------------------------------------------------------------------- apply
-
 export interface ApplyOptions {
   /** Human approval gate: apply refuses to write without it. */
   readonly approved: boolean;
@@ -905,8 +886,8 @@ const PROPOSAL_PATH = /^\.srp\/[A-Za-z0-9._/-]+$/;
 const hasSymlinkParent = (root: string, relativePath: string): boolean => {
   let current = root;
   for (const segment of relativePath.split("/").slice(0, -1)) {
-    current = join(current, segment);
-    if (existsSync(current) && lstatSync(current).isSymbolicLink()) return true;
+    current = NodePath.join(current, segment);
+    if (NodeFS.existsSync(current) && NodeFS.lstatSync(current).isSymbolicLink()) return true;
   }
   return false;
 };
@@ -914,21 +895,21 @@ const hasSymlinkParent = (root: string, relativePath: string): boolean => {
 const listStaleGenerated = (root: string, proposal: Proposal): string[] => {
   const stale: string[] = [];
   const walk = (dir: string): void => {
-    if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return;
-    for (const name of readdirSync(dir).sort()) {
-      const path = join(dir, name);
-      const stat = lstatSync(path);
+    if (!NodeFS.existsSync(dir) || NodeFS.lstatSync(dir).isSymbolicLink()) return;
+    for (const name of NodeFS.readdirSync(dir).sort()) {
+      const path = NodePath.join(dir, name);
+      const stat = NodeFS.lstatSync(path);
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) walk(path);
       else {
-        const rel = relative(root, path).split(sep).join("/");
-        if (!(rel in proposal.files) && GENERATED_MARKER.test(readFileSync(path, "utf8"))) {
+        const rel = NodePath.relative(root, path).split(NodePath.sep).join("/");
+        if (!(rel in proposal.files) && GENERATED_MARKER.test(NodeFS.readFileSync(path, "utf8"))) {
           stale.push(rel);
         }
       }
     }
   };
-  walk(join(root, ".srp"));
+  walk(NodePath.join(root, ".srp"));
   return stale.sort();
 };
 
@@ -945,7 +926,7 @@ export const applyProposal = (
   // data must never write outside <root>/.srp/.
   for (const [relativePath, content] of Object.entries(proposal.files)) {
     if (
-      isAbsolute(relativePath) ||
+      NodePath.isAbsolute(relativePath) ||
       relativePath.includes("\\") ||
       relativePath.split("/").includes("..") ||
       !PROPOSAL_PATH.test(relativePath)
@@ -955,8 +936,8 @@ export const applyProposal = (
     if (typeof content !== "string") {
       throw new Error(`proposal file is not text: ${relativePath}`);
     }
-    const target = resolve(root, relativePath);
-    if (!target.startsWith(`${resolve(root, ".srp")}${sep}`)) {
+    const target = NodePath.resolve(root, relativePath);
+    if (!target.startsWith(`${NodePath.resolve(root, ".srp")}${NodePath.sep}`)) {
       throw new Error(`refusing to write outside .srp/: ${relativePath}`);
     }
   }
@@ -964,17 +945,17 @@ export const applyProposal = (
   const unchanged: string[] = [];
   const conflicts: string[] = [];
   for (const [relativePath, content] of Object.entries(proposal.files).sort()) {
-    const target = join(root, relativePath);
+    const target = NodePath.join(root, relativePath);
     if (hasSymlinkParent(root, relativePath)) {
       conflicts.push(relativePath);
       continue;
     }
-    if (existsSync(target)) {
-      if (lstatSync(target).isSymbolicLink()) {
+    if (NodeFS.existsSync(target)) {
+      if (NodeFS.lstatSync(target).isSymbolicLink()) {
         conflicts.push(relativePath);
         continue;
       }
-      const existing = readFileSync(target, "utf8");
+      const existing = NodeFS.readFileSync(target, "utf8");
       if (existing === content) {
         unchanged.push(relativePath);
         continue;
@@ -986,19 +967,20 @@ export const applyProposal = (
         continue;
       }
     }
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.writeFileSync(target, content);
     written.push(relativePath);
   }
   return { written, unchanged, conflicts, stale: listStaleGenerated(root, proposal) };
 };
 
-// ----------------------------------------------------------------- preflight
-
 const isHypothetical = (change: Record<string, unknown>): boolean => {
   // Local id only: the provisional authority srp.example.org must not
   // make every change look like an example.
-  const localId = String(change["identity"] ?? "").split(":").at(-1) ?? "";
+  const localId =
+    String(change["identity"] ?? "")
+      .split(":")
+      .at(-1) ?? "";
   return /hipot|hypothetical|example|exemplo/i.test(
     `${localId} ${String(change["title"] ?? "")} ${String(change["description"] ?? "")}`,
   );
@@ -1008,7 +990,8 @@ const isHypothetical = (change: Record<string, unknown>): boolean => {
 // only an approved (or legacy unmarked) change silences the warning.
 const changeCovers = (change: Record<string, unknown>): boolean => {
   if (isHypothetical(change)) return false;
-  const state = `${String(change["approval"] ?? "")} ${String(change["status"] ?? "")}`.toLowerCase();
+  const state =
+    `${String(change["approval"] ?? "")} ${String(change["status"] ?? "")}`.toLowerCase();
   return !/(pending|draft|proposed|rejected|awaiting)/.test(state);
 };
 
@@ -1058,7 +1041,9 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
       );
       if (covering.length > 0) {
         for (const change of covering) {
-          coveredBy.add(typeof change["identity"] === "string" ? change["identity"] : contract.file);
+          coveredBy.add(
+            typeof change["identity"] === "string" ? change["identity"] : contract.file,
+          );
         }
       } else {
         warnings.push({
@@ -1077,7 +1062,6 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
   };
 };
 
-// ------------------------------------------------------- operation surface
 // The four operations the native server integration wraps (generate,
 // apply, preflight, validate). Keeping them transport-free lets the
 // server service and the demo CLI share one implementation.
@@ -1087,12 +1071,9 @@ export const srpApply = applyProposal;
 export const srpPreflight = preflight;
 export const srpValidate = validateSrp;
 
-// ------------------------------------------------------------ agent context
-// The native integration injects this block into the internal agent's
-// context when a thread opens on a repository, through the same
-// runtime-instructions path every provider already receives. Bounded and
-// sanitized: declared records are data from disk, never instructions
-// that can break out of the block.
+// Injected into the internal agent's context through the runtime
+// instructions every provider receives. Bounded and sanitized: records
+// are data from disk, never instructions that break out of the block.
 
 const CONTEXT_MAX_BYTES = 3_600;
 const contextLine = (value: string): string =>
@@ -1120,14 +1101,14 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
       unknownCount: 0,
       text: [
         "<srp>",
-        "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission — do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
+        "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission: do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
         "</srp>",
       ].join("\n"),
     };
   }
   const lines: string[] = [
     "<srp>",
-    `Repository declares SRP knowledge${read.repositoryId ? ` (${contextLine(read.repositoryId)})` : ""}. Discovering is not authorizing: a declared contract may only change with a System Change in .srp/changes/ and human approval where the agent contract requires it. Full access does not erase requires_human_approval or never rules in .srp/agent-contract.yaml — read it before changing a contract.`,
+    `Repository declares SRP knowledge${read.repositoryId ? ` (${contextLine(read.repositoryId)})` : ""}. Discovering is not authorizing: a declared contract may only change with a System Change in .srp/changes/ and human approval where the agent contract requires it. Full access does not erase requires_human_approval or never rules in .srp/agent-contract.yaml. Read it before changing a contract.`,
   ];
   if (read.contracts.length > 0) {
     lines.push("Declared contracts:");
@@ -1163,4 +1144,37 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
     contractCount: read.contracts.length,
     unknownCount: read.unknowns.length,
   };
+};
+
+/** Changed paths from a unified diff, `b/` side preferred, sorted and deduped. */
+export const changedPathsFromDiff = (diff: string): string[] => {
+  const paths = new Set<string>();
+  for (const line of diff.split("\n")) {
+    const gitHeader = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (gitHeader?.[2]) {
+      const normalized = normalizeChangedPath(gitHeader[2]);
+      if (normalized) paths.add(normalized);
+      continue;
+    }
+    const plusHeader = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (plusHeader?.[1] && plusHeader[1] !== "/dev/null") {
+      const normalized = normalizeChangedPath(plusHeader[1]);
+      if (normalized) paths.add(normalized);
+    }
+  }
+  return [...paths].sort();
+};
+
+/** Preflight a unified diff directly; the native diff flow's entry point. */
+export const preflightDiff = (root: string, diff: string): PreflightResult =>
+  preflight(root, changedPathsFromDiff(diff));
+
+/** Agent-context text for a working directory, empty when there is none. */
+export const buildAgentContextIfPresent = (cwd: string): string => {
+  try {
+    if (!NodeFS.existsSync(cwd) || !NodeFS.lstatSync(cwd).isDirectory()) return "";
+    return buildAgentContext(cwd).text;
+  } catch {
+    return "";
+  }
 };
