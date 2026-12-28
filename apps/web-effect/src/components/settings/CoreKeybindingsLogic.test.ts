@@ -141,6 +141,17 @@ describe("keybinding rows match apps/web", () => {
     assert.strictEqual(press("KeyE", ">"), "ctrl+shift+.");
   });
 
+  it("records macOS Option+Space, which types a non-breaking space, as alt+space, as apps/web (#67220)", () => {
+    assert.strictEqual(
+      keybindingFromKeyPress(
+        { key: "\u00a0", code: "Space", meta: false, ctrl: false, alt: true, shift: false },
+        MAC,
+        { layoutCharacter: true },
+      ),
+      "alt+space",
+    );
+  });
+
   it("records Insert like the other named keys, as apps/web (#57818)", () => {
     assert.strictEqual(
       keybindingFromKeyPress(
