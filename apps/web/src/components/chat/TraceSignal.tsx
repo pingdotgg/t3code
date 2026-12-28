@@ -20,6 +20,7 @@ import {
   MessageCircleIcon,
   MessageCircleQuestionIcon,
   MonitorIcon,
+  PlayIcon,
   PlusIcon,
   SearchIcon,
   SmartphoneIcon,
@@ -55,6 +56,7 @@ const restIcons: Record<TracePattern, LucideIcon> = {
   command: TerminalIcon,
   group: ListTreeIcon,
   stop: CircleMinusIcon,
+  resume: PlayIcon,
   done: CheckIcon,
   fail: XIcon,
   ask: MessageCircleQuestionIcon,
@@ -81,6 +83,7 @@ const toolIcons: Record<WorkEntryIconName, ComponentType<SVGProps<SVGSVGElement>
   globe: GlobeIcon,
   hammer: HammerIcon,
   "message-circle": MessageCircleIcon,
+  play: PlayIcon,
   search: SearchIcon,
   "square-pen": SquarePenIcon,
   terminal: TerminalIcon,
@@ -104,6 +107,8 @@ const patterns: Record<
   group: { live: [], rest: [1, 0, 0, 1, 1, 0, 1, 1, 1] },
   // Two pause bars.
   stop: { live: [], rest: [1, 0, 1, 1, 0, 1, 1, 0, 1] },
+  // A play triangle, the answer to the pause bars.
+  resume: { live: [], rest: [1, 1, 0, 1, 1, 1, 1, 1, 0] },
   // A check mark.
   done: { live: [], rest: [0, 0, 1, 1, 0, 1, 0, 1, 0] },
   // A cross.

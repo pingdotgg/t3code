@@ -7,6 +7,9 @@ import {
   type WorkLogPresentationEntry,
 } from "./presentation.ts";
 
+/** What the server calls a stopped thread that continues; the wire has no other sign of it. */
+const RESUMED_THREAD_SUMMARY = "Resumed thread";
+
 /** The glyph a work-log row shows when no tool icon replaces it. */
 export type WorkEntryIconName =
   | "bot"
@@ -22,6 +25,7 @@ export type WorkEntryIconName =
   | "globe"
   | "hammer"
   | "message-circle"
+  | "play"
   | "search"
   | "square-pen"
   | "terminal"
@@ -104,7 +108,7 @@ export function workEntryIconName(entry: WorkLogPresentationEntry): WorkEntryIco
       case "background_task":
         return "zap";
       case "system":
-        return "t3-code";
+        return payload.summary === RESUMED_THREAD_SUMMARY ? "play" : "t3-code";
       default:
         payload.source satisfies never;
         return "zap";
