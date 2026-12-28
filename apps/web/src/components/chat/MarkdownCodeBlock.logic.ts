@@ -1,6 +1,9 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
-import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
+import {
+  INLINE_CODE_POSITION_PATTERN,
+  inlineCodeFilePathCandidate,
+} from "@t3tools/shared/markdownLinks";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -36,9 +39,6 @@ const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\
 // `C:\Program`, `src\My` or `\\server\share`, but not an option such as `regex=\d`.
 const WINDOWS_PATH_START_REGEX = /^(?:[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}_@.~+$()[\]/-]+\\)/u;
 
-// The lines a file name points at, as in `app.ts:12`, `app.ts:12-20` or `app.ts#L12-L20`.
-export const FENCE_POSITION_REGEX = /(?::\d+(?:[:-]\d+)?|#L\d+(?:-L?\d+)?)$/i;
-
 function fencePathToken(token: string): string {
   if (token.startsWith("\\")) return token;
   return token.replaceAll("\\", "/").replace(/^[A-Za-z]:(?=\/)/, "");
@@ -62,7 +62,7 @@ export function extractFenceTitle(meta: string | undefined): string | null {
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     // Last, so a plain name wins. Without a folder, `example.com:8080` may be a host and port.
     tokens.find((token) => {
-      const name = fencePathToken(token.replace(FENCE_POSITION_REGEX, ""));
+      const name = fencePathToken(token.replace(INLINE_CODE_POSITION_PATTERN, ""));
       const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
       return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
     }) ??

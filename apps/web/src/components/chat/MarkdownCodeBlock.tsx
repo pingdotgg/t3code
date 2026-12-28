@@ -1,3 +1,4 @@
+import { INLINE_CODE_POSITION_PATTERN } from "@t3tools/shared/markdownLinks";
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
@@ -24,7 +25,6 @@ import {
   createHighlightCacheKey,
   estimateHighlightedSize,
   extractFenceLanguage,
-  FENCE_POSITION_REGEX,
   highlighterLanguageOf,
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
@@ -104,7 +104,7 @@ function MarkdownCodeBlockTitleContent({
 }) {
   const gt = useGT();
   if (fenceTitle) {
-    const filePath = fenceTitle.replace(FENCE_POSITION_REGEX, "");
+    const filePath = fenceTitle.replace(INLINE_CODE_POSITION_PATTERN, "");
     return (
       <>
         <PierreEntryIcon pathValue={filePath} kind="file" theme={theme} className="size-3.5" />
