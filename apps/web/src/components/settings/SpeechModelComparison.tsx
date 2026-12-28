@@ -61,19 +61,14 @@ export function orderSpeechLanguages(
 
 /** What a model's own line leaves out. */
 export function ModelDetails(props: {
-  /** Given where the name itself may be cut off. */
-  name?: string;
   languages: readonly string[];
   linkedFrom?: string | undefined;
-  streaming?: boolean;
-  translation?: boolean;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const { languages } = props;
   return (
     <div className="flex max-w-64 flex-col gap-1 text-pretty">
-      {props.name ? <p className="font-medium">{props.name}</p> : null}
       {languages.length > 5 ? (
         <p>
           {gt`${plural(
@@ -90,10 +85,6 @@ export function ModelDetails(props: {
             languages.map((code) => speechLanguageLabel(code, locale)),
           )}
         </p>
-      ) : null}
-      {props.streaming ? <p>{gt`This model can transcribe speech while you record.`}</p> : null}
-      {props.translation ? (
-        <p>{gt`Can write English text from speech in another language. Turn on Translate to English to use it.`}</p>
       ) : null}
       {props.linkedFrom ? (
         <p className="break-all">

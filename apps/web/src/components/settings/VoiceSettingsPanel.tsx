@@ -45,11 +45,16 @@ import {
   DownloadIcon,
   KeyRoundIcon,
   LaptopIcon,
+  CheckIcon,
+  type LucideIcon,
   MonitorIcon,
   MicOffIcon,
   MicIcon,
   RefreshCwIcon,
+  StarIcon,
+  TargetIcon,
   XIcon,
+  ZapIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
@@ -124,14 +129,15 @@ import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
 import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
-import {
-  filterSpeechModels,
-  type SpeechModelFigures,
-  speechModelFigures,
-  type SpeechModelSort,
-} from "./speechModelBrowser";
+import { filterSpeechModels, speechModelFigures, type SpeechModelSort } from "./speechModelBrowser";
 import { ModelCancelButton, ModelProgress, ModelRemoveButton } from "./ModelCatalog";
-import { ChosenModel, ModelGoals, ModelTable, ModelTableHead } from "./TranscriptionModelTable";
+import {
+  ModelFromDisk,
+  ModelRowDetails,
+  ModelSearch,
+  ModelTable,
+  type ModelTableRow,
+} from "./TranscriptionModelTable";
 import { ModelLanguageFilter } from "./ModelLanguageFilter";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -142,6 +148,7 @@ import {
   SettingsSection,
   ThisDeviceTag,
   useSettingsControlLock,
+  useSettingsSearchTargetId,
 } from "./settingsLayout";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsStatusDot } from "./SettingsStatusDot";
@@ -188,7 +195,6 @@ const spellingsOf = (words: SpeechCustomWords) =>
 
 type ModelCardProps = {
   readonly model: EnvironmentSpeechModel;
-  readonly figures: SpeechModelFigures;
   readonly busy: boolean;
   readonly canCancel: boolean;
   readonly onDownload: () => void;
@@ -232,9 +238,8 @@ function ModelCard(props: ModelCardProps) {
   const gt = useGT();
   const { model } = props;
   return (
-    <ChosenModel
+    <ModelRowDetails
       model={model}
-      figures={props.figures}
       actions={
         model.state === "downloading" || model.state === "verifying" ? (
           <>
@@ -244,6 +249,7 @@ function ModelCard(props: ModelCardProps) {
               verifying={model.state === "verifying"}
             />
             <ModelCancelButton
+              size="icon-xs"
               name={model.name}
               disabled={!props.canCancel}
               onClick={props.onCancel}
@@ -251,34 +257,36 @@ function ModelCard(props: ModelCardProps) {
           </>
         ) : model.state === "downloadable" ? (
           <Button
-            size="sm"
+            size="xs"
             disabled={props.busy}
             aria-label={gt`Download ${{ label: model.name }}`}
             onClick={props.onDownload}
           >
+            <DownloadIcon />
             <T>Download</T>
           </Button>
         ) : (
           <>
-            {model.active ? (
-              props.testControls
-            ) : (
-              <Button size="sm" disabled={props.busy} onClick={props.onSelect}>
-                <T>Use model</T>
-              </Button>
-            )}
             <ModelRemoveButton
+              size="icon-xs"
               name={model.name}
               linked={model.linkedFrom !== undefined}
               disabled={props.busy}
               onClick={props.onDelete}
             />
+            {model.active ? (
+              props.testControls
+            ) : (
+              <Button size="xs" disabled={props.busy} onClick={props.onSelect}>
+                <T>Use model</T>
+              </Button>
+            )}
           </>
         )
       }
     >
       {props.children}
-    </ChosenModel>
+    </ModelRowDetails>
   );
 }
 
@@ -1063,17 +1071,13 @@ function SpeechModelSummaryRow({
   );
 }
 
-type ModelGoal = "yours" | SpeechRecommendationRole;
-
-/** One model at a time, picked by what the person is after or from the whole catalog below it. */
+/** What is here, what is worth getting, then the rest. Any model opens in place. */
 function SpeechModelsSection(props: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
   testEnvironmentId: EnvironmentId;
   projectId: ProjectId | null;
   projectName: string | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1084,15 +1088,19 @@ function SpeechModelsSection(props: {
   } = props;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SpeechModelSort>("accuracy");
-  // A goal follows its model as the languages change; a model picked by name stays.
-  const [choice, setChoice] = useState<{ goal: ModelGoal } | { id: string } | null>(null);
-  // Rows are built on first opening, then kept, so a running model test survives a fold.
-  const [opened, setOpened] = useState(props.open);
-  if (props.open && !opened) setOpened(true);
-  const [existingPath, setExistingPath] = useState("");
+  // Until a row is touched, the model in use is the open one.
+  const [openRow, setOpenRow] = useState<string | null | undefined>(undefined);
   const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [preferred] = useState(preferredSpeechLanguages);
+  // Searching settings for the test needs the row that holds it.
+  if (
+    useSettingsSearchTargetId() === setting("transcription-test").id &&
+    (openRow !== undefined || search)
+  ) {
+    setOpenRow(undefined);
+    setSearch("");
+  }
   const supportedLanguages = [...new Set(models.flatMap((model) => model.languages))];
   const defaultLanguage = preferred.find((code) => supportedLanguages.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
@@ -1100,54 +1108,44 @@ function SpeechModelsSection(props: {
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   if (!status) return null;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);
-  const roles: Record<SpeechRecommendationRole, string> = {
-    recommended: gt`Recommended`,
-    faster: gt({ context: "speech model badge, quicker than Recommended" })`Faster`,
-    accurate: gt`More accurate`,
+  const roles: Record<SpeechRecommendationRole, { icon: LucideIcon; label: string }> = {
+    recommended: { icon: StarIcon, label: gt`Recommended` },
+    faster: {
+      icon: ZapIcon,
+      label: gt({ context: "speech model badge, quicker than Recommended" })`Faster`,
+    },
+    accurate: { icon: TargetIcon, label: gt`More accurate` },
   };
-  const yours = gt({ context: "the speech model in use" })`Yours`;
-  const active = models.find((model) => model.active);
-  const goals: { id: ModelGoal; label: string; modelId: string }[] = [
-    ...(active ? [{ id: "yours" as const, label: yours, modelId: active.id }] : []),
-    ...[...recommendations].map(([modelId, role]) => ({ id: role, label: roles[role], modelId })),
-  ];
-  const goal =
-    choice && "id" in choice
-      ? goals.find((entry) => entry.modelId === choice.id)
-      : (goals.find((entry) => entry.id === choice?.goal) ?? goals[0]);
-  const listed = filterSpeechModels(models, {
-    search,
-    locale,
-    languages: selectedLanguages,
-    sort,
-    benchmarkTier,
-  });
-  const chosenId = choice && "id" in choice ? choice.id : goal?.modelId;
-  const chosen = models.find((model) => model.id === chosenId) ?? listed[0] ?? models[0];
-  const matching = models.filter((model) =>
-    selectedLanguages.every((language) => model.languages.includes(language)),
-  ).length;
-  const shownState = (model: EnvironmentSpeechModel): EnvironmentSpeechModel =>
-    model.id === requestedDownload && model.state === "downloadable"
-      ? { ...model, state: "downloading" }
-      : model;
-  const figuresOf = (model: EnvironmentSpeechModel) =>
-    speechModelFigures(model, selectedLanguages, benchmarkTier);
-  const notesFor = (model: EnvironmentSpeechModel) => {
+  const inUse = {
+    icon: CheckIcon,
+    label: gt({ context: "the speech model dictation uses now" })`In use`,
+  };
+  const listing = { locale, sort, benchmarkTier };
+  const rowFor = (model: EnvironmentSpeechModel): ModelTableRow => {
     const role = recommendations.get(model.id);
-    const place = model.active
-      ? yours
-      : model.state === "installed"
-        ? gt`Downloaded`
-        : model.state === "downloadable"
-          ? undefined
-          : gt`Downloading`;
-    return [place, role && roles[role]].filter((note) => note !== undefined);
+    return {
+      model:
+        model.id === requestedDownload && model.state === "downloadable"
+          ? { ...model, state: "downloading" }
+          : model,
+      figures: speechModelFigures(model, selectedLanguages, benchmarkTier),
+      note: model.active ? inUse : role && roles[role],
+    };
   };
+  const matching = filterSpeechModels(models, { ...listing, search, languages: selectedLanguages });
+  const found = new Set(
+    filterSpeechModels(models, { ...listing, search, languages: [] }).map((model) => model.id),
+  );
+  // What is on the machine stays listed whatever language is being browsed.
+  const downloaded = filterSpeechModels(
+    models.filter((model) => model.state === "installed"),
+    { ...listing, search: "", languages: [] },
+  ).map((model) => ({ ...rowFor(model), hidden: !found.has(model.id) }));
+  const others = matching.filter((model) => model.state !== "installed").map(rowFor);
+  const searching = search.trim() !== "";
   const cardFor = (model: EnvironmentSpeechModel): ModelCardProps => {
     return {
       model,
-      figures: figuresOf(model),
       busy: controlsDisabled,
       canCancel,
       onDownload: () =>
@@ -1170,105 +1168,85 @@ function SpeechModelsSection(props: {
         ),
     };
   };
-  const linkForm =
-    status.supported && status.supportsModelLinking && canReadFiles ? (
-      <form
-        className="flex flex-col items-start gap-2 pt-3 @md/speech-models:flex-row @md/speech-models:items-center"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run(gt`Could not use a model from that path`, async () => {
-            await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, existingPath));
-            setExistingPath("");
-          });
-        }}
-      >
-        <div className="w-full min-w-0 flex-1">
-          <Input
-            size="sm"
-            aria-label={gt`Path to a model file or folder already on this environment`}
-            placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
-            dir="ltr"
-            value={existingPath}
-            onChange={(e) => setExistingPath(e.target.value)}
-          />
-        </div>
-        <Button
-          type="submit"
-          size="sm"
-          variant="outline"
-          disabled={controlsDisabled || !existingPath.trim()}
-        >
-          <T>Use existing</T>
-        </Button>
-      </form>
-    ) : null;
   return (
     <SettingsSection
       {...setting("speech-models")}
-      collapsible
-      open={props.open}
-      onOpenChange={props.onOpenChange}
+      variant="plain"
       headerAction={
-        props.open && status.supported ? (
-          <ModelLanguageFilter
-            languages={languages}
-            selected={selectedLanguages}
-            onSelect={setSelection}
+        status.supported && status.supportsModelLinking && canReadFiles ? (
+          <ModelFromDisk
+            disabled={controlsDisabled}
+            onSubmit={async (path) => {
+              let taken = false;
+              await run(gt`Could not use a model from that path`, async () => {
+                await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, path));
+                taken = true;
+              });
+              return taken;
+            }}
           />
         ) : undefined
       }
     >
-      {!opened ? null : !status.supported ? (
+      {!status.supported ? (
         <SettingsEmpty>
           {gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
         </SettingsEmpty>
       ) : (
-        <div className="@container/speech-models pt-3">
-          {goals.length > 1 ? (
-            <ModelGoals
-              goals={goals}
-              value={goal?.id}
-              onChange={(next) => setChoice({ goal: next })}
+        <div className="@container/speech-models">
+          <div className="flex items-center gap-2 pb-2">
+            <ModelSearch
+              count={
+                models.filter((model) =>
+                  selectedLanguages.every((language) => model.languages.includes(language)),
+                ).length
+              }
+              value={search}
+              onChange={setSearch}
             />
-          ) : null}
-          {/* Pinned, so a row far down the list still opens in view. */}
-          <div className="sticky top-0 z-10 -mx-2 bg-background px-2">
-            {chosen ? (
-              <SettingsSearchTarget {...setting("transcription-test")}>
-                {chosen.active ? (
+            <ModelLanguageFilter
+              languages={languages}
+              selected={selectedLanguages}
+              onSelect={setSelection}
+            />
+          </div>
+          <ModelTable
+            groups={[
+              { id: "downloaded", label: gt`Downloaded`, rows: downloaded },
+              {
+                id: "suggested",
+                label: gt({ context: "speech models worth downloading" })`Suggested`,
+                rows: others.filter((row) => recommendations.has(row.model.id)),
+              },
+              {
+                id: "more",
+                label: gt`More models`,
+                rows: others.filter((row) => !recommendations.has(row.model.id)),
+                folds: !searching,
+              },
+            ]}
+            sort={sort}
+            onSort={setSort}
+            hardware={benchmarkTier === "cpu" ? "CPU" : "GPU"}
+            openId={
+              openRow === undefined ? (models.find((model) => model.active)?.id ?? null) : openRow
+            }
+            onOpen={setOpenRow}
+            renderDetails={(model) =>
+              model.active ? (
+                <SettingsSearchTarget {...setting("transcription-test")}>
                   <TranscriptionTest
-                    key={chosen.id}
-                    card={cardFor(chosen)}
+                    card={cardFor(model)}
                     environmentId={props.testEnvironmentId}
                     projectId={props.projectId}
                     projectName={props.projectName}
                   />
-                ) : (
-                  <ModelCard key={chosen.id} {...cardFor(shownState(chosen))} />
-                )}
-              </SettingsSearchTarget>
-            ) : null}
-            <ModelTableHead
-              count={matching}
-              search={search}
-              onSearch={setSearch}
-              sort={sort}
-              onSort={setSort}
-              hardware={benchmarkTier === "cpu" ? "CPU" : "GPU"}
-            />
-          </div>
-          <ModelTable
-            rows={listed.map(shownState).map((model) => ({
-              model,
-              figures: figuresOf(model),
-              notes: notesFor(model),
-            }))}
-            sort={sort}
-            chosenId={chosen?.id ?? ""}
-            unfolded={search.trim() !== ""}
-            onChoose={(id) => setChoice({ id })}
+                </SettingsSearchTarget>
+              ) : (
+                <ModelCard {...cardFor(model)} />
+              )
+            }
           />
-          {linkForm}
         </div>
       )}
     </SettingsSection>
@@ -1310,7 +1288,7 @@ function TranscriptionTest(props: {
         testControls={
           speech.available ? (
             <Button
-              size="sm"
+              size="xs"
               variant="outline"
               disabled={!idle}
               onPointerEnter={speech.prewarm}
@@ -1449,8 +1427,6 @@ export function VoiceSettingsPanel() {
   } | null>(null);
   const { environments } = useEnvironments();
   const [hardwareOpen, setHardwareOpen] = useState(false);
-  // Kept here, since switching destination takes the section away until its models load.
-  const [modelsOpen, setModelsOpen] = useState(false);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   // Before the first mic press picks it, the same-machine environment is what dictation will use.
   const localDefaultPrepared = Option.getOrNull(
@@ -1562,13 +1538,8 @@ export function VoiceSettingsPanel() {
       : null,
     rawAudio === true ? setting("voice-raw-audio").title : null,
   ].filter((title) => title !== null);
-  const openModels = () => {
-    setModelsOpen(true);
-    // The panel unfolds after this commit, so the section reaches the top once it has height.
-    requestAnimationFrame(() =>
-      document.getElementById(setting("speech-models").id)?.scrollIntoView({ block: "start" }),
-    );
-  };
+  const openModels = () =>
+    document.getElementById(setting("speech-models").id)?.scrollIntoView({ block: "start" });
 
   return (
     <SettingsPageContainer
@@ -1586,7 +1557,7 @@ export function VoiceSettingsPanel() {
         "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
         "transcription-test": !prepared
           ? "voice-transcription-destination"
-          : !modelsOpen || !model || model.state === "missing-model"
+          : !model || model.state === "missing-model"
             ? "speech-models"
             : undefined,
         "speech-post-processing-model":
@@ -2100,8 +2071,6 @@ export function VoiceSettingsPanel() {
           }
           projectId={project?.id ?? null}
           projectName={project?.title ?? null}
-          open={modelsOpen}
-          onOpenChange={setModelsOpen}
         />
       ) : null}
 

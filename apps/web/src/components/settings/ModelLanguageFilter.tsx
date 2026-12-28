@@ -1,7 +1,7 @@
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { foldSearchText } from "@t3tools/shared/path";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, LanguagesIcon } from "lucide-react";
 import { T, useGT, useLocale } from "gt-react";
 import { useState } from "react";
 import { Button } from "../ui/button";
@@ -33,9 +33,10 @@ export function ModelLanguageFilter(props: {
     <MenuPrimitive.FilterProvider filter={null}>
       <Menu onOpenChange={(open) => (open ? undefined : setSearch(""))}>
         <MenuTrigger
-          render={<Button size="xs" variant="ghost-muted" className="max-w-36" />}
+          render={<Button size="sm" variant="outline" className="max-w-44" />}
           aria-label={gt`Filter by language: ${{ languagesLabel }}`}
         >
+          <LanguagesIcon />
           <span className="truncate">{languagesLabel}</span>
           <ChevronDownIcon />
         </MenuTrigger>

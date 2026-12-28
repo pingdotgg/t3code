@@ -170,11 +170,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           </SettingsScopeProvider>
         );
         await using screen = await render(panel());
-        // Both sections stay open across destination switches.
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-        await userEvent.click(
-          screen.getByRole("button", { name: "Transcription models", exact: true }),
-        );
         // Only the GPU was measured, so only a GPU environment can recommend the model.
         const recommended = screen.getByRole("button", { name: /^Bilingual\s*Recommended$/ });
         await expect
@@ -354,9 +350,6 @@ it("tests the selected model after download and preserves its transcript across 
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(download);
           await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
-          await userEvent.click(
-            screen.getByRole("button", { name: "Transcription models", exact: true }),
-          );
           await expect.element(testModel).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(testModel);
@@ -385,7 +378,7 @@ it("tests the selected model after download and preserves its transcript across 
           await userEvent.keyboard("{Escape}");
           await expect
             .element(screen.getByRole("button", { name: /^Bilingual/ }))
-            .toHaveAttribute("aria-pressed", "false");
+            .toHaveAttribute("aria-expanded", "false");
           // The model in use stays open though it does not speak French.
           await expect.element(result).toBeVisible();
           languages.element().focus();
@@ -514,9 +507,6 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
               <VoiceSettingsPanel />
             </SettingsScopeProvider>,
           );
-          await userEvent.click(
-            screen.getByRole("button", { name: "Transcription models", exact: true }),
-          );
           await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
@@ -615,7 +605,6 @@ it("loads relay models using the server tier", async () => {
   await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
   expect(notify).not.toHaveBeenCalled();
   expect(authorizations).toEqual(["DPoP relay-access-token"]);
-  await userEvent.click(screen.getByRole("button", { name: "Transcription models", exact: true }));
   await vi.waitFor(() =>
     expect(screen.container.querySelector("#speech-models")?.textContent).toContain(
       "CPU pickRecommended",

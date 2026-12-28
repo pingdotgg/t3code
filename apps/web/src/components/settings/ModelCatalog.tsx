@@ -1,4 +1,4 @@
-import { CheckIcon, DownloadIcon, Trash2Icon, UnplugIcon, XIcon } from "lucide-react";
+import { CheckIcon, DownloadIcon, StarIcon, Trash2Icon, UnplugIcon, XIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -40,7 +40,7 @@ export function ModelRow(props: {
   name: string;
   /** What the line leaves out, on hover. */
   details: ReactNode;
-  /** A word on why it stands out, such as Recommended. */
+  /** Recommended, in words. */
   role?: string | undefined;
   line?: string | undefined;
   selected: boolean;
@@ -76,7 +76,12 @@ export function ModelRow(props: {
                 <T>Selected</T>
               </span>
             ) : null}
-            {props.role}
+            {props.role ? (
+              <span className="flex items-center gap-1">
+                <StarIcon aria-hidden className="size-3.5" />
+                {props.role}
+              </span>
+            ) : null}
           </span>
         ) : undefined
       }
@@ -117,14 +122,19 @@ export function ModelDownloadButton(props: {
   );
 }
 
-export function ModelCancelButton(props: { name: string; disabled: boolean; onClick: () => void }) {
+export function ModelCancelButton(props: {
+  name: string;
+  size?: "icon-xs";
+  disabled: boolean;
+  onClick: () => void;
+}) {
   const gt = useGT();
   const label = gt`Cancel ${{ name: props.name }} download`;
   return (
     <SharedTooltipTrigger
       render={
         <Button
-          size="icon-sm"
+          size={props.size ?? "icon-sm"}
           variant="ghost-muted"
           aria-label={label}
           disabled={props.disabled}
@@ -140,6 +150,7 @@ export function ModelCancelButton(props: { name: string; disabled: boolean; onCl
 
 export function ModelRemoveButton(props: {
   name: string;
+  size?: "icon-xs";
   /** The person's own file, which is only let go. */
   linked: boolean;
   disabled: boolean;
@@ -153,7 +164,7 @@ export function ModelRemoveButton(props: {
     <SharedTooltipTrigger
       render={
         <Button
-          size="icon-sm"
+          size={props.size ?? "icon-sm"}
           variant="ghost-muted"
           disabled={props.disabled}
           aria-label={label}
