@@ -17,7 +17,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
-import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { markdownMathRanges, mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -575,6 +575,8 @@ function transformNativeMarkdown(
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
+  // This parser reads a formula as text; a link written into it would become part of the TeX.
+  let formulas: ReturnType<typeof markdownMathRanges> | undefined;
   const visit = (node: MarkdownNode, math = false) => {
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
@@ -609,6 +611,12 @@ function transformNativeMarkdown(
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
+        const at = start + index;
+        if (
+          math &&
+          (formulas ??= markdownMathRanges(source)).some((f) => at >= f.start && at < f.end)
+        )
+          continue;
         const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
@@ -619,7 +627,7 @@ function transformNativeMarkdown(
         fileEdits.push(edit);
       }
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
-      const inMath = math || (linkUrls && mayHoldNativeMath(node, source));
+      const inMath = math || ((linkUrls || linkProseFiles) && mayHoldNativeMath(node, source));
       node.children.forEach((child, index) => {
         const previous = node.children[index - 1];
         const start = child.position?.start;

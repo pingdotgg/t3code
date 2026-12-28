@@ -38,6 +38,8 @@ describe("absolute paths in prose", () => {
     expect(rewrite("Saved **/tmp/my_report.md**.")).toBe(
       "Saved **[/tmp/my_report.md](</tmp/my_report.md>)**.",
     );
+    const formula = "$$\n\\text{**/tmp/a.md**}\n$$";
+    expect(rewrite(formula)).toBe(formula);
   });
 
   it("links drive paths as written, except on a host that cannot open them", () => {

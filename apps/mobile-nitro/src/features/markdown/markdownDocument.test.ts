@@ -397,6 +397,9 @@ describe("markdownLinksJson", () => {
     expect([...markdownLinkUrls("~~/tmp/old.md was replaced\nby the new file~~")]).toEqual([
       "/tmp/old.md",
     ]);
+    expect([...markdownLinkUrls("Removed ~file:///tmp/old.md~ today.")]).toEqual([
+      "file:///tmp/old.md",
+    ]);
     const formula = "$$\n\\text{saved at /home/user/report.md today}\n$$";
     expect(preparedMarkdown(formula, false, false)).toBe(formula);
     expect(preparedMarkdown("Saved /tmp/my_report.md.", false, false)).toBe(

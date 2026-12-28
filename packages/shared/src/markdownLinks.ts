@@ -1377,11 +1377,10 @@ const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
 const pathFrom = (root: string, nextRoot: string) =>
   `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+`;
-// In Markdown source an emphasis mark may open right before a path (`**/tmp/a.md**`). A lone `~`
-// is a home directory, so only `~~` counts.
+// In Markdown source an emphasis mark may open right before a path (`**/tmp/a.md**`).
 const bareAbsolutePath = (path: string, inSource = false) =>
   new RegExp(
-    `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}${inSource ? "*_" : ""}]|${inSource ? "~~|" : ""}${PATH_SEPARATOR})(${path})`,
+    `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}${inSource ? "*_~" : ""}]|${PATH_SEPARATOR})(${path})`,
     "gu",
   );
 const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
@@ -1395,7 +1394,8 @@ const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(POSIX_OR_DRIVE_PATH);
 const SOURCE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH, true);
 const SOURCE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(POSIX_OR_DRIVE_PATH, true);
 // Where emphasis may close after a path. A `_` inside a name stays (`my_report.md`, `__init__.py`).
-const EMPHASIS_AFTER_PATH = /[*~]|_+(?=[.,;!?:…]*$|[^\p{L}\p{N}_.])/u;
+// A run of `_` is tried only from its start, so a long one stays linear.
+const EMPHASIS_AFTER_PATH = /[*~]|(?<!_)_+(?=[.,;!?:…]*$|[^\p{L}\p{N}_.])/u;
 
 // Bare prose paths need a filesystem root, a position or `file://`, so `/api/users.json` stays a
 // route, and a file-shaped last segment.
@@ -1515,8 +1515,13 @@ export function absoluteFilePathMatches(
     : drives
       ? BARE_ABSOLUTE_OR_DRIVE_PATH
       : BARE_ABSOLUTE_PATH;
+  // A lone `~` before `/` is a home directory unless a later `~` can close a strikethrough.
+  const lastTilde = inSource ? text.lastIndexOf("~") : -1;
   for (const match of text.matchAll(pattern)) {
     const candidate = match[2]!;
+    const at = match.index + match[1]!.length;
+    if (match[1] === "~" && candidate[0] === "/" && text[at - 2] !== "~" && lastTilde < at)
+      continue;
     const cut = scriptPunctuationAfterAscii(candidate);
     const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
     let path =
@@ -1535,7 +1540,7 @@ export function absoluteFilePathMatches(
     );
     if (isDrivePath && windowsDrivePaths === false) continue;
     paths.push({
-      index: match.index + match[1]!.length,
+      index: at,
       path,
       // Only a URL holds escapes: `%20` in a plain path is part of the file's name.
       href: isUrl ? path : path.replaceAll("%", "%25"),
