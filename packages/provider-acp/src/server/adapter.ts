@@ -13820,7 +13820,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       threadId: resumedProviderThread.appThreadId,
                       providerThreadId: resumedProviderThread.id,
                     });
-                    if (followsAgentWorkState && (yield* Ref.get(wakeBuffer)).length > 0) {
+                    if (
+                      followsAgentWorkState &&
+                      (yield* Ref.get(wakeBuffer)).some(
+                        (notification) => notification.sessionId === sessionId,
+                      )
+                    ) {
                       yield* offerContinuationRun(sessionId);
                     }
                   }
