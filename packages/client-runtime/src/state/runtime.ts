@@ -898,25 +898,26 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               if (connectionState.lastFailure !== null) {
                 return Effect.fail(connectionState.lastFailure);
               }
-              return runInEnvironment(
-                target.environmentId,
-                Effect.gen(function* () {
-                  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-                  const label = supervisor.target.label.trim();
-                  const environmentName =
-                    label === "" || label === target.environmentId ? target.environmentId : label;
-                  return yield* new EnvironmentRpcUnavailableError({
-                    environmentId: target.environmentId,
-                    ...translatableMessage(
-                      connectionState.phase === "offline"
-                        ? msg`Environment ${{ environmentId: environmentName }} is offline.`
-                        : connectionState.phase === "blocked"
-                          ? msg`Environment ${{ environmentId: environmentName }} is blocked.`
-                          : msg`Environment ${{ environmentId: environmentName }} is not connected.`,
-                    ),
-                  });
-                }),
-              );
+              return Effect.gen(function* () {
+                const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+                const label = (yield* SubscriptionRef.get(registry.entries))
+                  .get(target.environmentId)
+                  ?.target.label.trim();
+                const environmentName =
+                  label === undefined || label === "" || label === target.environmentId
+                    ? target.environmentId
+                    : label;
+                return yield* new EnvironmentRpcUnavailableError({
+                  environmentId: target.environmentId,
+                  ...translatableMessage(
+                    connectionState.phase === "offline"
+                      ? msg`Environment ${{ environmentId: environmentName }} is offline.`
+                      : connectionState.phase === "blocked"
+                        ? msg`Environment ${{ environmentId: environmentName }} is blocked.`
+                        : msg`Environment ${{ environmentId: environmentName }} is not connected.`,
+                  ),
+                });
+              });
           }
         };
         const onAnswer = options.onAnswer;

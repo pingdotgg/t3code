@@ -36,6 +36,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
@@ -113,6 +114,20 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly rpcSession?: RpcSession.RpcSession;
   } = {},
 ) {
+  const environmentEntries = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(
+    new Map([
+      [
+        QUERY_ENVIRONMENT.environmentId,
+        {
+          target: QUERY_ENVIRONMENT,
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+    ]),
+  );
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
   const supervisorSession = yield* SubscriptionRef.make(
     // A test session names no capability unless it brings its own config, as an older server does.
@@ -147,6 +162,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
       ),
     );
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+    entries: environmentEntries,
     run,
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
@@ -172,6 +188,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     atom: family({ environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined }),
     supervisorSession,
     supervisorState,
+    environmentEntries,
     streamGeneration,
   };
 });
@@ -2243,6 +2260,85 @@ describe("environment query lifecycle", () => {
       }
       if (AsyncResult.isFailure(result) && expectedMessage !== null) {
         expect(Cause.squash(result.cause)).toMatchObject({ message: expectedMessage });
+      }
+    }),
+  );
+
+  it.effect("uses the current environment name after a rename during an in-flight query", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => {
+          Deferred.doneUnsafe(started, Exit.void);
+          return "in-flight";
+        }).pipe(Effect.andThen(Effect.never)),
+      );
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      yield* Deferred.await(started);
+
+      yield* SubscriptionRef.update(harness.environmentEntries, (current) => {
+        const entry = current.get(QUERY_ENVIRONMENT.environmentId);
+        if (entry === undefined) return current;
+        return new Map(current).set(QUERY_ENVIRONMENT.environmentId, {
+          ...entry,
+          target: new PrimaryConnectionTarget({
+            ...QUERY_ENVIRONMENT,
+            label: "Renamed environment",
+          }),
+        });
+      });
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({
+          network: "offline",
+          phase: "offline",
+          stage: null,
+          lastFailure: null,
+        }),
+      );
+      yield* Effect.yieldNow;
+
+      const result = registry.get(harness.atom);
+      expect(AsyncResult.isFailure(result)).toBe(true);
+      expect(result.waiting).toBe(false);
+      if (AsyncResult.isFailure(result)) {
+        expect(Cause.squash(result.cause)).toMatchObject({
+          message: "Environment Renamed environment is offline.",
+        });
+      }
+    }),
+  );
+
+  it.effect("falls back to the environment ID when an offline environment is unavailable", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"));
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+
+      expect(
+        yield* AtomRegistry.getResult(registry, harness.atom, {
+          suspendOnWaiting: true,
+        }),
+      ).toBe("connected");
+
+      yield* SubscriptionRef.set(harness.environmentEntries, new Map());
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({
+          network: "offline",
+          phase: "offline",
+          stage: null,
+          lastFailure: null,
+        }),
+      );
+      yield* Effect.yieldNow;
+
+      const result = registry.get(harness.atom);
+      expect(AsyncResult.isFailure(result)).toBe(true);
+      expect(result.waiting).toBe(false);
+      if (AsyncResult.isFailure(result)) {
+        expect(Cause.squash(result.cause)).toMatchObject({
+          message: "Environment query-environment is offline.",
+        });
       }
     }),
   );
