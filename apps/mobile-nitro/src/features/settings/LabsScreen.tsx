@@ -147,7 +147,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
+              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On macOS and Linux, uses copy-on-write where supported, including for ignored folders like node_modules and target. Turning this off deletes the checkout cache.",
             ),
           )}
         >

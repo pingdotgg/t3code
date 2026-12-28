@@ -34,7 +34,11 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 - **Submodules** (under Advanced): Defaults to recursive checkout; set to **Top level only** or **Skip** (or `"worktreeSubmodules"` in `t3.json`) for repos with heavy nested submodules.
 - **Sparse checkout**: Set `"worktreeSparsePatternsPath"` in `t3.json` to a repo-relative file of Git sparse-checkout patterns (non-cone syntax; requires Git 2.35+; enables `extensions.worktreeConfig`). Set Submodules to **Skip** if you don't want submodules initialized under excluded paths.
 - **Worktree location** (per machine): Set an absolute path (e.g. `D:\worktrees` or `~/worktrees`) to store new worktrees elsewhere. Existing worktrees stay where they are; cleanup covers both folders.
-- **Fast worktree checkout (beta)**: Enable **Settings → Labs → Fast worktree checkout** to start new threads sooner. On Windows and Linux, the worktree is prepared while you type the first message, and deleted after five minutes if you don’t send. On a Mac (Git 2.42+), new worktrees are cloned via APFS copy-on-write from a local cache, except for cross-drive paths, sparse checkouts, or Git LFS/filter repos.
+- **Fast worktree checkout (beta)**: Turn on **Fast worktree checkout** in **Settings → Labs**. On Windows and Linux, T3 Code prepares a worktree as you type your first message. If you do not send it within five minutes, T3 Code deletes the worktree.
+
+  With Git 2.42 or later, T3 Code caches a clean checkout on APFS on macOS and on Linux volumes that support GNU `cp` reflinks, such as Btrfs and XFS. Later worktrees on the same volume share disk space until you edit the files. Git handles sparse checkouts, unsupported volumes, and repositories that use filters such as Git LFS. Turn off the setting to delete the cache.
+
+  Starting with the first worktree, T3 Code can also clone folders such as `node_modules`, `.venv`, `target`, `build`, and `dist` from the source checkout on the same volume. This includes nested projects. Both checkouts must ignore the folder itself. T3 Code skips existing folders and loose files such as `.env`. Keep secrets outside these folders because T3 Code clones their full contents. Run setup again if the branch needs different dependencies or a tool stores absolute paths.
 
 ### Storage cleanup
 

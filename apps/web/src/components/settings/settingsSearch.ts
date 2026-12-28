@@ -691,7 +691,11 @@ const SETTINGS_ROWS = [
     to: "/settings/labs",
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
-    searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+    searchTerms: [
+      msg(
+        "beta fast worktree checkout clone apfs copy-on-write cache macos speed linux btrfs xfs cow",
+      ),
+    ],
   },
   {
     id: "delete-old-tool-calls",
