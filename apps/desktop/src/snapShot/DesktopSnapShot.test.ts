@@ -1,4 +1,3 @@
-import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { assert, it } from "@effect/vitest";
 import { DesktopPendingSnapShot, type DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
@@ -480,43 +479,39 @@ const layerTest = (
     DesktopClientSettings.DesktopClientSettingsReadError
   > = Effect.succeed(initialSettings),
 ) =>
-  MacPermissions.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        Layer.succeed(
-          DesktopEnvironment.DesktopEnvironment,
-          DesktopEnvironment.DesktopEnvironment.of({
-            platform,
-            displayName: "T3 Code (Dev)",
-            stateDir: "/state",
-            linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
-            appRoot: "/repo",
-            linuxApplicationsDir: "/test-data/applications",
-          } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        ),
-        Layer.succeed(
-          DesktopClientSettings.DesktopClientSettings,
-          DesktopClientSettings.DesktopClientSettings.of({
-            get: settingsGet,
-            set: () => Effect.void,
-          }),
-        ),
-        Layer.succeed(
-          DesktopWindow.DesktopWindow,
-          DesktopWindow.DesktopWindow.of({
-            activate: Effect.void,
-            prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
-            dispatchMenuAction: () => Effect.void,
-            dispatchSnapShotEvent: () => Effect.void,
-          } as unknown as DesktopWindow.DesktopWindow["Service"]),
-        ),
-        FileSystem.layerNoop(fileSystemOverrides),
-        Path.layer,
-        Layer.succeed(
-          SecureRandom.SecureRandom,
-          SecureRandom.make((size) => new Uint8Array(size)),
-        ),
-      ),
+  Layer.mergeAll(
+    Layer.succeed(
+      DesktopEnvironment.DesktopEnvironment,
+      DesktopEnvironment.DesktopEnvironment.of({
+        platform,
+        displayName: "T3 Code (Dev)",
+        stateDir: "/state",
+        linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
+        appRoot: "/repo",
+        linuxApplicationsDir: "/test-data/applications",
+      } as DesktopEnvironment.DesktopEnvironment["Service"]),
+    ),
+    Layer.succeed(
+      DesktopClientSettings.DesktopClientSettings,
+      DesktopClientSettings.DesktopClientSettings.of({
+        get: settingsGet,
+        set: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      DesktopWindow.DesktopWindow,
+      DesktopWindow.DesktopWindow.of({
+        activate: Effect.void,
+        prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
+        dispatchMenuAction: () => Effect.void,
+        dispatchSnapShotEvent: () => Effect.void,
+      } as unknown as DesktopWindow.DesktopWindow["Service"]),
+    ),
+    FileSystem.layerNoop(fileSystemOverrides),
+    Path.layer,
+    Layer.succeed(
+      SecureRandom.SecureRandom,
+      SecureRandom.make((size) => new Uint8Array(size)),
     ),
   );
 

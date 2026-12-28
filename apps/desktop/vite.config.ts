@@ -209,15 +209,6 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pip-preload.ts"],
     },
-    {
-      // Sandboxed preloads must be self-contained, without shared runtime chunks.
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/mac-permission-preload.ts"],
-    },
   ],
   test: {
     ...testWorkerLimit(),

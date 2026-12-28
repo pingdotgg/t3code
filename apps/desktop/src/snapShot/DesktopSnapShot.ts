@@ -82,7 +82,6 @@ import {
   type AccessibilityProcessPool,
   makeSnapShotAccessibilityProcessPool,
 } from "./SnapShotAccessibilityProcess.ts";
-import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
 import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
 
@@ -768,7 +767,6 @@ function probeGlobalShortcut(accelerator: string): DesktopSnapShotShortcutAvaila
 
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const permissions = yield* MacPermissions.MacPermissions;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1385,12 +1383,10 @@ export const make = Effect.gen(function* () {
     includeAccessibility: boolean,
   ) {
     if (environment.platform !== "darwin") return;
-    const owner = Electron.BrowserWindow.getFocusedWindow();
     yield* Effect.promise(() => requestMacSnapShotPermissions(includeAccessibility));
-    if (Electron.systemPreferences.getMediaAccessStatus("screen") !== "granted") {
-      yield* permissions.showHelper("screen-recording", owner);
-    } else if (
+    if (
       includeAccessibility &&
+      Electron.systemPreferences.getMediaAccessStatus("screen") === "granted" &&
       !Electron.systemPreferences.isTrustedAccessibilityClient(false)
     ) {
       yield* Effect.promise(() =>
@@ -1398,7 +1394,6 @@ export const make = Effect.gen(function* () {
           .openExternal(MAC_PERMISSION_SETTINGS_URLS.accessibility)
           .catch(() => undefined),
       );
-      yield* permissions.showHelper("accessibility", owner);
     }
   }, configurationMutex.withPermits(1));
 
@@ -1489,7 +1484,6 @@ export const make = Effect.gen(function* () {
           action,
           reason: "unsupported-session",
         });
-      const owner = Electron.BrowserWindow.getFocusedWindow();
       if (action === "allow-accessibility") {
         const granted = Electron.systemPreferences.isTrustedAccessibilityClient(true);
         if (!granted && environment.isPackaged) {
@@ -1500,10 +1494,6 @@ export const make = Effect.gen(function* () {
           );
         }
       } else yield* Effect.promise(requestMacScreenCapturePermission);
-      yield* permissions.showHelper(
-        action === "allow-accessibility" ? "accessibility" : "screen-recording",
-        owner,
-      );
     } else if (action !== "retry-shortcut") {
       if (!hasGnomeSetup())
         return yield* new DesktopSnapShotSetupError({
