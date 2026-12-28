@@ -11,7 +11,6 @@ import * as Schema from "effect/Schema";
 import type { AccountCopy, DeviceCopy, Watermark } from "./accountCopy.ts";
 import type { AccountPublish, AppliedCopy, PublishAnswer } from "./activityAccount.ts";
 import type { PresenceVisitor } from "./PresenceStore.ts";
-import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import type { PublishComparison, PublishObservation } from "./shadowPublish.ts";
 import type { TokenKind } from "./tokenClaims.ts";
 
@@ -92,10 +91,9 @@ export class ActivityObjects extends Context.Service<
       readonly request: HttpServerRequest.HttpServerRequest;
     }) => Answer<HttpServerResponse.HttpServerResponse>;
     readonly hostRequestsChanged: (input: { readonly userId: string }) => Answer<void>;
-    /** Gives a token to a device that Postgres keeps, so no object sends to it any more. */
+    /** Takes a token from any object that registered it before `registeredAt`, for Postgres. */
     readonly claimToken: (input: {
       readonly token: DeviceToken;
-      readonly holder: TokenHolder;
       readonly registeredAt: number;
     }) => Answer<boolean>;
   }

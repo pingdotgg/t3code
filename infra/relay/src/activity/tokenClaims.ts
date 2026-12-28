@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Hex from "effect/encoding/Hex";
 
 import type { DeviceCopy } from "./accountCopy.ts";
-import type { TokenClaim } from "./PushTokenOwnerObject.ts";
+import type { TokenClaim, TokenRelease } from "./PushTokenOwnerObject.ts";
 
 export type TokenKind = "push" | "activity";
 
@@ -65,3 +65,40 @@ export const claimDeviceTokens = Effect.fn("relay.activity_account.claim_device_
   // Postgres gives a token to one device, so a refusal in shadow means the two disagree.
   return { devices, refused };
 });
+
+const tokensOf = (device: DeviceCopy) =>
+  (
+    [
+      ["push", device.push_token, device.registered_at],
+      ["activity", device.activity_push_token, device.remote_started_at ?? device.registered_at],
+    ] as const
+  ).flatMap(([kind, token, registeredAt]) =>
+    token === null ? [] : [{ kind, token, registeredAt: epochMs(registeredAt), device }],
+  );
+
+/**
+ * Gives up the tokens that a newer copy no longer lists, so their owners don't keep naming the
+ * account. As of their own registration, because another account may have registered them since and
+ * not have claimed them yet.
+ */
+export const releaseDroppedTokens = Effect.fn("relay.activity_account.release_dropped_tokens")(
+  function* <R>(input: {
+    readonly userId: string;
+    readonly before: ReadonlyArray<DeviceCopy>;
+    readonly after: ReadonlyArray<DeviceCopy>;
+    readonly release: (digest: string, release: TokenRelease) => Effect.Effect<void, never, R>;
+  }) {
+    const kept = new Set(
+      input.after
+        .flatMap(tokensOf)
+        .map(({ kind, token, device }) => [kind, token, device.device_id].join()),
+    );
+    for (const { kind, token, registeredAt, device } of input.before.flatMap(tokensOf)) {
+      if (kept.has([kind, token, device.device_id].join())) continue;
+      yield* input.release(yield* tokenDigest(device.platform, kind, token), {
+        holder: { userId: input.userId, deviceId: device.device_id },
+        releasedAt: registeredAt,
+      });
+    }
+  },
+);

@@ -132,98 +132,117 @@ const make = Effect.gen(function* () {
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       const registration = input.registration;
 
-      // Alchemy's lazy drizzle proxies become Effects only at yield*; Effect.all sends raw proxies into a spinning fiber.
-      const displaced: Array<{ readonly userId: string }> = [];
-      if (registration.pushToken) {
-        const rows = yield* db
-          .update(relayMobileDevices)
-          .set({ pushToken: null, updatedAt })
-          .where(eq(relayMobileDevices.pushToken, registration.pushToken))
-          .returning({ userId: relayMobileDevices.userId })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new DeviceRegistrationPersistenceError({
-                  userId: input.userId,
-                  deviceId: registration.deviceId,
-                  stage: "claim-push-token",
-                  cause,
-                }),
-            ),
-          );
-        displaced.push(...rows);
-      }
-      if (registration.pushToStartToken) {
-        yield* db
-          .update(relayMobileDevices)
-          .set({ pushToStartToken: null, updatedAt })
-          .where(eq(relayMobileDevices.pushToStartToken, registration.pushToStartToken))
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new DeviceRegistrationPersistenceError({
-                  userId: input.userId,
-                  deviceId: registration.deviceId,
-                  stage: "claim-push-to-start-token",
-                  cause,
-                }),
-            ),
-          );
-      }
+      // One transaction, or a failure in between takes the token from its old device for good.
+      return yield* db.$client
+        .withTransaction(
+          Effect.gen(function* () {
+            // Alchemy's lazy drizzle proxies become Effects only at yield*; Effect.all sends raw proxies into a spinning fiber.
+            const displaced: Array<{ readonly userId: string }> = [];
+            if (registration.pushToken) {
+              const rows = yield* db
+                .update(relayMobileDevices)
+                .set({ pushToken: null, updatedAt })
+                .where(eq(relayMobileDevices.pushToken, registration.pushToken))
+                .returning({ userId: relayMobileDevices.userId })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new DeviceRegistrationPersistenceError({
+                        userId: input.userId,
+                        deviceId: registration.deviceId,
+                        stage: "claim-push-token",
+                        cause,
+                      }),
+                  ),
+                );
+              displaced.push(...rows);
+            }
+            if (registration.pushToStartToken) {
+              yield* db
+                .update(relayMobileDevices)
+                .set({ pushToStartToken: null, updatedAt })
+                .where(eq(relayMobileDevices.pushToStartToken, registration.pushToStartToken))
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new DeviceRegistrationPersistenceError({
+                        userId: input.userId,
+                        deviceId: registration.deviceId,
+                        stage: "claim-push-to-start-token",
+                        cause,
+                      }),
+                  ),
+                );
+            }
 
-      yield* db
-        .insert(relayMobileDevices)
-        .values({
-          userId: input.userId,
-          deviceId: registration.deviceId,
-          label: registration.label,
-          platform: registration.platform,
-          iosMajorVersion: registration.iosMajorVersion ?? null,
-          androidApiLevel: registration.androidApiLevel ?? null,
-          appVersion: registration.appVersion ?? null,
-          bundleId: registration.bundleId ?? null,
-          apsEnvironment: registration.apsEnvironment ?? null,
-          pushToken: registration.pushToken ?? null,
-          pushToStartToken: registration.pushToStartToken ?? null,
-          preferencesJson: registration.preferences,
-          createdAt: updatedAt,
-          updatedAt,
-        })
-        .onConflictDoUpdate({
-          target: [relayMobileDevices.userId, relayMobileDevices.deviceId],
-          set: {
-            platform: registration.platform,
-            label: registration.label,
-            iosMajorVersion: registration.iosMajorVersion ?? null,
-            androidApiLevel: registration.androidApiLevel ?? null,
-            appVersion: registration.appVersion ?? null,
-            // Older builds must preserve newer routing fields on re-registration.
-            bundleId: sql`coalesce(excluded.bundle_id, ${relayMobileDevices.bundleId})`,
-            apsEnvironment: sql`coalesce(
+            yield* db
+              .insert(relayMobileDevices)
+              .values({
+                userId: input.userId,
+                deviceId: registration.deviceId,
+                label: registration.label,
+                platform: registration.platform,
+                iosMajorVersion: registration.iosMajorVersion ?? null,
+                androidApiLevel: registration.androidApiLevel ?? null,
+                appVersion: registration.appVersion ?? null,
+                bundleId: registration.bundleId ?? null,
+                apsEnvironment: registration.apsEnvironment ?? null,
+                pushToken: registration.pushToken ?? null,
+                pushToStartToken: registration.pushToStartToken ?? null,
+                preferencesJson: registration.preferences,
+                createdAt: updatedAt,
+                updatedAt,
+              })
+              .onConflictDoUpdate({
+                target: [relayMobileDevices.userId, relayMobileDevices.deviceId],
+                set: {
+                  platform: registration.platform,
+                  label: registration.label,
+                  iosMajorVersion: registration.iosMajorVersion ?? null,
+                  androidApiLevel: registration.androidApiLevel ?? null,
+                  appVersion: registration.appVersion ?? null,
+                  // Older builds must preserve newer routing fields on re-registration.
+                  bundleId: sql`coalesce(excluded.bundle_id, ${relayMobileDevices.bundleId})`,
+                  apsEnvironment: sql`coalesce(
                 excluded.aps_environment,
                 ${relayMobileDevices.apsEnvironment}
               )`,
-            pushToken: sql`coalesce(excluded.push_token, ${relayMobileDevices.pushToken})`,
-            pushToStartToken: sql`coalesce(
+                  pushToken: sql`coalesce(excluded.push_token, ${relayMobileDevices.pushToken})`,
+                  pushToStartToken: sql`coalesce(
                 excluded.push_to_start_token,
                 ${relayMobileDevices.pushToStartToken}
               )`,
-            preferencesJson: registration.preferences,
-            updatedAt,
-          },
-        })
+                  preferencesJson: registration.preferences,
+                  updatedAt,
+                },
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new DeviceRegistrationPersistenceError({
+                      userId: input.userId,
+                      deviceId: registration.deviceId,
+                      stage: "upsert-device",
+                      cause,
+                    }),
+                ),
+              );
+            return displaced.map((row) => row.userId);
+          }),
+        )
         .pipe(
-          Effect.mapError(
-            (cause) =>
-              new DeviceRegistrationPersistenceError({
-                userId: input.userId,
-                deviceId: registration.deviceId,
-                stage: "upsert-device",
-                cause,
-              }),
-          ),
+          Effect.catchTags({
+            SqlError: (cause) =>
+              Effect.fail(
+                new DeviceRegistrationPersistenceError({
+                  userId: input.userId,
+                  deviceId: registration.deviceId,
+                  stage: "upsert-device",
+                  cause,
+                }),
+              ),
+          }),
         );
-      return displaced.map((row) => row.userId);
     }),
     unregister: Effect.fn("relay.devices.unregister")(function* (input) {
       yield* Effect.annotateCurrentSpan({

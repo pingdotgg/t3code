@@ -18,6 +18,7 @@ import {
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
 } from "../persistence/schema.ts";
+import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
 
 export class EnvironmentCredentialCreatePersistenceError extends Schema.TaggedError<EnvironmentCredentialCreatePersistenceError>()(
   "EnvironmentCredentialCreatePersistenceError",
@@ -159,6 +160,24 @@ export function __resetCredentialCachesForTest(): void {
 /** Tells a host's credential from an account token. */
 export const ENVIRONMENT_CREDENTIAL_PREFIX = "t3env_";
 
+/** The account of the credential's active link. Without one, the credential is worth nothing. */
+const ownerOfCredential = new QueryBuilder()
+  .select({ userId: relayEnvironmentLinks.userId, mode: relayActivityAccounts.mode })
+  .from(relayEnvironmentLinks)
+  .leftJoin(relayActivityAccounts, eq(relayActivityAccounts.userId, relayEnvironmentLinks.userId))
+  .where(
+    and(
+      eq(relayEnvironmentLinks.environmentId, relayEnvironmentCredentials.environmentId),
+      eq(
+        relayEnvironmentLinks.environmentPublicKey,
+        relayEnvironmentCredentials.environmentPublicKey,
+      ),
+      isNull(relayEnvironmentLinks.revokedAt),
+    ),
+  )
+  .offset(PLAN_SEPARATELY)
+  .as("owner");
+
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const random = yield* SecureRandom.SecureRandom;
@@ -283,25 +302,11 @@ const make = Effect.gen(function* () {
           credentialId: relayEnvironmentCredentials.credentialId,
           environmentId: relayEnvironmentCredentials.environmentId,
           environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
-          userId: relayEnvironmentLinks.userId,
-          mode: relayActivityAccounts.mode,
+          userId: ownerOfCredential.userId,
+          mode: ownerOfCredential.mode,
         })
         .from(relayEnvironmentCredentials)
-        .innerJoin(
-          relayEnvironmentLinks,
-          and(
-            eq(relayEnvironmentLinks.environmentId, relayEnvironmentCredentials.environmentId),
-            eq(
-              relayEnvironmentLinks.environmentPublicKey,
-              relayEnvironmentCredentials.environmentPublicKey,
-            ),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
-        )
-        .leftJoin(
-          relayActivityAccounts,
-          eq(relayActivityAccounts.userId, relayEnvironmentLinks.userId),
-        )
+        .crossJoinLateral(ownerOfCredential)
         .where(
           and(
             eq(relayEnvironmentCredentials.credentialHash, credentialHash),

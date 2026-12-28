@@ -10,7 +10,22 @@ import type {
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
-import { and, asc, desc, eq, gt, gte, inArray, lt, ne, not, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  ne,
+  not,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
@@ -73,8 +88,13 @@ export class PermissionOutbox extends Context.Service<
     readonly forget: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, PermissionOutboxPersistenceError>;
-    /** Whether any account is copied to an object. */
-    readonly hasCopies: Effect.Effect<boolean, PermissionOutboxPersistenceError>;
+    /**
+     * Whether any account is copied to an object. Here and below, `shadows` is false while the
+     * shadow is turned off, which leaves accounts that moved or were deleted.
+     */
+    readonly hasCopies: (input: {
+      readonly shadows: boolean;
+    }) => Effect.Effect<boolean, PermissionOutboxPersistenceError>;
     /** Who sends this account's activity. */
     readonly senderOf: (input: {
       readonly userId: string;
@@ -95,6 +115,8 @@ export class PermissionOutbox extends Context.Service<
     /** Accounts whose object is behind, those that lost a permission first. */
     readonly pendingCopies: (input: {
       readonly limit: number;
+      readonly shadows: boolean;
+      readonly except: ReadonlySet<string>;
     }) => Effect.Effect<
       ReadonlyArray<{ readonly userId: string; readonly copy: AccountCopy }>,
       PermissionOutboxPersistenceError
@@ -127,10 +149,14 @@ const byUserId = Order.mapInput(Order.String, (change: PermissionChange) => chan
 // before the object starts from what Postgres has.
 const MOVE_SETTLES_MS = 45_000;
 
-const isPending = and(
-  ne(relayActivityAccounts.mode, "off"),
-  lt(relayActivityAccounts.deliveredGeneration, relayActivityAccounts.generation),
-);
+// Turning the shadow off stops its copies. Accounts that moved, or were deleted, still need theirs.
+const isCopied = (shadows: boolean) =>
+  notInArray(relayActivityAccounts.mode, shadows ? ["off"] : ["off", "shadow"]);
+const isPending = (shadows: boolean) =>
+  and(
+    isCopied(shadows),
+    lt(relayActivityAccounts.deliveredGeneration, relayActivityAccounts.generation),
+  );
 const isStarting = and(
   eq(relayActivityAccounts.mode, "active"),
   lt(relayActivityAccounts.deliveredGeneration, relayActivityAccounts.moveGeneration),
@@ -432,15 +458,15 @@ const make = Effect.gen(function* () {
       Effect.mapError(failure("forget")),
     ),
 
-    hasCopies: db
-      .select({ userId: relayActivityAccounts.userId })
-      .from(relayActivityAccounts)
-      .where(ne(relayActivityAccounts.mode, "off"))
-      .limit(1)
-      .pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError(failure("read")),
-      ),
+    hasCopies: Effect.fn("relay.permission_outbox.has_copies")(function* ({ shadows }) {
+      const rows = yield* db
+        .select({ userId: relayActivityAccounts.userId })
+        .from(relayActivityAccounts)
+        .where(isCopied(shadows))
+        .limit(1)
+        .pipe(Effect.mapError(failure("read")));
+      return rows.length > 0;
+    }),
 
     senderOf: Effect.fn("relay.permission_outbox.sender_of")(function* ({ userId }) {
       const rows = yield* db
@@ -536,7 +562,11 @@ const make = Effect.gen(function* () {
       Effect.mapError(failure("take-back")),
     ),
 
-    pendingCopies: Effect.fn("relay.permission_outbox.pending_copies")(function* ({ limit }) {
+    pendingCopies: Effect.fn("relay.permission_outbox.pending_copies")(function* ({
+      limit,
+      shadows,
+      except,
+    }) {
       const settledBefore = DateTime.formatIso(
         DateTime.subtract(yield* DateTime.now, { milliseconds: MOVE_SETTLES_MS }),
       );
@@ -551,10 +581,16 @@ const make = Effect.gen(function* () {
         })
         .from(relayActivityAccounts)
         .where(
-          or(
-            and(isPending, or(not(isStarting!), lt(relayActivityAccounts.movedAt, settledBefore))),
-            // Asked again until its object has handed everything back.
-            eq(relayActivityAccounts.mode, "returning"),
+          and(
+            notInArray(relayActivityAccounts.userId, [...except]),
+            or(
+              and(
+                isPending(shadows),
+                or(not(isStarting!), lt(relayActivityAccounts.movedAt, settledBefore)),
+              ),
+              // Asked again until its object has handed everything back.
+              eq(relayActivityAccounts.mode, "returning"),
+            ),
           ),
         )
         .orderBy(...revocationsFirst)
@@ -593,7 +629,7 @@ const make = Effect.gen(function* () {
         .from(relayActivityAccounts)
         .where(
           and(
-            isPending,
+            isPending(false),
             inArray(relayActivityAccounts.mode, ["active", "returning"]),
             // An object that has not started yet knows that by itself.
             not(isStarting!),

@@ -57,6 +57,7 @@ describe("Spec: Activity Objects in Shadow", () => {
 
       // Unlinking drops the content but not the proofs, so linking again can't replay one.
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      threadsOf(alice, ["t:waiting_for_approval"]),
       Story.User.unlink(alice, box),
       threadsOf(alice, []),
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -80,10 +81,47 @@ describe("Spec: Activity Objects in Shadow", () => {
     );
   });
 
+  it.effect("reaches an account behind many whose objects are broken", () => {
+    const alice = Story.User.ref("user_behind");
+    const box = Story.Host.ref("env-behind");
+    return story(
+      Story.do("60 objects are broken", ({ ctx }) =>
+        Effect.promise(async () => {
+          const broken = Array.from({ length: 60 }, (_, index) => `user_broken_${index}`);
+          for (const userId of broken) ctx.activity.unreachable.add(userId);
+          await ctx.db.insert(relayActivityAccounts).values(
+            broken.map((userId) => ({
+              userId,
+              mode: "shadow" as const,
+              generation: 1,
+              // They lost a permission long ago, so they are first in line.
+              revokedGeneration: 1,
+              changedAt: "2026-01-01T00:00:00.000Z",
+              rolloutPlace: 0,
+            })),
+          );
+        }),
+      ),
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.expect("alice's copy still arrives", ({ ctx }) =>
+        ctx.activity.accounts
+          .run(alice.userId, ActivityAccountStore.links)
+          .pipe(Effect.map((links) => expect(links).toHaveLength(1))),
+      ),
+    );
+  });
+
   it.effect("empties the object of a deleted account", () => {
     const alice = Story.User.ref("user_gone");
     const box = Story.Host.ref("env-gone");
     const phone = Story.Device.ios("ios-gone", { label: "iPhone", pushToken: "push-gone" });
+    const phoneLater = Story.Device.ios("ios-gone", { label: "iPhone", pushToken: "push-new" });
+    const holders = (label: string, expected: ReadonlyArray<string | undefined>) =>
+      Story.expect(label, ({ ctx }) =>
+        Effect.forEach(["push-gone", "push-new"], (token) =>
+          ctx.activity.tokenHolder({ platform: "ios", kind: "push", token }),
+        ).pipe(Effect.map((found) => expect(found.map((row) => row?.userId)).toEqual(expected))),
+      );
     return story(
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
       Story.User.registerDevice(alice, phone),
@@ -91,6 +129,11 @@ describe("Spec: Activity Objects in Shadow", () => {
       Story.Host.publishActivity(box, "t"),
       Story.ok(),
       threadsOf(alice, ["t:running"]),
+      holders("the token belongs to alice", [alice.userId, undefined]),
+      Story.advance("1 second"),
+      Story.User.registerDevice(alice, phoneLater),
+      Story.ok(),
+      holders("only the new token names alice", [undefined, alice.userId]),
       Story.Webhook.clerk({ type: "user.deleted", data: { id: alice.userId } }),
       Story.ok(),
       Story.cron(),
@@ -111,6 +154,7 @@ describe("Spec: Activity Objects in Shadow", () => {
           );
         }),
       ),
+      holders("and no token names alice", [undefined, undefined]),
     );
   });
 });
