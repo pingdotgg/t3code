@@ -681,7 +681,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     holdOpenedRow(anchorKey, true);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases LegendList's imperative disclosure anchor when the timeline identity changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the local disclosure hold when the timeline identity changes
   useLayoutEffect(() => {
     const identity = listIdentityKey;
     return () => {
