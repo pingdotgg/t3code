@@ -54,6 +54,9 @@ const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_REMEMBERED_INBOXES = 16;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
+const MAX_DECODED_MESSAGES = 32_768;
+const MAX_DECODED_MESSAGE_BYTES = 16 * 1024 * 1024;
+const DECODED_MESSAGE_IDLE_EVICT_MS = 60_000;
 
 /** T3's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
@@ -1344,6 +1347,147 @@ async function readManagedChildFile(
 
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
+interface CachedDecodedMessage {
+  readonly dir: string;
+  readonly name: string;
+  readonly version: string;
+  readonly message: ChildMessage;
+  readonly bytes: number;
+  lastUsedAt: number;
+}
+
+const decodedMessages = new Map<string, CachedDecodedMessage>();
+const decodedDirFiles = new Map<string, Set<string>>();
+let decodedMessageBytes = 0;
+
+function estimatedDecodedMessageBytes(
+  filePath: string,
+  version: string,
+  message: ChildMessage,
+): number {
+  const source = message.sourceMetadata;
+  const tool = source?.tool;
+  const call = tool?.toolCall;
+  const chars =
+    filePath.length +
+    version.length +
+    message.sender.length +
+    (message.timestamp?.length ?? 0) +
+    (message.priority?.length ?? 0) +
+    (message.content?.length ?? 0) +
+    (source?.conversationId?.length ?? 0) +
+    (tool?.conversationId?.length ?? 0) +
+    (call?.id.length ?? 0) +
+    (call?.name.length ?? 0) +
+    (call?.argumentsJson?.length ?? 0);
+  return chars * 2 + 256;
+}
+
+function deleteDecodedMessage(filePath: string): void {
+  const previous = decodedMessages.get(filePath);
+  if (previous === undefined) return;
+  decodedMessages.delete(filePath);
+  decodedMessageBytes -= previous.bytes;
+  const names = decodedDirFiles.get(previous.dir);
+  if (names !== undefined) {
+    names.delete(previous.name);
+    if (names.size === 0) decodedDirFiles.delete(previous.dir);
+  }
+}
+
+function pruneDirectoryCache(directoryPath: string, liveNames: ReadonlySet<string>): void {
+  const cachedNames = decodedDirFiles.get(directoryPath);
+  if (cachedNames === undefined) return;
+  for (const name of cachedNames) {
+    if (!liveNames.has(name)) {
+      deleteDecodedMessage(NodePath.join(directoryPath, name));
+    }
+  }
+}
+
+function cacheDecodedMessage(
+  directoryPath: string,
+  name: string,
+  filePath: string,
+  version: string,
+  message: ChildMessage,
+  now: number,
+): void {
+  deleteDecodedMessage(filePath);
+  const bytes = estimatedDecodedMessageBytes(filePath, version, message);
+  if (bytes > MAX_DECODED_MESSAGE_BYTES) return;
+  // Evict idle entries first; refuse new entries when the live working set fills the budget so
+  // repeated sequential scans keep hitting the retained prefix instead of thrashing.
+  while (
+    decodedMessages.size >= MAX_DECODED_MESSAGES ||
+    decodedMessageBytes + bytes > MAX_DECODED_MESSAGE_BYTES
+  ) {
+    const oldest = decodedMessages.entries().next().value;
+    if (oldest === undefined || now - oldest[1].lastUsedAt < DECODED_MESSAGE_IDLE_EVICT_MS) {
+      return;
+    }
+    deleteDecodedMessage(oldest[0]);
+  }
+  decodedMessages.set(filePath, {
+    dir: directoryPath,
+    name,
+    version,
+    message,
+    bytes,
+    lastUsedAt: now,
+  });
+  decodedMessageBytes += bytes;
+  let names = decodedDirFiles.get(directoryPath);
+  if (names === undefined) {
+    names = new Set();
+    decodedDirFiles.set(directoryPath, names);
+  }
+  names.add(name);
+}
+
+/** Only launches and stop notices are read beyond these fields. The rest is tens of MiB. */
+function withoutUnreadText(message: ChildMessage): ChildMessage {
+  const tool = message.sourceMetadata?.tool?.toolCall?.name;
+  if (tool === "invoke_subagent" || tool === "swarm") return message;
+  if (message.sender === "system") {
+    if (isStopNotice(message)) return message;
+    const conversationId = message.sourceMetadata?.conversationId;
+    return {
+      sender: message.sender,
+      timestamp: message.timestamp,
+      priority: message.priority,
+      ...(conversationId !== undefined ? { sourceMetadata: { conversationId } } : {}),
+    };
+  }
+  return { sender: message.sender, timestamp: message.timestamp, priority: message.priority };
+}
+
+/** Polls rescan every inbox of a session, so a message is opened again only once its file changed. */
+async function readInboxMessage(directoryPath: string, name: string): Promise<ChildMessage> {
+  const filePath = NodePath.join(directoryPath, name);
+  const info = await NodeFSP.lstat(filePath, { bigint: true });
+  const cacheable = info.isFile() && info.ino !== 0n;
+  const version = cacheable
+    ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+    : undefined;
+  const now = performance.now();
+  const known = version !== undefined ? decodedMessages.get(filePath) : undefined;
+  if (known !== undefined && known.version === version) {
+    known.lastUsedAt = now;
+    decodedMessages.delete(filePath);
+    decodedMessages.set(filePath, known);
+    return known.message;
+  }
+  deleteDecodedMessage(filePath);
+  const raw = await readManagedChildFile(directoryPath, name);
+  if (raw === undefined) throw new Error("Unreadable");
+  const message = withoutUnreadText(Option.getOrThrow(decodeChildMessage(raw)));
+  if (version !== undefined) {
+    cacheDecodedMessage(directoryPath, name, filePath, version, message, now);
+  }
+  return message;
+}
+
 async function listInbox(profileRoot: string, conversationId: string) {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -1352,6 +1496,9 @@ async function listInbox(profileRoot: string, conversationId: string) {
   const names = (await NodeFSP.readdir(inbox.path)).filter(
     (name) => name.endsWith(".json") && name !== "read.json",
   );
+  if (decodedDirFiles.has(inbox.path)) {
+    pruneDirectoryCache(inbox.path, new Set(names));
+  }
   return { path: inbox.path, names };
 }
 
@@ -1363,11 +1510,10 @@ async function forEachMessageFile(
 ): Promise<void> {
   for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
     const batch = await Promise.all(
-      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
-        const raw = await readManagedChildFile(inboxPath, name);
-        if (raw === undefined) throw new Error("Unreadable");
-        return { name, message: Option.getOrThrow(decodeChildMessage(raw)) };
-      }),
+      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => ({
+        name,
+        message: await readInboxMessage(inboxPath, name),
+      })),
     );
     for (const { name, message } of batch) {
       onMessage(message, name);
