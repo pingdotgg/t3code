@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -364,8 +365,20 @@ const cleanupFixture = (
     const config = yield* ServerConfig.ServerConfig;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
+    // GitCommandError keeps stderr out of its message; a setup step that fails names Git's reason.
     const command = (cwd: string, args: string[]) =>
-      git.execute({ operation: "cleanup-test", cwd, args });
+      git.execute({ operation: "cleanup-test", cwd, args, allowNonZeroExit: true }).pipe(
+        Effect.filterOrFail(
+          (result) => result.exitCode === 0,
+          (result) =>
+            new GitCommandError({
+              operation: "cleanup-test",
+              command: `git ${args.join(" ")}`,
+              cwd,
+              detail: `exit ${result.exitCode}: ${result.stderr}`,
+            }),
+        ),
+      );
     yield* command(repo, ["init", "-b", "main"]);
     yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
     yield* command(repo, ["config", "user.name", "Cleanup test"]);
@@ -826,6 +839,7 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
           yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 }),
           yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 1 }),
           `${yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 2 })}-start`,
+          `${yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 3 })}-refused-start`,
           legacyCheckpointRef(id, 0),
         ];
     for (const ref of refs) yield* command(repo, ["update-ref", ref, "HEAD"]);
@@ -4194,6 +4208,12 @@ describe("worktrees kept for local changes", () => {
     ["a terminal opens during the walk", "has uncommitted changes", ["node_modules", "target"]],
     ["every ignored file counts as local", "has uncommitted changes", ["target"]],
     ["the user locks it during the walk", "has uncommitted changes", ["node_modules", "target"]],
+    ["a merge starts during the walk", "repository or branch changed", ["node_modules", "target"]],
+    [
+      "another branch is checked out during the walk",
+      "repository or branch changed",
+      ["node_modules", "target"],
+    ],
     ["a repository appears in it during the walk", "could not delete", ["node_modules", "target"]],
     ["one install folder cannot be emptied", "could not delete", ["node_modules", "target"]],
   ] as const)("when %s, keeps what that protects", ([protection, reason, protectedFolders]) =>
@@ -4209,6 +4229,13 @@ describe("worktrees kept for local changes", () => {
           fixture.setPolicy("any-local-files");
         else if (protection === "the user locks it during the walk")
           onWalk = command(repo, ["worktree", "lock", worktree]).pipe(Effect.ignore);
+        else if (protection === "a merge starts during the walk") {
+          yield* command(repo, ["commit", "--allow-empty", "-m", "main moved"]);
+          onWalk = command(worktree, ["merge", "--no-ff", "--no-commit", "main"]).pipe(
+            Effect.ignore,
+          );
+        } else if (protection === "another branch is checked out during the walk")
+          onWalk = command(worktree, ["switch", "-c", "other"]).pipe(Effect.ignore);
         else if (protection === "a repository appears in it during the walk")
           onWalk = fs
             .writeFileString(`${worktree}/node_modules/.git`, "gitdir: elsewhere\n")

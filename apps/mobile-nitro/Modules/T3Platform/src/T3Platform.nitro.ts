@@ -111,6 +111,15 @@ export declare class T3Platform extends HybridObject {
   writeCompressedCacheFile(path: string, contents: string): Promise<void>;
   writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
 
+  /**
+   * The text of the file `name` in the app's documents directory, or `undefined`. The OS can purge
+   * the cache directory; it never purges this one. Off the main thread.
+   */
+  readDocumentFile(name: string): Promise<string | undefined>;
+
+  /** Writes the documents file `name` atomically. Off the main thread. */
+  writeDocumentFile(name: string, contents: string): Promise<void>;
+
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
 

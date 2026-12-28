@@ -2746,7 +2746,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     ["sqlite_autoindex_orchestration_v2_projection_provider_threads_1", "5531 1"],
     ["orchestration_v2_projection_provider_threads_thread_idx", "5531 1"],
     ["orchestration_v2_projection_provider_threads_owner_idx", "5531 5531"],
-    ["orchestration_v2_projection_provider_threads_session_idx", "5531 2766"],
+    ["orchestration_v2_projection_provider_threads_session_idx", "5531 2766 1"],
   ] as const) {
     yield* sql`INSERT INTO sqlite_stat1 VALUES ('orchestration_v2_projection_provider_threads', ${index}, ${stat})`;
   }
@@ -2770,7 +2770,9 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       "provider_threads",
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
-        "provider_threads_session_idx (provider_session_id=?)",
+        // A shared session can hold every provider thread of the server: read no row of either table.
+        "SEARCH shared USING COVERING INDEX orchestration_v2_projection_provider_threads_session_idx (provider_session_id=?)",
+        "USING COVERING INDEX orchestration_v2_projection_subagents_provider_thread_idx (provider_thread_id=? AND thread_id=?)",
         ...unsettledTaskSeeks,
       ],
     ],
@@ -4926,6 +4928,35 @@ it.effect("a fork reads older local history without indexing its parent", () =>
     assert.deepEqual((yield* read()).items, exact.items);
     yield* append(1);
     assert.lengthOf((yield* read()).items, older.items.length - 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("changes a tool's active status without rewriting its position indexes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:tool-status");
+    const itemId = TurnItemId.make("item:tool-status");
+    const item = makeDynamicToolItem(threadId, itemId, now, { status: "running" });
+    yield* store.apply(turnItemUpdatedEvent("event:start", item));
+    yield* sql`
+      CREATE TEMP TRIGGER reject_position_rewrite
+      BEFORE UPDATE OF thread_id, run_id, ordinal ON orchestration_v2_projection_turn_items
+      BEGIN
+        SELECT RAISE(ABORT, 'Tool status changes must reuse the existing position');
+      END
+    `;
+    const statuses = ["pending", "running", "waiting", "running"] as const;
+    for (const [index, status] of statuses.entries()) {
+      const next = { ...item, status, output: { index } };
+      yield* store.apply(turnItemUpdatedEvent(`event:update:${index}`, next));
+      assert.deepEqual(yield* store.getTurnItem({ threadId, itemId }), next);
+      assert.deepEqual(
+        yield* sql`SELECT status FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}`,
+        [{ status }],
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -8155,17 +8186,42 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
       }
-      const expected = [activeThreadId, forkThreadId, childId].sort((a, b) => b.localeCompare(a));
-      for (let cursor = 0; cursor <= expected.length; cursor++) {
-        const page = yield* projectionStore.listActiveThreadPage({ projectId, cursor, limit: 1 });
-        assert.equal(page.total, expected.length);
-        assert.deepEqual(
-          page.threads.map(({ id }) => id),
-          expected.slice(cursor, cursor + 1),
-        );
+      const delegatedId = ThreadId.make("thread:sql-project-shell:delegated");
+      yield* projectionStore.apply(
+        threadCreatedEvent(
+          `event:${delegatedId}:created`,
+          makeThread(delegatedId, DateTime.makeUnsafe(now), {
+            projectId,
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("remote"),
+              threadId: activeThreadId,
+              title: "Remote task",
+            },
+          }),
+        ),
+      );
+      const expected = [activeThreadId, forkThreadId, childId, delegatedId].sort((a, b) =>
+        b.localeCompare(a),
+      );
+      for (const excludeLocalSubagents of [false, true]) {
+        const visible = excludeLocalSubagents ? expected.filter((id) => id !== childId) : expected;
+        for (let cursor = 0; cursor <= visible.length; cursor++) {
+          const page = yield* projectionStore.listActiveThreadPage({
+            projectId,
+            cursor,
+            limit: 1,
+            excludeLocalSubagents,
+          });
+          assert.equal(page.total, visible.length);
+          assert.deepEqual(
+            page.threads.map(({ id }) => id),
+            visible.slice(cursor, cursor + 1),
+          );
+        }
       }
       // Later tests in this shared store expect only listed threads in awareness snapshots.
-      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now} WHERE thread_id = ${stepId}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now}
+        WHERE thread_id IN ${sql.in([stepId, delegatedId])}`;
     }),
   );
 
