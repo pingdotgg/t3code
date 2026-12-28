@@ -141,6 +141,12 @@ function isShownByCaptain({ item }: Row, promotedAtMs: number): boolean {
     case "system_notice":
       // A move that was undone before the captain heard of it leaves a cancelled marker.
       return item.id.startsWith(CAPTAIN_ROLE_ITEM_PREFIX) && item.status !== "cancelled";
+    // A lost session is handed to the same model again, which changes nothing for the user.
+    case "handoff":
+      return (
+        item.fromProviderInstanceIds.some((id) => id !== item.toProviderInstanceId) ||
+        item.fromModelSelections?.some(({ model }) => model !== item.toModel) === true
+      );
     default:
       return SHOWN_TYPES.has(item.type);
   }
