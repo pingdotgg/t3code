@@ -213,6 +213,7 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.deepStrictEqual(NodeFS.readdirSync(fixture.cacheDir), []);
       const fallback = yield* fixture.create("fallback");
       assert.isTrue(fixture.checkedOutWithGit("fallback"));
+      assert.equal(fixture.cloneHooks.count, 1);
       assert.deepStrictEqual(snapshot(fallback), snapshot(stock));
     }).pipe(
       Effect.scoped,

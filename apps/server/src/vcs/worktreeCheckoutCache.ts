@@ -189,6 +189,13 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     ),
   );
 
+  // Only a build that could clone leaves anything here, so creating a worktree on a drive
+  // without reflinks costs one folder read, not a probe or a Git process.
+  const usable = fileSystem.readDirectory(cacheDir).pipe(
+    Effect.orElseSucceed(() => []),
+    Effect.flatMap((names) => (names.length > 0 ? gitSupported : Effect.succeed(false))),
+  );
+
   // Staging and cloning both happen inside the cache. Probe there before spending
   // a full checkout on a filesystem (or a version of cp) without reflinks.
   const linux = (yield* HostProcess.Platform) === "linux";
@@ -203,9 +210,6 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : "10 minutes")),
     Effect.map(Effect.isSuccess),
   );
-  const supported = linux
-    ? Effect.flatMap(reflinks, (ok) => (ok ? gitSupported : Effect.succeed(false)))
-    : gitSupported;
 
   const describe = Effect.fn("WorktreeCheckoutCache.describe")(function* (
     cwd: string,
@@ -658,7 +662,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     refName: string,
   ) {
     const staged = Effect.gen(function* () {
-      if (!(yield* supported)) return null;
+      if (!(yield* usable)) return null;
       const expected = yield* describe(cwd, refName);
       if (expected === null) return null;
       const entries = yield* listEntries(expected.bucket);
@@ -714,7 +718,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly lockReason?: string | undefined;
     readonly prepared?: PreparedCheckout | undefined;
   }) {
-    if (!(yield* supported)) return null;
+    if (!(yield* usable)) return null;
     const worktreePath = path.resolve(input.cwd, input.worktreePath);
     const requested = yield* describe(input.cwd, input.refName);
     if (requested === null) return null;
@@ -868,8 +872,9 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     generationAtStart: number,
     checkoutWorkers: string,
   ) {
-    if (!(yield* supported)) return;
+    if (!(yield* gitSupported)) return;
     if (linux) {
+      if (!(yield* reflinks)) return;
       yield* fileSystem.makeDirectory(cacheDir, { recursive: true });
       const worktree = yield* fileSystem.stat(worktreePath).pipe(Effect.orElseSucceed(() => null));
       if (worktree === null || worktree.dev !== (yield* fileSystem.stat(cacheDir)).dev) return;
