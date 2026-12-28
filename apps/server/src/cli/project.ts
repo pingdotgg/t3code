@@ -68,12 +68,28 @@ export class ProjectLiveServerDeclaredResponseError extends Schema.TaggedError<P
     operation: Schema.Literal("callLiveServer"),
     code: Schema.String,
     traceId: Schema.String,
-    detail: Schema.optionalKey(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return this.detail ?? `Server request failed (${this.code}, trace ${this.traceId}).`;
+    return `Server request failed (${this.code}, trace ${this.traceId}).`;
+  }
+}
+
+export class ProjectLiveServerRefusedError extends Schema.TaggedError<ProjectLiveServerRefusedError>()(
+  "ProjectLiveServerRefusedError",
+  {
+    detail: Schema.String,
+    traceId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -252,6 +268,7 @@ export class ProjectPathTrailingWhitespaceError extends Schema.TaggedError<Proje
 export const ProjectCommandError = Schema.Union([
   ProjectCommandIdGenerationError,
   ProjectLiveServerDeclaredResponseError,
+  ProjectLiveServerRefusedError,
   ProjectLiveServerUndeclaredStatusError,
   ProjectTitleEmptyError,
   ProjectIdentifierEmptyError,
@@ -268,14 +285,18 @@ export type ProjectCommandError = typeof ProjectCommandError.Type;
 
 /** Names a server's error answer; unanswered requests pass through for `changeState`. */
 function projectCommandErrorFromServerAnswer<E>(cause: E) {
+  if (isEnvironmentRequestInvalidError(cause) && cause.detail !== undefined) {
+    return new ProjectLiveServerRefusedError({
+      detail: cause.detail,
+      traceId: cause.traceId,
+      cause,
+    });
+  }
   if (isEnvironmentHttpCommonError(cause)) {
     return new ProjectLiveServerDeclaredResponseError({
       operation: "callLiveServer",
       code: cause.code,
       traceId: cause.traceId,
-      ...(isEnvironmentRequestInvalidError(cause) && cause.detail !== undefined
-        ? { detail: cause.detail }
-        : {}),
       cause,
     });
   }
