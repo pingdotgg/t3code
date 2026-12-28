@@ -947,7 +947,7 @@ describe("sidebar rename", () => {
     };
     for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
       scope.mockReturnValue(true);
-      stack.defer(() => scope.mockReset());
+      stack.defer(() => scope.mockRestore());
     }
     vi.mocked(useProjects).mockReturnValue([proj]);
     vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));

@@ -206,6 +206,25 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 export type SidebarSection = ThreadListSection;
 
+export function composeSidebarThreadOverrides<T>(
+  optimisticOverride:
+    | ((
+        thread: T,
+        threadKey: string,
+      ) => { readonly section: SidebarSection; readonly thread: T } | null)
+    | undefined,
+  renamingRow: { readonly key: string; readonly section: SidebarSection } | null,
+) {
+  if (optimisticOverride === undefined && renamingRow === null) return undefined;
+  return (thread: T, threadKey: string) => {
+    const optimistic = optimisticOverride?.(thread, threadKey) ?? null;
+    if (renamingRow?.key === threadKey) {
+      return { section: renamingRow.section, thread: optimistic?.thread ?? thread };
+    }
+    return optimistic;
+  };
+}
+
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =

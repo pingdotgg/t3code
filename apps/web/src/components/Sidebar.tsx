@@ -232,6 +232,7 @@ import {
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
+  composeSidebarThreadOverrides,
   type SidebarListItem,
   type SidebarSection,
 } from "./Sidebar.logic";
@@ -771,6 +772,50 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   } = input;
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  const optimisticOverride =
+    optimisticDrop === null
+      ? undefined
+      : (thread: EnvironmentThreadShell, threadKey: string) => {
+          if (optimisticDrop.key !== threadKey) {
+            // A drop can pin a member of the thread's group. Hold it in Pinned until that lands.
+            const orderKey = optimisticDrop.assignedKeys.get(threadKey);
+            return optimisticDrop.section === "pinned" &&
+              orderKey !== undefined &&
+              thread.pinnedAt == null
+              ? {
+                  section: "pinned" as const,
+                  thread: {
+                    ...thread,
+                    pinnedAt: optimisticDrop.occurredAt,
+                    pinOrderKey: orderKey,
+                  },
+                }
+              : null;
+          }
+          const projected = applySidebarThreadDrop(
+            thread,
+            optimisticDrop.section,
+            optimisticDrop.occurredAt,
+            optimisticDrop.assignedKeys.get(threadKey),
+          );
+          const grouped = optimisticDrop.group
+            ? { ...projected, group: optimisticDrop.group.to }
+            : projected;
+          const section: SidebarSection =
+            optimisticDrop.section === "pinned"
+              ? "pinned"
+              : optimisticDrop.section === "settled"
+                ? "settled"
+                : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
+                  ? "working"
+                  : "active";
+          return {
+            section,
+            thread: optimisticDrop.clearsSnooze
+              ? grouped
+              : { ...grouped, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
+          };
+        };
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
     threads,
@@ -782,53 +827,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     sortSettled,
-    overrideThread:
-      optimisticDrop === null
-        ? renamingRow === null
-          ? undefined
-          : (thread, threadKey) =>
-              threadKey === renamingRow.key ? { section: renamingRow.section, thread } : null
-        : (thread, threadKey) => {
-            if (optimisticDrop.key !== threadKey) {
-              // A drop can pin a member of the thread's group. Hold it in Pinned until that lands.
-              const orderKey = optimisticDrop.assignedKeys.get(threadKey);
-              return optimisticDrop.section === "pinned" &&
-                orderKey !== undefined &&
-                thread.pinnedAt == null
-                ? {
-                    section: "pinned",
-                    thread: {
-                      ...thread,
-                      pinnedAt: optimisticDrop.occurredAt,
-                      pinOrderKey: orderKey,
-                    },
-                  }
-                : null;
-            }
-            const projected = applySidebarThreadDrop(
-              thread,
-              optimisticDrop.section,
-              optimisticDrop.occurredAt,
-              optimisticDrop.assignedKeys.get(threadKey),
-            );
-            const grouped = optimisticDrop.group
-              ? { ...projected, group: optimisticDrop.group.to }
-              : projected;
-            const section: SidebarSection =
-              optimisticDrop.section === "pinned"
-                ? "pinned"
-                : optimisticDrop.section === "settled"
-                  ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
-                    ? "working"
-                    : "active";
-            return {
-              section,
-              thread: optimisticDrop.clearsSnooze
-                ? grouped
-                : { ...grouped, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
-            };
-          },
+    overrideThread: composeSidebarThreadOverrides(optimisticOverride, renamingRow),
   });
   const draggableThreadKeys = resolveSidebarReorderableThreadKeys({
     threads: partition.visibleThreads,
