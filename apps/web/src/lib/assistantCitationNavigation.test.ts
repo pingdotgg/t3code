@@ -103,8 +103,9 @@ describe("assistant citation navigation", () => {
     expectSideChatRevealedOnParent(router);
   });
 
-  it("only opens a subagent beside its own parent", () => {
+  it("only opens a read-only subagent beside its own parent", () => {
     const source = {
+      creationSource: "provider" as const,
       lineage: {
         ...sideChatShell.lineage,
         sideChat: false,
@@ -117,7 +118,7 @@ describe("assistant citation navigation", () => {
   });
 
   it("keeps quotes from forks on their own thread", () => {
-    const forkShell = { lineage: { ...sideChatShell.lineage, sideChat: false } };
+    const forkShell = { ...sideChatShell, lineage: { ...sideChatShell.lineage, sideChat: false } };
 
     expect(
       assistantCitationNavigation(sideChatCitation, citationPanelParentId(forkShell)).params
@@ -129,6 +130,7 @@ describe("assistant citation navigation", () => {
 const parentThreadId = ThreadId.make("thread-parent");
 const sideChatCitation = { ...citation, threadId: ThreadId.make("side-chat-one") };
 const sideChatShell = {
+  creationSource: "web" as const,
   lineage: {
     parentThreadId,
     relationshipToParent: "fork" as const,

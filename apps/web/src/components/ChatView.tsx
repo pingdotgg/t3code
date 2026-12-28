@@ -3051,7 +3051,7 @@ export default function ChatView(props: ChatViewProps) {
     };
   })();
   const openOriginStable = useStableCallback(() => originLink?.open?.());
-  const citationParent = origin?.kind === "subagent" ? origin.ref : null;
+  const citationParent = isProviderSubagent && origin?.kind === "subagent" ? origin.ref : null;
   const parentWritable = useQuietThreadShellSelector(citationParent, canReceiveParentCitation);
   const canOperateParent = useEnvironmentScope(
     citationParent?.environmentId ?? null,
@@ -4384,8 +4384,11 @@ export default function ChatView(props: ChatViewProps) {
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
-                  {...(!isProviderSubagent ? { onCiteAssistantText: citeAssistantTextStable } : {})}
-                  {...(canCiteInParent ? { onCiteInParent: citeInParent } : {})}
+                  {...(!isProviderSubagent
+                    ? { onCiteAssistantText: citeAssistantTextStable }
+                    : canCiteInParent
+                      ? { onCiteAssistantText: citeInParent, citesInParent: true }
+                      : {})}
                   getShortcutContext={getShortcutContextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }

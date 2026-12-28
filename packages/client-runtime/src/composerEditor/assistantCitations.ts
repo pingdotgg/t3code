@@ -6,19 +6,16 @@ import {
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
 import { composerCodeBlockRanges } from "@t3tools/shared/composerCodeFence";
+import { scopeThreadRef } from "../environment/scoped.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { threadHandoffClosesComposer } from "../state/peerLinks.ts";
-import { resolveThreadOrigin } from "../threadOrigin.ts";
 import { leadingBoundary } from "./inlineContextReferences.ts";
 
+/** A read-only subagent has no composer, so its quotes go to the thread that started it. */
 export function subagentCitationParent(thread: EnvironmentThreadShell | null) {
-  if (!thread) return null;
-  const origin = resolveThreadOrigin(thread, thread.environmentId);
-  return origin?.kind === "subagent" ? origin.ref : null;
-}
-
-export function subagentCitationTitle(thread: EnvironmentThreadShell | null) {
-  return subagentCitationParent(thread) ? thread?.title : undefined;
+  if (!thread || !isProviderNativeSubagentThread(thread.source)) return null;
+  const { parentThreadId } = thread.lineage;
+  return parentThreadId === null ? null : scopeThreadRef(thread.environmentId, parentThreadId);
 }
 
 export function canReceiveParentCitation(parent: EnvironmentThreadShell | null) {

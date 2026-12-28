@@ -24,15 +24,12 @@ import {
   removeComposerDraftAttachment,
   useComposerDraft,
 } from "../../state/use-composer-drafts";
+import { subagentCitationParent } from "@t3tools/client-runtime/composer-editor/assistant-citations";
 import { useParentCitation } from "../threads/useParentCitation";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
-import { appAtomRegistry } from "../../state/atom-registry";
-import { useGlobalVoiceInput, voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import {
-  getQueuedRunEdit,
-  isQueuedRunEditSaving,
   queuedEditDraftKey,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
@@ -72,12 +69,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const source = useQuietThreadShell(
     environmentId && threadId && params.citeItemId ? { environmentId, threadId } : null,
   );
-  const { canCiteInParent, cite } = useParentCitation(source);
-  const readOnly = source !== null && isProviderNativeSubagentThread(source.source);
+  const citeInParent = useParentCitation(source);
+  const readOnly = subagentCitationParent(source) !== null;
   const saving = useQueuedRunEditSaving(threadKey);
   const edit = useQueuedRunEdit(threadKey);
   const citeDraft = threadKey && edit ? queuedEditDraftKey(threadKey, edit.runId) : threadKey;
-  const canCiteHere = !readOnly && !saving && pendingSendOwnerKey !== citeDraft;
   const sizeBytes = Number.parseInt(params.sizeBytes, 10) || 0;
   const draftKey = params.draftKey ?? null;
   const draft = useComposerDraft(draftKey);
@@ -299,37 +295,25 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           environmentId &&
           threadId &&
           params.citeItemId &&
-          threadKey &&
           citeDraft &&
-          (canCiteInParent || canCiteHere)
+          (readOnly ? citeInParent : !saving && pendingSendOwnerKey !== citeDraft)
             ? (text, onInserted) => {
                 const citation = htmlRenderCitation(
                   { environmentId, threadId },
                   params.citeItemId!,
                   text,
                 );
-                const citeHere = () => {
-                  // The queued run can start while the destination picker is open.
-                  const editChanged = getQueuedRunEdit(threadKey)?.runId !== edit?.runId;
-                  if (
-                    editChanged ||
-                    isQueuedRunEditSaving(threadKey) ||
-                    appAtomRegistry.get(voiceInputAtom).session.getSnapshot()
-                      .pendingSendOwnerKey === citeDraft
-                  ) {
-                    Dialog.alert(gt`Could not add quote`, gt`Try again in a moment.`);
-                    return false;
-                  }
-                  const inserted = insertComposerCitation(citeDraft, citation);
-                  if (inserted) handleBack();
-                  else
-                    Dialog.alert(
-                      gt`Could not add quote`,
-                      gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
-                    );
-                  return inserted;
+                const finish = () => {
+                  onInserted();
+                  handleBack();
                 };
-                cite(citation, canCiteHere ? citeHere : undefined, onInserted);
+                if (citeInParent) citeInParent(citation, finish);
+                else if (insertComposerCitation(citeDraft, citation)) finish();
+                else
+                  Dialog.alert(
+                    gt`Could not add quote`,
+                    gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+                  );
               }
             : undefined
         }

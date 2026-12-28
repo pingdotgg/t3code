@@ -286,8 +286,9 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
+  /** Cite adds to the parent chat's draft: this thread is read-only. */
+  citesInParent?: boolean;
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
-  onCiteInParent?: (citation: AssistantCitation) => boolean;
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
@@ -433,8 +434,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
+  citesInParent,
   getShortcutContext,
-  onCiteInParent,
   onAskAssistantTextInSideChat,
   onReplyToResponse,
   isWorking,
@@ -1536,7 +1537,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     canOperateThread,
     onRespondToApproval,
     onCiteAssistantText,
-    onCiteInParent,
+    citesInParent,
     onAskAssistantTextInSideChat,
     citationRequest: readyCitationRequest,
     onReplyToResponse,
@@ -1952,17 +1953,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
           >
-            {(onCiteAssistantText ||
-              onCiteInParent ||
-              onAskAssistantTextInSideChat ||
-              readFromHere) &&
+            {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar
                 isWorking={isWorking}
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
-                onCiteInParent={onCiteInParent}
+                citesInParent={citesInParent}
                 {...(getShortcutContext ? { getShortcutContext } : {})}
                 {...(onAskAssistantTextInSideChat
                   ? { onAskInSideChat: onAskAssistantTextInSideChat }

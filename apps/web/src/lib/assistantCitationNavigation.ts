@@ -3,7 +3,10 @@ import * as Function from "effect/Function";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   useRouter,
   type AnyRouter,
@@ -85,14 +88,15 @@ export function withoutAssistantCitationHash(href: string) {
   return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
 }
 
-/** Side chats live on their parent. A subagent can also open there when cited from that parent. */
+/** Side chats live on their parent. A read-only subagent opens there only when quoted from it. */
 export function citationPanelParentId(
-  sourceThread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  sourceThread: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource"> | null,
   panelThreadId: ThreadId | null = null,
 ): ThreadId | null {
-  const lineage = sourceThread?.lineage;
-  if (lineage?.sideChat) return lineage.parentThreadId;
-  return lineage?.relationshipToParent === "subagent" && lineage.parentThreadId === panelThreadId
+  if (sourceThread === null) return null;
+  const { lineage } = sourceThread;
+  if (lineage.sideChat) return lineage.parentThreadId;
+  return isProviderNativeSubagentThread(sourceThread) && lineage.parentThreadId === panelThreadId
     ? panelThreadId
     : null;
 }
@@ -102,7 +106,9 @@ export function useCitationPanelParentId(
   panel: ScopedThreadRef | null,
 ) {
   const panelId = panel && panel.environmentId === ref?.environmentId ? panel.threadId : null;
-  return useQuietThreadShellSelector(ref, (source) => citationPanelParentId(source, panelId));
+  return useQuietThreadShellSelector(ref, (source) =>
+    citationPanelParentId(source?.source ?? null, panelId),
+  );
 }
 
 /** A parent in a thread pop-out has no tabs, so the source opens on its own page. */

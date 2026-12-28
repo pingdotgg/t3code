@@ -1,4 +1,3 @@
-import { subagentCitationTitle } from "@t3tools/client-runtime/composer-editor/assistant-citations";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
@@ -27,7 +26,6 @@ import {
 } from "../../lib/assistantCitationNavigation";
 import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useQuietThreadShellSelector } from "../../state/entities";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -97,15 +95,9 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 export const citationCardClassName =
   "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
 
-export function CitationCardTitle({
-  children,
-  dir = "auto",
-}: {
-  children: ReactNode;
-  dir?: "auto" | "ltr" | "rtl" | undefined;
-}) {
+export function CitationCardTitle({ children }: { children: ReactNode }) {
   return (
-    <span className="block truncate text-xs font-medium text-foreground/80" dir={dir}>
+    <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
       {children}
     </span>
   );
@@ -153,7 +145,7 @@ function ResponseCard({
         // The message's markdown styles colour and underline links; a card is neither.
         className={citationCardClassName}
       >
-        {title ? <CitationCardTitle dir={textDirection(title)}>{title}</CitationCardTitle> : null}
+        {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
         <span className="line-clamp-2" dir={textDirection(citation.text)}>
           {preview}
         </span>
@@ -178,10 +170,6 @@ export function AssistantCitationEmbed({
   trailing: boolean;
 }) {
   const gt = useGT();
-  const sourceTitle = useQuietThreadShellSelector(
-    scopeThreadRef(citation.environmentId, citation.threadId),
-    subagentCitationTitle,
-  );
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
   const { comment, ...quoted } = citation;
   return (
@@ -190,7 +178,6 @@ export function AssistantCitationEmbed({
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
       label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
-      title={sourceTitle}
       comment={comment}
       leading={leading}
       trailing={trailing}
@@ -392,12 +379,7 @@ export function AssistantCitationChip({
         getBoundingClientRect: () => resolveCommentAnchorRect(activeSourceAnchor),
       }
     : pencil;
-  const sourceTitle = useQuietThreadShellSelector(
-    scopeThreadRef(citation.environmentId, citation.threadId),
-    subagentCitationTitle,
-  );
-  const preview = assistantCitationLabel(citation);
-  const label = sourceTitle ? `${sourceTitle} · ${preview}` : preview;
+  const label = assistantCitationLabel(citation);
   const composerSourceLink = (
     <Link
       {...sourceLinkProps}
@@ -405,16 +387,8 @@ export function AssistantCitationChip({
       aria-label={gt`View cited assistant text: ${{ label }}`}
     >
       <QuoteIcon aria-hidden="true" />
-      {sourceTitle ? (
-        <>
-          <ContextChipLabel className="max-w-[10em] font-semibold" dir={textDirection(sourceTitle)}>
-            {sourceTitle}
-          </ContextChipLabel>
-          <span aria-hidden="true">·</span>
-        </>
-      ) : null}
-      <ContextChipLabel className="max-w-[16em]" dir={textDirection(preview)}>
-        {preview}
+      <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
+        {label}
       </ContextChipLabel>
     </Link>
   );

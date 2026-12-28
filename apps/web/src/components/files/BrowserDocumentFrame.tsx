@@ -374,7 +374,7 @@ function FileDocument(props: {
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
   readonly onSelectionHandled?: () => void;
-  readonly onCiteInParent?: ((text: string) => boolean) | undefined;
+  readonly citesInParent?: boolean | undefined;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?:
     | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
@@ -418,8 +418,8 @@ export function HtmlRenderDocument(props: {
     const anchor = frameCitationSourceAnchor(frame, selection);
     handleSelection(props.onCite?.(selection.text, anchor && withCiteClick(anchor, event)));
   };
-  const citeElsewhere = (action: (text: string) => boolean) => () => {
-    if (selection) handleSelection(action(selection.text));
+  const askInSideChat = () => {
+    if (selection) handleSelection(props.onAskInSideChat?.(selection.text));
   };
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
@@ -459,10 +459,7 @@ export function HtmlRenderDocument(props: {
   });
   const canForward = (command: KeybindingCommand) =>
     HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
-    (command === "chat.citeSelection" &&
-      !!(props.onCite || props.onCiteInParent) &&
-      !!selection &&
-      !tooLong);
+    (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
     .filter((binding) => !canForward(binding.command))
     .map((binding) => resolve(binding.shortcut));
@@ -546,7 +543,7 @@ export function HtmlRenderDocument(props: {
       return;
     }
     const active = frame.ownerDocument.activeElement;
-    if (props.onCite || props.onCiteInParent || props.onAskInSideChat) {
+    if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
         if (
@@ -637,7 +634,7 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
-      {(props.onCite || props.onCiteInParent || props.onAskInSideChat) && selection ? (
+      {(props.onCite || props.onAskInSideChat) && selection ? (
         <AssistantSelectionMenu
           ref={(menu) => {
             menuRef.current = menu;
@@ -695,8 +692,8 @@ export function HtmlRenderDocument(props: {
           }}
           tooLong={!!tooLong}
           onCite={props.onCite && cite}
-          onCiteInParent={props.onCiteInParent && citeElsewhere(props.onCiteInParent)}
-          onAskInSideChat={props.onAskInSideChat && citeElsewhere(props.onAskInSideChat)}
+          citesInParent={props.citesInParent}
+          onAskInSideChat={props.onAskInSideChat && askInSideChat}
           dismiss={() => setSelection(null)}
         />
       ) : null}

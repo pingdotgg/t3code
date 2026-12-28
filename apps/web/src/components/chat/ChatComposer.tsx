@@ -3605,7 +3605,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 const source = readThreadShell(
                   scopeThreadRef(citation.environmentId, citation.threadId),
                 );
-                openAssistantCitation(navigate, citation, citationPanelParentId(source));
+                openAssistantCitation(
+                  navigate,
+                  citation,
+                  citationPanelParentId(source?.source ?? null),
+                );
               }}
             >
               {assistantCitationLabel(replyTo.citation)}

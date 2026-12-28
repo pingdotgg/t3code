@@ -1725,9 +1725,7 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
-  const { canCiteInParent, cite } = useParentCitation(
-    props.canOperateThread ? props.selectedThread : null,
-  );
+  const citeInParent = useParentCitation(props.canOperateThread ? props.selectedThread : null);
   const canCiteInThread =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1735,30 +1733,18 @@ function ThreadDetailBody(
     !props.draftMode?.interactionLocked;
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
-  const citeHere = useStableCallback((citation: AssistantCitation, draftKey: string) => {
-    if (!canCiteAssistantText || props.composerDraftKey !== draftKey) {
-      Dialog.alert(gt`Could not add quote`, gt`Try again in a moment.`);
-      return false;
-    }
-    if (!insertComposerCitation(draftKey, citation)) {
-      Dialog.alert(
-        gt`Could not add quote`,
-        gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
-      );
-      return false;
-    }
-    composerEditorRef.current?.focus();
-    return true;
-  });
-
   const handleCiteAssistantText = useStableCallback(
     (citation: AssistantCitation, onInserted?: () => void) => {
-      const draftKey = props.composerDraftKey;
-      cite(
-        citation,
-        canCiteAssistantText && draftKey !== null ? () => citeHere(citation, draftKey) : undefined,
-        onInserted,
-      );
+      if (!canCiteAssistantText || props.composerDraftKey === null) return;
+      if (!insertComposerCitation(props.composerDraftKey, citation)) {
+        Dialog.alert(
+          gt`Could not add quote`,
+          gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+        );
+        return;
+      }
+      composerEditorRef.current?.focus();
+      onInserted?.();
     },
   );
 
@@ -1919,9 +1905,8 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
-    canCiteInThread: canCiteInThread || canCiteInParent,
-    onCiteAssistantText:
-      canCiteAssistantText || canCiteInParent ? handleCiteAssistantText : undefined,
+    canCiteInThread: canCiteInThread || citeInParent !== undefined,
+    onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : citeInParent,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&

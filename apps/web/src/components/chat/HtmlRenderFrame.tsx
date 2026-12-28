@@ -57,7 +57,7 @@ function ExpandedHtmlRender(
 }
 
 export function HtmlRenderFrame(props: {
-  readonly onCiteInParent?: ((text: string) => boolean) | undefined;
+  readonly citesInParent?: boolean | undefined;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?:
     | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
@@ -118,9 +118,9 @@ export function HtmlRenderFrame(props: {
             src={previewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
-            onCiteInParent={props.onCiteInParent}
             onAskInSideChat={props.onAskInSideChat}
             onCite={props.onCite}
+            citesInParent={props.citesInParent}
             className="block size-full"
             containScroll
             awaitingHeight={knownHeight === undefined}
@@ -176,9 +176,9 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onCiteInParent={props.onCiteInParent}
               onAskInSideChat={props.onAskInSideChat}
               onCite={props.onCite}
+              citesInParent={props.citesInParent}
               onClose={() => setExpandedSrc(null)}
             />
           ) : null}

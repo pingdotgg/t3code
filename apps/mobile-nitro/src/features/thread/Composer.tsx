@@ -3,7 +3,6 @@ import {
   canReceiveParentCitation,
   subagentCitationParent,
 } from "@t3tools/client-runtime/composer-editor/assistant-citations";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -160,7 +159,6 @@ import {
   composerDraftKey,
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
-  isQueuedRunEditSaving,
   keptQueuedEditAttachments,
   readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
@@ -616,81 +614,60 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
-/** Inserts an assistant citation chip into the thread's composer and focuses it. */
+/**
+ * Inserts an assistant citation chip into the thread's composer and focuses it. A read-only
+ * subagent has no composer, so its quote goes to the parent's draft once the user confirms.
+ */
 export async function insertComposerCitation(
   ref: ScopedThreadRef,
   citation: AssistantCitation,
 ): Promise<boolean> {
+  const parent = subagentCitationParent(
+    appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref)),
+  );
+  if (parent) return citeInParent(parent, citation);
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
-  const shell = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));
-  const parent = subagentCitationParent(shell);
-  const localDraftKey =
-    !shell || !isProviderNativeSubagentThread(shell.source) ? composerDraftKey(ref) : null;
-  const citeHere = () => {
-    if (localDraftKey === null) return false;
-    // A queued run can start and return the composer to the thread draft while the picker is open.
-    if (
-      composerDraftKey(ref) !== localDraftKey ||
-      isQueuedRunEditSaving(ref) ||
-      hasQueuedDictationSend(key)
-    ) {
-      void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
-      return false;
-    }
-    return insertLocalCitation(localDraftKey, citation);
-  };
-  if (
-    parent &&
-    readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) &&
-    canReceiveParentCitation(
-      appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
-    )
-  ) {
-    const choice = await showAlert(mNow(msg("Cite selection")), "", [
-      { title: mNow(msg("Cancel")), style: "cancel" },
-      { title: mNow(msg("Cite in parent chat")) },
-      ...(localDraftKey !== null ? [{ title: mNow(msg("Cite in this chat")) }] : []),
-    ]);
-    if (choice === 2) return citeHere();
-    if (choice !== 1) return false;
-    const target = draftKeyOf(parent);
-    if (
-      !appAtomRegistry.get(composerDraftsReadyAtom) ||
-      hasQueuedDictationSend(target) ||
-      globalVoiceSession.getSnapshot().ownerKey === target ||
-      !readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) ||
-      !canReceiveParentCitation(
-        appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
-      )
-    ) {
-      void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
-      return false;
-    }
-    const text = appendAssistantCitation(readComposerDraft(target).text, citation);
-    if (text === null) {
-      void showAlert(
-        mNow(msg("Could not add quote")),
-        mNow(
-          msg(
-            "This quote would make the message too long to send. Shorten the draft or select less text.",
-          ),
-        ),
-      );
-      return false;
-    }
-    queueComposerDraft(parent, text, "append");
-    return true;
-  }
-  return citeHere();
-}
-
-function insertLocalCitation(key: string, citation: AssistantCitation) {
   const inserter = citationInserters.get(key);
   if (inserter) return inserter(citation);
   const next = appendAssistantCitation(readComposerDraft(key).text, citation);
   if (next === null) return false;
   setComposerDraftText(key, next);
+  return true;
+}
+
+async function citeInParent(parent: ScopedThreadRef, citation: AssistantCitation) {
+  const choice = await showAlert(mNow(msg("Cite selection")), "", [
+    { title: mNow(msg("Cancel")), style: "cancel" },
+    { title: mNow(msg("Cite in parent chat")) },
+  ]);
+  if (choice !== 1) return false;
+  const key = draftKeyOf(parent);
+  if (
+    !appAtomRegistry.get(composerDraftsReadyAtom) ||
+    hasQueuedDictationSend(key) ||
+    globalVoiceSession.getSnapshot().ownerKey === key ||
+    !readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) ||
+    !canReceiveParentCitation(
+      appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
+    )
+  ) {
+    void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+    return false;
+  }
+  const text = appendAssistantCitation(readComposerDraft(key).text, citation);
+  if (text === null) {
+    void showAlert(
+      mNow(msg("Could not add quote")),
+      mNow(
+        msg(
+          "This quote would make the message too long to send. Shorten the draft or select less text.",
+        ),
+      ),
+    );
+    return false;
+  }
+  queueComposerDraft(parent, text, "append");
   return true;
 }
 
@@ -1995,10 +1972,10 @@ export const Composer = memo(function Composer(props: {
       ref={(view) => {
         if (view === null) return;
         draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
-        citationInserters.set(draftKey, (citation) => latestInsertCitation.current(citation));
+        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
-          citationInserters.delete(draftKey);
+          citationInserters.delete(composerKey);
         };
       }}
       layout={outerLayout}

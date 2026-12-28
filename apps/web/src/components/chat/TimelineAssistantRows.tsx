@@ -466,7 +466,7 @@ export function HtmlRenderTimelineRow({
       >
         <HtmlRenderFrame
           onCite={selectionAction(ctx.onCiteAssistantText)}
-          onCiteInParent={selectionAction(ctx.onCiteInParent)}
+          citesInParent={ctx.citesInParent}
           onAskInSideChat={selectionAction(ctx.onAskAssistantTextInSideChat)}
           key={row.htmlRender.attachmentId}
           environmentId={ctx.activeThreadEnvironmentId}

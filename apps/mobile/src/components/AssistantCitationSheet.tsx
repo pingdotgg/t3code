@@ -2,9 +2,7 @@ import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
-import { subagentCitationTitle } from "@t3tools/client-runtime/composer-editor/assistant-citations";
-import { useQuietThreadShellSelector } from "../state/entities";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
@@ -47,10 +45,6 @@ export function AssistantCitationSheet(props: {
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
   const citation = props.citation;
-  const sourceTitle = useQuietThreadShellSelector(
-    scopeThreadRef(citation.environmentId, citation.threadId),
-    subagentCitationTitle,
-  );
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -63,7 +57,7 @@ export function AssistantCitationSheet(props: {
   };
   return (
     <Sheet
-      title={sourceTitle || gt({ context: "noun, a quoted passage" })`Quote`}
+      title={gt({ context: "noun, a quoted passage" })`Quote`}
       onClose={close}
       dismissDisabled={commentTooLong}
     >
