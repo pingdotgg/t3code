@@ -1,3 +1,4 @@
+import type { AccountProvider } from "@t3tools/client-runtime/scoped-model-selection";
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
@@ -6,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
@@ -21,6 +22,7 @@ import {
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
 import {
+  providerAccountsByEnvironmentAtom,
   providerUpdateCandidatesByEnvironmentAtom,
   providersByEnvironmentIgnoringCheckedAtAtom,
   uncheckedProvidersByEnvironmentAtom,
@@ -69,16 +71,21 @@ export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
 }
 
-const noProvidersAtom = Atom.make<ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>>(
-  new Map(),
-).pipe(Atom.withLabel("web-no-providers-by-environment"));
+/** Provider statuses across environments, ignoring checkedAt-only refreshes. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+}
+
+const noProviderAccountsAtom = Atom.make<
+  ReadonlyMap<EnvironmentId, ReadonlyArray<AccountProvider>>
+>(new Map()).pipe(Atom.withLabel("web-no-provider-accounts-by-environment"));
 
 /**
- * Provider statuses across environments, ignoring checkedAt-only refreshes. A caller that turns
- * out not to need them passes false to get an empty map and no updates.
+ * Who is signed in to each provider instance, per environment. A caller that turns out not to
+ * need it passes false to get an empty map and no updates.
  */
-export function useEnvironmentProvidersIgnoringCheckedAt(enabled = true) {
-  return useAtomValue(enabled ? providersByEnvironmentIgnoringCheckedAtAtom : noProvidersAtom);
+export function useEnvironmentProviderAccounts(enabled: boolean) {
+  return useAtomValue(enabled ? providerAccountsByEnvironmentAtom : noProviderAccountsAtom);
 }
 
 /** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */

@@ -1,3 +1,7 @@
+import {
+  type AccountProvider,
+  providerAccount,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   EnvironmentTheme,
@@ -330,6 +334,23 @@ export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   );
   return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
+
+/**
+ * Who is signed in to each provider instance, per environment. It changes only when a sign-in
+ * does, so a reader is not woken by status, model or usage updates.
+ */
+export const providerAccountsByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<AccountProvider>>();
+  for (const [environmentId, providers] of get(providersByEnvironmentIgnoringCheckedAtAtom)) {
+    next.set(environmentId, providers.map(providerAccount));
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<AccountProvider>>>(),
+  );
+  return previous !== null && JSON.stringify([...previous]) === JSON.stringify([...next])
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-provider-accounts-by-environment"));
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,

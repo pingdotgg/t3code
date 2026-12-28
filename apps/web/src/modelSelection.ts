@@ -27,6 +27,7 @@ import {
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
+import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
@@ -361,6 +362,10 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
+  // Machines left on automatic chose nothing, so only what they resolve to is compared.
+  if (selections.every(({ stored }) => stored === null)) {
+    return selections.some(({ effective }) => !Equal.equals(effective, selections[0]?.effective));
+  }
   return (
     modelSelectionsAreMixed(
       selections.map(({ providers, stored }) => ({ providers, selection: stored })),

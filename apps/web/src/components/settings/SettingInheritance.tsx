@@ -1,11 +1,12 @@
 import {
+  type AccountProvider,
   isModelSelectionKey,
   modelSelectionsAreMixed,
 } from "@t3tools/client-runtime/scoped-model-selection";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
-import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
@@ -254,7 +255,7 @@ export function sameSettingValues(
   field: SettingField | undefined,
   a: Pick<ScopedSettingsTarget, "environmentId" | "settings">,
   b: Pick<ScopedSettingsTarget, "environmentId" | "settings">,
-  providers: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
+  providers: ReadonlyMap<EnvironmentId, readonly AccountProvider[]>,
 ): boolean {
   return keys.every((key) =>
     isModelSelectionKey(key) && field === undefined
@@ -263,6 +264,7 @@ export function sameSettingValues(
             selection: settings[key],
             providers: providers.get(environmentId),
           })),
+          key,
         )
       : Equal.equals(
           pickSettingField(settingValueForLayer(a.settings, key), field),

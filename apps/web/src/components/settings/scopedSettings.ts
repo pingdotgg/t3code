@@ -1,10 +1,10 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  type AccountProvider,
   isModelSelectionKey,
   modelSelectionsAreMixed,
 } from "@t3tools/client-runtime/scoped-model-selection";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   ClientSettingsSchema,
   globalIdleCompaction,
@@ -240,7 +240,7 @@ export function scopedSettingsAreMixed(
   targets: readonly Pick<ScopedSettingsTarget, "settings" | "environmentId">[],
   keys: readonly (keyof ServerSettings)[],
   /** Each environment's provider instances, which say whose account a model selection's ID is. */
-  providers?: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
+  providers?: ReadonlyMap<EnvironmentId, readonly AccountProvider[]>,
 ): boolean {
   const first = targets[0];
   return (
@@ -252,6 +252,7 @@ export function scopedSettingsAreMixed(
               selection: settings[key],
               providers: providers?.get(environmentId),
             })),
+            key,
           )
         : targets.some((candidate) => !Equal.equals(first.settings[key], candidate.settings[key])),
     )

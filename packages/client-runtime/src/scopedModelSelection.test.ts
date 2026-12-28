@@ -81,12 +81,21 @@ describe("localProviderInstanceId", () => {
     );
   });
 
-  it("goes by the ID alone when the source's account is unknown", () => {
+  it("treats an API key and a subscription under one ID as different, from either side", () => {
+    const keyed = [instance("codex_laptop", apiKey)];
+    expect(localProviderInstanceId(laptopId, keyed, laptop)).toBeNull();
+    expect(localProviderInstanceId(laptopId, laptop, keyed)).toBeNull();
+  });
+
+  it.each([
+    ["another API key", apiKey],
+    ["an instance that has not been checked yet", { status: "unknown" } as const],
+  ])("goes by the ID from an API key to %s", (_case, auth) => {
     expect(
       localProviderInstanceId(
         laptopId,
         [instance("codex_laptop", apiKey)],
-        [instance("codex_laptop", personal), instance("codex_server")],
+        [instance("codex_laptop", auth), instance("codex_server")],
       ),
     ).toBe(laptopId);
   });
@@ -107,6 +116,27 @@ describe("localModelSelectionPatch", () => {
   it("returns the same patch where the destination uses the same ID", () => {
     const patch = { defaultModelSelection: selection, fallbackModelSelection: null };
     expect(localModelSelectionPatch(patch, source, laptop)).toBe(patch);
+  });
+
+  // A reset is not a choice of account: the default names the built-in ID on every machine.
+  it("leaves a reset to the default as it is, whoever is signed in there", () => {
+    const codex = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId;
+    const patch = {
+      textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+      threadTitleInstructions: "",
+    };
+    for (const destination of [
+      [instance(codex, personal)],
+      [instance(codex, personal), instance("codex_work")],
+    ]) {
+      expect(
+        localModelSelectionPatch(
+          patch,
+          { settings: DEFAULT_SERVER_SETTINGS, providers: [instance(codex)] },
+          destination,
+        ),
+      ).toBe(patch);
+    }
   });
 
   it("has no patch for a destination without the account", () => {
@@ -148,5 +178,22 @@ describe("modelSelectionsAreMixed", () => {
         on([instance("codex_laptop", personal)], laptopId),
       ]),
     ).toBe(true);
+  });
+
+  it("reads the untouched default on two machines as one value, whoever is signed in", () => {
+    const selection = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection;
+    const machine = (auth: ServerProviderAuth) => ({
+      providers: [instance(selection.instanceId, auth)],
+      selection,
+    });
+    const targets = [machine(work), machine(personal)];
+    expect(modelSelectionsAreMixed(targets, "textGenerationModelSelection")).toBe(false);
+    expect(modelSelectionsAreMixed(targets, "fallbackModelSelection")).toBe(true);
+  });
+
+  it("reports an API key and a subscription under one ID in either order", () => {
+    const keyed = on([instance("codex_laptop", apiKey)], laptopId);
+    expect(modelSelectionsAreMixed([keyed, on(laptop, laptopId)])).toBe(true);
+    expect(modelSelectionsAreMixed([on(laptop, laptopId), keyed])).toBe(true);
   });
 });

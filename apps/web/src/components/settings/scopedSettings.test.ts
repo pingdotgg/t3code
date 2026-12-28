@@ -936,6 +936,30 @@ describe("model selections for an account with a different ID on each machine", 
     ]);
   });
 
+  it("sends a reset to the default to every environment, whatever account each has", () => {
+    const reset = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection;
+    const signedIn = (workspaceId: string) => [
+      { instanceId: reset.instanceId, driver, auth: { ...auth, workspaceId } },
+    ];
+    const plan = planScopedSettingsPatch(
+      all,
+      environments,
+      { textGenerationModelSelection: reset, threadTitleInstructions: "" },
+      {
+        forEnvironment: (environmentId, patch) =>
+          localModelSelectionPatch(
+            patch,
+            { settings: DEFAULT_SERVER_SETTINGS, providers: signedIn("work") },
+            signedIn(environmentId === laptop.environmentId ? "work" : "personal"),
+          ),
+      },
+    );
+    expect(plan.serverWrites.map((write) => write.patch)).toEqual([
+      { textGenerationModelSelection: reset, threadTitleInstructions: "" },
+      { textGenerationModelSelection: reset, threadTitleInstructions: "" },
+    ]);
+  });
+
   it("leaves out an environment that has no instance for the account", () => {
     for (const scope of [all, project]) {
       const plan = planScopedSettingsPatch(

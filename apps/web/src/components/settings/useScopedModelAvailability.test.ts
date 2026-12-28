@@ -85,3 +85,14 @@ it("does not offer the same ID where it is another account or an API key", () =>
   const keyed = target("Server", codex("codex", null));
   expect(targetsLackingModel([work, keyed], work, model, providersFor)).toEqual([keyed]);
 });
+
+it("does not offer an API key's model where the same ID is a subscription", () => {
+  const keyed = target("Keyed laptop", codex("codex", null));
+  const subscribed = target("Server", codex("codex", "work"));
+  const model = {
+    defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" },
+  };
+  expect(targetsLackingModel([keyed, subscribed], keyed, model, providersFor)).toEqual([
+    subscribed,
+  ]);
+});

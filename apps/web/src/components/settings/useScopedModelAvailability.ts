@@ -1,6 +1,7 @@
 import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   isModelSelectionKey,
+  isModelSelectionReset,
   localProviderInstanceId,
 } from "@t3tools/client-runtime/scoped-model-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -12,13 +13,11 @@ import {
 } from "@t3tools/contracts/server";
 import {
   type ClientSettings,
-  DEFAULT_SERVER_SETTINGS,
   type ServerSettings,
   type ServerSettingsPatch,
   textGeneratorForSelection,
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
-import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 
 import { getClientSettings, mergeEnvironmentSettings } from "../../hooks/useSettings";
@@ -35,6 +34,7 @@ import {
 } from "../../providerInstances";
 import {
   readEnvironmentProviders,
+  useEnvironmentProviderAccounts,
   useEnvironmentProvidersIgnoringCheckedAt,
 } from "../../state/environments";
 import type { ScopedSettingsTarget } from "./scopedSettings";
@@ -97,14 +97,14 @@ function lacksModel(
 }
 
 /**
- * Provider instances for telling whether `keys` differ across `targets`. Only a model selection
+ * Provider sign-ins for telling whether `keys` differ across `targets`. Only a model selection
  * on more than one environment needs them, so every other row gets an empty map and no updates.
  */
 export function useScopedModelProviders(
   targets: readonly Pick<ScopedSettingsTarget, "environmentId">[],
   keys: readonly (keyof ServerSettings)[],
 ) {
-  return useEnvironmentProvidersIgnoringCheckedAt(
+  return useEnvironmentProviderAccounts(
     keys.some(isModelSelectionKey) &&
       targets.some((target) => target.environmentId !== targets[0]?.environmentId),
   );
@@ -127,7 +127,7 @@ export function targetsLackingModel(
       if (
         instanceId === undefined ||
         model === undefined ||
-        Equal.equals(patch[key], DEFAULT_SERVER_SETTINGS[key])
+        isModelSelectionReset(key, patch[key])
       ) {
         return [];
       }
