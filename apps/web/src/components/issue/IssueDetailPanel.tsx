@@ -506,6 +506,7 @@ export function IssueDetailPanel({
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   const editSessionRef = useRef(0);
+  const editingRef = useRef<"title" | "body" | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -609,11 +610,13 @@ export function IssueDetailPanel({
 
   const openEditing = (target: "title" | "body") => {
     editSessionRef.current += 1;
+    editingRef.current = target;
     setEditing(target);
   };
 
   const cancelEditing = (target: "title" | "body") => {
     editSessionRef.current += 1;
+    editingRef.current = null;
     flushSync(() => setEditing(null));
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
@@ -624,6 +627,7 @@ export function IssueDetailPanel({
 
   const save = async (patch: { title?: string; body?: string }) => {
     const saveSession = editSessionRef.current;
+    const previousTitle = detail.title;
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
@@ -639,7 +643,13 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    if (editSessionRef.current !== saveSession) return;
+    if (editSessionRef.current !== saveSession) {
+      if (patch.title !== undefined && editingRef.current === "title") {
+        const savedTitle = patch.title;
+        setTitleDraft((current) => (current === previousTitle ? savedTitle : current));
+      }
+      return;
+    }
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
     const titleForm = titleFormRef.current;
@@ -647,6 +657,7 @@ export function IssueDetailPanel({
     if (patch.title !== undefined && titleForm !== null && focusHeld) cancelEditing("title");
     else {
       editSessionRef.current += 1;
+      editingRef.current = null;
       setEditing(null);
     }
   };

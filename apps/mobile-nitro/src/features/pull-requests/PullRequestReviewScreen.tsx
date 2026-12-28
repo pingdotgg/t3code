@@ -145,7 +145,7 @@ export function PullRequestReviewScreen() {
       appAtomRegistry.refresh(pullRequests.detail(target));
       appAtomRegistry.refresh(pullRequests.activity(target));
       if (navigation.isFocused()) navigation.goBack();
-      else if (clearedText) completions.inputProps.ref.current?.setText("");
+      else if (clearedText) completions.reset();
     });
   };
 

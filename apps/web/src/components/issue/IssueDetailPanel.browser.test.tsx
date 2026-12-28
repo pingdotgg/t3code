@@ -224,6 +224,7 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).toBeDisabled();
     await act(async () => savedThird.resolve(AsyncResult.success(undefined)));
     await expect.element(input).toBeEnabled();
+    await expect.element(input).toHaveValue("Something is broken once more");
   });
 
   it("leaves a newly opened title editor alone when the description finishes saving", async () => {
