@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
@@ -57,18 +59,20 @@ interface Seen {
   readonly query: URLSearchParams;
   readonly authorization: string | undefined;
   readonly body: unknown;
+  readonly signal: AbortSignal;
 }
 
 /** Answers each request by `METHOD /path`, the way the site would. */
 function fakeJira(
   answers: Record<string, (seen: Seen) => unknown>,
   stored: IssueTrackerCredential | null = STORED,
+  beforeAnswer?: (seen: Seen) => Effect.Effect<void>,
 ) {
   const requests: Seen[] = [];
   const http = Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      Effect.sync(() => {
+    HttpClient.make((request, _url, signal) =>
+      Effect.gen(function* () {
         const url = new URL(request.url);
         for (const [key, value] of request.urlParams.params) {
           if (typeof value === "string") url.searchParams.append(key, value);
@@ -81,8 +85,10 @@ function fakeJira(
           query: url.searchParams,
           authorization: request.headers.authorization,
           body: body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null,
+          signal,
         };
         requests.push(seen);
+        if (beforeAnswer !== undefined) yield* beforeAnswer(seen);
         const answer =
           answers[`${seen.method} ${seen.url}${seen.path}`] ??
           answers[`${seen.method} ${seen.path}`] ??
@@ -508,6 +514,7 @@ describe("JiraIssueTracker", () => {
         expect(new Set(requests.slice(beforeClassic).map((r) => r.url))).toEqual(
           new Set(["https://acme.atlassian.net"]),
         );
+        expect(requests.every((r) => r.signal.aborted)).toBe(true);
       }),
   );
 
@@ -565,6 +572,7 @@ describe("JiraIssueTracker", () => {
           .pipe(Effect.flip);
         expect(scopeErr.reason).toBe("failed");
         expect(scopeErr.detail).toBe("Unauthorized; scope does not match");
+        expect(missingScope.requests.every((r) => r.signal.aborted)).toBe(true);
       }),
   );
 
@@ -596,10 +604,12 @@ describe("JiraIssueTracker", () => {
       };
 
       // Listing is the first request a restarted server makes.
-      const restarted = yield* fakeJira(answers, scoped).tracker;
-      expect((yield* restarted.listIssues(listInput)).items.map((item) => item.key)).toEqual([
+      const restarted = fakeJira(answers, scoped);
+      const restartedApi = yield* restarted.tracker;
+      expect((yield* restartedApi.listIssues(listInput)).items.map((item) => item.key)).toEqual([
         "ENG-2",
       ]);
+      expect(restarted.requests.every((r) => r.signal.aborted)).toBe(true);
 
       // Connecting reports the projects the token can see.
       const connecting = yield* fakeJira(answers, scoped).tracker;
@@ -627,20 +637,44 @@ describe("JiraIssueTracker", () => {
         `GET ${gateway}/rest/api/3/myself`,
       ] as const) {
         let asked = 0;
-        const flaky = yield* fakeJira(
+        const flaky = fakeJira(
           {
             ...answers,
             [lookup]: () =>
               ++asked === 1 ? new Response(null, { status: 503 }) : answers[lookup](),
           },
           scoped,
-        ).tracker;
-        expect((yield* flaky.listIssues(listInput).pipe(Effect.flip)).reason, lookup).toBe(
+        );
+        const flakyApi = yield* flaky.tracker;
+        expect((yield* flakyApi.listIssues(listInput).pipe(Effect.flip)).reason, lookup).toBe(
           "failed",
         );
-        expect((yield* flaky.listIssues(listInput)).items).toHaveLength(1);
+        expect(
+          flaky.requests.every((r) => r.signal.aborted),
+          lookup,
+        ).toBe(true);
+        expect((yield* flakyApi.listIssues(listInput)).items).toHaveLength(1);
         expect(asked).toBe(2);
       }
+
+      // Interrupting after preflight still releases both unread probe responses.
+      const reachedSearch = yield* Deferred.make<void>();
+      const interrupted = fakeJira(answers, scoped, (seen) =>
+        seen.path.endsWith("/rest/api/3/search/jql")
+          ? Deferred.succeed(reachedSearch, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void,
+      );
+      const interruptedApi = yield* interrupted.tracker;
+      const fiber = yield* Effect.forkChild(interruptedApi.listIssues(listInput));
+      yield* Deferred.await(reachedSearch);
+      yield* Fiber.interrupt(fiber);
+      expect(interrupted.requests.map((r) => `${r.url}${r.path}`)).toEqual([
+        `${site}/rest/api/3/myself`,
+        `${site}/_edge/tenant_info`,
+        `${gateway}/rest/api/3/myself`,
+        `${gateway}/rest/api/3/search/jql`,
+      ]);
+      expect(interrupted.requests.every((r) => r.signal.aborted)).toBe(true);
     }),
   );
 });
