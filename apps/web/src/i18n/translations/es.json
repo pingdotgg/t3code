@@ -8514,7 +8514,7 @@
   "40864ced7f2450e1": ["T3 Code en ", { "i": 1, "v": "v" }, " se detiene, reconstruye su base de datos y vuelve a arrancar. Estará sin conexión unos ", { "i": 2, "v": "v" }, " min. Los agentes en ejecución se detienen al reiniciarse."],
   "c56b618d212bf018": "Reiniciar y recuperar",
   "2f712bd044f73b7d": "Comprobando entornos…",
-  "3da1c6c4ef6f1238": [["failed"], " de ", ["total"], " fallaron"],
+  "3708304792474780": [["failed", "plural", { "one": [["failed"], " de ", ["total"], " falló"], "other": [["failed"], " de ", ["total"], " fallaron"] }]],
   "9687446be04c134d": "Comprobaciones de conexión superadas",
   "2c451ef753d87b29": "Comprobar el acceso antes de guardar",
   "64513ec98c90736a": "Añadir host de dispositivos",

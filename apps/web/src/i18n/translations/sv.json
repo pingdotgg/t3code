@@ -8255,7 +8255,7 @@
   "40864ced7f2450e1": ["T3 Code på ", { "i": 1, "v": "v" }, " stoppar, bygger om sin databas och startar igen. Det är offline i cirka ", { "i": 2, "v": "v" }, " min. Agenter som körs stoppas vid omstarten."],
   "c56b618d212bf018": "Starta om och återta",
   "2f712bd044f73b7d": "Kontrollerar miljöer…",
-  "3da1c6c4ef6f1238": [["failed"], " av ", ["total"], " misslyckades"],
+  "3708304792474780": [["failed", "plural", { "other": [["failed"], " av ", ["total"], " misslyckades"] }]],
   "9687446be04c134d": "Anslutningskontrollerna lyckades",
   "2c451ef753d87b29": "Kontrollera åtkomst innan du sparar",
   "64513ec98c90736a": "Lägg till enhetsvärd",

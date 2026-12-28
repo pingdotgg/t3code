@@ -8755,7 +8755,7 @@
   "40864ced7f2450e1": ["T3 Code auf ", { "i": 1, "v": "v" }, " wird beendet, baut seine Datenbank neu auf und startet erneut. Es ist etwa ", { "i": 2, "v": "v" }, " Min. offline. Laufende Agenten werden beim Neustart beendet."],
   "c56b618d212bf018": "Neu starten und zurückgewinnen",
   "2f712bd044f73b7d": "Umgebungen werden geprüft…",
-  "3da1c6c4ef6f1238": [["failed"], " von ", ["total"], " fehlgeschlagen"],
+  "3708304792474780": [["failed", "plural", { "other": [["failed"], " von ", ["total"], " fehlgeschlagen"] }]],
   "9687446be04c134d": "Verbindungsprüfungen erfolgreich",
   "2c451ef753d87b29": "Zugriff vor dem Speichern prüfen",
   "64513ec98c90736a": "Geräte-Host hinzufügen",

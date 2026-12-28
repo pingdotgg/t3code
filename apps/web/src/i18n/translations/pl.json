@@ -9168,7 +9168,7 @@
   "40864ced7f2450e1": ["T3 Code na ", { "i": 1, "v": "v" }, " zatrzymuje się, przebudowuje swoją bazę danych i startuje ponownie. Będzie offline przez około ", { "i": 2, "v": "v" }, " min. Działające agenty zatrzymują się przy restarcie."],
   "c56b618d212bf018": "Uruchom ponownie i odzyskaj",
   "2f712bd044f73b7d": "Sprawdzanie środowisk…",
-  "3da1c6c4ef6f1238": [["failed"], " z ", ["total"], " nie powiodło się"],
+  "3708304792474780": [["failed", "plural", { "other": [["failed"], " z ", ["total"], " nie powiodło się"] }]],
   "9687446be04c134d": "Sprawdzenia połączenia powiodły się",
   "2c451ef753d87b29": "Sprawdź dostęp przed zapisaniem",
   "64513ec98c90736a": "Dodaj host urządzenia",
