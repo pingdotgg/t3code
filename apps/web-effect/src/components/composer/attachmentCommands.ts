@@ -252,6 +252,8 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
       uploads: Schema.Array(Schema.Boolean),
       /** Each file's path on this computer when known already, such as a saved recording's. */
       paths: Schema.Array(Schema.NullOr(Schema.String)),
+      /** For each file, how many attachments were ahead of it in the draft when it was picked. */
+      earlier: Schema.Array(Schema.Number),
     },
     success: ComposerMessage,
     mode: "queue",
@@ -260,10 +262,14 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const environments = yield* Effect.serviceOption(Environments.Environments);
-      return ({ environmentId, files, errors, uploads, paths }) =>
+      return ({ environmentId, files, errors, uploads, paths, earlier }) =>
         Effect.gen(function* () {
           const bridge = yield* DesktopBridgeRef;
-          const uploadable = files.filter((_, index) => uploads[index] === true);
+          const upload = (keep: (index: number) => boolean) =>
+            files.flatMap((file, index) =>
+              keep(index) ? [{ file, earlier: earlier[index] ?? 0 }] : [],
+            );
+          const uploadable = upload((index) => uploads[index] === true);
           const failed = ComposerMessage.ResolvedLocalFilePaths({
             paths: [],
             errors: errors.filter((_, index) => uploads[index] !== true).slice(-1),
@@ -297,9 +303,7 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
           return ComposerMessage.ResolvedLocalFilePaths({
             paths: resolved.flatMap((path) => (path === null ? [] : [path])),
             errors: lastFailed === undefined ? [] : [lastFailed],
-            uploads: files.filter(
-              (_, index) => resolved[index] === null && uploads[index] === true,
-            ),
+            uploads: upload((index) => resolved[index] === null && uploads[index] === true),
           });
         });
     }),

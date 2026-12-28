@@ -5871,6 +5871,8 @@ interface IntakeOptions {
   readonly draft?: string;
   /** Where their chips go in `draft`. */
   readonly cursor?: number;
+  /** The chips go in at `cursor` while the caret stays where the user left it. */
+  readonly keepCaret?: boolean;
   /** The prompt text their chips replace, as a paste over a selection does. */
   readonly selection?: { readonly start: number; readonly end: number };
   /** For each file, the references already in the draft it takes over when it lands. */
@@ -5883,6 +5885,8 @@ interface IntakeOptions {
   readonly localPaths?: ReadonlyArray<string | null>;
   /** Files whose path could not be used: they upload, without trying the path again. */
   readonly uploadOnly?: boolean;
+  /** For each file, the attachments and chips it lands ahead of, as where it was picked. */
+  readonly later?: ReadonlyArray<ReadonlyArray<string>>;
 }
 
 /** An empty image is refused before it takes a slot a readable image later in the batch needs. */
@@ -6047,6 +6051,7 @@ const intake = (
     readonly error: string;
     readonly upload: boolean;
     readonly path: string | null;
+    readonly earlier: number;
   }> = [];
   for (const [index, source] of files.entries()) {
     const kind = classifyComposerAttachmentFile(source);
@@ -6078,6 +6083,9 @@ const intake = (
           fileAttachmentTooLargeMessage(source.name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m),
         upload: unstageable === null,
         path: options.localPaths?.[index] ?? null,
+        // apps/web: should it upload after all, it lands behind only what was ahead of it here.
+        // Tiles land in the order they were added, so a count still names them once they land.
+        earlier: $.model.attachments.length + $.model.pending.length + accepted.length,
       });
       continue;
     }
@@ -6124,6 +6132,7 @@ const intake = (
       replaces: ownChip ? [pendingChipId({ type, id })] : [...replaces],
       dataUrl: type === "image" ? (options.dataUrls?.[index] ?? null) : null,
       notSaved: false,
+      ...(options.later?.[index] === undefined ? {} : { later: options.later[index] }),
     });
     if (ownChip) ownChips.add(id);
     if (marker === undefined) reserved += 1;
@@ -6147,6 +6156,10 @@ const intake = (
             sizeBytes: entry.file.size,
           })),
         );
+  const keptCaret = (text: string) => {
+    const caret = Math.min($.model.cursor ?? base.length, base.length);
+    return caret < (options.cursor ?? base.length) ? caret : caret + text.length - base.length;
+  };
   const pending = [...$.model.pending, ...accepted];
   const reattach = $.model.reattach.filter((marker) => !claimed.has(marker.id));
   const key = persistKeyOf($);
@@ -6157,7 +6170,12 @@ const intake = (
       uploadError: error,
       dragActive: false,
       ...(claimed.size === 0 ? {} : { reattach }),
-      ...(inserted === null ? {} : { draft: inserted.text, cursor: inserted.cursor }),
+      ...(inserted === null
+        ? {}
+        : {
+            draft: inserted.text,
+            cursor: options.keepCaret === true ? keptCaret(inserted.text) : inserted.cursor,
+          }),
     },
     uploads: [
       // The chips are in the draft before the bytes land, so a reload names what it lost.
@@ -6185,6 +6203,7 @@ const intake = (
               errors: byPath.map((entry) => entry.error),
               uploads: byPath.map((entry) => entry.upload),
               paths: byPath.map((entry) => entry.path),
+              earlier: byPath.map((entry) => entry.earlier),
             }),
           ]),
       ...accepted.flatMap((entry) =>
@@ -6207,6 +6226,39 @@ const intake = (
       ),
     ],
   };
+};
+
+/**
+ * apps/web's addLateFiles: files whose path could not be used upload where they were picked, ahead
+ * of what followed them then or since, their chips before the first of those. Files with the same
+ * place go together, each place reckoned from the draft as it was before any of them.
+ */
+const uploadLateFiles = (
+  uploads: ReadonlyArray<{ readonly file: File; readonly earlier: number }>,
+) => {
+  const groups: Array<{ readonly earlier: number; readonly files: Array<File> }> = [];
+  for (const { file, earlier } of uploads) {
+    const group = groups.at(-1);
+    if (group?.earlier === earlier) group.files.push(file);
+    else groups.push({ earlier, files: [file] });
+  }
+  let held: ReadonlyArray<{ readonly type: "image" | "file"; readonly id: string }> | null = null;
+  return groups.map((group) => ($: ComposerStep) => {
+    held ??= [...$.model.attachments, ...$.model.pending];
+    const later = held.slice(group.earlier);
+    const ahead = new Set(
+      later.map((entry) => toKindScopedComposerContextId(entry.type, entry.id)),
+    );
+    const chip = collectComposerContextReferences($.model.draft).find((reference) =>
+      ahead.has(reference.contextId),
+    );
+    const laterIds = later.map((entry) => entry.id);
+    return uploadFiles($, messagesFor($.reads.i18n.locale), group.files, {
+      uploadOnly: true,
+      later: group.files.map(() => laterIds),
+      ...(chip === undefined ? {} : { cursor: chip.start, keepCaret: true }),
+    });
+  });
 };
 
 const uploadFiles = (
@@ -6376,6 +6428,7 @@ const attachToQuestion = (
             errors: byPath.map((entry) => entry.error),
             uploads: byPath.map(() => false),
             paths: byPath.map(() => null),
+            earlier: byPath.map(() => 0),
           }),
         ]),
   );
@@ -7305,13 +7358,22 @@ const flushPending = (
       ...(entry.later === undefined ? {} : { later: entry.later }),
     });
   }
-  const step = landAttachments(
-    $,
-    landing,
-    { pending: pending.filter((entry) => !gone.has(entry.id)), uploading },
-    drop,
-    repoint,
-  ).run(
+  // A tile still waiting names those it goes ahead of; one that lands takes its uploaded id.
+  const landedIds = new Map(
+    pending.flatMap((entry) =>
+      gone.has(entry.id) && entry.uploaded !== null ? [[entry.id, entry.uploaded.id] as const] : [],
+    ),
+  );
+  const waiting = pending.flatMap((entry) =>
+    gone.has(entry.id)
+      ? []
+      : [
+          entry.later === undefined || landedIds.size === 0
+            ? entry
+            : { ...entry, later: entry.later.map((id) => landedIds.get(id) ?? id) },
+        ],
+  );
+  const step = landAttachments($, landing, { pending: waiting, uploading }, drop, repoint).run(
     // apps/web adds no copy of an image the draft holds: its upload is released.
     ...duplicates.map((id) =>
       ReleaseUpload.make({ id, environmentId: $.props.environmentId, uploaded: false }),
@@ -10139,10 +10201,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (paths.length === 0 ? $.model : insertLocalPaths($, paths)),
         ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
         ($) => (paths.length === 0 ? $.model : $.run(focusPrompt())),
-        ($) =>
-          uploads.length === 0
-            ? $.model
-            : uploadFiles($, messagesFor($.reads.i18n.locale), uploads, { uploadOnly: true }),
+        ...uploadLateFiles(uploads),
       ),
     // An annotation's Send waits for its screenshot, as apps/web sends both in one message.
     ReceivedPreviewDelivery: ($, { files, localPaths, annotation, send }) =>
