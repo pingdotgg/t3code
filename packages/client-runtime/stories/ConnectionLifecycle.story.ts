@@ -902,6 +902,57 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect.each([
+    { name: "saved order, second direct route", routeOrder: "saved", second: "tailnet" },
+    { name: "responsive order, failing relay", routeOrder: "responsive", second: "relay" },
+  ] as const)(
+    "[#19398] finds a moved server among several silent routes: $name",
+    ({ routeOrder, second }) => {
+      const lan = "http://192.168.1.63:3773";
+      const tailnet = "http://100.101.102.63:3773";
+      const relay = "https://moved-relay.example.test";
+      const direct = second === "tailnet" ? tailnet : lan;
+      const moved = direct.replace(":3773", ":23773");
+      const box = Story.Host.define("env-moved-routes", {
+        label: "Moved Routes",
+        httpBaseUrl: lan,
+        aliasOrigins: [tailnet, relay, moved],
+      });
+
+      return Story.make({
+        name: `finds-moved-server-${second}`,
+        connection: { routeOrder },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan" }),
+        second === "tailnet"
+          ? Story.Client.registerBearer(box, {
+              httpBaseUrl: tailnet,
+              connectionId: "bearer:tailnet",
+            })
+          : Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Connection.setEndpoint(box, { origin: lan, httpSilent: true, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: tailnet, httpSilent: true, failSocketOpen: true }),
+        Auth.setRelay(box, { connectFault: { kind: "unavailable" } }),
+        Story.Client.restart(),
+        Connection.stepUntil(box, {
+          step: "500 millis",
+          maxSteps: 8,
+          preparedUrlIncludes: moved,
+          connected: true,
+        }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: moved },
+        }),
+      );
+    },
+  );
+
   it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
     () => {
