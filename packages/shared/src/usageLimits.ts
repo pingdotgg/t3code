@@ -1127,6 +1127,11 @@ function formatMinor(amount: number, { currency, exponent }: ServerProviderUsage
   }
 }
 
+export function formatSingleAccountSpend(pool: LimitPoolWindow): string | null {
+  const member = pool.columns.length === 1 ? pool.members[0] : undefined;
+  return member ? formatSpend(member.window) : null;
+}
+
 /** "$342.60 / $500.00" (used / limit), as Claude Code's /usage shows; null without amounts. */
 export function formatSpend(window: ServerProviderUsageWindow): string | null {
   const { spend } = window;

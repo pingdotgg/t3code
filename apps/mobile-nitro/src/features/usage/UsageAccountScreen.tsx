@@ -12,6 +12,7 @@ import type {
 import {
   collectLimitAccounts,
   collectLimitPools,
+  formatSpend,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -188,6 +189,7 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const spent = window ? formatSpend(window) : null;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -236,6 +238,11 @@ export function UsageAccountScreen() {
                   )
                 : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
             </Text>
+            {spent ? (
+              <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                {m(msg`${{ spent }} spent`)}
+              </Text>
+            ) : null}
             {window.resetsAt ? (
               <Text fontSize={14} color={theme.secondary}>
                 {m(

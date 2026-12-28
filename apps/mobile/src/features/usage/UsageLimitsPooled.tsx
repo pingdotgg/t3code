@@ -15,6 +15,7 @@ import {
   collectLimitPools,
   limitPageWindows,
   formatSpend,
+  formatSingleAccountSpend,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -245,7 +246,7 @@ function PoolWindowRow({
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   // With several accounts, each account screen carries its own amounts.
-  const spent = pool.columns.length === 1 ? formatSpend(pool.members[0]!.window) : null;
+  const spent = formatSingleAccountSpend(pool);
   const spentLine = spent ? (
     <Text className="text-xs tabular-nums text-foreground-muted">{gt`${{ spent }} spent`}</Text>
   ) : null;

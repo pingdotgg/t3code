@@ -19,6 +19,7 @@ import {
   elapsedShare,
   exhaustedUsageWindow,
   formatSpend,
+  formatSingleAccountSpend,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -1023,6 +1024,26 @@ describe("pooled account columns", () => {
     sourceLabel: "Hub",
     redeem: null,
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
+  });
+
+  it("shows a single account budget without inventing a pooled total", () => {
+    const spend = { usedMinor: 34260, limitMinor: 50000, currency: "USD", exponent: 2 };
+    const a = account("a", [{ ...window, spend }]);
+    const b = account("b", [{ ...window, spend: { ...spend, usedMinor: 100 } }]);
+    const one = collectLimitPools([a], now)[0]!.windows[0]!;
+    const two = collectLimitPools([a, b], now)[0]!.windows[0]!;
+    expect(formatSingleAccountSpend(one)).toBe("$342.60 / $500.00");
+    expect(formatSingleAccountSpend(two)).toBeNull();
+    const partial = collectLimitPools([a, account("b", [])], now)[0]!.windows[0]!;
+    expect(partial.members).toHaveLength(1);
+    expect(partial.columns).toHaveLength(2);
+    expect(formatSingleAccountSpend(partial)).toBeNull();
+    expect(two.members.map(({ window }) => formatSpend(window))).toEqual([
+      "$342.60 / $500.00",
+      "$1.00 / $500.00",
+    ]);
+    const missing = collectLimitPools([account("empty", [window])], now)[0]!.windows[0]!;
+    expect(formatSingleAccountSpend(missing)).toBeNull();
   });
 
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
