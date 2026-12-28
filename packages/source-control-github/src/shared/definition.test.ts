@@ -172,7 +172,7 @@ describe("GitHub media URLs", () => {
 });
 
 describe("GitHub repository page URLs", () => {
-  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url));
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url), false);
 
   it("normalizes repository pages and bare URLs while leaving reserved and unknown paths alone", () => {
     expect(repositoryUrl("https://github.com/o/r?tab=readme-ov-file#readme")).toBe(
@@ -180,6 +180,9 @@ describe("GitHub repository page URLs", () => {
     );
     expect(repositoryUrl("https://github.com/o/r.git?ref=main")).toBe("https://github.com/o/r.git");
     expect(repositoryUrl("https://github.com/o/r/pulls")).toBe("https://github.com/o/r");
+    expect(repositoryUrl("https://github.com/o/r/security/advisories")).toBe(
+      "https://github.com/o/r",
+    );
     expect(repositoryUrl("https://token@acme.ghe.com:8443/o/r/releases/tag/v1?x=1#y")).toBe(
       "https://token@acme.ghe.com:8443/o/r",
     );

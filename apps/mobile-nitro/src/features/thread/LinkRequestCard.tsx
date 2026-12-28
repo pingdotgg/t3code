@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
@@ -52,7 +53,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { MACHINE_SYMBOLS, reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
+import { reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
 import {
   Card,
   RequestError,
@@ -415,7 +416,7 @@ function LinkRequestSheet(props: {
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(
             msg(
-              "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
+              "Agents here can then launch, message and wait on threads there. It appears under Clients in that machine's Sharing & access, where it can be revoked.",
             ),
           )}
         </Text>
@@ -534,11 +535,11 @@ function LinkRequestSheet(props: {
                 {targetName === null
                   ? m(
                       msg(
-                        "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
+                        "Create a link on a machine: Settings → Sharing & access → Clients → Create link, then paste its code here.",
                       ),
                     )
                   : m(
-                      msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.`,
+                      msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Clients → Create link, then paste its code here.`,
                     )}
               </RequestNote>
             </View>
