@@ -1534,19 +1534,24 @@ describe("source file highlight quoting", () => {
         ?.reviewComments.find((entry) => entry.id === "range-comment");
     const quoted = "const two = 2;\nconst three = 3;";
     const grown = "const two = 2;\n\nconst three = 3;";
+    const split = "const two = 2;\n\nconst\n three = 3;";
+    const expectSaved = (rangeLabel: string, diff: string) =>
+      vi.waitFor(() => expect(savedComment()).toMatchObject({ rangeLabel, diff }));
+    const undo = "{ControlOrMeta>}z{/ControlOrMeta}";
+    const redo = "{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}";
 
     await userEvent.keyboard("{End}{Enter}");
-    await vi.waitFor(() =>
-      expect(savedComment()).toMatchObject({ rangeLabel: "L2 to L4", diff: grown }),
-    );
-    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await vi.waitFor(() =>
-      expect(savedComment()).toMatchObject({ rangeLabel: "L2 to L3", diff: quoted }),
-    );
-    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-    await vi.waitFor(() =>
-      expect(savedComment()).toMatchObject({ rangeLabel: "L2 to L4", diff: grown }),
-    );
+    await expectSaved("L2 to L4", grown);
+    await userEvent.keyboard("{ArrowDown}{Home}{ArrowRight>5/}{Enter}");
+    await expectSaved("L2 to L5", split);
+    await userEvent.keyboard(undo);
+    await expectSaved("L2 to L4", grown);
+    await userEvent.keyboard(undo);
+    await expectSaved("L2 to L3", quoted);
+    await userEvent.keyboard(redo);
+    await expectSaved("L2 to L4", grown);
+    await userEvent.keyboard(redo);
+    await expectSaved("L2 to L5", split);
   });
 
   it.each([

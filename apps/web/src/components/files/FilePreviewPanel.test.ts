@@ -78,6 +78,7 @@ describe("file comment annotations", () => {
     ["Enter inside the last line", [[4, 2, 4, 2, "\n"]], [3, 6]],
     ["Enter after the last line", [[4, 6, 4, 6, "\n"]], [3, 5]],
     ["a line deleted inside", [[3, 0, 4, 0, ""]], [3, 4]],
+    ["its last line deleted", [[4, 0, 5, 0, ""]], [3, 4]],
     ["whole lines replaced by more", [[3, 0, 5, 0, "a\nb\nc\n"]], [3, 6]],
     ["a replacement that ends inside the first line", [[0, 0, 2, 2, "a\nb\nc\n"]], [4, 6]],
     ["the end deleted with the line below", [[4, 2, 5, 2, ""]], [3, 5]],
@@ -91,6 +92,7 @@ describe("file comment annotations", () => {
       [4, 7],
     ],
     ["the commented lines deleted from the line above", [[1, 6, 4, 6, ""]], null],
+    ["the commented lines deleted whole", [[2, 0, 5, 0, ""]], null],
   ] as const)("maps a comment range through %s", (_label, edits, expected) => {
     const current = annotated(3, 5);
     const changes = edits.map(([startLine, startCharacter, endLine, endCharacter, text]) => ({
