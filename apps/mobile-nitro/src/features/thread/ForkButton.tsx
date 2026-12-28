@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  canForkProjectedAssistantItem,
+  canRenderForkButton,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -25,7 +28,6 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, showAlert } from "../../ui/uikit.ts";
-import { canRenderForkButton } from "./forkButton.logic.ts";
 
 const SHELL_WAIT_MS = 2_000;
 
