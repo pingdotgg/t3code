@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
@@ -215,6 +216,34 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.isTrue(fixture.checkedOutWithGit("fallback"));
       assert.equal(fixture.cloneHooks.count, 1);
       assert.deepStrictEqual(snapshot(fallback), snapshot(stock));
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(layerTest),
+    ),
+  );
+
+  it.effect("backs off after a warm Linux clone fails, then reuses the cache", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      yield* fixture.build(fixture.repo);
+      fixture.cloneHooks.count = 0;
+      fixture.cloneHooks.before = Effect.fail(
+        new CheckoutCloner.CheckoutCloneError({ source: "cache", destination: "staging" }),
+      );
+      const first = yield* fixture.create("first");
+      assert.isTrue(fixture.checkedOutWithGit("first"));
+      const prepared = yield* fixture.prepare;
+      assert.isNull(yield* prepared);
+      yield* fixture.create("second");
+      assert.isTrue(fixture.checkedOutWithGit("second"));
+      assert.equal(fixture.cloneHooks.count, 1);
+
+      fixture.cloneHooks.before = Effect.void;
+      yield* TestClock.adjust("10 minutes");
+      const recovered = yield* fixture.create("recovered");
+      assert.isFalse(fixture.checkedOutWithGit("recovered"));
+      assert.deepStrictEqual(snapshot(recovered), snapshot(first));
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),

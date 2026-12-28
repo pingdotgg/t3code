@@ -5,7 +5,6 @@ import * as NodeFSP from "node:fs/promises";
 import { GitCommandError } from "@t3tools/contracts/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -20,6 +19,7 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { indexEntryStat, parseIndex, restatIndex, type IndexEntryStat } from "./gitIndexStat.ts";
 
 const KEEP_PER_REPOSITORY = 3;
+const REFLINK_RETRY_MS = 10 * 60 * 1000;
 // Moving a cached checkout costs about 0.1 ms per changed file when a worktree is created, while
 // replacing it means writing and later deleting a whole checkout, which slows the next clone.
 const REBUILD_AFTER_CHANGED_FILES = 500;
@@ -189,17 +189,31 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     ),
   );
 
-  // Only a build that could clone leaves anything here, so creating a worktree on a drive
-  // without reflinks costs one folder read, not a probe or a Git process.
-  const usable = fileSystem.readDirectory(cacheDir).pipe(
-    Effect.orElseSucceed(() => []),
-    Effect.flatMap((names) => (names.length > 0 ? gitSupported : Effect.succeed(false))),
-  );
-
-  // Staging and cloning both happen inside the cache. Probe there before spending
-  // a full checkout on a filesystem (or a version of cp) without reflinks.
   const linux = (yield* HostProcess.Platform) === "linux";
-  const reflinks = yield* Effect.gen(function* () {
+  // The cache can outlive reflink support. Back off on a failed clone as well as a failed probe.
+  let reflinksReady = false;
+  let retryAt = 0;
+  const backOff = Effect.gen(function* () {
+    retryAt = (yield* Clock.currentTimeMillis) + REFLINK_RETRY_MS;
+    reflinksReady = false;
+  });
+  const backingOff = Clock.currentTimeMillis.pipe(Effect.map((now) => now < retryAt));
+  // Wait for the clone to finish before cleanup can delete its destination.
+  const cloneCheckout = (source: string, destination: string) =>
+    clone(source, destination).pipe(
+      Effect.tapError(() => (linux ? backOff : Effect.void)),
+      Effect.uninterruptible,
+    );
+
+  // Only background builds probe. Creating a worktree on an unsupported drive costs at
+  // most a folder read before falling back to Git.
+  const usable = Effect.gen(function* () {
+    if (yield* backingOff) return false;
+    const names = yield* fileSystem.readDirectory(cacheDir).pipe(Effect.orElseSucceed(() => []));
+    return names.length > 0 && (yield* gitSupported);
+  });
+
+  const probeReflinks = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(cacheDir, { recursive: true });
     const probe = yield* fileSystem.makeTempDirectoryScoped({ directory: cacheDir });
     const source = path.join(probe, "source");
@@ -207,8 +221,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     yield* clone(source, path.join(probe, "copy"));
   }).pipe(
     Effect.scoped,
-    Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : "10 minutes")),
-    Effect.map(Effect.isSuccess),
+    Effect.tapError(() => backOff),
+    Effect.isSuccess,
   );
 
   const describe = Effect.fn("WorktreeCheckoutCache.describe")(function* (
@@ -619,8 +633,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const files = path.join(directory, "files");
     return yield* Effect.gen(function* () {
       yield* fileSystem.makeDirectory(directory);
-      // An interrupted clone keeps running in the kernel, so wait for it before deleting anything.
-      yield* Effect.uninterruptible(clone(path.join(entry.directory, "files"), files));
+      yield* cloneCheckout(path.join(entry.directory, "files"), files);
       // Checked again: a file added during the clone would otherwise come along unnoticed.
       if (!(yield* directoriesUnchanged(entry))) return yield* reject(entry);
       const restated = yield* restate({
@@ -874,7 +887,11 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   ) {
     if (!(yield* gitSupported)) return;
     if (linux) {
-      if (!(yield* reflinks)) return;
+      if (yield* backingOff) return;
+      if (!reflinksReady) {
+        if (!(yield* probeReflinks)) return;
+        reflinksReady = true;
+      }
       yield* fileSystem.makeDirectory(cacheDir, { recursive: true });
       const worktree = yield* fileSystem.stat(worktreePath).pipe(Effect.orElseSucceed(() => null));
       if (worktree === null || worktree.dev !== (yield* fileSystem.stat(cacheDir)).dev) return;
@@ -932,7 +949,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (base !== undefined && (yield* directoriesUnchanged(base))) {
         const from = base;
         built = yield* Effect.gen(function* () {
-          yield* Effect.uninterruptible(clone(path.join(from.directory, "files"), stagingFiles));
+          yield* cloneCheckout(path.join(from.directory, "files"), stagingFiles);
           if (!(yield* directoriesUnchanged(from))) return false;
           const restated = yield* restate({
             source: path.join(from.directory, "index"),
