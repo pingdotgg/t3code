@@ -1,6 +1,6 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
-import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
+import { resolveMergeBackState } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -1683,7 +1683,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     queuedCount === 0 &&
     pendingMessage === null &&
     sendsInFlight === 0 &&
-    hasPendingMergeBack(threadId, projection?.contextTransfers);
+    resolveMergeBackState(threadId, projection) === "pending";
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],

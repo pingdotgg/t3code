@@ -105,6 +105,30 @@ export function hasPendingMergeBack(
   );
 }
 
+export type MergeBackState = "none" | "pending" | "attached";
+
+/** The merge-back state shared by the web, mobile, and Nitro thread surfaces. */
+export function resolveMergeBackState(
+  threadId: ThreadId | undefined,
+  projection: Pick<Projection, "contextTransfers" | "contextHandoffs" | "runs"> | null | undefined,
+): MergeBackState {
+  if (threadId === undefined || projection === null || projection === undefined) return "none";
+  if (hasPendingMergeBack(threadId, projection.contextTransfers)) return "pending";
+  return projection.contextHandoffs.some(
+    (handoff) =>
+      handoff.strategy === "fork_delta_summary" &&
+      handoff.status === "ready" &&
+      projection.runs.some(
+        (run) =>
+          run.id === handoff.targetRunId &&
+          run.status !== "rolled_back" &&
+          run.contextHandoffId === handoff.id,
+      ),
+  )
+    ? "attached"
+    : "none";
+}
+
 function resolveThreadProviderSession(
   projection: ProviderSessionSource,
   activeRun = resolveActiveThreadRun(projection),

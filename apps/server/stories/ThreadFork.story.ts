@@ -299,6 +299,13 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         // A second edit, now two turns back, still sends it.
         ...rewindTo(1),
         ...parentTurn("use it once more", /SIDE_RESULT[\s\S]*use it once more$/),
+        Story.projection(parent, (p) => {
+          const mergeBacks = p.contextHandoffs.filter(
+            (handoff) => handoff.strategy === "fork_delta_summary",
+          );
+          assert.lengthOf(mergeBacks, 1);
+          assert.equal(mergeBacks[0]?.targetRunId, p.runs.at(-1)?.id);
+        }),
 
         // The replaced first message was written before the merge.
         ...rewindTo(0),

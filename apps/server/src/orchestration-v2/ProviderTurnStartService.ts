@@ -1185,21 +1185,21 @@ export const layer: Layer.Layer<
       // it too. Rewinding past that message, or moving on without it, drops it.
       const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
         const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
-        const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
         return handoff.strategy === "fork_delta_summary" &&
+          handoff.status === "ready" &&
           run.freshContext !== true &&
           source !== undefined &&
-          rewoundAt !== null &&
+          source.status === "rolled_back" &&
           source.ordinal >= contextBoundary &&
-          !projection.runs.some((other) =>
-            other.ordinal < source.ordinal
-              ? other.status === "rolled_back" &&
-                other.completedAt !== null &&
-                other.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds
-              : other.ordinal > source.ordinal &&
+          !projection.runs.some(
+            (other) =>
+              // The immediately preceding rolled-back runs belong to this rewind. An older
+              // rollback farther back means the handoff's original message was rewound too.
+              (other.ordinal < source.ordinal - 1 && other.status === "rolled_back") ||
+              (other.ordinal > source.ordinal &&
                 other.ordinal < run.ordinal &&
                 other.status !== "rolled_back" &&
-                other.startedAt !== null,
+                other.startedAt !== null),
           )
           ? [
               {
@@ -1210,6 +1210,7 @@ export const layer: Layer.Layer<
             ]
           : [];
       });
+      const movedMergeBackIds = new Set(movedMergeBacks.map((handoff) => handoff.id));
       const deliveredAttemptIds = new Set<RunAttemptId | null>();
       const deferredAttemptIds = new Set<RunAttemptId | null>();
       for (const turn of projection.providerTurns) {
@@ -1308,7 +1309,10 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
-      const handoffs = [...projection.contextHandoffs, ...movedMergeBacks].filter(
+      const handoffs = [
+        ...projection.contextHandoffs.filter((handoff) => !movedMergeBackIds.has(handoff.id)),
+        ...movedMergeBacks,
+      ].filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
@@ -3534,6 +3538,21 @@ export const layer: Layer.Layer<
           }
         }
       }
+      // A merge-back revived after rollback belongs to this run. Store that ownership with the
+      // starting-to-running transition so a concurrent rollback cannot leave an unpersisted or
+      // duplicate handoff behind.
+      const movedMergeBackEvents = yield* Effect.forEach(movedMergeBacks, (handoff) =>
+        Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+          id,
+          type: "context-handoff.updated" as const,
+          threadId,
+          runId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...handoff, updatedAt: now },
+        })),
+      );
+      events.push(...movedMergeBackEvents);
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,
@@ -3575,7 +3594,6 @@ export const layer: Layer.Layer<
           ],
         });
       });
-      for (const handoff of movedMergeBacks) yield* persistHandoff(handoff);
       const isCachedCommand = Effect.fnUntraced(function* (name: string) {
         if (Option.isNone(providerRegistry)) return false;
         const provider = (yield* providerRegistry.value.getProviders).find(

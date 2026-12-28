@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
+  resolveMergeBackState,
   queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
@@ -507,6 +508,46 @@ describe("thread workflows", () => {
       expect(resolveLatestMergeBackRun(projection)).toBeNull();
     },
   );
+
+  it("distinguishes a pending merge-back from the handoff attached to its run", () => {
+    const target = ThreadId.make("target");
+    const pending = {
+      thread: { id: "target" },
+      runs: [],
+      contextHandoffs: [],
+      contextTransfers: [
+        {
+          id: "merge-transfer",
+          type: "merge_back",
+          targetThreadId: "target",
+          status: "pending",
+          error: null,
+        },
+      ],
+    } as never;
+    expect(resolveMergeBackState(target, pending)).toBe("pending");
+
+    const attached = {
+      thread: { id: "target" },
+      runs: [{ id: "run", status: "completed", contextHandoffId: "merge-handoff" }],
+      contextTransfers: [],
+      contextHandoffs: [
+        {
+          id: "merge-handoff",
+          targetRunId: "run",
+          strategy: "fork_delta_summary",
+          status: "ready",
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(resolveMergeBackState(target, attached)).toBe("attached");
+    expect(
+      resolveMergeBackState(target, {
+        ...attached,
+        runs: [{ ...attached.runs[0]!, status: "rolled_back" }],
+      }),
+    ).toBe("none");
+  });
 
   it("resolves queued run reorder targets for move up and move down", () => {
     const a = RunId.make("run-a");
