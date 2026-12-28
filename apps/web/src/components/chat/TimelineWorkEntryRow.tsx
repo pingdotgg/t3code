@@ -441,8 +441,8 @@ function TerminalRow(
   const failed =
     workEntryDisplayIndicatesToolFailure(workEntry) || (exit !== undefined && exit !== 0);
   const enabled = useClientSettings((settings) => settings.summarizeRunningCommands);
-  const summarize = enabled && props.running === true && !props.live && !failed;
-  const { expanded, setExpanded } = useEntryDisclosure(props, props.live === true && !summarize);
+  const summarize = enabled && props.running === true && !failed;
+  const { expanded, setExpanded } = useEntryDisclosure(props, false);
   const summary =
     summarize && !expanded ? summarizeRunningCommand(command.input, m, command.description) : null;
   const code = commandDisplayText(command.input);
@@ -479,7 +479,7 @@ function TerminalRow(
                 wrap={expanded}
                 overlay={
                   summary ?? (
-                    <bdi dir="ltr" className="font-mono whitespace-pre-wrap">
+                    <bdi dir="ltr" className="font-mono whitespace-nowrap">
                       {code}
                     </bdi>
                   )
@@ -488,7 +488,14 @@ function TerminalRow(
                 {summary ? (
                   <span className="select-text">{summary}</span>
                 ) : (
-                  <bdi dir="ltr" className="font-mono whitespace-pre-wrap select-text">
+                  <bdi
+                    dir="ltr"
+                    className={
+                      expanded
+                        ? "font-mono whitespace-pre-wrap select-text"
+                        : "font-mono whitespace-nowrap select-text"
+                    }
+                  >
                     {expanded ? <ShellCommandText code={code} /> : code}
                   </bdi>
                 )}

@@ -2779,7 +2779,11 @@ export function deriveMessagesTimelineRows(
               expandedWorkGroupRow(groupId, timelineEntry.createdAt, visibleGroupedEntries),
             );
           }
-        } else if (visibleGroupedEntries.length > 1 && inTrace) {
+        } else if (
+          visibleGroupedEntries.length > 1 &&
+          expandedFoldEntryIds.has(timelineEntry.id) &&
+          !runIdIsActiveResponse(timelineEntry.entry.runId)
+        ) {
           nextRows.push(
             expandedWorkGroupRow(
               workGroupId(timelineEntry.id),
