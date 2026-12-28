@@ -138,6 +138,34 @@ vi.mock(import("../state/filesystem"), async (original) => {
         : actual.useFilesystemReadAccess(environmentId)) as never,
   };
 });
+const failingAssetEnvironmentId = vi.hoisted(() => "failing-asset");
+vi.mock(import("../assets/assetUrls"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const { useAtom } = await import("@effect/atom-react");
+  const urlAtom = Atom.make("data:image/png;base64,AAAA");
+  return {
+    ...actual,
+    useAssetUrlState: (environmentId, ...args) => {
+      const [url] = useAtom(urlAtom);
+      const state = actual.useAssetUrlState(environmentId, ...args);
+      return environmentId === failingAssetEnvironmentId
+        ? { _tag: "Success", url, expiresAt: Number.MAX_SAFE_INTEGER }
+        : state;
+    },
+    useAssetUrlRefresh: (environmentId, resource) => {
+      const [, setUrl] = useAtom(urlAtom);
+      const refresh = actual.useAssetUrlRefresh(environmentId, resource);
+      if (environmentId !== failingAssetEnvironmentId) return refresh;
+      return async () => {
+        const url =
+          "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+        setUrl(url);
+        return url;
+      };
+    },
+  };
+});
 const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock(import("../localApi"), async (original) => {
   const actual = await original();
@@ -1031,6 +1059,25 @@ describe("ChatMarkdown media previews", () => {
         environmentId: threadRef.environmentId,
         input: { resource: expect.objectContaining({ path: "/agent/shot.png" }) },
       }),
+    );
+  });
+
+  it("loads an image from a fresh URL after its first load fails", async () => {
+    setup();
+    await using screen = await renderText("![Icon](icon.png)", {
+      cwd: "/repo",
+      threadRef: {
+        environmentId: EnvironmentId.make(failingAssetEnvironmentId),
+        threadId: ThreadId.make("t"),
+      },
+    });
+
+    await vi.waitFor(
+      () => {
+        const image = screen.container.querySelector<HTMLImageElement>('img[alt="Icon"]');
+        expect(image?.naturalWidth, screen.container.textContent ?? "").toBe(1);
+      },
+      { timeout: 5_000 },
     );
   });
 
