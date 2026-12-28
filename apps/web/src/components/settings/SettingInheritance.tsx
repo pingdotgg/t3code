@@ -321,6 +321,9 @@ export function SettingInheritance({
           },
         )}`
       : summary;
+  // Model rows already compared accounts across machines. Their local IDs alone cannot
+  // tell whether the displayed choices agree, even when the IDs are identical.
+  const modelRow = keys.length === 1 && key.endsWith("ModelSelection") && !field;
   const chains = targets.flatMap((target) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === target.environmentId,
@@ -355,9 +358,11 @@ export function SettingInheritance({
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
-          settings: keys.map((settingKey) =>
-            pickSettingField(settingValueForLayer(target.settings, settingKey), field),
-          ),
+          settings: modelRow
+            ? undefined
+            : keys.map((settingKey) =>
+                pickSettingField(settingValueForLayer(target.settings, settingKey), field),
+              ),
         },
       },
     ];
@@ -376,6 +381,7 @@ export function SettingInheritance({
     : chains) {
     const group =
       hasMultipleEnvironments &&
+      !(modelRow && state === "mixed") &&
       groups.find(([first]) => first && Equal.equals(first.resolution, chain.resolution));
     if (group) group.push(chain);
     else groups.push([chain]);
@@ -531,6 +537,7 @@ export function SettingInheritance({
                 chains.some(
                   (other) =>
                     other.source !== first.source ||
+                    (modelRow && state === "mixed") ||
                     !Equal.equals(other.resolution.settings, first.resolution.settings),
                 ) &&
                 winningLayer?.key === (target.projectId === null ? "environment" : "project") ? (

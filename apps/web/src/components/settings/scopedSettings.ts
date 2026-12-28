@@ -1,3 +1,7 @@
+import {
+  resolveScopedModelPatch,
+  type ScopedModelSource,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -109,20 +113,22 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   return environments.map((environment) => {
     const config = environment.serverConfig;
     if (config === null) return environment;
-    const settings = writes.reduce(
-      (current, write) =>
-        write.environmentId === environment.environmentId &&
-        pendingWriteApplies(write, config.settings)
-          ? applyServerSettingsPatch(
-              current,
-              write
-                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
-                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
-                write.patch,
-            )
-          : current,
-      config.settings,
-    );
+    const settings = writes.reduce((current, write) => {
+      if (
+        write.environmentId !== environment.environmentId ||
+        !pendingWriteApplies(write, config.settings)
+      ) {
+        return current;
+      }
+      const replanned = write.plan?.([
+        { ...environment, serverConfig: { ...config, settings: current } },
+      ]);
+      if (replanned?.unavailableReason) return current;
+      const patch = replanned?.serverWrites.find(
+        (next) => next.environmentId === write.environmentId,
+      )?.patch;
+      return applyServerSettingsPatch(current, patch ?? write.patch);
+    }, config.settings);
     if (settings === config.settings) return environment;
     // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
     const { idleCompaction: _mode, ...legacy } = settings;
@@ -277,6 +283,7 @@ function projectOverrideWrites(
     current: ProjectSettingsOverrides,
     settings: ServerSettings,
     projectId: ProjectId,
+    environment: ScopedSettingsEnvironment,
   ) => ProjectSettingsOverrides | null,
 ): ScopedServerWrite[] {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
@@ -287,7 +294,12 @@ function projectOverrideWrites(
       continue;
     }
     const settings = environment.serverConfig.settings;
-    const entry = update(settings.projectSettingsOverrides[member.id] ?? {}, settings, member.id);
+    const entry = update(
+      settings.projectSettingsOverrides[member.id] ?? {},
+      settings,
+      member.id,
+      environment,
+    );
     const existing = writes.get(member.environmentId);
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
@@ -316,7 +328,10 @@ export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: {
+    readonly deviceOnly?: boolean;
+    readonly modelSource?: ScopedModelSource;
+  },
   m: M = mSource,
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -324,10 +339,10 @@ export function planScopedSettingsPatch(
   const clientKeys = Object.keys(patch).filter(
     (key) => CLIENT_KEYS.has(key) && !SERVER_KEYS.has(key),
   );
-  const serverPatch = Object.fromEntries(
+  const sharedPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => SERVER_KEYS.has(key)),
   ) as ServerSettingsPatch;
-  const serverKeys = Object.keys(serverPatch);
+  const serverKeys = Object.keys(sharedPatch);
   const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
   // Client settings are stored per device, so a project has nowhere to keep an override.
   const unscopableKeys = isProjectScope
@@ -339,16 +354,33 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
+  let unavailableOn: string | undefined;
+  const patchFor = (
+    environment: ScopedSettingsEnvironment,
+    settings: ServerSettings,
+    projectId: ProjectId | null,
+  ) => {
+    if (!options?.modelSource) return sharedPatch;
+    const local = resolveScopedModelPatch(sharedPatch, options.modelSource, {
+      environmentId: environment.environmentId,
+      projectId,
+      settings,
+    });
+    if (!local) unavailableOn = environment.label;
+    return local;
+  };
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []
       : isProjectScope
         ? unscopableKeys.length > 0
           ? []
-          : projectOverrideWrites(scope, environments, (current, settings, projectId) => {
+          : projectOverrideWrites(scope, environments, (current, settings, projectId, env) => {
               // Override entries store whole objects; complete partial patches from each target's effective
               // value.
               const effective = resolveProjectSettings(settings, projectId).settings;
+              const serverPatch = patchFor(env, effective, projectId);
+              if (!serverPatch) return current;
               const next: Record<string, unknown> = { ...current };
               for (const [key, value] of Object.entries<unknown>(serverPatch)) {
                 if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
@@ -395,6 +427,8 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const serverPatch = patchFor(environment, previous, null);
+              if (!serverPatch) return [];
               return [
                 {
                   environmentId: environment.environmentId,
@@ -428,6 +462,17 @@ export function planScopedSettingsPatch(
               ];
             })
           : [];
+  // The caller already excluded unavailable targets. A queued write can still lose its account.
+  if (unavailableOn !== undefined) {
+    return {
+      clientPatch: {},
+      hasClientWrite: false,
+      serverWrites: [],
+      unavailableReason: m(
+        msg`This model is unavailable on ${{ environment: unavailableOn }}. Select that environment to choose its model separately.`,
+      ),
+    };
+  }
   const hasClientWrite = Object.keys(clientPatch).length > 0;
   const hasWrite = hasClientWrite || serverWrites.length > 0;
   const unavailableReason =
@@ -698,6 +743,7 @@ export function createScopedSettingsWriter(
     plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,
     persistServer: ScopedSettingsPersistServer,
     persistClient: (patch: ClientSettingsPatch) => void,
+    onRejected?: (environmentId: EnvironmentId) => void,
   ) =>
     persistScopedSettingsPlan(
       plan(environments),
@@ -719,10 +765,17 @@ export function createScopedSettingsWriter(
           const continues =
             copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
           const settings = continues ? response.settings : copy;
-          const replanned =
-            settings === null ? null : plan(withSettings(environments, environmentId, settings));
-          const write =
-            replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
+          const environment = environments.find((entry) => entry.environmentId === environmentId);
+          // Each server has its own queue. An account change elsewhere cannot block this save.
+          const replanned = environment
+            ? plan([
+                environment.serverConfig && settings
+                  ? { ...environment, serverConfig: { ...environment.serverConfig, settings } }
+                  : environment,
+              ])
+            : null;
+          if (replanned?.unavailableReason) throw new Error(replanned.unavailableReason);
+          const write = replanned?.serverWrites[0] ?? planned;
           const result = await persistServer({ environmentId, input: { patch: write.patch } });
           const savedCopy = readSettings(environmentId);
           if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
@@ -743,24 +796,12 @@ export function createScopedSettingsWriter(
         });
         queues.set(
           environmentId,
-          save.catch(() => undefined),
+          save.catch(() => onRejected?.(environmentId)),
         );
         return save;
       },
       persistClient,
     );
-}
-
-function withSettings(
-  environments: readonly ScopedSettingsEnvironment[],
-  environmentId: EnvironmentId,
-  settings: ServerSettings,
-) {
-  return environments.map((environment) =>
-    environment.environmentId === environmentId && environment.serverConfig
-      ? { ...environment, serverConfig: { ...environment.serverConfig, settings } }
-      : environment,
-  );
 }
 
 async function persistScopedSettingsPlan(
