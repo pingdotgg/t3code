@@ -9195,6 +9195,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ?.askingProviderThreadId);
     const askingSession = askingScheduledSession(projection, askedOn);
     const askingProviderThreadId = askingSession?.id;
+    const askingModelSelection =
+      askingSession === undefined
+        ? undefined
+        : projection.runs.findLast((run) => run.providerThreadId === askingSession.id)
+            ?.modelSelection;
     const launchNotice = isLaunchCompletion(command);
     let stoppedFollowUp = false;
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -9235,9 +9240,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const destination = command.modelSelection ?? projection.thread.modelSelection;
+    const destination =
+      command.modelSelection ?? askingModelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
-      command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
+      command.modelSelection === undefined && askingModelSelection === undefined
+        ? queueTailModelSelection(projection)
+        : destination;
     // The client chose this /compact from its own copy of the thread, which can be behind while
     // it syncs. The message it sends next goes out as it is.
     if (
@@ -10204,6 +10212,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
+      askingSession === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
           !followsCurrentConversation(incomingMessage) &&
@@ -10216,7 +10225,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.modelSelection === undefined &&
       queuedRunStop === undefined &&
       !followsCurrentConversation(incomingMessage) &&
-      !isBufferedProviderNotification(incomingMessage)
+      !isBufferedProviderNotification(incomingMessage) &&
+      askingModelSelection === undefined
     ) {
       const tail = queueTailModelSelection(projection);
       // A queued run can name an instance removed from settings since; it fails when it starts.

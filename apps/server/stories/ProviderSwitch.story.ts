@@ -159,6 +159,42 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect(
+    "[#67574] a scheduled answer keeps its Codex session behind an earlier held Claude message",
+    () => {
+      const t = Thread.ref("scheduled-ask-stop-provider-switch");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "check the branches", daily)),
+        Story.turnStarts(t, /check the branches/),
+        Story.emit(askToDelete(t)),
+
+        Story.when(Thread.queue(t, "run with Claude", { modelSelection: claudeModel })),
+        Story.when(Thread.stop(t)),
+        Story.call(Provider.interruptTurn, { threadId: t }),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.runs(t, ["completed", "running", "queued:held", "queued:held"]),
+        Story.projection(t, ({ runs, messages }) => {
+          const answerMessage = messages.find((message) =>
+            /Delete these\?\nYes$/.test(message.text),
+          );
+          const answerRun = runs.find((run) =>
+            /Delete these\?\nYes$/.test(
+              messages.find((message) => message.id === run.userMessageId)?.text ?? "",
+            ),
+          );
+          assert.isUndefined(answerMessage?.followsThreadSelection);
+          assert.equal(answerRun?.modelSelection.instanceId, codexModel.instanceId);
+          assert.equal(answerRun?.providerThreadId, runs[1]?.providerThreadId);
+        }),
+
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t)),
+      );
+    },
+  );
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
