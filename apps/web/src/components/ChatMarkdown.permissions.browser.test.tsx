@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   link: vi.fn(),
   unlink: vi.fn(),
   search: vi.fn(),
+  createAssetUrl: vi.fn(),
   choose: vi.fn(),
   openFile: vi.fn(),
   openExternal: vi.fn(),
@@ -25,10 +26,14 @@ const state = vi.hoisted(() => ({
   pullRequests: [] as ThreadPullRequestLink[],
 }));
 
-vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
-  ...(await original()),
-  useAtomQueryRunner: (() => state.search) as never,
-}));
+vi.mock(import("../state/use-atom-query-runner"), async (original) => {
+  const { assetEnvironment } = await import("../state/assets");
+  return {
+    ...(await original()),
+    useAtomQueryRunner: ((query: unknown) =>
+      query === assetEnvironment.createUrl ? state.createAssetUrl : state.search) as never,
+  };
+});
 vi.mock(import("../state/use-atom-command"), async (original) => {
   const { threadEnvironment } = await import("../state/threads");
   return {
@@ -49,6 +54,7 @@ vi.mock(import("../state/session"), async (original) => {
   return {
     ...(await original()),
     readEnvironmentScope,
+    readPreparedConnection: (() => ({ httpBaseUrl: "http://local.test:3773" })) as never,
     useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
       useSyncExternalStore(
         (listener) => {
@@ -174,6 +180,7 @@ function setup() {
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.createAssetUrl.mockReset();
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   state.choose.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
@@ -242,26 +249,39 @@ it("removes host actions after revocation while keeping file preview and copying
   expect(state.openEditor).not.toHaveBeenCalled();
 });
 
-it("opens an HTML file on the host only while it is local and permitted", async () => {
+it("opens local HTML as a signed browser URL regardless of file associations", async () => {
   using _setup = setup();
   const report = "[Report](site/draft%23v2.HTM)";
+  const relativeUrl = "/api/assets/signed/draft%23v2.HTM";
+  state.createAssetUrl.mockResolvedValue(AsyncResult.success({ relativeUrl }));
   {
     await using screen = await renderMarkdown(report);
     state.choose.mockResolvedValueOnce("open-in-system-browser");
     await screen.openContextMenu();
     expect(offeredActions()).toContain("open-in-system-browser");
     await vi.waitFor(() =>
-      expect(state.openEditor).toHaveBeenCalledExactlyOnceWith({
-        environmentId: threadRef.environmentId,
-        input: { cwd: "/work/site/draft#v2.HTM", editor: "file-manager" },
-      }),
+      expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
+        `http://local.test:3773${relativeUrl}`,
+      ),
     );
+    expect(state.createAssetUrl).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: {
+        resource: {
+          _tag: "workspace-file",
+          threadId: threadRef.threadId,
+          path: "/work/site/draft#v2.HTM",
+        },
+      },
+    });
+    expect(state.openEditor).not.toHaveBeenCalled();
     state.choose.mockImplementationOnce(() => {
       state.allowed = false;
       return "open-in-system-browser";
     });
     await screen.openContextMenu();
-    expect(state.openEditor).toHaveBeenCalledTimes(1);
+    expect(state.createAssetUrl).toHaveBeenCalledTimes(1);
+    expect(state.openExternal).toHaveBeenCalledTimes(1);
   }
   state.allowed = true;
   state.remote = true;

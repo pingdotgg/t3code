@@ -214,6 +214,7 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import {
+  createFileBrowserUrl,
   isBrowserPreviewFile,
   openFileInPreview,
   openUrlInPreview,
@@ -837,6 +838,7 @@ function useChatMarkdownState(
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
@@ -1081,27 +1083,36 @@ function useChatMarkdownState(
       return result;
     });
   };
-  const openMarkdownFileInPreview = (path: string) => {
+  const openMarkdownFileInBrowser = async (path: string, target: "integrated" | "system") => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
-    if (!threadRef || !canOperatePreview || preparedConnection === null) {
-      return Promise.resolve(
-        AsyncResult.failure<void, BrowserPreviewUnavailableError>(
-          Cause.fail(
-            new BrowserPreviewUnavailableError({
-              message: gt`Environment is not connected.`,
-            }),
-          ),
+    if (
+      !threadRef ||
+      (target === "integrated" && !canOperatePreview) ||
+      preparedConnection === null
+    ) {
+      return AsyncResult.failure<void, BrowserPreviewUnavailableError>(
+        Cause.fail(
+          new BrowserPreviewUnavailableError({ message: gt`Environment is not connected.` }),
         ),
       );
     }
-    return openFileInPreview({
+    const file = {
       threadRef,
       filePath: path,
       workspaceRoot: cwd,
       httpBaseUrl: preparedConnection.httpBaseUrl,
       createAssetUrl,
-      openPreview,
-    });
+    };
+    if (target === "integrated") return openFileInPreview({ ...file, openPreview });
+    const permitted = () =>
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
+      readEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
+    if (!permitted()) return AsyncResult.failure(Cause.interrupt());
+    const url = await createFileBrowserUrl(file);
+    if (url._tag === "Failure") return AsyncResult.failure(url.cause);
+    if (!permitted()) return AsyncResult.failure(Cause.interrupt());
+    await openInSystemBrowser(url.value);
+    return AsyncResult.success(undefined);
   };
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
     const workspaceRelativePath = fileLinkMeta.workspaceLookupPath;
@@ -1359,24 +1370,16 @@ function useChatMarkdownState(
         }
         onOpenInBrowser={
           canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
-            ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
+            ? () => openMarkdownFileInBrowser(fileLinkMeta.filePath, "integrated")
             : undefined
         }
         onOpenInSystemBrowser={
           canUseShellActions &&
-          environmentId !== null &&
-          availableEditors.includes("file-manager") &&
+          canReadFiles &&
+          threadRef &&
           hostPreviewMimeTypeFromExtension(extension) === "text/html"
-            ? async () => {
-                const { absolutePath } = await resolveHostPath();
-                if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-                  return AsyncResult.failure(Cause.interrupt());
-                }
-                return openInEditor({
-                  environmentId,
-                  input: { cwd: absolutePath, editor: "file-manager" },
-                });
-              }
+            ? async () =>
+                openMarkdownFileInBrowser((await resolveHostPath()).absolutePath, "system")
             : undefined
         }
       >

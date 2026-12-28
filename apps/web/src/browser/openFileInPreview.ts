@@ -114,7 +114,7 @@ export async function openUrlInPreview<E>(input: {
   });
 }
 
-export async function openFileInPreview<AssetError, PreviewError>(input: {
+interface FileBrowserInput<AssetError> {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
@@ -123,8 +123,11 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     readonly environmentId: EnvironmentId;
     readonly input: { readonly resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
-  readonly openPreview: OpenPreviewMutation<PreviewError>;
-}): Promise<
+}
+
+export async function openFileInPreview<AssetError, PreviewError>(
+  input: FileBrowserInput<AssetError> & { readonly openPreview: OpenPreviewMutation<PreviewError> },
+): Promise<
   AtomCommandResult<
     void,
     AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
@@ -143,6 +146,19 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   }
   const hostRef = rightPanelHostRef(input.threadRef);
   const openPanel = startPanelOpen();
+  const url = await createFileBrowserUrl(input);
+  if (url._tag === "Failure") return AsyncResult.failure(url.cause);
+  return openUrlInPreview({
+    threadRef: hostRef,
+    url: url.value,
+    openPreview: input.openPreview,
+    openPanel,
+  });
+}
+
+export async function createFileBrowserUrl<AssetError>(
+  input: FileBrowserInput<AssetError>,
+): Promise<AtomCommandResult<string, AssetError>> {
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
@@ -164,10 +180,5 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
-  return openUrlInPreview({
-    threadRef: hostRef,
-    url: assetUrl,
-    openPreview: input.openPreview,
-    openPanel,
-  });
+  return AsyncResult.success(assetUrl);
 }
