@@ -47,7 +47,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
-import { ANSWER_CALLOUT, capPillReply, PILL_REPLY_MAX_CHARS, pillTitle } from "./PillAnswer.ts";
+import {
+  ANSWER_CALLOUT,
+  capPillReply,
+  classifyPillRequest,
+  PILL_REPLY_MAX_CHARS,
+  pillTitle,
+} from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -484,12 +490,18 @@ const pillRules = (
       : patient
         ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
         : ""
-  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
+  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences.${
+    realtime
+      ? ""
+      : " Each message is marked [Tandem · quick] or [Tandem · research]; for research the one or two sentence limit is off: answer in full, as it goes in a long-form card on screen, not a short pill bubble."
+  } The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
     ledger === undefined ? "" : LEDGER_RULES
   }]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
-const fromPill = (text: string, rules: string | undefined) =>
-  `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
+const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(request)}]`;
+
+const fromPill = (text: string, rules: string | undefined, preface = "") =>
+  `${rules ?? "[From the Tandem pill.]"}\n\n${requestMarker(text)}\n\n${preface}${text}`;
 
 const utteranceFromPill = (
   text: string,
@@ -499,7 +511,8 @@ const utteranceFromPill = (
   const marker = utterance.final
     ? `[Tandem ${utterance.id} · finished: you may now send, delete, buy or change roles]`
     : `[Tandem ${utterance.id} · draft ${utterance.rev}]`;
-  return `${rules === undefined ? marker : `${rules}\n\n${marker}`}\n\n${text}`;
+  const header = `${marker} ${requestMarker(text)}`;
+  return `${rules === undefined ? header : `${rules}\n\n${header}`}\n\n${text}`;
 };
 
 const utteranceMessageId = (utterance: UtteranceRevision) =>
@@ -515,8 +528,9 @@ const utteranceCommandId = (utterance: UtteranceRevision) =>
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
 const revisedFromPill = (text: string, rules: string | undefined) =>
   fromPill(
-    `[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n${text}`,
+    text,
     rules,
+    "[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n",
   );
 
 const CLARIFY =

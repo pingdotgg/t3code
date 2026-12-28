@@ -16,7 +16,7 @@ import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
-import { capPillReply } from "./PillAnswer.ts";
+import { capPillReply, classifyPillRequest } from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 const info: DesktopControl.HelperInfo = {
@@ -216,6 +216,28 @@ const setup = (options: {
 };
 
 describe("DesktopControl", () => {
+  it("tells a research request from a quick one", () => {
+    for (const text of [
+      "Explain this error",
+      "Summarize the thread",
+      "why is the build red",
+      "How does the relay work?",
+      "list all open tickets",
+      "Break down these costs",
+      `I was looking at the dashboard and ${"the numbers ".repeat(10)}look off, is that right?`,
+    ]) {
+      expect(classifyPillRequest(text), text).toBe("research");
+    }
+    for (const text of [
+      "Open Slack",
+      "what time is it?",
+      "click the preview button",
+      `Type this into the box: ${"hello there ".repeat(14)}`,
+    ]) {
+      expect(classifyPillRequest(text), text).toBe("quick");
+    }
+  });
+
   it.effect("tells the helper the cursor style and colour, and again when they change", () => {
     const { cursors, layer } = setup({});
     return Effect.gen(function* () {
