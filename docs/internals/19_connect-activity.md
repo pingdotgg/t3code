@@ -34,11 +34,11 @@ Postgres stays authoritative for who may publish and who receives. An account ob
 
 ## Proving the copy is fresh
 
-An object must stop accepting publishes and sending when it can't prove that its copy is recent (see
-[accountCopy.ts](../../infra/relay/src/activity/accountCopy.ts) for the limit). A heartbeat would only prove that the feed
-is running. The watermark proves more: it is the answer to one query, made at time `T`, for every
-account that still has an undelivered change. So at `T`, every other account was up to date. A change
-still inside an open transaction isn't in the answer, but it also commits after `T`.
+An object must stop accepting publishes and sending when it can't prove that its copy is recent. A
+heartbeat would only prove that the feed is running. The watermark proves more: it is the answer to
+one query, made at time `T`, for every account that still has an undelivered change. So at `T`, every
+other account was up to date. A change still inside an open transaction isn't in the answer, but it
+also commits after `T`.
 
 The query must read the primary without a cache. It asks for one more account than the watermark can
 list, and publishes nothing when there are too many. An account may accept publishes and send only
