@@ -45,10 +45,8 @@ type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
-// Node reports no address changes, so T3 Connect compares them at this pace.
-const INTERFACE_CHECK_INTERVAL = Duration.seconds(10);
-/** Another process can hold the port for good, so retries slow down to every 5 minutes. */
-const MAX_CHECKS_BETWEEN_BIND_RETRIES = 30;
+const FIRST_LAN_RETRY_DELAY = Duration.seconds(10);
+const MAX_LAN_RETRY_DELAY = Duration.minutes(1);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -192,14 +190,6 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
     return Effect.sync(() => socket.destroy());
   });
 
-const interfacesSignature = (interfaces: NetworkInterfacesMap): string =>
-  Object.entries(interfaces)
-    .flatMap(([name, entries = []]) =>
-      entries.map((entry) => `${name}|${entry.address}|${entry.mac}|${entry.internal}`),
-    )
-    .sort()
-    .join("\n");
-
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -211,41 +201,30 @@ export const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
-  const probedCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(probeCloudMetadata())
-    : Effect.succeed(false);
-  // Starts now so the first client does not wait for its timeout.
-  if (config.privateNetworkOnly) yield* Effect.forkDetach(probedCloudVm);
-
-  // Only a listener nobody asked for checks whether it runs in a virtual machine. Not every
-  // provider serves metadata, so one that T3 Connect opens stays off the LAN of any virtual
-  // machine; `--lan` opens it at home.
+  // Only a listener nobody asked for checks once whether it runs in a cloud. Not every provider
+  // serves metadata, so one that T3 Connect opens stays off the LAN of any virtual machine; `--lan`
+  // opens it at home.
   const isVirtualMachine =
-    platform === "linux"
+    config.loopbackByDefault && platform === "linux"
       ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
       : Effect.succeed(false);
-  let connectOnCloudVm = false;
-  let checkedLan = "";
-  // Metadata cannot answer before the network is up, so a "no" holds only for the LAN it was
-  // asked on. Runs under `connectLock`.
-  const checkConnectCloudVm = Effect.fn("DirectEndpoints.checkConnectCloudVm")(function* (
-    endpoints: ReadonlyArray<ServerDirectEndpoint>,
-  ) {
-    const lan = endpoints
-      .flatMap((endpoint) => (endpoint.kind === "lan" ? [endpoint.httpBaseUrl] : []))
-      .sort()
-      .join("\n");
-    if (connectOnCloudVm || lan === "" || lan === checkedLan) return connectOnCloudVm;
-    connectOnCloudVm = (yield* isVirtualMachine) || (yield* probeCloudMetadata());
-    checkedLan = lan;
-    return connectOnCloudVm;
-  });
+  const onCloudVm =
+    config.privateNetworkOnly || config.loopbackByDefault
+      ? yield* Effect.cached(
+          isVirtualMachine.pipe(
+            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
+          ),
+        )
+      : Effect.succeed(false);
+  // Starts now so the first client does not wait for its timeout.
+  if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
   const serveState = yield* Ref.make<{
     readonly servedUrl: Option.Option<string>;
     readonly httpsOwnsPort: boolean;
     readonly tailnetIpv4Addresses: ReadonlyArray<string>;
   }>({ servedUrl: Option.none(), httpsOwnsPort: false, tailnetIpv4Addresses: [] });
+  let tailnetOnly = false;
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -254,7 +233,6 @@ export const make = Effect.gen(function* () {
   const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
     host: string | undefined,
   ) {
-    const isProbedCloudVm = isLoopbackHost(host) ? false : yield* probedCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
     const isolatedBridges =
@@ -268,14 +246,12 @@ export const make = Effect.gen(function* () {
       host,
       port: config.port,
       interfaces,
-      onCloudVm: isProbedCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     };
     const found = resolveBoundEndpoints(input);
-    const bound =
-      config.loopbackByDefault && (yield* checkConnectCloudVm(found))
-        ? resolveBoundEndpoints({ ...input, onCloudVm: true })
-        : found;
+    // Asked once there is a LAN: the answer is kept, and metadata cannot answer before that.
+    tailnetOnly = found.some((endpoint) => endpoint.kind === "lan") && (yield* onCloudVm);
+    const bound = tailnetOnly ? resolveBoundEndpoints({ ...input, onCloudVm: true }) : found;
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     return latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
       ? latestBoundCapture.endpoints
@@ -287,65 +263,49 @@ export const make = Effect.gen(function* () {
   let tunnelWanted = false;
   const changes = yield* PubSub.sliding<void>(1);
   const connectLock = yield* Semaphore.make(1);
-  let announced = "";
-  const syncListener = Effect.gen(function* () {
-    const wanted = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
-    // A caller interrupted after the listener changed must still announce it.
-    return yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        const listening = yield* listener.listen(
-          wanted.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
-        );
-        const endpoints = wanted.filter((endpoint) =>
-          listening.has(new URL(endpoint.httpBaseUrl).hostname),
-        );
-        const current = endpoints
-          .map(({ kind, httpBaseUrl }) => `${kind}|${httpBaseUrl}`)
-          .join("\n");
-        if (current !== announced) {
-          announced = current;
-          yield* PubSub.publish(changes, undefined);
-        }
-        return { endpoints, allListening: endpoints.length === wanted.length };
-      }),
+  const resolveConnectOnly = Effect.gen(function* () {
+    const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
+    const listening = yield* listener.listen(
+      endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
     );
+    return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
   }).pipe(connectLock.withPermits(1));
-  const resolveConnectOnly = syncListener.pipe(Effect.map(({ endpoints }) => endpoints));
+  let announced: string | null = "";
+  const announce = (endpoints: ReadonlyArray<ServerDirectEndpoint>) =>
+    Effect.suspend(() => {
+      const current = endpoints.map((endpoint) => endpoint.httpBaseUrl).join("\n");
+      if (current === announced) return Effect.void;
+      announced = current;
+      return PubSub.publish(changes, undefined);
+    });
 
   // The network can come up after this service, and with the relay down no client gets in to ask
-  // for the addresses.
-  const followInterfaces = Effect.gen(function* () {
-    let synced: string | null = null;
-    let allListening = true;
-    let retryEvery = 1;
-    let checksUntilRetry = 0;
-    const check = Effect.gen(function* () {
-      const signature = interfacesSignature(networkInterfaces());
-      const changed = signature !== synced;
-      checksUntilRetry -= 1;
-      if (!changed && (allListening || checksUntilRetry > 0)) return;
-      retryEvery = changed ? 1 : Math.min(retryEvery * 2, MAX_CHECKS_BETWEEN_BIND_RETRIES);
-      checksUntilRetry = retryEvery;
-      ({ allListening } = yield* syncListener);
-      synced = signature;
-    }).pipe(
-      // Reading the interfaces throws when the system is out of file descriptors.
-      Effect.catchDefect((cause) =>
-        Effect.logWarning("Could not check network interfaces for direct connections", { cause }),
-      ),
-    );
+  // for the addresses. Once one is open, clients that connect keep the list current.
+  const openOnceNetworkIsUp = Effect.gen(function* () {
+    let delay = FIRST_LAN_RETRY_DELAY;
     while (true) {
-      yield* check;
-      yield* Effect.sleep(INTERFACE_CHECK_INTERVAL);
+      const endpoints = yield* resolveConnectOnly.pipe(
+        Effect.tap(announce),
+        // Reading the interfaces throws when the system is out of file descriptors.
+        Effect.catchDefect((cause) =>
+          Effect.logWarning("Could not look for direct connection addresses", { cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      );
+      if (endpoints.some((endpoint) => tailnetOnly || endpoint.kind === "lan")) return;
+      yield* Effect.sleep(delay);
+      delay = Duration.min(Duration.times(delay, 2), MAX_LAN_RETRY_DELAY);
     }
   });
   if (config.loopbackByDefault) {
     yield* endpointRuntime.tunnelWanted.pipe(
       Stream.switchMap((wanted) =>
         Stream.fromEffectDrain(
-          Effect.suspend(() => {
+          Effect.gen(function* () {
+            if (tunnelWanted !== wanted) announced = null;
             tunnelWanted = wanted;
-            return wanted ? followInterfaces : syncListener;
+            yield* wanted ? openOnceNetworkIsUp : resolveConnectOnly.pipe(Effect.tap(announce));
           }),
         ),
       ),

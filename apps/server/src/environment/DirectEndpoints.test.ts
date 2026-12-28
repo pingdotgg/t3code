@@ -603,12 +603,12 @@ describe("DirectEndpoints over T3 Connect", () => {
 
       readable = true;
       interfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("20 seconds");
       expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
 
-      // The port was taken, so the next check tries again without a new address.
+      // The port was taken, so it tries again, and stops once the address is open.
       portFree = true;
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("40 seconds");
       expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
       yield* Queue.take(announced);
 
@@ -622,14 +622,14 @@ describe("DirectEndpoints over T3 Connect", () => {
       let online = false;
       yield* mockMetadata(() => online);
       let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
-        en0: virtualInterface("192.168.1.20"),
+        lo0: INTERFACES.lo0,
       };
       const { tunnelWanted, listened } = yield* makeLinked("darwin", undefined, {
         getInterfaces: () => interfaces,
         canListen: () => true,
       });
       yield* Queue.offer(tunnelWanted, true);
-      expect(yield* Queue.take(listened)).toEqual(["192.168.1.20"]);
+      expect(yield* Queue.take(listened)).toEqual([]);
 
       online = true;
       interfaces = INTERFACES;
