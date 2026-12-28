@@ -41,6 +41,7 @@ import {
   isPullRequestSummaryContext,
   previewAnnotationContextId,
   previewAnnotationContextLabel,
+  splitRegionComment,
   isIssueReferenceContext,
   pullRequestContextDisplayState,
   pullRequestContextKindLabel,
@@ -422,7 +423,8 @@ function previewAnnotationTooltip(
   resolve: MessageResolver,
 ): string {
   const lines = [annotation.pageTitle?.trim() || annotation.pageUrl];
-  if (annotation.comment.trim()) lines.push("", annotation.comment.trim());
+  const comment = splitRegionComment(annotation).text.trim();
+  if (comment) lines.push("", comment);
   const targets: string[] = [];
   const { elements, regions, strokes, styleChanges } = annotation;
   if (elements.length > 0) {
@@ -538,11 +540,7 @@ function PreviewAnnotationContextChip(props: {
     annotation.regions.length &&
     annotation.id.startsWith("file-comment-")
   ) {
-    // Older drafts and sent messages encode the crop location on the last line.
-    const location = annotation.comment.match(/(?:^|\n)(\[[^\n]*top-left \([^\n]+\])$/)?.[1];
-    const comment = location
-      ? annotation.comment.slice(0, -location.length).trimEnd()
-      : annotation.comment;
+    const { text: comment, location } = splitRegionComment(annotation);
     const save = (text: string) => {
       updateAnnotation({
         ...annotation,
@@ -583,7 +581,7 @@ function PreviewAnnotationContextChip(props: {
           >
             {props.screenshot?.previewUrl && (
               <img
-                className="mb-2 max-h-40 w-full rounded-md object-contain"
+                className="mx-auto mb-2 max-h-40 max-w-full rounded-md"
                 src={props.screenshot.previewUrl}
                 alt={gt`Annotated preview crop`}
               />

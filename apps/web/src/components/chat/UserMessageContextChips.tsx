@@ -58,7 +58,9 @@ import {
   isIssueReferenceContext,
   pullRequestContextDisplayState,
   pullRequestContextKindLabel,
+  previewAnnotationContextLabel,
   reviewCommentContextLabel,
+  splitRegionComment,
 } from "~/lib/composerContextRecords";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
@@ -235,6 +237,21 @@ function UserMessagePullRequestContextChip(props: {
   );
 }
 
+/** Labels of messages sent before the location was kept out of them still contain it. */
+function sentAnnotationLabel(
+  record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>,
+  resolve: MessageResolver,
+): string {
+  const annotation = {
+    id: record.annotationId,
+    comment: record.comment,
+    pageTitle: record.pageTitle,
+  };
+  return splitRegionComment(annotation).location
+    ? previewAnnotationContextLabel(annotation, resolve)
+    : record.label;
+}
+
 function UserMessagePreviewAnnotationDetails(props: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   image: ChatImageAttachment | null;
@@ -244,6 +261,10 @@ function UserMessagePreviewAnnotationDetails(props: {
   const messages = useMessages();
   const visibleElements = props.record.elements ?? [];
   const targetText = previewAnnotationTargetText(props.record, messages);
+  const comment = splitRegionComment({
+    id: props.record.annotationId,
+    comment: props.record.comment,
+  }).text;
   const pageLabel =
     props.record.pageTitle?.trim() || props.record.pageUrl || gt`Preview annotation`;
   return (
@@ -274,12 +295,12 @@ function UserMessagePreviewAnnotationDetails(props: {
         <div className="text-message-foreground text-xs font-medium" dir={textDirection(pageLabel)}>
           {pageLabel}
         </div>
-        {props.record.comment ? (
+        {comment ? (
           <div
             className="mt-1 whitespace-pre-wrap wrap-break-word text-sm"
-            dir={textDirection(props.record.comment)}
+            dir={textDirection(comment)}
           >
-            {props.record.comment}
+            {comment}
           </div>
         ) : null}
         <div className="mt-1 flex items-center gap-2 text-secondary-label text-3xs">
@@ -636,10 +657,12 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         record.kind === "preview-annotation" ? (
           <UserMessageContextPopover
             copyMarkdown={context.copyMarkdown}
-            accessibleLabel={context.m(msg`Preview annotation, ${{ label: record.label }}`)}
+            accessibleLabel={context.m(
+              msg`Preview annotation, ${{ label: sentAnnotationLabel(record, context.m) }}`,
+            )}
             kind="preview-annotation"
             icon={<MousePointerClickIcon />}
-            label={record.label}
+            label={sentAnnotationLabel(record, context.m)}
           >
             <UserMessagePreviewAnnotationDetails record={record} image={context.annotationImage} />
           </UserMessageContextPopover>

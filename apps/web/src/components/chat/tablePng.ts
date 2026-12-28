@@ -2,6 +2,7 @@ import { numberedListItems } from "@t3tools/shared/markdownClipboard";
 
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
+import { readableImage } from "~/lib/readableImage";
 import { textDirection } from "~/textDirection";
 
 /*
@@ -156,18 +157,6 @@ function inlineSvgPaint(
     const copy = target.children[i];
     if (child instanceof SVGElement && copy instanceof SVGElement)
       inlineSvgPaint(child, copy, getComputedStyle(child), style);
-  }
-}
-
-/** A cross-origin image would taint the canvas and fail the whole encode, so test it alone. */
-function isReadable(image: HTMLImageElement): boolean {
-  const probe = createCanvas(1, 1, "srgb");
-  try {
-    probe?.context.drawImage(image, 0, 0, 1, 1);
-    probe?.context.getImageData(0, 0, 1, 1);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -605,18 +594,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
 
   const visitImage = (image: HTMLImageElement, style: CSSStyleDeclaration, alpha: number) => {
     if (!image.complete || image.naturalWidth === 0) return;
-    // Desktop serves workspace assets from the server's origin, not the page's; the server
-    // answers with CORS headers, so a CORS load of the same URL can be drawn.
-    let source: Promise<CanvasImageSource | null> = Promise.resolve(image);
-    if (!isReadable(image)) {
-      const corsImage = new Image();
-      corsImage.crossOrigin = "anonymous";
-      corsImage.src = image.currentSrc || image.src;
-      source = corsImage.decode().then(
-        () => (isReadable(corsImage) ? corsImage : null),
-        () => null,
-      );
-    }
+    const source = readableImage(image);
     const rect = image.getBoundingClientRect();
     const inset = (side: "Top" | "Right" | "Bottom" | "Left") =>
       (Number.parseFloat(style[`border${side}Width`]) || 0) +
