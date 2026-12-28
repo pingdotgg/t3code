@@ -3077,6 +3077,36 @@ it.layer(
     }),
   );
 
+  it.effect("does not resend a missed query after a write from outside its viewers", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
+      yield* web;
+
+      process.emitData(query);
+      yield* publishPastOutputBudget(manager, process);
+      yield* manager.write({
+        threadId: input.threadId,
+        terminalId: input.terminalId,
+        data: "\u001b]11;rgb:0/0/0\u001b\\",
+      });
+
+      const recovered: TerminalAttachStreamEvent[] = [];
+      while (!recovered.some((event) => event.type === "snapshot")) {
+        recovered.push(...(yield* web));
+      }
+      process.emitData("done");
+      const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+      while (!recovered.some(isOutput("done"))) recovered.push(...(yield* web));
+      expect(recovered.some(isOutput(query))).toBe(false);
+    }),
+  );
+
   it.effect("does not resend queries a viewer missed while detached", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
