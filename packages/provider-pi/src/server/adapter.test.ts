@@ -2742,6 +2742,7 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakePi();
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const stderrRead = yield* Deferred.make<void>();
       const stderr = new TextEncoder().encode(
         "Error: This extension ctx is stale after session replacement.\nAPI_KEY=super-secret\n",
       );
@@ -2751,13 +2752,16 @@ describe("PiAdapter", () => {
             ChildProcessSpawner.makeHandle({
               ...child,
               exitCode: Deferred.await(exited),
-              stderr: Stream.fromEffect(Deferred.await(exited).pipe(Effect.as(stderr))),
+              stderr: Stream.make(stderr).pipe(
+                Stream.concat(Stream.fromEffectDrain(Deferred.succeed(stderrRead, undefined))),
+              ),
             }),
           ),
         ),
       );
       const { thread } = yield* openPi({ fake, spawner });
       const turn = yield* beginTurn(thread, fake);
+      yield* Deferred.await(stderrRead);
       yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
       yield* fake.closeStdout;
       const failed = yield* turn.awaitTerminal();
@@ -4141,36 +4145,40 @@ describe("PiRpc framing", () => {
 describe("PiRpc early process exit", () => {
   it.effect.each([
     {
-      name: "unknown error",
-      chunks: ["API_KEY=super-secret\n"],
-      closes: true,
-      expected: undefined,
+      name: "any other extension crash",
+      chunks: ["TypeError: super-secret\n    at /private/extension.js\nAPI_KEY=super-secret\n"],
+      expected: /Run pi in a terminal/,
     },
     {
-      name: "stale extension while another process holds stderr open",
+      name: "stale extension after session replacement",
       chunks: [
         "Error: This extension ctx is ",
         "stale after session replacement or reload.\r\n    at /private/extension.js\nAPI_KEY=super-secret\n",
       ],
-      closes: false,
       expected: /extension used an outdated session/,
     },
     {
       name: "a file blocking directory creation",
       chunks: ["Error: ENOTDIR: ", "not a directory, mkdir '/private/super-secret'"],
-      closes: true,
       expected: /could not create a directory/,
     },
-  ])("reports the exit code for $name without copying stderr", ({ chunks, closes, expected }) =>
+  ])("reports the exit code for $name without copying stderr", ({ chunks, expected }) =>
     Effect.gen(function* () {
       const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(1));
-      const stderr = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const stderrRead = yield* Deferred.make<void>();
       const spawner = ChildProcessSpawner.make(() =>
         Effect.succeed(
           makeFakeChildHandle({
             exitCode,
             exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
-            stderr: Stream.fromQueue(stderr),
+            stdout: Stream.fromEffectDrain(Deferred.await(stderrRead)),
+            // Never ends, as when an extension's child inherits the pipe.
+            stderr: Stream.fromIterable(
+              chunks.map((chunk) => new TextEncoder().encode(chunk)),
+            ).pipe(
+              Stream.concat(Stream.fromEffectDrain(Deferred.succeed(stderrRead, undefined))),
+              Stream.concat(Stream.never),
+            ),
           }),
         ),
       );
@@ -4181,16 +4189,13 @@ describe("PiRpc early process exit", () => {
         env: {},
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      for (const chunk of chunks) yield* Queue.offer(stderr, new TextEncoder().encode(chunk));
-      if (closes) yield* Queue.end(stderr);
       const error = yield* Queue.take(connection.events).pipe(Effect.flip);
       assert.deepInclude(error, {
         _tag: "PiRpcError",
         operation: "read",
         detail: "pi process exited with code 1",
       });
-      if (expected) assert.match(error.message, expected);
-      else assert.equal(error.message, "Pi RPC read failed: pi process exited with code 1.");
+      assert.match(error.message, expected);
       for (const secret of ["API_KEY", "super-secret", "/private", "extension ctx"]) {
         assert.notInclude(error.detail ?? "", secret);
         assert.notInclude(error.message, secret);
