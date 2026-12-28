@@ -2463,6 +2463,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       job.turn.tools.delete(job.toolId);
     });
 
+    // A job stopped by the agent's `cancel` call sends no report; that call's result is its last word.
+    const settleCancelled = Effect.fnUntraced(function* (
+      state: ThreadState,
+      name: string | undefined,
+      output: string,
+    ) {
+      if (name !== "cancel") return;
+      for (const id of state.scriptJobs.keys()) {
+        if (!output.includes(`Cancelled ${id}.`)) continue;
+        yield* settleScript(state, id, "interrupted");
+        state.pendingScriptDiscovery?.add(id);
+      }
+      yield* syncRosterAncestors(state);
+    });
+
     const stopScript = Effect.fn("OpenCode2Adapter.stopScript")(function* (
       state: ThreadState,
       id: string,
@@ -3857,6 +3872,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             files: event.data.content.flatMap((part) => (part.type === "file" ? [part] : [])),
             metadata: event.data.metadata,
           });
+          yield* settleCancelled(state, tool?.name, output);
           if (
             ![...state.imageJobs.values()].some(
               (job) => job.turn === turn && job.toolId === event.data.id,
@@ -4945,6 +4961,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   ),
                   metadata: part.state.metadata,
                 });
+                yield* settleCancelled(state, tool.name, textOf(part.state.content));
                 if (
                   ![...state.imageJobs.values()].some(
                     (job) => job.turn === turn && job.toolId === part.id,
