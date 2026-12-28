@@ -4850,6 +4850,40 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["usage update", "quiet period"] as const)(
+    "offers a released wake's reply once, and a later wake after its %s",
+    (end) =>
+      Effect.gen(function* () {
+        const acp = yield* openAcpHarness({
+          continuation: true,
+          flavor: {
+            enablePostSettleContinuation: true,
+            replyEndsWithUsageUpdate: end === "usage update",
+          },
+          runtime: { onPrompt: () => Effect.succeed(END_TURN) },
+        });
+        const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
+        const emit = (update: EffectAcpSchema.SessionUpdate) =>
+          acp.controller().emitSessionUpdate(update);
+        assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+        yield* emit(u.msg("The command "));
+        assert.lengthOf(acp.offers, 1);
+        yield* acp.offers[0]!.clearIfCurrent!();
+
+        for (const text of ["finished", " without ", "errors."]) yield* emit(u.msg(text));
+        yield* emit(u.tc("reply-tool", "ls", "execute", "completed"));
+        assert.lengthOf(acp.offers, 1);
+        assert.isFalse(yield* pendingWork);
+
+        if (end === "usage update") {
+          yield* emit({ sessionUpdate: "usage_update", used: 1, size: 100 });
+        } else yield* TestClock.adjust("3 minutes");
+        yield* emit(u.msg("A later wake."));
+        assert.lengthOf(acp.offers, 2);
+        assert.isTrue(yield* pendingWork);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
     Effect.gen(function* () {
       const childSessionId = "019f44a6-4820-7402-925d-bc862ee711dd";

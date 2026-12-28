@@ -3660,6 +3660,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         const continuationRequested = yield* Ref.make<false | "worker" | "provider">(false);
         const continuationGeneration = yield* Ref.make(0);
+        // When the last output of a released wake's reply arrived, while the rest of that reply is
+        // discarded. Offering a wake for each of its chunks would dispatch and store an event per chunk.
+        let discardedReplyAt: number | null = null;
+        const isDiscardingReply = Effect.gen(function* () {
+          if (discardedReplyAt === null) return false;
+          const now = yield* Clock.currentTimeMillis;
+          const ended = now - discardedReplyAt > Duration.toMillis(ACP_OPEN_REPLY_QUIET_LIMIT);
+          discardedReplyAt = ended ? null : now;
+          return !ended;
+        });
         const continuationPermit = yield* Semaphore.make(1);
         const continuationClosed = yield* Ref.make(false);
         // Quarantine stopped-run events so they cannot wake or attach to later runs.
@@ -4155,6 +4165,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const previousCarryover = yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
+              discardedReplyAt = null;
               agentBackgroundWork = null;
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
@@ -6810,7 +6821,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         sawWake = true;
                       }
                     }
-                    if (sawWake) yield* offerContinuationRun(sessionId, "worker");
+                    if (sawWake) {
+                      discardedReplyAt = null;
+                      yield* offerContinuationRun(sessionId, "worker");
+                    }
                   }),
                 );
               }
@@ -7706,6 +7720,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               if (yield* Ref.get(continuationClosed)) return Option.none();
               if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
+              if (yield* isDiscardingReply) return Option.none();
               if (yield* Ref.get(continuationRequested)) {
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
@@ -7761,13 +7776,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const dropBufferedWake = Effect.gen(function* () {
             if ((yield* Ref.get(continuationGeneration)) !== generation) return false;
             if (!(yield* Ref.get(continuationRequested))) return false;
-            yield* Ref.set(wakeBuffer, []);
-            return true;
+            const buffered = yield* Ref.getAndSet(wakeBuffer, []);
+            return { lastUpdate: buffered.at(-1)?.update.sessionUpdate };
           });
           const clearIfCurrent = () =>
             continuationPermit.withPermit(
               Effect.gen(function* () {
-                if (yield* dropBufferedWake) {
+                const dropped = yield* dropBufferedWake;
+                if (dropped) {
+                  const replyEnded = followsAgentWorkState
+                    ? agentWork?.state === "idle"
+                    : flavor.replyEndsWithUsageUpdate === true &&
+                      dropped.lastUpdate === "usage_update";
+                  if (!replyEnded) discardedReplyAt = yield* Clock.currentTimeMillis;
                   // A pending reply would offer this wake again on every poll; the next turn reads it.
                   for (const subagent of idleOutlivingSubagents.get(sessionId)?.values() ?? []) {
                     if (subagent.wakeTranscript === "pending") subagent.wakeTranscript = "retry";
@@ -7939,12 +7960,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               detachedAwaitedEnded,
             };
           }
+          const offerContinuation = acpPostSettleContinuationOfferEvidence(notification, flavor);
+          // Another background command finished, which is a wake of its own.
+          if (projectedDetachedUnawaitedTool && offerContinuation) discardedReplyAt = null;
+          if (yield* isDiscardingReply) {
+            return {
+              buffered: false,
+              offerContinuation: false,
+              stopProcessing: true,
+              detachedAwaitedEnded,
+            };
+          }
           if (!projectedDetachedUnawaitedTool) {
             yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
           }
           return {
             buffered: !projectedDetachedUnawaitedTool,
-            offerContinuation: acpPostSettleContinuationOfferEvidence(notification, flavor),
+            offerContinuation,
             stopProcessing: true,
             detachedAwaitedEnded,
           };
@@ -8139,6 +8171,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
+                discardedReplyAt = null;
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
                 return turnAttached;
               }),
@@ -8266,12 +8299,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               postSettleContinuationEnabled &&
               acpPostSettleContinuationOfferEvidence(notification, flavor)
             ) {
+              discardedReplyAt = null;
               yield* offerContinuationRun(notification.sessionId);
             }
             return;
           }
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
+              if (
+                update.sessionUpdate === "usage_update" &&
+                notification.sessionId === (yield* Ref.get(activeSessionId))
+              )
+                discardedReplyAt = null;
               // A reply can end before its continuation run starts; replay its end with its output.
               if (
                 update.sessionUpdate === "usage_update" &&
@@ -8338,6 +8377,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             if (update.sessionUpdate === "state_update") {
               agentWork = update;
+              if (update.state === "idle") discardedReplyAt = null;
               agentBackgroundWork = update.background ?? null;
               // An open turn publishes the roster when it completes.
               yield* refreshSettledBackgroundRoster(notification.sessionId);
@@ -8366,6 +8406,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 update.sessionUpdate === "user_message_chunk" ||
                 (update.sessionUpdate === "state_update" && update.state === "running"))
             ) {
+              if (yield* isDiscardingReply) return;
               yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               yield* offerContinuationRun(notification.sessionId);
               return;
@@ -12757,6 +12798,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const isAppOwnedWakeTurn = acpIsAppOwnedWakeTurn(turnInput.message);
             const continuationWasRequested = yield* continuationPermit.withPermit(
               Effect.gen(function* () {
+                discardedReplyAt = null;
                 const wasRequested = yield* Ref.get(continuationRequested);
                 const preserveBufferedContinuation = acpTurnStartShouldPreserveContinuation({
                   continuationRequested: wasRequested !== false,

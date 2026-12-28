@@ -10154,12 +10154,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       askingProviderThreadId === undefined
         ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
+    let wakeTarget: OrchestrationV2ProviderThread | undefined;
     if (
+      command.wakeProviderThreadId !== undefined &&
       activeProviderThread !== undefined &&
       projection.providerThreads.some(({ id }) => id === command.wakeProviderThreadId)
     ) {
       // A session the thread left can still become active again when its background work ends.
-      const target =
+      wakeTarget =
         activeProviderThread.providerInstanceId === modelSelection.instanceId
           ? activeProviderThread
           : rootProviderThreadsForProvider(
@@ -10167,7 +10169,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               modelSelection.instanceId,
               yield* readProviderThreadsRetiredByCompaction(projection),
             )[0];
-      if (target?.id !== command.wakeProviderThreadId) {
+      if (wakeTarget?.id !== command.wakeProviderThreadId) {
         yield* emit(
           events,
           command,
@@ -10326,11 +10328,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : modelSelection.instanceId === queueProviderThread.providerInstanceId
           ? queueProviderThread
-          : rootProviderThreadsForProvider(
+          : (wakeTarget ??
+            rootProviderThreadsForProvider(
               projection,
               modelSelection.instanceId,
               yield* readProviderThreadsRetiredByCompaction(projection),
-            )[0];
+            )[0]);
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));
@@ -11259,11 +11262,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const targetProviderThread =
       isProviderSwitch && !canResumeAcrossInstances
-        ? rootProviderThreadsForProvider(
+        ? (wakeTarget ??
+          rootProviderThreadsForProvider(
             projection,
             modelSelection.instanceId,
             yield* readProviderThreadsRetiredByCompaction(projection),
-          )[0]
+          )[0])
         : activeProviderThread;
     const providerSessionId =
       (canResumeAcrossInstances ? undefined : targetProviderThread?.providerSessionId) ??
