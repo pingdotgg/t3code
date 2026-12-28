@@ -914,9 +914,9 @@ interface NameSpellings {
 const isExclusionWord = (word: string) => word.startsWith("!") && Buffer.byteLength(word) > 3;
 
 /**
- * The query in each spelling the workspace's names use, the typed one first. Only the words
- * that find paths vary: every exclusion holds in every query, in each spelling, so a file one
- * query rejects cannot come back through another.
+ * The query in each spelling the workspace's names use; the typed spelling is kept only when
+ * names could be in it. Only the words that find paths vary: every exclusion holds in every
+ * query, in each spelling, so a file one query rejects cannot come back through another.
  */
 function querySpellings(query: string, names: NameSpellings): ReadonlyArray<string> {
   if (!NON_ASCII.test(query)) return [query];
@@ -934,7 +934,9 @@ function querySpellings(query: string, names: NameSpellings): ReadonlyArray<stri
       // Decomposing can make a short `!é` long enough to exclude; it stays the text it was.
       return isExclusionWord(spelled) ? word : spelled;
     });
-  return [...new Set([spell(undefined), ...forms.map(spell)])];
+  const typedInOneForm = query === query.normalize("NFC") || query === query.normalize("NFD");
+  const typed = forms.length === 0 || !typedInOneForm ? [spell(undefined)] : [];
+  return [...new Set([...typed, ...forms.map(spell)])];
 }
 
 /** Joins the results of one query in several spellings, closest match first. */
@@ -1033,7 +1035,7 @@ const scanDirectory = Effect.fnUntraced(function* (
   let composed = false;
   let decomposed = false;
   for (const child of children ?? []) {
-    if (NON_ASCII.test(child.name)) {
+    if (!(composed && decomposed) && NON_ASCII.test(child.name)) {
       composed ||= child.name !== child.name.normalize("NFD");
       decomposed ||= child.name !== child.name.normalize("NFC");
     }
@@ -1116,8 +1118,7 @@ function parseGlobQuery(query: string) {
   const filters: Array<(path: string) => boolean> = [];
   const fuzzy: string[] = [];
   for (const word of query.split(/\s+/).filter(Boolean)) {
-    // fff reads `!` plus fewer than three characters as ordinary text, not an exclusion.
-    if (word.startsWith("!") && word.length > 3) {
+    if (isExclusionWord(word)) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
       continue;
@@ -2483,10 +2484,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    const names: NameSpellings = {
-      composed: scanned.some((directory) => directory.names.composed),
-      decomposed: scanned.some((directory) => directory.names.decomposed),
-    };
+    let composed = false;
+    let decomposed = false;
+    for (const directory of scanned) {
+      composed ||= directory.names.composed;
+      decomposed ||= directory.names.decomposed;
+    }
+    const names: NameSpellings = { composed, decomposed };
     if (candidates.length === 0) {
       return { entries: candidates, linkPaths, names, indexComplete, scannedByDirectory };
     }

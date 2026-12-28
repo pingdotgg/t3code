@@ -667,6 +667,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("reads a one-syllable exclusion like fff when matching symlinked files", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-exclusion-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "target.txt", "");
+        yield* writeTextFile(cwd, "한.txt", "");
+        yield* fileSystem.symlink("target.txt", path.join(cwd, "keep.md"));
+        yield* fileSystem.symlink("target.txt", path.join(cwd, "각.md"));
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: `*.md !${"각".normalize("NFD")}`,
+          limit: 100,
+          kind: "file",
+        });
+        expect(result.entries.map((entry) => entry.path)).toEqual(["keep.md"]);
+      }),
+    );
+
     it.effect("finds a name saved in the other Unicode spelling and keeps exclusions", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-spelling-" });

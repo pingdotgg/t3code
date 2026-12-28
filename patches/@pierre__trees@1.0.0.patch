@@ -60,6 +60,42 @@ index b986a3c8568d68901f134d391d532fdb2a7b209e..f91b7438bf5291e0471907416a271f0a
  		const firstIsLarger = firstHalfMessage.length >= secondHalfMessage.length;
  		const firstCanBeSimple = priority === "equal" && !firstIsLarger;
  		const secondCanBeSimple = priority === "equal" && firstIsLarger;
+diff --git a/dist/model/FileTreeController.js b/dist/model/FileTreeController.js
+index 28da4587a441327b99815d25bccd6d899b4dcad4..2c90cc04fa23cb923beaf758999d423fb7e901b4 100644
+--- a/dist/model/FileTreeController.js
++++ b/dist/model/FileTreeController.js
+@@ -1028,13 +1028,21 @@ var FileTreeController = class FileTreeController {
+ 		}
+ 		this.#pruneStaleSearchCollapsedOverrides();
+ 		const searchValue = this.#searchValue;
++		// T3 Code: macOS keeps a name composed or decomposed as saved, so a query with two
++		// Unicode spellings matches a path holding either. Other queries compare once, as before.
++		const searchSpellings = /[^\x00-\x7f]/.test(searchValue) ? [...new Set([
++			searchValue,
++			searchValue.normalize("NFC"),
++			searchValue.normalize("NFD")
++		])] : [searchValue];
++		const matchesSearch = searchSpellings.length === 1 ? (path) => path.includes(searchValue) : (path) => searchSpellings.some((spelling) => path.includes(spelling));
+ 		const listedPaths = this.#getListedPaths();
+ 		const listedPathsLowerCase = this.#getListedPathsLowerCase();
+ 		const matchingPaths = [];
+ 		const matchingPathSet = /* @__PURE__ */ new Set();
+ 		let focusCandidate = null;
+ 		for (let index = 0; index < listedPaths.length; index += 1) {
+-			if (!listedPathsLowerCase[index].includes(searchValue)) continue;
++			if (!matchesSearch(listedPathsLowerCase[index])) continue;
+ 			const path = listedPaths[index];
+ 			matchingPaths.push(path);
+ 			matchingPathSet.add(path);
+@@ -1043,7 +1051,7 @@ var FileTreeController = class FileTreeController {
+ 		const knownDirectoryPaths = this.#getAllKnownDirectoryPaths();
+ 		const knownDirectoryPathsLowerCase = this.#getAllKnownDirectoryPathsLowerCase();
+ 		for (let index = 0; index < knownDirectoryPaths.length; index += 1) {
+-			if (!knownDirectoryPathsLowerCase[index].includes(searchValue)) continue;
++			if (!matchesSearch(knownDirectoryPathsLowerCase[index])) continue;
+ 			const path = knownDirectoryPaths[index];
+ 			if (matchingPathSet.has(path)) continue;
+ 			matchingPaths.push(path);
 diff --git a/dist/path-store/src/canonical.js b/dist/path-store/src/canonical.js
 index 1299bb259f0884e1d879ed2b479b1829f956e005..6251b9895d1fca5fad99176479c60e2198d78f8d 100644
 --- a/dist/path-store/src/canonical.js
