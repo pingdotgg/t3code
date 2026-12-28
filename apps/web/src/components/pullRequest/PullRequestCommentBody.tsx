@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import { useId, useRef, useState, type ComponentProps } from "react";
+import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -22,13 +23,12 @@ export function PullRequestCommentBody({
     setExpandedState(next);
   };
   const [overflowing, setOverflowing] = useState(false);
-  const clip = useRef<HTMLDivElement>(null);
   const id = useId();
+  const comment = useRef<HTMLDivElement>(null);
 
   return (
-    <div className={cn("min-w-0", className)}>
+    <div ref={comment} className={cn("min-w-0", className)}>
       <div
-        ref={clip}
         id={id}
         className={cn("relative", !expanded && "max-h-[240px] overflow-hidden")}
         onFocusCapture={() => setExpanded(true)}
@@ -58,8 +58,9 @@ export function PullRequestCommentBody({
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => {
-            if (expanded) clip.current?.scrollIntoView({ block: "nearest" });
-            setExpanded(!expanded);
+            if (!expanded) return setExpanded(true);
+            flushSync(() => setExpanded(false));
+            comment.current?.scrollIntoView({ block: "nearest" });
           }}
         >
           {expanded ? gt`Show less` : gt`Show full comment`}
