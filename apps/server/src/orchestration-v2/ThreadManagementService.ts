@@ -2098,7 +2098,9 @@ const make = Effect.gen(function* () {
     }
     const others = later.filter((run) => !turn.has(run.id));
     const compactions = others.filter((run) => isPlacementCompactionMessage(run.userMessageId));
-    // A message steered into the turn and read after the request supersedes it, as a user's Stop does.
+    // A message steered into the turn and read after the request supersedes it, as a user's Stop
+    // does. One that came after its run completed only ended the work left in the background.
+    const completed = new Set(runs.flatMap((run) => (run.status === "completed" ? [run.id] : [])));
     const { turnItems } = yield* getProjectThreadRecords(request, ["turnItems"], {
       turnItemRunIds: [...turn, ...compactions.map((run) => run.id)],
       turnItemTypes: ["user_message", "run_interrupt_request"],
@@ -2110,6 +2112,7 @@ const make = Effect.gen(function* () {
             item.completedAt !== null &&
             !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt)
           : item.type === "run_interrupt_request" &&
+            (item.runId === null || !completed.has(item.runId)) &&
             (item.message === RUN_STOPPED_BY_USER_REASON || item.message === FORCE_STOP_REASON),
       )
     )

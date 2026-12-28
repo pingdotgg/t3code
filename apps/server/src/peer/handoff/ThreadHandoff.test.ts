@@ -3692,7 +3692,14 @@ it.effect("Auto brings the project to an idle box that lacks it, for the next re
         () => Effect.sync(() => vi.unstubAllEnvs()),
       );
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(root, path.join(root, "box-state"), turns, [], {
+      // The original's clone there is another repository: its `main` is not the fork's.
+      const original = path.join(root, "original");
+      yield* git(root, ["clone", "--quiet", origin, original]);
+      const originalUrl = "https://github.com/company/handoff-app.git";
+      yield* git(original, ["remote", "set-url", "origin", originalUrl]);
+      yield* git(laptopRepo, ["remote", "set-url", "upstream", originalUrl]);
+      const projectsThere = [projectAt("project:original", original)];
+      const b = yield* serveBox(root, path.join(root, "box-state"), turns, projectsThere, {
         ...box,
         capabilities: { ...box.capabilities, delegatedWork: true },
       });

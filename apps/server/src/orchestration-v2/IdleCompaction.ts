@@ -1,4 +1,5 @@
 import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
@@ -190,10 +191,10 @@ export function idleCompactionWindow(
 }
 
 /**
- * Whether a client's "When you return" compaction came from a copy of the thread that is behind:
- * the thread is busy, or the run that ended last left a conversation that is small or still
- * cached, so an up-to-date client would have sent the message as is. Reads only that run, which a
- * dispatch always loads; a run without usage, such as a failed compaction, proves nothing.
+ * Whether a client's "When you return" compaction came from a stale copy of the thread: it is busy,
+ * or its last run left a conversation that is small or still cached. A run without usage proves
+ * nothing. `nextInstanceId` is null for another account placement picked: that account cannot read
+ * the old one's cache, so only the size counts.
  */
 export function isStaleReturnCompaction(
   {
@@ -203,6 +204,7 @@ export function isStaleReturnCompaction(
     providerTurns,
   }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts" | "providerTurns">,
   nowMs: number,
+  nextInstanceId: ProviderInstanceId | null,
 ): boolean {
   if (runs.some((run) => run.status === "queued" || isActiveRun(run))) return true;
   const latestRun = runs
@@ -232,6 +234,9 @@ export function isStaleReturnCompaction(
       undefined,
     );
   if (usage === undefined) return false;
+  if (nextInstanceId !== latestRun.providerInstanceId) {
+    return usage.usedTokens < COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS;
+  }
   if (usage.usedTokens < MIN_CONTEXT_TOKENS) return true;
   const availableAt = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
   return availableAt !== null && nowMs < availableAt;

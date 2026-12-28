@@ -4,6 +4,7 @@ import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/con
 import {
   isThreadMoveMessage,
   OrchestratorMcpFailure,
+  type OrchestratorMcpThreadImportInput,
   threadMoveMessageId,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -242,6 +243,9 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
       const cutThenRetry = Effect.fnUntraced(function* (
         handoffId: string,
         checkout: Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>,
+        work: Pick<OrchestratorMcpThreadImportInput, "bundle" | "scratch"> = {
+          bundle: { attachmentId: `pending-${handoffId}`, branch: null, tip: "a", snapshot: "b" },
+        },
       ) {
         const started = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
@@ -249,7 +253,7 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
         const move = {
           ...request,
           source: { ...source, handoffId },
-          bundle: { attachmentId: `pending-${handoffId}`, branch: null, tip: "a", snapshot: "b" },
+          ...work,
           workspace: () =>
             Ref.update(checkouts, (count) => count + 1).pipe(
               Effect.andThen(Deferred.succeed(started, undefined)),
@@ -285,11 +289,20 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
         code: "invalid_request",
         message: "Checking out submodule lib took too long.",
       });
-      const failed = yield* cutThenRetry("cut-fails", Effect.fail(failure));
-      assert.deepEqual(
-        failed.map((outcome) => outcome._tag === "Failure" && outcome.failure.message),
-        [failure.message, failure.message],
-      );
+      const folder = {
+        name: "login",
+        files: { attachmentId: "pending-files", commit: "a" },
+        checkouts: [],
+      };
+      for (const failed of [
+        yield* cutThenRetry("cut-fails", Effect.fail(failure)),
+        yield* cutThenRetry("cut-folder-fails", Effect.fail(failure), { scratch: { folder } }),
+      ]) {
+        assert.deepEqual(
+          failed.map((outcome) => outcome._tag === "Failure" && outcome.failure.message),
+          [failure.message, failure.message],
+        );
+      }
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

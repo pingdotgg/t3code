@@ -2,12 +2,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import {
-  CommandId,
-  MessageId,
-  type ProjectId,
-  type ProviderThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ProjectId, type ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -48,6 +43,7 @@ import {
   pickLeavesProfile,
   staysInProfile,
 } from "../placement/placementPick.ts";
+import { placementSwitchCompactionMessageId } from "../placement/placementMessages.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -294,7 +290,7 @@ const dispatchPlacementSwitchCompaction = Effect.fn(
     .dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`${command.commandId}:placement-switch-compact`),
-      messageId: MessageId.make(`placement-switch-compact:${command.commandId}`),
+      messageId: placementSwitchCompactionMessageId(command.commandId),
       threadId: command.threadId,
       modelSelection: from,
       text: IDLE_COMPACTION_TEXT,

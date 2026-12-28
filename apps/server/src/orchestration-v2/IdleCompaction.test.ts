@@ -1088,6 +1088,12 @@ describe("IdleCompactionService", () => {
     },
     { label: "the cache expired", usage: { idleMs: 80 * MINUTE_MS }, compacts: true },
     { label: "the last run reported no usage", usage: null, compacts: true },
+    {
+      label: "placement moves the next message off a warm account",
+      usage: { usedTokens: 150_000 },
+      messageId: "placement-switch-compact:send",
+      compacts: true,
+    },
   ] as const)("on return, when $label, compacting is $compacts", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -1165,11 +1171,13 @@ describe("IdleCompactionService", () => {
           ],
         });
         const stored = yield* projections.getThreadProjection(threadId);
-        expect(isStaleReturnCompaction(stored, NOW_MS)).toBe(!test.compacts);
+        const messageId = MessageId.make("messageId" in test ? test.messageId : "return-compact");
+        const next = "messageId" in test ? null : instanceId;
+        expect(isStaleReturnCompaction(stored, NOW_MS, next)).toBe(!test.compacts);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("return-compact"),
-          messageId: MessageId.make("return-compact"),
+          messageId,
           threadId,
           text: "/compact",
           attachments: [],

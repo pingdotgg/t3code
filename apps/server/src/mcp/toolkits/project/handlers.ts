@@ -943,15 +943,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           requested: yield* resolveRequestedProfile(settings, input),
           pinned: input.modelSelection !== undefined,
         });
+        const models = {
+          settings: defaults,
+          providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+            Effect.flatMap((registry) => registry.getProviders),
+          ),
+        };
         const modelSelection =
           input.modelSelection ??
           resolveNewThreadModelSelection({
-            defaultSelection: defaults.defaultModelSelection,
-            fallbackSelection: defaults.fallbackModelSelection,
-            providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-              Effect.flatMap((registry) => registry.getProviders),
+            defaultSelection: replaceHiddenModel(
+              models,
+              projectId ?? null,
+              defaults.defaultModelSelection,
             ),
-            settings: defaults,
+            fallbackSelection: replaceHiddenModel(
+              models,
+              projectId ?? null,
+              defaults.fallbackModelSelection,
+            ),
+            ...models,
             projectId: projectId ?? null,
             now: DateTime.toEpochMillis(yield* DateTime.now),
           }).selection;
@@ -1101,7 +1112,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   uploadOwner,
                 });
         // A moved thread keeps its group only where Thread groups is on.
-        const { group, scratch: _scratch, placementProfile: _placementProfile, ...moved } = input;
+        const { group, placementProfile: _placementProfile, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,

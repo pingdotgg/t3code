@@ -1139,7 +1139,19 @@ const make = Effect.gen(function* () {
             parentProjectId === undefined
               ? Effect.succeed([{ id: NO_PROJECT }])
               : repositoryHere(parentProjectId).pipe(
-                  Effect.flatMap(({ identity }) => projectsThere(scope, environmentId, identity)),
+                  Effect.flatMap(({ identity }) =>
+                    projectsThere(scope, environmentId, identity).pipe(
+                      // A launch starts from the remote's branch, which another fork has its own of.
+                      Effect.map((found) =>
+                        found.filter(
+                          ({ repositoryIdentity }) =>
+                            repositoryIdentity != null &&
+                            repositoryGroupingKeyOf(repositoryIdentity) ===
+                              repositoryGroupingKeyOf(identity),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
             canRunThere(scope, environmentId, runs),
           ],

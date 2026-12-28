@@ -248,6 +248,7 @@ import {
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import { delegateFailureHeld, PlacementBookRef } from "../placement/PlacementBook.ts";
+import { isPlacementSwitchCompaction } from "../placement/placementMessages.ts";
 import { placementProfileOfTags } from "@t3tools/shared/placement";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -9307,7 +9308,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // it syncs. The message it sends next goes out as it is.
     if (
       command.idleCompaction === "onReturn" &&
-      isStaleReturnCompaction(projection, DateTime.toEpochMillis(yield* DateTime.now))
+      isStaleReturnCompaction(
+        projection,
+        DateTime.toEpochMillis(yield* DateTime.now),
+        isPlacementSwitchCompaction(command.messageId) ? null : destination.instanceId,
+      )
     ) {
       yield* emit(
         events,
