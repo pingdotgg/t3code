@@ -1,9 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type ProviderInstanceId,
-  defaultInstanceIdForDriver,
-} from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ServerProvider,
   isProviderCheckoutInvestigationCapable,
@@ -36,14 +33,8 @@ export interface ScopedModelTarget {
   readonly settings: ServerSettings;
 }
 
-function subscriptionEmail({ auth }: ServerProvider, sameSlot: boolean) {
-  if (
-    auth.status !== "authenticated" ||
-    (!auth.subscriptionAccount && !sameSlot) ||
-    auth.endpoint ||
-    auth.endpointUnknown
-  )
-    return undefined;
+function accountEmail({ auth }: ServerProvider) {
+  if (auth.status !== "authenticated" || auth.endpoint || auth.endpointUnknown) return undefined;
   return auth.email?.trim().toLowerCase() || undefined;
 }
 
@@ -54,10 +45,10 @@ function sameAccount(a: ServerProvider, b: ServerProvider) {
   const sameId = a.instanceId === b.instanceId;
   if (!a.auth.subscriptionAccount && !b.auth.subscriptionAccount) return sameId;
   // Older servers omit the marker. They may confirm the same slot, never a different ID.
-  const sameSlot = sameId && a.auth.type === b.auth.type;
-  const email = subscriptionEmail(a, sameSlot);
-  const other = subscriptionEmail(b, sameSlot);
-  if (email !== other) return false;
+  const bothVerified = a.auth.subscriptionAccount && b.auth.subscriptionAccount;
+  if (!bothVerified && !(sameId && a.auth.type === b.auth.type)) return false;
+  const email = accountEmail(a);
+  if (email !== accountEmail(b)) return false;
   // A missing workspace can preserve an existing ID but cannot establish a new mapping.
   if (!email || !a.auth.workspaceId || !b.auth.workspaceId) return sameId;
   return a.auth.workspaceId === b.auth.workspaceId;
@@ -76,28 +67,16 @@ function matchingProviderInstance(
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === instanceId);
   if (!source || !currentDriver(source, from)) return undefined;
-  const candidates = to.providers.filter((provider) => sameAccount(source, provider));
-  // An exact ID only wins among enabled instances of the selected account.
-  const eligible = candidates.filter((provider) => {
-    if (provider.availability === "unavailable") return false;
-    const { instanceId, driver } = provider;
-    const { settings, projectId } = to;
-    // A named instance's settings can arrive after its catalog. Unknown is not disabled.
-    if (
-      !settings.providerInstances[instanceId] &&
-      instanceId !== defaultInstanceIdForDriver(driver)
-    ) {
-      return (
-        projectId === null ||
-        settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]?.enabled !==
-          false
-      );
-    }
-    return resolveReportedProviderEnabled(settings, projectId, provider);
-  });
-  const match =
-    eligible.length === 1 ? eligible[0] : eligible.find((p) => p.instanceId === instanceId);
-  return match && currentDriver(match, to) ? match : undefined;
+  const eligible = to.providers.filter(
+    (provider) =>
+      provider.availability !== "unavailable" &&
+      currentDriver(provider, to) &&
+      sameAccount(source, provider) &&
+      resolveReportedProviderEnabled(to.settings, to.projectId, provider),
+  );
+  return eligible.length === 1
+    ? eligible[0]
+    : eligible.find((provider) => provider.instanceId === instanceId);
 }
 
 /** Compare the model and all options in the destination's instance namespace. */
@@ -189,7 +168,6 @@ export function resolveScopedModelPatch(
     });
     if (
       !local ||
-      !resolveReportedProviderEnabled(settings, projectId, local) ||
       (textGeneration && textGeneratorForSelection(settings, local.instanceId)) ||
       (key === "reviewGuideModelSelection" && !isProviderCheckoutInvestigationCapable(local)) ||
       (model && !source.offersModel(settings, local, model, textGeneration))

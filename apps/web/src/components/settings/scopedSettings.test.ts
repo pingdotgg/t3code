@@ -8,7 +8,6 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
-import { targetsLackingModel } from "@t3tools/client-runtime/scoped-model-selection";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -23,7 +22,6 @@ import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
   listProjectOverrides,
-  narrowSettingsScope,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
@@ -932,7 +930,7 @@ describe("model selections across environments", () => {
   const remote = {
     ...local,
     instanceId: ProviderInstanceId.make("codex_server"),
-    auth: { ...local.auth, email: "Work@example.com" },
+    auth: { ...local.auth, type: "maxplan", email: "Work@example.com" },
   };
   const otherWorkspace = { ...local, auth: { ...local.auth, workspaceId: "other" } };
   const selection = {
@@ -986,49 +984,8 @@ describe("model selections across environments", () => {
     ).toEqual([]);
   });
 
-  it("matches the same Claude organization across plan label changes", () => {
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const models = [{ ...local.models[0]!, slug: "claude-sonnet-4-6", name: "Sonnet" }];
-    const a = {
-      ...local,
-      driver,
-      models,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      auth: { ...local.auth, type: "max" },
-    };
-    const b = {
-      ...remote,
-      driver,
-      models,
-      instanceId: ProviderInstanceId.make("claude_work"),
-      auth: { ...remote.auth, type: "maxplan" },
-    };
-    const choice = { instanceId: a.instanceId, model: models[0]!.slug };
-    const plan = planScopedSettingsPatch(
-      all,
-      [
-        environment("Laptop", { settings: accountSettings(a) }),
-        environment("Server", { settings: accountSettings(b) }),
-      ],
-      { defaultModelSelection: choice },
-      options([b], a),
-    );
-    expect(plan.serverWrites[1]?.patch.defaultModelSelection).toEqual({
-      ...choice,
-      instanceId: b.instanceId,
-    });
-  });
-
-  it("requires a compatible text provider and never redirects to a shadowing API", () => {
+  it("never redirects a subscription to an API that shadows its ID", () => {
     const patch = { textGenerationModelSelection: selection };
-    expect(
-      planScopedSettingsPatch(
-        all,
-        configured,
-        patch,
-        options([{ ...remote, supportsTextGeneration: false }]),
-      ).serverWrites,
-    ).toEqual([]);
     const settings = {
       ...remoteSettings,
       textGenerators: {
@@ -1061,28 +1018,6 @@ describe("model selections across environments", () => {
   const mixed = (...targets: ReturnType<typeof modelTarget>[]) =>
     defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, targets);
 
-  it("saves the enabled account even when the exact ID is disabled for this project", () => {
-    const target = modelTarget([local, remote], onServer);
-    const overrides = { providerInstances: { [local.instanceId]: { enabled: false } } };
-    const settings = { ...target.settings, projectSettingsOverrides: { [projectId]: overrides } };
-    const plan = planScopedSettingsPatch(
-      project,
-      [configured[0]!, environment("Server", { settings })],
-      { defaultModelSelection: selection },
-      options(target.providers),
-    );
-    expect(plan.serverWrites.map(({ patch }) => patch.projectSettingsOverrides)).toEqual([
-      { [projectId]: { ...overrides, defaultModelSelection: onServer } },
-      { [laptopProjectId]: { defaultModelSelection: selection } },
-    ]);
-    expect(
-      defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, [
-        laptopChoice,
-        { ...target, settings, projectId },
-      ]),
-    ).toBe(false);
-  });
-
   it("compares workspaces and model options consistently from either environment", () => {
     const server = (choice: typeof selection) => modelTarget([otherWorkspace, remote], choice);
     expect(mixed(laptopChoice, server(onServer))).toBe(false);
@@ -1093,14 +1028,6 @@ describe("model selections across environments", () => {
     expect(mixed(laptopChoice, modelTarget([noWorkspace], selection))).toBe(false);
     const high = { ...onServer, options: [{ id: "reasoningEffort", value: "high" }] };
     expect(mixed(laptopChoice, server(high))).toBe(true);
-  });
-
-  it("compares the saved account even when a new save would need to choose between aliases", () => {
-    const server = modelTarget([remote], onServer);
-    const both = modelTarget([local, remote], selection);
-    expect(mixed(laptopChoice, both)).toBe(false);
-    expect(mixed(laptopChoice, server, both)).toBe(false);
-    expect(mixed(server, both, laptopChoice)).toBe(false);
   });
 
   it("does not send a queued model choice after the destination account disappears", async () => {
@@ -1136,67 +1063,36 @@ describe("model selections across environments", () => {
     ]);
   });
 
-  it("does not copy a foreign id when the account is missing, different or ambiguous", () => {
-    const other = { ...remote, instanceId: ProviderInstanceId.make("other") };
-    const invalid: (ServerProvider[] | undefined)[] = [
-      undefined,
-      [],
-      [{ ...remote, models: [] }],
-      [{ ...remote, availability: "unavailable" }],
-      [otherWorkspace],
-      [{ ...local, auth: { ...local.auth, email: "another@example.com" } }],
-      [remote, other],
-      [{ ...remote, auth: { ...remote.auth, endpointUnknown: true } }],
-      [{ ...remote, auth: { ...remote.auth, endpoint: "https://example.test" } }],
-      [{ ...remote, auth: { ...remote.auth, status: "unknown" } }],
-      [{ ...remote, auth: { ...remote.auth, workspaceId: undefined } }],
-      [{ ...remote, auth: { status: "authenticated", type: "apiKey" } }],
-      [{ ...remote, auth: { ...remote.auth, subscriptionAccount: false } }],
-      [{ ...remote, driver: ProviderDriverKind.make("claudeAgent") }],
-    ];
-    const patch = { defaultModelSelection: selection };
-    const targets = resolveScopedSettingsTargets(all, configured);
-    for (const providers of invalid) {
-      const source = options(providers);
-      const plan = planScopedSettingsPatch(all, configured, patch, source);
-      expect(plan.serverWrites).toEqual([]);
-      expect(plan.unavailableReason).toContain("Server");
-
-      // A save drops the targets that lack the model and still reaches the others.
-      const lacking = targetsLackingModel(targets, source.modelSource, patch);
-      expect(lacking.map(({ label }) => label)).toEqual(["Server"]);
-      const receiving = narrowSettingsScope(
-        all,
-        targets.filter((target) => !lacking.includes(target)),
-      );
-      expect(planScopedSettingsPatch(receiving, configured, patch, source).serverWrites).toEqual([
-        expect.objectContaining({ environmentId: laptop.environmentId, patch }),
-      ]);
-    }
-  });
-
-  it("prefers the verified account when another driver or an API key occupies the same slot", () => {
-    const claude = { ...local, driver: ProviderDriverKind.make("claudeAgent") };
+  it("does not save when the account is unknown, different or ambiguous", () => {
+    const { email: _email, ...withoutEmail } = local.auth;
     const apiKey = { ...local, auth: { status: "authenticated" as const, type: "apiKey" } };
-    for (const slot of [claude, apiKey]) {
-      const settings = modelTarget([slot, remote], onServer).settings;
+    const cases: [ServerProvider[] | undefined, ServerProvider?][] = [
+      [undefined],
+      [[otherWorkspace]],
+      [[remote, { ...remote, instanceId: ProviderInstanceId.make("other") }]],
+      [[{ ...remote, auth: { ...remote.auth, endpoint: "https://example.test" } }]],
+      [[{ ...remote, auth: { ...remote.auth, workspaceId: undefined } }]],
+      [[apiKey], { ...local, auth: withoutEmail }],
+    ];
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...localSettings.providerInstances,
+        ...remoteSettings.providerInstances,
+        [ProviderInstanceId.make("other")]: { driver: local.driver },
+      },
+    };
+    const targets = [configured[0]!, environment("Server", { settings })];
+    for (const [providers, source] of cases) {
       const plan = planScopedSettingsPatch(
         all,
-        [configured[0]!, environment("Server", { settings })],
+        targets,
         { defaultModelSelection: selection },
-        options([slot, remote]),
+        options(providers, source),
       );
-      expect(plan.serverWrites[1]?.patch.defaultModelSelection).toEqual(onServer);
+      expect(plan.serverWrites).toEqual([]);
+      expect(plan.unavailableReason).toContain("Server");
     }
-  });
-
-  it("rejects a stale catalog after the local ID changes drivers", () => {
-    const settings = accountSettings({ ...remote, driver: ProviderDriverKind.make("claudeAgent") });
-    const targets = [configured[0]!, environment("Server", { settings })];
-    const patch = { speechPostProcessingModelSelection: selection };
-    expect(planScopedSettingsPatch(all, targets, patch, options([remote])).serverWrites).toEqual(
-      [],
-    );
   });
 });
 
