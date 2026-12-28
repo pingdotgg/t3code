@@ -349,6 +349,38 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
     );
   });
 
+  it.effect("leaves no account's id with a token it no longer uses", () => {
+    const later = Story.Device.ios("ios-plain", { label: "iPad", pushToken: "push-later" });
+    const bob = Story.User.ref("user_on_postgres");
+    const phone = Story.Device.ios("ios-bob", { label: "Bob's phone", pushToken: "push-bob" });
+    const holders = (label: string, expected: Record<string, string>) =>
+      Story.expect(label, ({ ctx }) =>
+        Effect.forEach(["push-card", "push-plain", "push-later", "push-bob"], (token) =>
+          ctx.activity
+            .tokenHolder({ platform: "ios", kind: "push", token })
+            .pipe(Effect.map((holder) => (holder?.userId ? [[token, holder.userId]] : []))),
+        ).pipe(Effect.map((found) => expect(Object.fromEntries(found.flat())).toEqual(expected))),
+      );
+    return story(
+      ...setUp,
+      Story.Activity.moveAccountsTo("objects"),
+      Story.advance("1 second"),
+      Story.User.registerDevice(alice, later),
+      Story.ok(),
+      Story.User.registerDevice(bob, phone),
+      Story.ok(),
+      holders("only tokens an object may send to name an account", {
+        "push-card": alice.userId,
+        "push-later": alice.userId,
+      }),
+      Story.Webhook.clerk({ type: "user.deleted", data: { id: alice.userId } }),
+      Story.ok(),
+      Story.cron(),
+      Story.Activity.sendDue(),
+      holders("a deleted account is gone", {}),
+    );
+  });
+
   it.effect("refuses proofs that a machine's previous account may have used", () => {
     const bob = Story.User.ref("user_next_owner");
     return story(

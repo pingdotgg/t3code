@@ -141,7 +141,10 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     readAccount: ({ userId }) => call("read-account", userId, (account) => account.read()),
     claimToken: Effect.fnUntraced(function* ({ token, ...claim }) {
       const digest = yield* tokenDigest(token.platform, token.kind, token.token);
-      return yield* tokenOwners.run(digest, PushTokenOwnerStore.claim(claim));
+      return yield* tokenOwners.run(
+        digest,
+        PushTokenOwnerStore.claim({ holder: PushTokenOwnerStore.NO_OBJECT, ...claim }),
+      );
     }),
   });
 

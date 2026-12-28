@@ -106,12 +106,9 @@ const make = Effect.gen(function* () {
       );
     }),
     devicesChanged: Effect.fnUntraced(function* (userIds) {
-      const copied = userIds.filter(covers);
-      if (copied.length === 0) return;
-      yield* inBackground(
-        "recording a device change",
-        outbox.recordDeviceChange({ userIds: copied }),
-      );
+      if (userIds.length === 0) return;
+      // Also while the shadow is off, or accounts copied earlier would hold old devices later.
+      yield* inBackground("recording a device change", outbox.recordDeviceChange({ userIds }));
     }),
   });
 });

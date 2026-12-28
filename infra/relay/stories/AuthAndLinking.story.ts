@@ -1,14 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -554,13 +556,15 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     const box = Story.Host.ref("env-list");
     return story(
       Story.User.exists(owner),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [] }),
       Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
       Story.ok(),
       Story.User.listHostRequests(owner),
       Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
       Story.User.listHostRequests(owner),
-      Story.ok(),
-      Story.expect("two polls share one lookup", ({ ctx }) => {
+      Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
+      Story.expect("every poll shares one lookup, with or without a request", ({ ctx }) => {
         expect(ctx.identity.emailLookups).toEqual([owner.userId]);
         ctx.identity.users.set(owner.userId, { primaryEmail: null, verifiedEmails: [] });
       }),
@@ -568,12 +572,177 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       Story.status(404),
       Story.User.rejectHostRequest(owner, box),
       Story.status(404),
-      Story.advance("10 minutes"),
+
+      // Account deletion clears the stored digests, but not Cloudflare's copy.
+      Story.do("clear the stored digests", ({ ctx }) =>
+        Effect.promise(() => ctx.db.delete(RelaySchema.relayHostRequestAddresses)),
+      ),
       Story.User.listHostRequests(owner),
       Story.ok({ requests: [] }),
-      Story.expect("both decisions and the next poll use live addresses", ({ ctx }) => {
-        expect(ctx.identity.emailLookups).toHaveLength(4);
-      }),
+    );
+  });
+
+  it.effect("finds a request among more than the shared list remembers", () => {
+    const owner = Story.User.ref("user_flooded", { email: "owner@example.test" });
+    const other = Story.User.ref("user_other", { email: "other@example.test" });
+    return story(
+      Story.User.exists(owner),
+      Story.User.exists(other),
+      Story.do("file 2,001 requests for other addresses", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db.execute(sql`insert into relay_host_requests
+            (request_id, environment_id, environment_public_key, host_key_thumbprint, address_digest,
+             managed_tunnels_enabled, reported_json, status, created_at, last_seen_at, expires_at)
+            select 'flood-' || i, 'env-' || i, 'key', 'thumbprint-' || i, 'digest-' || i,
+              true, '{}', 'pending', '2026', '2026', '2099' from generate_series(1, 2001) i`),
+        ),
+      ),
+      Story.Host.requestEnrollment(Story.Host.ref("env-flooded"), { hostName: "box" }),
+      Story.ok(),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ reported: { hostName: "box" } }] }),
+      Story.User.listHostRequests(other),
+      Story.ok({ requests: [] }),
+    );
+  });
+
+  describe("remembering which addresses have requests", () => {
+    const address = "owner@example.test";
+    const waiting = HostRequests.hostRequestAddressDigest(address);
+    const listActive = Effect.fnUntraced(
+      function* (digest: string) {
+        const store = yield* HostRequests.HostRequestStore;
+        const rows = yield* store.listActive([digest], DateTime.formatIso(yield* DateTime.now));
+        return rows.length;
+      },
+      Effect.orElseSucceed(() => "failed" as const),
+    );
+    /** Counts the shared reads, and lets a story fail or hold them. */
+    const interceptRefreshes = (
+      ctx: Story.StoryState["ctx"],
+      before: (refresh: number) => Promise<unknown>,
+    ) => {
+      const query = ctx.pg.query.bind(ctx.pg);
+      const seen = { refreshes: 0 };
+      ctx.pg.query = async (text, ...rest) => {
+        if (text.startsWith('select "address_digest" from "relay_host_requests"')) {
+          seen.refreshes += 1;
+          await before(seen.refreshes);
+        }
+        return query(text, ...rest);
+      };
+      return seen;
+    };
+
+    it.effect("lets one cold poll refresh without failing the others", () =>
+      story(
+        Story.Host.requestEnrollment(Story.Host.ref("env-cold-polls"), { address }),
+        Story.ok(),
+        Story.do("poll at once, with the first refresh failing", ({ ctx }) =>
+          Effect.gen(function* () {
+            const seen = interceptRefreshes(ctx, async (refresh) => {
+              if (refresh === 1) throw new Error("connection lost");
+            });
+            const pollAtOnce = ctx.run(
+              Effect.forEach([waiting, waiting, "someone else", waiting], listActive, {
+                concurrency: "unbounded",
+              }),
+            );
+            expect(yield* pollAtOnce).toEqual(["failed", 1, 0, 1]);
+            expect(seen.refreshes).toBe(1);
+            expect(yield* pollAtOnce).toEqual([1, 1, 0, 1]);
+            expect(seen.refreshes).toBe(2);
+          }),
+        ),
+      ),
+    );
+
+    it.effect(
+      "never runs two refreshes at once, however slow one is or how many requests come",
+      () => {
+        const box = Story.Host.ref("env-slow-refresh");
+        const signal = () => {
+          let fire!: () => void;
+          const fired = new Promise<void>((resolve) => {
+            fire = resolve;
+          });
+          return { fire, fired };
+        };
+        let seen = { refreshes: 0 };
+        let hold:
+          | { started: ReturnType<typeof signal>; finish: ReturnType<typeof signal> }
+          | undefined;
+        let slowPoll: Fiber.Fiber<number | "failed"> | undefined;
+        let finishSlowPoll = () => {};
+
+        const startSlowPoll = Story.do("start a poll whose refresh hangs", ({ ctx }) =>
+          Effect.gen(function* () {
+            const { started, finish } = (hold = { started: signal(), finish: signal() });
+            finishSlowPoll = finish.fire;
+            slowPoll = yield* ctx
+              .run(listActive(waiting))
+              .pipe(PGliteRelayDb.onSeparateConnection, Effect.forkDetach);
+            yield* Effect.promise(() => started.fired);
+          }),
+        );
+        const pollExpecting = (refreshes: number) =>
+          Story.do(`poll, expecting ${refreshes} refreshes so far`, ({ ctx }) =>
+            Effect.gen(function* () {
+              expect(yield* ctx.run(listActive(waiting))).toBe(1);
+              expect(seen.refreshes).toBe(refreshes);
+            }),
+          );
+        const requestAgainWhileSlow = [
+          Story.Host.requestEnrollment(box, { address }),
+          Story.ok(),
+          pollExpecting(1),
+          Story.advance("3 seconds"),
+          pollExpecting(1),
+        ];
+        return story(
+          Story.Host.requestEnrollment(box, { address }),
+          Story.ok(),
+          Story.do("watch refreshes", ({ ctx }) =>
+            Effect.sync(() => {
+              seen = interceptRefreshes(ctx, async () => {
+                const held = hold;
+                hold = undefined;
+                held?.started.fire();
+                await held?.finish.fired;
+              });
+            }),
+          ),
+          startSlowPoll,
+          ...requestAgainWhileSlow,
+          ...requestAgainWhileSlow,
+          ...requestAgainWhileSlow,
+
+          // It may have missed those requests, so the next poll reads again, though the shortest
+          // lifetime of 10 seconds is not up. That result is kept.
+          Story.do("let it finish", () =>
+            Effect.gen(function* () {
+              finishSlowPoll();
+              expect(yield* Fiber.join(slowPoll!)).toBe(1);
+            }),
+          ),
+          pollExpecting(2),
+          pollExpecting(2),
+
+          Story.advance("15 seconds"),
+          startSlowPoll,
+          pollExpecting(3),
+          Story.do("cancel it", () => Fiber.interrupt(slowPoll!)),
+          pollExpecting(4),
+
+          // A stopped Worker request never releases, so its turn runs out.
+          Story.advance("15 seconds"),
+          startSlowPoll,
+          pollExpecting(5),
+          Story.advance("15 seconds"),
+          pollExpecting(6),
+          Story.do("end the stopped poll", () => Fiber.interrupt(slowPoll!)),
+        );
+      },
     );
   });
 });

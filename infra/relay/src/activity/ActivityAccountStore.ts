@@ -173,9 +173,15 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
           proof_jtis: encodeStrings(thread.proofJtis),
           previous_proof_jtis: encodeStrings(thread.previousProofJtis),
         });
-        // In shadow a thread this object already has is at least as new, so it only fills gaps.
+        // In shadow, a thread this object already has is usually at least as new. It is older when
+        // nobody was to be told about its last publish, or when its machine left and came back.
         yield* copy.mode === "shadow"
-          ? sql`INSERT OR IGNORE INTO threads ${row}`
+          ? sql`
+              INSERT INTO threads ${row}
+              ON CONFLICT DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+                WHERE excluded.updated_at > threads.updated_at
+                  OR (excluded.updated_at = threads.updated_at AND threads.state = 'null')
+            `
           : sql`INSERT OR REPLACE INTO threads ${row}`;
       }
       yield* sql`DELETE FROM devices`;

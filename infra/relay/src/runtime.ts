@@ -90,7 +90,7 @@ const layerRelayApi = Layer.mergeAll(
 
 /**
  * Full relay domain runtime. What it still needs are its external boundaries: the database, identity
- * provider, HTTP, Cloudflare tunnels and DNS, email, queues, and the Durable Objects.
+ * provider, HTTP, Cloudflare tunnels and DNS, email, queues, the shared cache, and the Durable Objects.
  */
 export const layerRelayRuntime = Layer.empty.pipe(
   Layer.provideMerge(MobileRegistrations.layer),
