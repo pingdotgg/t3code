@@ -13,6 +13,8 @@ import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 
 export interface MarkdownFileLinkMeta {
+  /** The path as authored before resolving it against the link's base directory. */
+  sourcePath: string;
   filePath: string;
   workspaceLookupPath: string | null;
   targetPath: string;
@@ -148,6 +150,7 @@ function resolveMarkdownFileLinkMetaUncached(
     position: { path, ...lines },
   } = resolved;
   return {
+    sourcePath,
     filePath: path,
     targetPath,
     displayPath: formatWorkspaceRelativePath(targetPath, cwd),

@@ -571,11 +571,15 @@ function fileLinkPaths(
  */
 function latestTurnChangingLinkedFile(
   paths: ReturnType<typeof fileLinkPaths>,
+  target: MessageLinkTarget,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
   threadRef: ScopedThreadRef,
   diffRef: ScopedThreadRef,
 ) {
-  const path = paths?.relativePath ?? paths?.fullPath;
+  const path =
+    target.kind === "file" && isAbsolutePath(target.path)
+      ? paths?.fullPath
+      : (paths?.relativePath ?? paths?.fullPath);
   return path == null
     ? null
     : findLatestTurnChangingFile(
@@ -629,7 +633,8 @@ function threadLinkMenusJson(
       target,
       paths && {
         ...paths,
-        changed: latestTurnChangingLinkedFile(paths, checkpoints, threadRef, diffRef) !== null,
+        changed:
+          latestTurnChangingLinkedFile(paths, target, checkpoints, threadRef, diffRef) !== null,
       },
     );
     if (ids.length === 0) continue;
@@ -678,6 +683,7 @@ function runLinkMenuAction(
           threadWorkspaceRoot(threadRef),
           environmentHomeDirectory(threadRef.environmentId),
         ),
+        target,
         appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(diffRef)),
         threadRef,
         diffRef,

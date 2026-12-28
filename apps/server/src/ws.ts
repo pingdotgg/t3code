@@ -4449,7 +4449,12 @@ const layerWsRpc = (
                     ),
                   ));
             if (cwd !== undefined) {
-              const scanCwd = yield* projectService.workspaceScanDirectory(cwd);
+              const scanCwd = yield* thread === undefined
+                ? projectService.workspaceScanDirectory(cwd)
+                : threadWorktreeDirectory(thread).pipe(
+                    Effect.map((effective) => effective ?? cwd),
+                    Effect.flatMap(projectService.workspaceScanDirectory),
+                  );
               yield* Effect.forEach(
                 (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
                 (provider) =>
@@ -4934,6 +4939,9 @@ const layerWsRpc = (
                 workingDirectory === undefined ||
                 isHostPath(resource.path)
               ) {
+                return yield* fromCheckout;
+              }
+              if ((yield* threadWorktreeDirectory(thread.thread)) === worktreePath) {
                 return yield* fromCheckout;
               }
               // Named from the checkout, so a link in its place cannot lead out of it.

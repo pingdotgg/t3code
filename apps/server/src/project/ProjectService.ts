@@ -575,7 +575,11 @@ export const make = Effect.gen(function* () {
         const threads = [...snapshot.threads, ...snapshot.archivedThreads].filter(
           ({ workingDirectory }) => folder === cwd || workingDirectory === cwd,
         );
-        if (present) return threads.length === 0 ? cwd : folder;
+        if (present) {
+          if (threads.length > 0) return folder;
+          if (folder === path.dirname(folder)) return cwd;
+          continue;
+        }
         const thread = threads.find(({ branch }) => branch !== null);
         if (thread === undefined) return cwd;
         return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;

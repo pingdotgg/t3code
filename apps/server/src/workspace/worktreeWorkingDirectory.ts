@@ -82,7 +82,9 @@ export const existingWorktreeWorkingDirectory = Effect.fn("existingWorktreeWorki
     if (folder === undefined) return undefined;
     const store = yield* TaskFolderStore.TaskFolderStore;
     const taskFolder = yield* store.findContaining(input.worktreePath);
-    return taskFolder?.projectIsWorktree === false ? undefined : folder;
+    return taskFolder?.projectIsWorktree === false && taskFolder.projectPath === input.worktreePath
+      ? undefined
+      : folder;
   },
 );
 

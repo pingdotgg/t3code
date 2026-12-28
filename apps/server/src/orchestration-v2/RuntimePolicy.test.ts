@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
+import * as Path from "effect/Path";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -24,6 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { existingWorktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -353,6 +355,37 @@ it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
         { folders: ["/worktrees/task/tracked/api"], roots: ["/worktrees/task/tracked/api"] },
       );
     }),
+  );
+
+  it.effect("keeps a nested repository's subfolder inside a plain task folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "runtime-policy-plain-" });
+      const repository = path.join(root, "shop", "api");
+      const project = path.join(repository, "ios");
+      const taskRoot = path.join(root, "task");
+      const worktree = path.join(taskRoot, "api");
+      yield* fileSystem.makeDirectory(project, { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(worktree, "ios"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(repository, ".git"), "gitdir: /tmp/plain");
+
+      const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+      yield* taskFolders.put({
+        root: taskRoot,
+        projectId,
+        projectRoot: path.join(root, "shop"),
+        anchor: root,
+        projectPath: taskRoot,
+        projectIsWorktree: false,
+        repositories: [],
+      });
+
+      assert.equal(
+        yield* existingWorktreeWorkingDirectory({ projectRoot: project, worktreePath: worktree }),
+        path.join(worktree, "ios"),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
 

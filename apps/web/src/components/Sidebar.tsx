@@ -1,4 +1,5 @@
 import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -17,7 +18,6 @@ import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import {
@@ -3350,11 +3350,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Asked for while the menu is open: Safari refuses a copy that waits for the server.
         const taskFolder = draftTaskFolderAtom(session, draftProject);
         const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
+        const taskFolderResult = taskFolder
+          ? await executeAtomQuery(appAtomRegistry, taskFolder, {
+              reportFailure: false,
+              reportDefect: false,
+            })
+          : null;
+        const draftPath =
+          (taskFolderResult?._tag === "Success"
+            ? taskFolderResult.value.workingDirectory
+            : undefined) ?? workspacePath;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildDraftActionMenuItems(
               {
-                hasPath: Boolean(workspacePath),
+                hasPath: Boolean(draftPath),
                 hasBranch: Boolean(session.branch),
                 hasProject: projectGroup != null,
               },
@@ -3364,9 +3374,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             source,
           ),
         );
-        const draftPath =
-          (taskFolder && AsyncResult.getOrElse(appAtomRegistry.get(taskFolder), () => null))
-            ?.workingDirectory ?? workspacePath;
         releaseTaskFolder?.();
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {

@@ -18,7 +18,12 @@ import {
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  isHostPath,
+  isWindowsDrivePath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -1240,7 +1245,9 @@ function useChatMarkdownState(
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
     const found = findLatestTurnChangingFile(
       readThreadCheckpointSummaries(threadRef),
-      fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath,
+      isAbsolutePath(fileLinkMeta.sourcePath)
+        ? fileLinkMeta.filePath
+        : (fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath),
       readThreadShell(threadRef),
     );
     if (found === null) return null;

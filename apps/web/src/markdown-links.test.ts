@@ -52,8 +52,14 @@ describe("relative links inside a rendered host file", () => {
     const inline = resolveInlineCodeFileLinkMeta("Makefile:12", "/repo", "/tmp/report");
     expect(inline).toMatchObject({ filePath: "/tmp/report/Makefile", line: 12 });
     expect(resolveMarkdownFileLinkMeta("src/main.ts", "/repo", "/repo/docs")).toMatchObject({
+      sourcePath: "src/main.ts",
       filePath: "/repo/docs/src/main.ts",
       workspaceRelativePath: "docs/src/main.ts",
+    });
+    expect(resolveMarkdownFileLinkMeta("/repo/src/main.ts", "/repo")).toMatchObject({
+      sourcePath: "/repo/src/main.ts",
+      filePath: "/repo/src/main.ts",
+      workspaceRelativePath: "src/main.ts",
     });
   });
 });

@@ -6,12 +6,13 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -36,6 +37,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -929,6 +931,7 @@ it.effect("repairs a project whose folder is on a disconnected drive, not one it
       title: "Mapped drive",
       workspaceRoot: root,
     });
+
     const repair = (attempt: string) =>
       service.update({
         commandId: CommandId.make(`command:mapped-drive:${attempt}`),
@@ -940,6 +943,36 @@ it.effect("repairs a project whose folder is on a disconnected drive, not one it
     failure = "Unknown";
     assert.equal((yield* repair("disconnected")).workspaceRoot, "/work/local");
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("walks past an unrelated nested checkout when resolving a missing thread folder", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-scan-root-" });
+    const nested = path.join(root, "apps");
+    const missing = path.join(nested, "ios");
+    yield* fileSystem.makeDirectory(nested, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(root, ".git"), "gitdir: /tmp/project-scan");
+    yield* fileSystem.writeFileString(path.join(nested, ".git"), "gitdir: /tmp/project-scan-apps");
+
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* projections.apply(
+      threadCreatedEvent(
+        "project-scan-thread",
+        makeThread(ThreadId.make("thread:project-scan"), now, {
+          projectId: ProjectId.make("project:project-scan"),
+          worktreePath: root,
+          workingDirectory: missing,
+          branch: "main",
+        }),
+      ),
+    );
+
+    const service = yield* ProjectService.make;
+    assert.equal(yield* service.workspaceScanDirectory(missing), root);
+  }).pipe(Effect.provide(layerProjectServiceDependencies), Effect.scoped),
 );
 
 it.effect("serializes two projects claiming the same workspace root", () =>

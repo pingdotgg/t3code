@@ -169,6 +169,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   callerThread,
   clientModeCeiling,
@@ -1809,6 +1810,7 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
+  const taskFolders = yield* TaskFolders.TaskFolders;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2113,6 +2115,22 @@ const make = Effect.gen(function* () {
           ),
           Effect.orElseSucceed(() => undefined),
         );
+
+  /** The folder a new child will use in its parent's existing worktree. */
+  const childWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
+    parent.thread.worktreePath === null
+      ? parentWorkspaceCwd(parent)
+      : taskFolders
+          .forWorktree({
+            worktreePath: parent.thread.worktreePath,
+            projectId: parent.thread.projectId,
+          })
+          .pipe(
+            Effect.map(({ workingDirectory }) => workingDirectory ?? parent.thread.worktreePath!),
+            Effect.orElseSucceed(
+              () => parent.thread.workingDirectory ?? parent.thread.worktreePath!,
+            ),
+          );
 
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
@@ -4053,7 +4071,7 @@ const make = Effect.gen(function* () {
         }
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
-        const cwd = yield* parentWorkspaceCwd(parent);
+        const cwd = yield* childWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
         const created = yield* Effect.forEach(
           input.threads,
@@ -4994,6 +5012,7 @@ export const layer: Layer.Layer<
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ScheduledTaskService.ScheduledTaskService
   | ProjectService.ProjectService
+  | TaskFolders.TaskFolders
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation

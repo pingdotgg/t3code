@@ -206,8 +206,15 @@ describe("findLatestTurnChangingFile", () => {
 
     expect(find("./src/a.ts", "src/a.ts", "apps/ios/src/a.ts")).toBe("apps/ios/src/a.ts");
     expect(find("a.ts", "a.ts", "apps/ios/src/a.ts")).toBe("apps/ios/src/a.ts");
-    expect(find("apps/ios/src/a.ts", "src/a.ts", "apps/ios/src/a.ts")).toBe("apps/ios/src/a.ts");
+    expect(find("apps/ios/src/a.ts", "src/a.ts", "apps/ios/src/a.ts")).toBeUndefined();
     expect(find("/tree/shared/a.ts", "shared/a.ts")).toBe("shared/a.ts");
+    expect(
+      findLatestTurnChangingFile(
+        [turn(["apps/ios/config.ts"]), turn(["apps/ios/src/config.ts"])],
+        "/tree/apps/ios/config.ts",
+        thread,
+      ),
+    ).toMatchObject({ path: "apps/ios/config.ts" });
     expect(find("src/a.ts", "src/a.ts")).toBeUndefined();
     expect(find("a.ts", "a.ts", "apps/ios-old/a.ts")).toBeUndefined();
   });
