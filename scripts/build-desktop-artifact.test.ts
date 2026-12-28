@@ -338,19 +338,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
               ? [
                   "cua-driver.exe",
                   "cua-driver-uia.exe",
-                  "cua-cursor-theme.exe",
                   "cua_driver_sdk.dll",
                   "cua_driver_node_runtime.node",
                 ]
               : platform === "linux"
                 ? [
                     "cua-driver",
-                    "cua-cursor-theme",
                     "libcua_driver_sdk.so",
                     "cua_driver_node_runtime.node",
                     "wayland-helper/winrects@cua/extension.js",
                   ]
-                : ["cua-driver", "cua-cursor-theme", "libcua_driver_sdk.dylib"];
+                : ["cua-driver", "libcua_driver_sdk.dylib"];
           for (const member of [...members, "cua_driver_abi.h"]) {
             const target = path.join(extractDir, member);
             yield* fs.makeDirectory(path.dirname(target), { recursive: true });

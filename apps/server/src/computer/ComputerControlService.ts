@@ -1188,22 +1188,6 @@ const isUnverifiedToolResult = (result: object): boolean => {
   }
 };
 
-// Cua Driver 0.85 on Linux takes an already open dialog for one that just appeared and stops its own
-// raise, then reports the lock check that had no time left. Only this wording means nothing was sent.
-const isInterruptedRaise = (result: Pick<CuaSdk.ToolResult, "isError" | "text">): boolean =>
-  result.isError && /lock probe deadline elapsed\); nothing was sent/.test(result.text ?? "");
-
-const priorActiveWindowId = (result: CuaSdk.ToolResult): string | undefined => {
-  try {
-    const parsed: unknown = JSON.parse(result.structuredJson ?? "");
-    return typeof parsed === "object" && parsed !== null && "prior_active" in parsed
-      ? String(parsed.prior_active)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 // GTK 3 runs a dialog opened by an accessibility action inside that call: the app then
 // answers no read, and a key event deadlocks it.
 const UNRESPONSIVE_TREE_HINT =
@@ -1530,7 +1514,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           // Uncomposited X11 displays render Cua Driver's virtual cursor overlay as an opaque black blob.
           if (deps.connectClient === undefined && platform === "linux") {
             yield* Effect.tryPromise({
-              try: () => client.callTool("set_agent_cursor_enabled", { enabled: false }),
+              try: () => client.callTool("set_agent_cursor", { enabled: false }),
               catch: () => undefined,
             }).pipe(Effect.timeoutOption("2 seconds"), Effect.ignoreCause);
           }
@@ -2775,9 +2759,10 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               const key = normalizeHumanKey(event.key);
               const modifiers = normalizeHumanModifiers(event.modifiers, platform);
               if (modifiers.length > 0) {
-                return client.callTool("hotkey", {
+                return client.callTool("press_key", {
                   target: targetPayload,
-                  keys: [...modifiers, key],
+                  key,
+                  modifiers,
                   delivery_mode: "foreground",
                 });
               }
@@ -3576,29 +3561,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
             const settle = i < options.actions.length - 1 ? noWait : {};
             const stepResult = yield* withDriverClient(
-              async (driverClient, signal) => {
-                const client: Pick<ComputerDriverClient, "callTool" | "listWindows"> = {
-                  listWindows: () => driverClient.listWindows(),
-                  callTool: async (name, args) => {
-                    const result = await driverClient.callTool(name, args);
-                    if (win?.pid === undefined || deliveryMode !== "foreground") return result;
-                    if (!isInterruptedRaise(result)) return result;
-                    if ((await verifyLiveWithinClient(driverClient, signal)) !== null)
-                      return result;
-                    const raised = await driverClient.callTool("bring_to_front", {
-                      pid: win.pid,
-                      window_id: Number(win.windowId),
-                    });
-                    if (raised.isError) return result;
-                    const prior = priorActiveWindowId(raised);
-                    userWindow ??= (await driverClient.listWindows()).find(
-                      (candidate) => candidate.windowId === prior,
-                    );
-                    if ((await verifyLiveWithinClient(driverClient, signal)) !== null)
-                      return result;
-                    return driverClient.callTool(name, args);
-                  },
-                };
+              async (client, signal) => {
                 // Return says nothing about whether the text before it arrived.
                 const submitted = async (text: CuaSdk.ToolResult) => {
                   const pressed = await client.callTool("press_key", {
@@ -3622,10 +3585,12 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                       delivery_mode: deliveryMode,
                     });
                   case "move":
-                    return client.callTool("move_cursor", {
+                    return client.callTool("hover", {
                       target: targetPayload,
                       x: action.x,
                       y: action.y,
+                      // A hover over the whole desktop always moves the real pointer.
+                      ...(win !== undefined ? { delivery_mode: deliveryMode } : {}),
                     });
                   case "drag":
                     return client.callTool("drag", {
@@ -3679,10 +3644,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                       }
                     }
                     if (action.clear === true && linuxToken === undefined) {
-                      const selectAll = await client.callTool("hotkey", {
+                      const selectAll = await client.callTool("press_key", {
                         ...noWait,
                         target: targetPayload,
-                        keys: [platform === "darwin" ? "cmd" : "ctrl", "a"],
+                        key: "a",
+                        modifiers: [platform === "darwin" ? "cmd" : "ctrl"],
                         delivery_mode: deliveryMode,
                       });
                       if (selectAll.isError) return selectAll;
@@ -3717,18 +3683,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
                       value: action.value,
                     });
                   case "key":
-                    if (action.modifiers && action.modifiers.length > 0) {
-                      return client.callTool("hotkey", {
-                        ...settle,
-                        target: targetPayload,
-                        keys: [...action.modifiers, action.key],
-                        delivery_mode: deliveryMode,
-                      });
-                    }
                     return client.callTool("press_key", {
                       ...settle,
                       target: targetPayload,
                       key: action.key,
+                      ...(action.modifiers?.length ? { modifiers: action.modifiers } : {}),
                       delivery_mode: deliveryMode,
                     });
                   case "scroll": {

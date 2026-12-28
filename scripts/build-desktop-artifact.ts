@@ -1193,9 +1193,9 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES and the Cua Driver's three
+// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES and the Cua Driver's two
 // executables count toward this too.
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 93;
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 92;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -3408,7 +3408,6 @@ export const stageCuaDriverBundle = Effect.fn("stageCuaDriverBundle")(function* 
     yield* fs.copy(input.extractDir, destination);
     if (input.platform === "linux") {
       yield* fs.chmod(path.join(destination, "cua-driver"), 0o755);
-      yield* fs.chmod(path.join(destination, "cua-cursor-theme"), 0o755);
     }
   }
 });

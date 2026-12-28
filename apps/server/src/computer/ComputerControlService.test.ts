@@ -1163,7 +1163,7 @@ describe("ComputerControlService with a fake driver", () => {
       });
       const clearing = yield* start([window("1", "Notes", 10, { focused: true })], {
         onCall: (name) => {
-          if (name !== "hotkey") return;
+          if (name !== "press_key") return;
           Deferred.doneUnsafe(selecting, Effect.void);
           return selected;
         },
