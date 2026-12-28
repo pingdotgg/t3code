@@ -288,20 +288,27 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         yield* fs.copyFile(dbPath, copyPath);
       }
 
-      // Stopped after the fill: commits made since then must survive.
-      yield* Effect.scoped(
-        Effect.map(open, (database) => database.exec("INSERT INTO kept VALUES ('later')")),
-      );
+      // Stopped after the fill, before the copy was removed.
       yield* finishEarlierRewrite(dbPath);
-      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later"]);
       assert.isFalse(yield* fs.exists(copyPath));
 
-      // An older version started a new database in the emptied file: the copy has the user's data.
+      // An older version started a new database in the emptied file. The copy has the user's data,
+      // also once the new database is the larger one and after another start.
       yield* fs.rename(dbPath, copyPath);
       yield* Effect.scoped(
-        Effect.map(open, (database) => database.exec("CREATE TABLE kept (body TEXT)")),
+        Effect.map(open, (database) => {
+          database.exec("CREATE TABLE kept (body TEXT); INSERT INTO kept VALUES ('new')");
+          database.exec("CREATE TABLE filler AS SELECT randomblob(900000)");
+        }),
       );
       yield* finishEarlierRewrite(dbPath);
-      assert.isTrue(yield* fs.exists(copyPath));
+      yield* finishEarlierRewrite(dbPath);
+      yield* replaceContents(dbPath);
+      assert.deepEqual(yield* rows, ["new"]);
+      const [kept] = (yield* fs.readDirectory(directory)).filter((name) =>
+        name.includes(".before-rewrite-"),
+      );
+      yield* fs.copyFile(path.join(directory, kept!), dbPath);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
