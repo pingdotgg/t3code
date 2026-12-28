@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   type environmentFormTargets,
   environmentFormFixedNote,
@@ -11,7 +12,6 @@ import { msg, type Msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ChoiceRow } from "./controls.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 
 /** Where a form saves to, one or several environments, and what the last save missed. */
 export function FormEnvironments<Environment extends MatrixEnvironment>(props: {
