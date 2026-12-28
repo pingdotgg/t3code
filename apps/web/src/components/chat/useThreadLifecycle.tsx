@@ -260,7 +260,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       description: [label, detail].filter(Boolean).join(" · "),
       timeout: 0,
       data: { threadRef: input.hostThreadRef ?? ref, dismissAfterVisibleMs: 10_000 },
-      actionProps: { children: gt`Regenerate title`, onClick: () => retryTitle(ref) },
+      actionProps: {
+        children: gt`Regenerate title`,
+        onClick: (event) => {
+          event.currentTarget.disabled = true;
+          toastManager.close(id);
+          retryTitle(ref);
+        },
+      },
     });
     return () => toastManager.close(id);
   });
