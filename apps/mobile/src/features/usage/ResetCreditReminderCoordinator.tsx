@@ -80,7 +80,12 @@ async function syncReminders({ reminders, loading }: ReminderState, resolve: Mes
     const identifier = IDENTIFIER_PREFIX + reminder.key;
     // A delivered reminder stays handled; a pending one is rebuilt so its copy follows the locale.
     if (handled[identifier] !== undefined && !pending.has(identifier)) continue;
-    if (pending.has(identifier)) await Notifications.cancelScheduledNotificationAsync(identifier);
+    if (pending.has(identifier)) {
+      // Unmark it first, so a replacement that fails to schedule is retried, not taken as delivered.
+      delete handled[identifier];
+      await saveResetCreditReminders(handled);
+      await Notifications.cancelScheduledNotificationAsync(identifier);
+    }
     const { title, body } = resetCreditReminderText(
       reminder,
       Math.max(now, reminder.remindAt),

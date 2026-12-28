@@ -16,6 +16,7 @@ import type { ResetCreditReminder } from "@t3tools/contracts/settings";
 import {
   collectLimitAccounts,
   collectProviderUsageLimits,
+  instanceHubs,
   type LimitAccount,
   limitsNotice,
 } from "@t3tools/shared/usageLimits";
@@ -242,25 +243,37 @@ export function threadExpiringResetCredit(
   selection: { readonly instanceId: ProviderInstanceId; readonly model: string | null } | null,
   nowMs: number,
 ): ReturnType<typeof expiringResetCredit> {
-  if (!config || !selection) return null;
-  const report = collectProviderUsageLimits(
-    selection.instanceId,
-    config.providers,
-    config.usageLimitSources ?? [],
-    nowMs,
-    selection.model,
-  );
-  return expiringResetCredit(
-    (report?.accounts ?? []).map((account) => ({
-      providerName: providerNames({
-        driver: account.driver,
-        displayName: (account.instanceId && account.displayName?.trim()) || undefined,
-      }).name,
-      resetCredits: account.limits.resetCredits,
-    })),
-    config.settings.resetCreditReminder,
-    nowMs,
-  );
+  const provider = config?.providers.find((entry) => entry.instanceId === selection?.instanceId);
+  if (!config || !selection || !provider) return null;
+  const sources = config.usageLimitSources ?? [];
+  const accounts =
+    collectProviderUsageLimits(
+      provider.instanceId,
+      config.providers,
+      sources,
+      nowMs,
+      selection.model,
+    )?.accounts ?? [];
+  // Without a hub a thread spends only its own login; a hub may route it to any account it reports.
+  const owners =
+    instanceHubs(provider, sources).length > 0
+      ? accounts.map((account) => ({
+          providerName: providerNames({
+            driver: account.driver,
+            displayName: (account.instanceId && account.displayName?.trim()) || undefined,
+          }).name,
+          resetCredits: account.limits.resetCredits,
+        }))
+      : [
+          {
+            providerName: providerNames(provider).name,
+            resetCredits: (
+              accounts.find((account) => account.instanceId === provider.instanceId)?.limits ??
+              provider.usageLimits
+            )?.resetCredits,
+          },
+        ];
+  return expiringResetCredit(owners, config.settings.resetCreditReminder, nowMs);
 }
 
 export interface ResetCreditReminderDue {
@@ -308,18 +321,41 @@ export function resetCreditReminders(
         : [],
     ),
   );
+  // A merged hub account keeps one redemption environment; every environment reporting its credit
+  // asked for a lead too. A credit id names one credit, so it matches the reports across hubs.
+  const creditEnvironments = new Map<string, Set<EnvironmentId>>();
+  for (const [environmentId, { serverConfig }] of environments) {
+    for (const source of serverConfig?.usageLimitSources ?? []) {
+      for (const account of source.accounts) {
+        const creditId = account.usageLimits.resetCredits?.nextCreditId;
+        if (!creditId) continue;
+        const seen = creditEnvironments.get(creditId) ?? new Set();
+        creditEnvironments.set(creditId, seen.add(environmentId));
+      }
+    }
+  }
   const reminders: ResetCreditReminderDue[] = [];
+  const remindedCredits = new Set<string>();
   for (const account of [...collectLimitAccounts(environments), ...unread]) {
     const credits = account.limits.resetCredits;
     const expiresAt = credits?.nextExpiresAt ? Date.parse(credits.nextExpiresAt) : Number.NaN;
     if (!credits?.availableCount || !(expiresAt > nowMs)) continue;
-    // A hub account lists no environment; the one that can redeem its credit read it.
+    // A local hub reached from two environments stays two accounts, with one credit between them.
+    if (credits.nextCreditId) {
+      if (remindedCredits.has(credits.nextCreditId)) continue;
+      remindedCredits.add(credits.nextCreditId);
+    }
+    const reporting = credits.nextCreditId
+      ? creditEnvironments.get(credits.nextCreditId)
+      : undefined;
     const environmentIds =
       account.environments.length > 0
         ? account.environments.map(({ environmentId }) => environmentId)
-        : account.redeem
-          ? [account.redeem.environmentId]
-          : [];
+        : reporting
+          ? [...reporting]
+          : account.redeem
+            ? [account.redeem.environmentId]
+            : [];
     let lead: Exclude<ResetCreditReminder, "off"> | null = null;
     for (const environmentId of environmentIds) {
       const wanted = environments.get(environmentId)?.serverConfig?.settings.resetCreditReminder;

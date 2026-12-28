@@ -218,50 +218,49 @@ describe("resetCreditReminders", () => {
     );
   });
 
-  it("reminds about a credit only a hub account reports, named by its provider", () => {
-    const hub = config("6h", "2026-12-25T06:00:00.000Z");
+  it("reminds once about a hub credit, at the longest lead any reporting environment asks", () => {
+    const withHub = (lead: ServerSettings["resetCreditReminder"]) => {
+      const hub = config(lead, "2026-12-25T06:00:00.000Z");
+      return {
+        ...hub,
+        serverConfig: {
+          ...hub.serverConfig,
+          usageLimitSources: [
+            {
+              id: "cliproxy",
+              kind: "cliproxy",
+              label: "CLIProxyAPI",
+              checkedAt: "2026-12-25T06:00:00.000Z",
+              accounts: [
+                {
+                  id: "codex-1",
+                  driver: ProviderDriverKind.make("codex"),
+                  usageLimits: {
+                    checkedAt: "2026-12-25T06:00:00.000Z",
+                    windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+                    resetCredits: {
+                      availableCount: 1,
+                      nextCreditId: "credit-1",
+                      nextExpiresAt: "2026-12-25T10:00:00.000Z",
+                    },
+                  },
+                },
+              ],
+            },
+          ] as never,
+        },
+      };
+    };
     const reminders = resetCreditReminders(
       new Map([
-        [
-          EnvironmentId.make("a"),
-          {
-            ...hub,
-            serverConfig: {
-              ...hub.serverConfig,
-              usageLimitSources: [
-                {
-                  id: "cliproxy",
-                  kind: "cliproxy",
-                  label: "CLIProxyAPI",
-                  checkedAt: "2026-12-25T06:00:00.000Z",
-                  accounts: [
-                    {
-                      id: "codex-1",
-                      driver: ProviderDriverKind.make("codex"),
-                      usageLimits: {
-                        checkedAt: "2026-12-25T06:00:00.000Z",
-                        windows: [
-                          { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 40 },
-                        ],
-                        resetCredits: {
-                          availableCount: 1,
-                          nextCreditId: "credit-1",
-                          nextExpiresAt: "2026-12-25T10:00:00.000Z",
-                        },
-                      },
-                    },
-                  ],
-                },
-              ] as never,
-            },
-          },
-        ],
+        [EnvironmentId.make("a"), withHub("off")],
+        [EnvironmentId.make("b"), withHub("6h")],
       ]),
       now,
     );
     expect(reminders).toMatchObject([
       {
-        environmentIds: ["a"],
+        environmentIds: ["a", "b"],
         providerName: "Codex",
         remindAt: Date.parse("2026-12-25T04:00:00.000Z"),
       },
@@ -282,6 +281,20 @@ describe("resetCreditReminders", () => {
         selection,
         now,
       ),
+    ).toBeNull();
+    // Another login's credit is not this thread's to spend.
+    const own = {
+      ...serverConfig.providers[0]!,
+      auth: { status: "authenticated", email: "a@example.com" },
+      usageLimits: { checkedAt: "2026-12-25T06:00:00.000Z", windows: [] },
+    } as unknown as ServerProvider;
+    const other = {
+      ...serverConfig.providers[0]!,
+      instanceId: ProviderInstanceId.make("claude-b"),
+      auth: { status: "authenticated", email: "b@example.com" },
+    } as unknown as ServerProvider;
+    expect(
+      threadExpiringResetCredit({ ...serverConfig, providers: [own, other] }, selection, now),
     ).toBeNull();
   });
 
