@@ -4288,6 +4288,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    // An earlier turn that ended still owing the same result.
+    owedRunId: Schema.optional(RunId),
     value: Schema.Json,
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.

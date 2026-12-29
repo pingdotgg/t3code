@@ -1315,12 +1315,15 @@ const make = Effect.gen(function* () {
     // A turn that ended without its result still owes it: the agent may have ended it to wait
     // for something, and answer from the turn that woke it. Only the newest started run asked for
     // one can owe it, and only while the agent's conversation still reaches it.
+    const answering =
+      active?.outputSchema !== undefined && active.userMessageId.startsWith("async-answer:");
     const asked = records.runs
       .filter(
         (candidate) =>
           candidate.outputSchema !== undefined &&
           candidate.status !== "queued" &&
-          !cancelledBeforeStart(candidate),
+          !cancelledBeforeStart(candidate) &&
+          !(answering && candidate.id === active.id),
       )
       .toSorted((left, right) => right.ordinal - left.ordinal)[0];
     const owing = asked?.status === "completed" && asked.output === undefined ? asked : undefined;
@@ -1348,11 +1351,18 @@ const make = Effect.gen(function* () {
         ...(checked.failure.cause === undefined ? {} : { cause: checked.failure.cause }),
       });
     }
+    // An answer's turn asked for the result gives it for the ended turn that owed it too, so a
+    // wait on either returns it.
+    const owedTakesIt =
+      answering &&
+      owed?.outputSchema !== undefined &&
+      Result.isSuccess(yield* checkOutput(owed.outputSchema, input.json));
     yield* dispatch({
       type: "run.output.submit",
       commandId: input.commandId,
       threadId: input.threadId,
       runId: run.id,
+      ...(owedTakesIt ? { owedRunId: owed.id } : {}),
       value: checked.success,
     });
     return { runId: run.id };
@@ -1485,9 +1495,9 @@ const make = Effect.gen(function* () {
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     /** The runs, with their continuations, that the answers to a cut run's questions started. */
-    const readAnswerRuns = Effect.fnUntraced(function* (cut: OrchestrationV2Run) {
+    const readAnswerRuns = Effect.fnUntraced(function* (cutIds: ReadonlyArray<RunId>) {
       const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
-        turnItemRunIds: [cut.id],
+        turnItemRunIds: cutIds,
         turnItemTypes: ["user_input_request"],
         turnItemStatuses: ["completed"],
       });
@@ -1499,7 +1509,7 @@ const make = Effect.gen(function* () {
       if (messageIds.length === 0) return undefined;
       const { messages } = yield* getProjectThreadRecords(input, ["messages"], { messageIds });
       const runIds = messages.flatMap(({ runId }) =>
-        runId === null || runId === cut.id ? [] : [runId],
+        runId === null || cutIds.includes(runId) ? [] : [runId],
       );
       if (runIds.length === 0) return undefined;
       const runs = yield* readRunsWith(runIds);
@@ -1579,7 +1589,10 @@ const make = Effect.gen(function* () {
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
       let questionPending = false;
+      // An answer to any cut run on the way may have given the result they all owed.
+      const cutIds: Array<RunId> = [];
       while (input.runId !== undefined) {
+        if (wasCutOwingOutput(latest)) cutIds.push(latest.id);
         const next = follows(latest)
           ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
           : undefined;
@@ -1595,7 +1608,7 @@ const make = Effect.gen(function* () {
         questionPending = yield* orchestrator
           .recoveredQuestionPending(input.threadId, latest)
           .pipe(Effect.mapError(loadError));
-        const answered = yield* readAnswerRuns(latest);
+        const answered = yield* readAnswerRuns(cutIds);
         if (answered === undefined || followed.has(answered.answer.id)) break;
         questionPending = false;
         chain = answered.runs;

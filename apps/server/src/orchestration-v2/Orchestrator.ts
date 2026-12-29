@@ -1292,6 +1292,10 @@ function legacyPullRequestLink(
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
+const ANSWER_MESSAGE_PREFIX = "async-answer:";
+const isRuntimeRequestId = Schema.is(RuntimeRequestId);
+/** Restarts in a row that each cut a turn with a question open; more than this is not followed. */
+const CUT_RUN_SOURCE_HOPS = 8;
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -9220,37 +9224,79 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
   });
 
+  /** The run that asked the question an answer's message replies to. */
+  const questionRunId = Effect.fnUntraced(function* (threadId: ThreadId, messageId: MessageId) {
+    // Clients choose message ids, so the suffix may not be a request id.
+    const requestId = messageId.startsWith(ANSWER_MESSAGE_PREFIX)
+      ? messageId.slice(ANSWER_MESSAGE_PREFIX.length)
+      : undefined;
+    if (!isRuntimeRequestId(requestId)) return undefined;
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRequestIds: [requestId],
+      turnItemTypes: ["user_input_request"],
+    });
+    return turnItems[0]?.runId ?? undefined;
+  });
+
   /**
-   * Whether another run owes the cut run's result, so an answer joins it: a restart continuation,
-   * or a live run that an earlier answer started. A continuation that is only pending does not
-   * count, as the answer's run supersedes it.
+   * Whether the cut run's result is given or still coming, so an answer joins that work. Counted
+   * across the cut runs this one carried on, their restart continuations and the runs answers to
+   * their questions started; a run that ended without the result counts only if Stop ended it.
    */
-  const cutRunIsCarriedOn = Effect.fn("Orchestrator.cutRunIsCarriedOn")(function* (
-    recentRuns: ReadonlyArray<OrchestrationV2Run>,
+  const cutRunResultIsCovered = Effect.fn("Orchestrator.cutRunResultIsCovered")(function* (
+    command: OrchestrationV2ServerCommand,
     cut: OrchestrationV2Run,
   ) {
-    const { runs, turnItems } = yield* projectionStore.getThreadRecords(
-      cut.threadId,
-      ["runs", "turnItems"],
-      {
-        runIds: [cut.id],
-        includeRestartContinuations: true,
-        turnItemRunIds: [cut.id],
-        turnItemTypes: ["user_input_request"],
-        turnItemStatuses: ["completed"],
-      },
-    );
-    if (runs.some((run) => run.restartContinuationOfRunId === cut.id)) return true;
-    const answerIds = new Set<string>(
-      turnItems.flatMap((item) =>
-        item.type === "user_input_request" ? [`async-answer:${item.requestId}`] : [],
-      ),
-    );
-    return recentRuns.some((run) => {
-      if (run.outputSchema === undefined || !answerIds.has(run.userMessageId)) return false;
-      const latest = latestRestartContinuation(recentRuns, run);
-      return latest.status === "queued" || isActiveRun(latest);
+    const threadId = cut.threadId;
+    const cutIds = [cut.id];
+    for (let source = cut; cutIds.length <= CUT_RUN_SOURCE_HOPS;) {
+      const sourceId =
+        source.restartContinuationOfRunId ?? (yield* questionRunId(threadId, source.userMessageId));
+      const next =
+        sourceId === undefined || cutIds.includes(sourceId)
+          ? undefined
+          : yield* projectionStore.getRun(threadId, sourceId);
+      if (next?.outputSchema === undefined) break;
+      cutIds.push(next.id);
+      source = next;
+    }
+    // A continuation that is only pending is no run yet: the answer's run supersedes it.
+    const { runs: chain } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runIds: cutIds,
+      includeRestartContinuations: true,
     });
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunIds: chain.map((run) => run.id),
+      turnItemTypes: ["user_input_request"],
+      turnItemStatuses: ["completed"],
+    });
+    const answerIds = turnItems.flatMap((item) =>
+      item.type === "user_input_request"
+        ? [MessageId.make(`${ANSWER_MESSAGE_PREFIX}${item.requestId}`)]
+        : [],
+    );
+    const chainIds = new Set(chain.map((run) => run.id));
+    const answerRunIds =
+      answerIds.length === 0
+        ? []
+        : [...(yield* projectionStore.getMessagesById(threadId, answerIds)).values()].flatMap(
+            ({ runId }) => (runId === null || chainIds.has(runId) ? [] : [runId]),
+          );
+    const answerRuns =
+      answerRunIds.length === 0
+        ? []
+        : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runIds: answerRunIds,
+            includeRestartContinuations: true,
+          })).runs;
+    for (const run of [...chain, ...answerRuns]) {
+      if (run.id === cut.id || run.outputSchema === undefined) continue;
+      if (run.output !== undefined || run.status === "queued" || isLiveRun(run)) return true;
+      if (run.status === "interrupted" && (yield* stopReachedRun(command, threadId, run.id))) {
+        return true;
+      }
+    }
+    return false;
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -9878,15 +9924,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const freshContext = command.freshContext === true;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
-    const answeredRun =
-      options?.answeredRunId === undefined
+    // An answer that missed its steer comes back without the run that asked. Looked up only when
+    // the turn it missed was asked for a result and ended without one.
+    const missedTurn =
+      options?.answeredRunId !== undefined || command.steerFollowUpOfRunId === undefined
         ? undefined
-        : projection.runs.find((run) => run.id === options.answeredRunId);
+        : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+    const missedAnswerRunId =
+      missedTurn?.outputSchema === undefined || missedTurn.output !== undefined
+        ? undefined
+        : yield* questionRunId(command.threadId, command.messageId).pipe(mapDispatchError(command));
+    const answeredRun =
+      missedAnswerRunId === undefined
+        ? options?.answeredRunId === undefined
+          ? undefined
+          : projection.runs.find((run) => run.id === options.answeredRunId)
+        : (projection.runs.find((run) => run.id === missedAnswerRunId) ??
+          (yield* projectionStore
+            .getRun(command.threadId, missedAnswerRunId)
+            .pipe(mapDispatchError(command))));
     const answersCutRun =
       answeredRun !== undefined &&
       wasCutOwingOutput(answeredRun) &&
       !(yield* stopReachedRun(command, command.threadId, answeredRun.id)) &&
-      !(yield* cutRunIsCarriedOn(projection.runs, answeredRun).pipe(mapDispatchError(command)));
+      !(yield* cutRunResultIsCovered(command, answeredRun).pipe(mapDispatchError(command)));
     const continuedRunId =
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId ??
@@ -15502,7 +15563,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const projection = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
+      .getThreadRecords(command.threadId, ["runs"], {
+        runIds:
+          command.owedRunId === undefined ? [command.runId] : [command.runId, command.owedRunId],
+      })
       .pipe(mapDispatchError(command));
     if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
@@ -15514,7 +15578,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `Thread ${command.threadId} is archived.`,
       });
     }
-    const run = projection.runs[0];
+    const run = projection.runs.find((candidate) => candidate.id === command.runId);
     if (run?.outputSchema === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -15540,22 +15604,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} was stopped and takes no result.`,
       });
     }
+    // The ended turn that still owed this result takes it too, so a wait on that turn returns it.
+    const owed = projection.runs.find(
+      (candidate) =>
+        candidate.id === command.owedRunId &&
+        candidate.id !== run.id &&
+        candidate.status === "completed" &&
+        candidate.outputSchema !== undefined &&
+        candidate.output === undefined,
+    );
+    const takers =
+      owed === undefined || (yield* stopReachedRun(command, command.threadId, owed.id))
+        ? [run]
+        : [run, owed];
     const now = yield* DateTime.now;
-    yield* emit(
-      events,
-      command,
-    )({
-      type: "run.output-submitted",
-      threadId: command.threadId,
-      runId: run.id,
-      ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-      providerInstanceId: run.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        runId: run.id,
-        output: { value: command.value, submittedAt: DateTime.formatIso(now) },
-      },
-    });
+    for (const taker of takers) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run.output-submitted",
+        threadId: command.threadId,
+        runId: taker.id,
+        ...(taker.rootNodeId === null ? {} : { nodeId: taker.rootNodeId }),
+        providerInstanceId: taker.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          runId: taker.id,
+          output: { value: command.value, submittedAt: DateTime.formatIso(now) },
+        },
+      });
+    }
   });
 
   const dispatchQueuedRunEdit = Effect.fn("Orchestrator.dispatchQueuedRunEdit")(function* (

@@ -1035,6 +1035,160 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect.each([{ continuation: "ended without the result" }, { continuation: "none" }] as const)(
+  "a result is asked for once across the cuts of a restart chain ($continuation)",
+  (input) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:cut-chain"), now);
+      const outputSchema = { type: "object" };
+      const cancelled = { status: "cancelled", completedAt: now, outputSchema } as const;
+      const first = makeRun(thread.id, RunId.make("first-cut"), now, cancelled);
+      const second = makeRun(thread.id, RunId.make("second-cut"), now, {
+        ...cancelled,
+        ordinal: 2,
+        restartContinuationOfRunId: first.id,
+      });
+      const ended = makeRun(thread.id, RunId.make("ended"), now, {
+        ordinal: 3,
+        outputSchema,
+        restartContinuationOfRunId: second.id,
+      });
+      const question = (run: typeof first, id: string) => {
+        const requestId = RuntimeRequestId.make(`request:${id}`);
+        const nodeId = NodeId.make(`node:${id}`);
+        return [
+          {
+            id: EventId.make(`node:${id}`),
+            type: "node.updated",
+            threadId: thread.id,
+            runId: run.id,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: nodeId,
+              threadId: thread.id,
+              runId: run.id,
+              parentNodeId: null,
+              rootNodeId: nodeId,
+              kind: "user_input_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`request:${id}`),
+            type: "runtime-request.updated",
+            threadId: thread.id,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+          turnItemUpdatedEvent(
+            `question:${id}`,
+            makeTurnItem(thread.id, TurnItemId.make(`question:${id}`), now, {
+              type: "user_input_request",
+              runId: run.id,
+              nodeId,
+              status: "waiting",
+              completedAt: null,
+              requestId,
+              questions: [{ id, header: id, question: `Which ${id}?`, options: [] }],
+            }),
+          ),
+        ] as const;
+      };
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          runEvent("first", "run.created", first),
+          runEvent("second", "run.created", second),
+          ...(input.continuation === "none" ? [] : [runEvent("ended", "run.created", ended)]),
+          ...question(first, "color"),
+          ...question(second, "size"),
+        ],
+      });
+      const wait = threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: first.id,
+        untilOutput: true,
+        timeoutMs: 15_000,
+      });
+      const waiter = yield* wait.pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("answer-color"),
+        threadId: thread.id,
+        requestId: RuntimeRequestId.make("request:color"),
+        answers: { color: "Teal" },
+      });
+      const { runId } = yield* threads.submitRunOutput({
+        threadId: thread.id,
+        commandId: CommandId.make("submit"),
+        json: '{"color":"Teal"}',
+      });
+      const answer = (yield* orchestrator.getThreadProjection(thread.id)).runs.find(
+        (run) => run.userMessageId === "async-answer:request:color",
+      )!;
+      expect(answer).toMatchObject({
+        id: runId,
+        outputSchema,
+        output: { value: { color: "Teal" } },
+      });
+      // An ended continuation owed the result too, so it takes it and the wait finds it there.
+      const teal = {
+        run: {
+          id: input.continuation === "none" ? answer.id : ended.id,
+          output: { value: { color: "Teal" } },
+        },
+      };
+      yield* sink.write({
+        events: [
+          runEvent("answer-done", "run.updated", {
+            ...answer,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          }),
+        ],
+      });
+      expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, ...teal });
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("answer-size"),
+        threadId: thread.id,
+        requestId: RuntimeRequestId.make("request:size"),
+        answers: { size: "Large" },
+      });
+      const { runs } = yield* orchestrator.getThreadProjection(thread.id);
+      expect(runs.at(-1)).toMatchObject({ userMessageId: "async-answer:request:size" });
+      expect(runs.at(-1)?.outputSchema).toBeUndefined();
+      expect(yield* wait).toMatchObject({ timedOut: false, ...teal });
+    }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("waitForThread leaves a cut run when its answer was steered into another run", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;

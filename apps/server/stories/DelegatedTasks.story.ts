@@ -705,6 +705,106 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
+  it.effect(
+    "[#68572] an answer after the continuation ended without the result still owes it",
+    () => {
+      const thread = Thread.ref("ended-continuation");
+      const outputSchema = { type: "object" };
+      return autoContinueStory(
+        Story.runningTurn(thread, "get ready"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+        Story.turnStarts(thread, /ask for a color/),
+        askQuestion(thread, "color"),
+        Story.reconcile("startup"),
+        Story.turnStarts(thread, /./),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+        Story.turnStarts(thread, /Teal/),
+        Story.projection(thread, (p) => {
+          assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
+        }),
+      );
+    },
+  );
+
+  it.effect("[#68572] an answer that missed the continuation's turn still owes the result", () => {
+    const thread = Thread.ref("missed-continuation");
+    const outputSchema = { type: "object" };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /Teal/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
+      }),
+    );
+  });
+
+  it.effect("[#68572] an answer that missed the turn owing the result still owes it", () => {
+    const thread = Thread.ref("missed-answer");
+    const outputSchema = { type: "object" };
+    return noContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
+      Story.reconcile("startup"),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
+      }),
+    );
+  });
+
+  it.effect(
+    "[#68572] an answer given while the turn owing the result is captured still owes it",
+    () => {
+      const thread = Thread.ref("answer-at-capture");
+      const outputSchema = { type: "object" };
+      return noContinueStory(
+        Story.runningTurn(thread, "get ready"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+        Story.turnStarts(thread, /ask for a color/),
+        askQuestion(thread, "color"),
+        askQuestion(thread, "size"),
+        Story.reconcile("startup"),
+        Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+        Story.turnStarts(thread, /Teal/),
+        // The capture waits behind the steer on the thread's lane.
+        Story.when(Thread.steer(thread, "hurry")),
+        Story.call(Provider.steerTurn, { threadId: thread }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.turnStarts(thread, /hurry/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, /Large/),
+        Story.projection(thread, (p) => {
+          assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
+        }),
+      );
+    },
+  );
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");
