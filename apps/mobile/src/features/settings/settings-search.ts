@@ -161,9 +161,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`overview`,
     msg({ context: "settings search keyword" })`checkouts`,
     msg({ context: "settings search keyword" })`delete project`,
+    msg("Remove project"),
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
     msg("Archive project"),
+    msg("Unarchive project"),
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,

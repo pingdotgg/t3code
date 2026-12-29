@@ -553,6 +553,52 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect.each([
+    { answered: false, name: "hides the recovery row when no prompt reached the lost session" },
+    { answered: true, name: "shows the recovery row when the lost session held a conversation" },
+  ])("$name", ({ answered }) => {
+    const thread = Thread.ref(`stopped-start-lost-session-${answered}`);
+    return Story.make({
+      name: `stopped-start-lost-session-${answered}`,
+      providers: { codex: { driver: "claudeAgent", scriptResumeThread: true } },
+    })(
+      ...(answered
+        ? [
+            Story.runningTurn(thread, "Baseline"),
+            Story.emit(Provider.turnCompleted(thread)),
+            Story.emit(Provider.streamEnded(thread)),
+          ]
+        : [Story.when(Thread.create(thread))]),
+      Story.when(Thread.send(thread, "First stopped")),
+      ...(answered
+        ? [
+            Story.call(Provider.resumeThread, { threadId: thread }),
+            Story.succeed(Provider.resumeThread),
+          ]
+        : []),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.when(Thread.stop(thread)),
+      Story.when(Thread.send(thread, "Second message")),
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("story-session"),
+            providerThreadId,
+          }),
+      ),
+      Story.turnStarts(thread, /First stopped[\s\S]*Second message$/),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(
+          turnItems.some((item) => item.type === "handoff"),
+          answered,
+        );
+      }),
+    );
+  });
+
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
@@ -623,4 +669,35 @@ describe("Regressions: Provider turn startup", () => {
       ),
     );
   });
+
+  it.effect(
+    "delivers a deferred retry handoff after a bare /compact on a nearly full thread",
+    () => {
+      const thread = Thread.ref("compact-handoff-budget");
+      return Story.make({ name: "compact-handoff-budget" })(
+        Story.runningTurn(thread, "Fill the context window"),
+        Story.emit(Provider.turnRunning(thread, 195_000)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Interrupted work before compact")),
+        Story.turnStarts(thread, "Interrupted work before compact"),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.advance("1 second"),
+        Story.when(Thread.send(thread, "/compact")),
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Continue after compact")),
+        Story.turnStarts(thread, /Interrupted work before compact[\s\S]*Continue after compact/),
+        Story.projection(thread, ({ providerThreads, contextHandoffs }) => {
+          assert.notMatch(
+            providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+            /:fresh-\d+$/,
+            "a freshly compacted session must not be discarded as full",
+          );
+          assert.equal(contextHandoffs.at(-1)?.strategy, "delta_since_target_last_seen");
+        }),
+      );
+    },
+  );
 });

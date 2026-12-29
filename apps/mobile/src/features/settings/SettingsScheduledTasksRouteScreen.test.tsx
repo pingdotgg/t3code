@@ -167,7 +167,6 @@ beforeEach(() => {
   mocks.confirm.mockReset();
   mocks.upsert.mockReset();
   mocks.timePicker = null;
-  mocks.upsert.mockResolvedValue({ _tag: "Success" });
   const task: ScheduledTask = {
     id: ScheduledTaskId.make("task"),
     title: "Task",
@@ -195,6 +194,7 @@ beforeEach(() => {
     runCount: 0,
   };
   mocks.tasks = [task];
+  mocks.upsert.mockResolvedValue({ _tag: "Success", value: { task } });
   const draft = editDraft(task);
   startScheduledTaskEditor({
     environmentId: EnvironmentId.make("environment"),
@@ -243,6 +243,27 @@ describe("scheduled task batched edits", () => {
         schedule: { type: "interval", everyMs: 3_600_000 },
       }),
     });
+  });
+  it("keeps changes another client saved while the form was open", async () => {
+    const live = { ...mocks.tasks[0]!, prompt: "Prompt from another client", enabled: false };
+    mocks.tasks = [live];
+    await act(async () => button("Interval").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+    // Fields left out of the request keep their stored value.
+    expect({ ...live, ...mocks.upsert.mock.lastCall?.[0].input }).toMatchObject({
+      schedule: { type: "interval", everyMs: 3_600_000 },
+      prompt: live.prompt,
+      enabled: false,
+    });
+  });
+  it("updates the task it created when saved again after another screen covered it", async () => {
+    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    if (!editor) throw new Error("Missing editor");
+    act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
+    await act(async () => button("Create task").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert.mock.calls.map(([{ input }]) => input.id)).toEqual([undefined, "task"]);
   });
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;

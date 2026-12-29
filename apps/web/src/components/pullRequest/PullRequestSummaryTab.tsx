@@ -831,7 +831,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
-    if (await saveDescription(body)) setBodyScope(null);
+    const savedPullRequestUrl = detail.url;
+    if (await saveDescription(body)) {
+      setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
+    }
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
     const body = setMarkdownTaskChecked(description, markerOffset, checked);
@@ -862,7 +865,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
-      setCommentScope(null);
+      setCommentScope((current) =>
+        current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
+      );
       onRefresh();
     },
   };
