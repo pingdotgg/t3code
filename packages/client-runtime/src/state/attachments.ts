@@ -409,3 +409,20 @@ export function insertInAddedOrder<T extends { readonly id: string }>(
   const at = addedOrderIndex(held, addition);
   return [...held.slice(0, at), ...added, ...held.slice(at)];
 }
+
+/** How long an attachment may load before its client says why the draft is still waiting. */
+export const SLOW_ATTACHMENT_NOTICE_MS = 30_000;
+
+/**
+ * Calls `onSlow` once if the attachment is still loading after the delay; the returned function
+ * stops the watch. A source such as a cloud file that is not downloaded can take any length of
+ * time, so nothing is given up here: the client only explains the wait and how to end it.
+ */
+export function watchSlowAttachment(
+  onSlow: () => void,
+  delayMs = SLOW_ATTACHMENT_NOTICE_MS,
+): () => void {
+  // oxlint-disable-next-line effecttsgo/global-timers -- Composers call this from UI handlers, outside an Effect runtime.
+  const timer = setTimeout(onSlow, delayMs);
+  return () => clearTimeout(timer);
+}
