@@ -493,7 +493,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
               const snapshot = yield* decodeBoundedSnapshot(decoded(http));
               const rows = snapshot.projection.visibleTurnItems;
               const workAnchor = rows.find((row) => row.item.deferredWork !== undefined);
-              return { http, rows: rows.length, cursor: snapshot.historyCursor, workAnchor };
+              return { http, rows: rows.length, gap: snapshot.historyGapCursor, workAnchor };
             });
           const readHistoryPage = (cursor: string, query: string) =>
             Effect.gen(function* () {
@@ -545,10 +545,10 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           for (const events of longTurnHistory.toReversed()) yield* sink.write({ events });
           const longTurnRunningColdOpenLegacy = yield* readColdOpen("compactTurnItems=1");
           const longTurnRunningColdOpen = yield* readColdOpen(CLIENT_BOUNDED_QUERY);
-          const { cursor } = longTurnRunningColdOpen;
-          if (cursor === null) return yield* Effect.die("Expected older long-turn history");
-          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(cursor, "");
-          const longTurnRunningHistoryPage = yield* readHistoryPage(cursor, CLIENT_HISTORY_QUERY);
+          const { gap } = longTurnRunningColdOpen;
+          if (gap === undefined) return yield* Effect.die("Expected a long-turn history gap");
+          const longTurnRunningHistoryPageLegacy = yield* readHistoryPage(gap, "");
+          const longTurnRunningHistoryPage = yield* readHistoryPage(gap, CLIENT_HISTORY_QUERY);
 
           // Once it finishes, its work stays on the server until a group is expanded.
           yield* sink.write({ events: finishLongTurn! });
