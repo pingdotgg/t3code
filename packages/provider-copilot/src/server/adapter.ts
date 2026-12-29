@@ -276,6 +276,8 @@ interface ThreadState {
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
   configKey: string;
+  /** Kept across a model switch: a reload would leave the new model to compact the old one's history. */
+  deferT3Tools: boolean;
   rules: CopilotUserSettings["rules"];
   companyModel: CompanyModelSettings | undefined;
   /** The session's Auto tier is the user's choice, which Copilot keeps until told otherwise. */
@@ -485,7 +487,7 @@ function mcpServers(
           ...(deferT3Tools ? { [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred" } : {}),
         },
         tools: ["*"],
-        // Should Copilot's own search reach this model, it must not hide T3's `tool_search`.
+        // After a switch to a model with Copilot's own search, that must not hide T3's `tool_search`.
         ...(deferT3Tools ? { deferTools: "never" as const } : {}),
       },
     ],
@@ -505,15 +507,7 @@ interface SessionConfig {
 const disabledServers = (mcp: SessionConfig["mcp"]) => mcp?.tools?.disabledAgentMcpServers ?? [];
 
 /** Everything Copilot reads only while loading a session. */
-const sessionConfigKey = ({
-  cwd,
-  trusted,
-  extraRoots,
-  systemMessage,
-  mcp,
-  deferT3Tools,
-  user,
-}: SessionConfig) =>
+const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }: SessionConfig) =>
   JSON.stringify([
     cwd,
     trusted,
@@ -522,7 +516,6 @@ const sessionConfigKey = ({
     user,
     mcp?.endpoint,
     mcp?.authorizationHeader,
-    deferT3Tools,
     mcp?.tools?.fingerprint,
     mcp?.tools?.servers,
     mcp?.tools?.disabledAgentMcpServers,
@@ -2327,7 +2320,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           Effect.map((settings) => settings.agentFeedback.mode),
           Effect.orElseSucceed(() => "off" as const),
         );
-        const deferT3Tools = mcp !== undefined && lacksToolSearch(selection);
+        if (state.session === null) state.deferT3Tools = lacksToolSearch(selection);
+        const deferT3Tools = mcp !== undefined && state.deferT3Tools;
         const config: SessionConfig = {
           cwd: threadCwd,
           trusted: policy.runtimeMode === "full-access",
@@ -2571,6 +2565,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             session: null,
             sessionKey: Symbol(nativeId),
             configKey: "",
+            deferT3Tools: false,
             rules: undefined,
             companyModel: undefined,
             choseTier: false,

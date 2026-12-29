@@ -155,41 +155,40 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("defers T3's tools only for a model Copilot cannot search tools for", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { copilot, thread } = yield* open({});
-          const instanceId = ProviderInstanceId.make("copilot-test");
-          const sessions = yield* McpProviderSessions.McpProviderSessions;
-          yield* sessions.set({
-            environmentId: EnvironmentId.make("environment"),
-            threadId: thread.threadId,
-            providerSessionId: "session",
-            providerInstanceId: instanceId,
-            endpoint: "http://127.0.0.1:3773/mcp",
-            authorizationHeader: "Bearer session",
-            browserToolsAvailable: false,
-          });
-          const listing = (model: string) =>
-            Effect.gen(function* () {
-              yield* thread.turn("Hello", { modelSelection: { instanceId, model } });
-              const { mcp, systemMessage } = copilot.session.options;
-              const server = mcp?.servers?.[T3_MCP_SERVER];
-              return {
-                exposure: (server as { headers?: Record<string, string> }).headers?.[
-                  MCP_TOOL_EXPOSURE_HEADER
-                ],
-                deferTools: server?.deferTools,
-                explained: systemMessage?.content?.includes("call `tool_search`"),
-              };
+    it.effect.each([
+      ["claude-test", "gemini-test", undefined, undefined, false],
+      ["gemini-test", "claude-test", "deferred", "never", true],
+    ] as const)(
+      "a session opened on %s keeps its T3 tool listing when switched to %s",
+      ([model, next, exposure, deferTools, explained]) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, thread } = yield* open({});
+            const instanceId = ProviderInstanceId.make("copilot-test");
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            yield* sessions.set({
+              environmentId: EnvironmentId.make("environment"),
+              threadId: thread.threadId,
+              providerSessionId: "session",
+              providerInstanceId: instanceId,
+              endpoint: "http://127.0.0.1:3773/mcp",
+              authorizationHeader: "Bearer session",
+              browserToolsAvailable: false,
             });
-          const all = { exposure: undefined, deferTools: undefined, explained: false };
-          const deferred = { exposure: "deferred", deferTools: "never" as const, explained: true };
-          assert.deepEqual(yield* listing("claude-test"), all);
-          assert.deepEqual(yield* listing("gemini-test"), deferred);
-          assert.deepEqual(yield* listing("auto"), all);
-        }),
-      ),
+            yield* thread.turn("Hello", { modelSelection: { instanceId, model } });
+            const opened = copilot.session;
+            const { mcp, systemMessage } = opened.options;
+            const server = mcp?.servers?.[T3_MCP_SERVER];
+            const { headers } = server as { headers?: Record<string, string> };
+            assert.equal(headers?.[MCP_TOOL_EXPOSURE_HEADER], exposure);
+            assert.equal(server?.deferTools, deferTools);
+            assert.equal(systemMessage?.content?.includes("call `tool_search`"), explained);
+
+            yield* thread.turn("Again", { modelSelection: { instanceId, model: next } });
+            assert.include(opened.calls, `switchModel:${next}`);
+            assert.notInclude(opened.calls, "disconnect");
+          }),
+        ),
     );
 
     it.effect("keeps sign-in guidance when a resumed Auto session rejects the model switch", () =>
