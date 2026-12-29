@@ -141,6 +141,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
+  HoldTimelineRowCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   type WorkGroupViewState,
@@ -383,7 +384,7 @@ interface MessagesTimelineProps {
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
-  /** Follows the end again after a collapse undoes the expansion that paused it. */
+  /** Follows the end again once a details block that paused it leaves the list at its end. */
   onResumeFollow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
@@ -424,6 +425,9 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
     </McpServerIconsProvider>
   );
 }
+
+/** A details row that has not resized for this long has finished opening or closing. */
+const DETAILS_SETTLE_MS = 100;
 
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
@@ -596,6 +600,48 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
+
+  const preserveDisclosurePosition = useStableCallback(
+    (anchorKey: string, pauseLiveFollow = false) => {
+      const list = listRef.current;
+      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+      list.cancelScroll();
+      list.anchorVisibleContent({ key: anchorKey });
+    },
+  );
+  const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
+    preserveDisclosurePosition(anchorKey, true);
+  });
+
+  // Turn and attempt folds reveal later rows rather than growing their own row.
+  const onToggleTurnFold = (runId: RunId) => {
+    preserveDisclosurePosition(`turn-fold:${runId}`);
+    setRunFolds((folds) => toggleRunFold(folds, runId));
+  };
+  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
+    preserveDisclosurePosition(anchorKey, true);
+    setExpandedWorkGroupIds((existing) => {
+      const next = new Set(existing);
+      if (next.has(groupId)) {
+        next.delete(groupId);
+      } else {
+        next.add(groupId);
+      }
+      return next;
+    });
+  };
+  const onToggleAttemptFold = (attemptId: RunAttemptId) => {
+    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
+    setExpandedAttemptIds((existing) => {
+      const next = new Set(existing);
+      if (next.has(attemptId)) {
+        next.delete(attemptId);
+      } else {
+        next.add(attemptId);
+      }
+      return next;
+    });
+  };
 
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
@@ -1040,55 +1086,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
-  // The thread whose live follow a disclosure paused.
-  const pausedFollowRef = useRef<string | null>(null);
-  const preserveDisclosurePosition = useStableCallback(
-    (anchorKey: string, pauseLiveFollow = false) => {
-      const list = listRef.current;
-      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
-      // An anchored new turn resumes following by itself.
-      if (pauseLiveFollow && liveFollowEnabled && !anchoredEndSpace) {
-        pausedFollowRef.current = listIdentityKey;
-        viewportRef.current?.navigate({ releasesFollow: true });
-      }
-      list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey });
-    },
-  );
-  const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
-    preserveDisclosurePosition(anchorKey, true);
-  });
-
-  // Turn and attempt folds reveal later rows rather than growing their own row.
-  const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`turn-fold:${runId}`);
-    setRunFolds((folds) => toggleRunFold(folds, runId));
-  };
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(anchorKey, true);
-    setExpandedWorkGroupIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(groupId)) {
-        next.delete(groupId);
-      } else {
-        next.add(groupId);
-      }
-      return next;
-    });
-  };
-  const onToggleAttemptFold = (attemptId: RunAttemptId) => {
-    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
-    setExpandedAttemptIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(attemptId)) {
-        next.delete(attemptId);
-      } else {
-        next.add(attemptId);
-      }
-      return next;
-    });
-  };
-
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1490,18 +1487,31 @@ const ConversationTimeline = memo(function ConversationTimeline({
       pinEndOnResize(previous.height);
     },
   );
-  const handleItemSizeChanged = useStableCallback((info: { size: number; previous: number }) => {
+  // The details row that paused live follow, until follow resumes.
+  const pausedFollowRef = useRef<{ readonly thread: string; readonly rowId: string } | null>(null);
+  const holdDetailsRow = useStableCallback((rowId: string) => {
+    // An anchored new turn is not following the end yet.
+    const paused = pausedFollowRef.current?.thread === listIdentityKey;
+    if (paused || (liveFollowEnabled && !anchoredEndSpace)) {
+      pausedFollowRef.current = { thread: listIdentityKey, rowId };
+      viewportRef.current?.navigate({ releasesFollow: true });
+    }
+    preserveDisclosurePosition(rowId, true);
+  });
+  const resumePausedFollow = useStableCallback(() => {
+    if (pausedFollowRef.current?.thread !== listIdentityKey) return;
+    if (!listRef.current?.getState().isAtEnd) return;
+    pausedFollowRef.current = null;
+    onResumeFollow?.();
+  });
+  const pausedRowSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleItemSizeChanged = useStableCallback((info: { readonly itemKey: string }) => {
     scheduleMinimapRefresh();
     if (layoutResizedRef.current) pinEndOnResize();
-    if (pausedFollowRef.current === null || info.size >= info.previous) return;
-    // The list updates isAtEnd after this callback.
-    requestAnimationFrame(() => {
-      if (pausedFollowRef.current !== listIdentityKey || !listRef.current?.getState().isAtEnd) {
-        return;
-      }
-      pausedFollowRef.current = null;
-      onResumeFollow?.();
-    });
+    if (info.itemKey !== pausedFollowRef.current?.rowId) return;
+    // The panel animates, and following mid-animation would pull the title away.
+    clearTimeout(pausedRowSettleRef.current);
+    pausedRowSettleRef.current = setTimeout(resumePausedFollow, DETAILS_SETTLE_MS);
   });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
@@ -1863,23 +1873,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null;
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
-      {gapControls(item.id)}
-      <div
-        className="messages-timeline-row-frame"
-        onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
-      >
+      <HoldTimelineRowCtx value={holdDetailsRow}>
+        {gapControls(item.id)}
         <div
-          // An HTML preview can run wider than this lane, which stays the chat column's width.
-          className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
-          data-timeline-root="true"
+          className="messages-timeline-row-frame"
+          onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
         >
-          <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
-          </AudioPreviewUnmountContext>
+          <div
+            // An HTML preview can run wider than this lane, which stays the chat column's width.
+            className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
+            data-timeline-root="true"
+          >
+            <AudioPreviewUnmountContext value={onAudioUnmount}>
+              <TimelineRowContent row={item} />
+            </AudioPreviewUnmountContext>
+          </div>
         </div>
-      </div>
+      </HoldTimelineRowCtx>
     </TimelineRowCtx>
   );
   const listExtraData = {

@@ -12,7 +12,7 @@ import {
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
-import { TimelineRowCtx, type TimelineRowSharedState } from "./timelineRowContext";
+import { HoldTimelineRowCtx } from "./timelineRowContext";
 
 const focusOnMount = (element: HTMLElement | null) => {
   if (element && element.ownerDocument.activeElement === element.ownerDocument.body)
@@ -31,11 +31,10 @@ export function MarkdownDetails({
   const [isOpen, setIsOpen] = useState(open);
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
-  // Null outside a chat timeline, such as in file previews and pull requests.
-  const timeline: TimelineRowSharedState | null = use(TimelineRowCtx);
+  const holdRow = use(HoldTimelineRowCtx);
   const holdTimelineRow = (summary: HTMLElement) => {
     const rowId = summary.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-    if (rowId) timeline?.onToggleWorkEntry(rowId);
+    if (rowId) holdRow?.(rowId);
   };
   const expanded = isOpen;
   const revealForFind = () => setIsOpen(true);

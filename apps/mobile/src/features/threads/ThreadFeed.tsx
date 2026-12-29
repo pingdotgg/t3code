@@ -3629,6 +3629,8 @@ type DisclosureLayout = {
 };
 const DISCLOSURE_DETAIL_DELAY_MS = 135;
 const DISCLOSURE_DETAIL_FADE_MS = 70;
+/** A details row that has not resized for this long has finished opening or closing. */
+const DETAILS_SETTLE_MS = 100;
 const unsubscribeNothing = () => {};
 
 function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | undefined {
@@ -3788,8 +3790,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
-  // Set while an expanded disclosure keeps the feed from following its end.
-  const followPausedRef = useRef(false);
+  // The details row that paused end follow, until follow resumes.
+  const pausedFollowRowRef = useRef<string | null>(null);
+  const pausedRowSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disclosureSettleFrameRef = useRef<number | null>(null);
   const disclosureSettleSecondFrameRef = useRef<number | null>(null);
@@ -5114,6 +5117,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         cancelAnimationFrame(disclosureSettleSecondFrameRef.current);
       }
       if (reflowFrameRef.current !== null) cancelAnimationFrame(reflowFrameRef.current);
+      clearTimeout(pausedRowSettleRef.current);
     },
     [],
   );
@@ -5155,9 +5159,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   ) => {
     const list = listRef.current;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
-      if (list.getState().isFollowingEnd) followPausedRef.current = true;
       list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey });
+      list.anchorVisibleContent({ key: anchorKey, keepLeadingSpace: !animateRows });
     }
     if (!animateRows && disclosureMotionRef.current) {
       if (disclosureMotionTimer.current !== null) clearTimeout(disclosureMotionTimer.current);
@@ -5203,21 +5206,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // A cached row needs the current feed and motion preference when toggled.
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
   // A details block shows its whole body at once, so rows sliding below would cross over it.
-  const holdFeedRow = (rowId: string) => preserveDisclosurePosition(rowId, true, false);
+  const holdFeedRow = useStableCallback((rowId: string) => {
+    if (listRef.current?.getState().isFollowingEnd || pausedFollowRowRef.current) {
+      pausedFollowRowRef.current = rowId;
+    }
+    captureDisclosurePosition(rowId, true, false);
+  });
 
-  const handleItemSizeChanged = (info: {
-    readonly itemKey: string;
-    readonly size: number;
-    readonly previous: number;
-  }) => {
-    if (followPausedRef.current && info.size < info.previous) {
-      // The list updates isAtEnd after this callback.
-      requestAnimationFrame(() => {
+  const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
+    if (info.itemKey === pausedFollowRowRef.current) {
+      clearTimeout(pausedRowSettleRef.current);
+      pausedRowSettleRef.current = setTimeout(() => {
         const list = listRef.current;
-        if (!followPausedRef.current || !list?.getState().isAtEnd) return;
-        followPausedRef.current = false;
+        if (!list?.getState().isAtEnd) return;
+        pausedFollowRowRef.current = null;
         void list.scrollToEnd({ animated: false });
-      });
+      }, DETAILS_SETTLE_MS);
     }
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
     if (!working && disclosureMotionRef.current && !disclosureMotionRef.current.playing) {

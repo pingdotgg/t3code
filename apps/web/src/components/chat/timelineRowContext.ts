@@ -134,6 +134,12 @@ export interface TimelineRowActivityState {
 
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
 
+/**
+ * Keeps a timeline row in place while its content opens or closes. Apart from the row state, which
+ * changes with every run, so that Markdown can read it. Null outside a chat timeline.
+ */
+export const HoldTimelineRowCtx = createContext<((rowId: string) => void) | null>(null);
+
 export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(null!);
 
 export interface WorkGroupViewState {
