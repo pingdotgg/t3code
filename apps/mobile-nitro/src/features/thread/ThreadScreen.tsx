@@ -84,10 +84,12 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  type RefObject,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import type { KeyboardInsetView } from "app-t3uikit";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -1273,6 +1275,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     () => toggleInspectorMode("agents"),
     [toggleInspectorMode],
   );
+  const keyboardInset = useRef<KeyboardInsetView | null>(null);
   const runHandlersRef = useRef({ stop, resume });
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
@@ -1378,7 +1381,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={keyboardInset}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{
@@ -1442,6 +1450,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <ThreadTimelinePane
           threadRef={threadRef}
+          keyboardInset={keyboardInset}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1538,6 +1547,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
+  readonly keyboardInset: RefObject<KeyboardInsetView | null>;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1562,6 +1572,7 @@ interface ThreadTimelinePaneProps {
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
     threadRef,
+    keyboardInset,
     guestShare,
     shellPreparing,
     hasWorktree,
@@ -2152,6 +2163,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  // Read when a fold is tapped; as a dependency it would render every row as a turn starts and ends.
+  const working = activeWorkStartedAt !== null || runlessWorkStartedAt !== null;
+  const workingRef = useRef(working);
+  useEffect(() => {
+    workingRef.current = working;
+  }, [working]);
+
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
@@ -2184,20 +2202,37 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         });
       },
       toggleRow: (rowId, groupId) => {
+        keyboardInset.current?.holdTouchedRow(true);
         setExpandedRows((current) => toggled(current, rowId));
         // A lone call stands in for its group: they open and close together.
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
-      toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+      toggleGroup: (groupId) => {
+        keyboardInset.current?.holdTouchedRow(true);
+        setExpandedGroups((current) => toggled(current, groupId));
+      },
       openAgents,
-      toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
+      toggleFold: (runId, deferredWorkItemIds) => {
+        keyboardInset.current?.holdTouchedRow(!workingRef.current);
+        foldExpansion.toggle(runId, deferredWorkItemIds);
+      },
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
           environmentId,
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      keyboardInset,
+      openAgents,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

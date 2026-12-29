@@ -17,6 +17,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  func holdTouchedRow(pausesFollow: Bool) throws {
+    view.holdTouchedRow(pausesFollow: pausesFollow)
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -322,6 +326,10 @@ final class KeyboardInsetHostView: UIView {
     } completion: { _ in
       if !self.scrollToEndShown { self.scrollToEnd.isHidden = true }
     }
+  }
+
+  func holdTouchedRow(pausesFollow: Bool) {
+    (insetScrollView as? EndAnchoredList)?.holdTouchedRow(pausesFollow: pausesFollow)
   }
 
   private func scrollToNewest() {

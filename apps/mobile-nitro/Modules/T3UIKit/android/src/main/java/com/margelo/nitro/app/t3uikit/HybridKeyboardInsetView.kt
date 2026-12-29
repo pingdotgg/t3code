@@ -39,6 +39,8 @@ private constructor(
       host.contentRise = value.toFloat()
     }
 
+  override fun holdTouchedRow(pausesFollow: Boolean) = host.holdTouchedRow(pausesFollow)
+
   init {
     nativeState.bind(this)
   }
@@ -192,6 +194,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
     return null
+  }
+
+  fun holdTouchedRow(pausesFollow: Boolean) {
+    boundList?.holdTouchedRow(pausesFollow)
   }
 
   private fun syncBoundList() {

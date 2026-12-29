@@ -22,4 +22,10 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /**
+   * Call before the row just tapped opens or closes: the list keeps it in place, and follows its end
+   * again once the row closing leaves it there. Without `pausesFollow`, a list already following its
+   * end keeps following.
+   */
+  holdTouchedRow(pausesFollow: boolean): void;
 }

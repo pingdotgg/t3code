@@ -826,10 +826,10 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..b6b6c8b17183f92891ff9a6d73cc811186c33214 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,22 @@
+@@ -1,9 +1,26 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -843,6 +843,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  /// Resting at the end: the list keeps it there itself as content and insets change.
 +  var isPinnedToEnd: Bool { get }
 +  func scrollToEnd(animated: Bool)
++  /// Call before the row last touched opens or closes: it stays put until the user drags, and the list
++  /// follows its end again once the row closing leaves it there. Unless `pausesFollow`, a list already
++  /// following its end keeps following.
++  func holdTouchedRow(pausesFollow: Bool)
 +}
 +
 +final class NativeListCollectionView: UICollectionView, UICollectionViewDelegateFlowLayout, EndAnchoredList {
@@ -854,7 +858,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +24,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +28,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -862,7 +866,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -18,34 +32,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -18,34 +36,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var onApplied: (any Callback<(), Void>)?
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
@@ -927,15 +931,16 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func setAnchorItemId(_ id: String?, alignment: CGFloat) {
-@@ -61,6 +95,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -61,6 +99,8 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
  
    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
      anchorId = nil
 +    touchedRowId = nil
++    heldTail = nil
    }
  
    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-@@ -71,14 +106,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -71,14 +111,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -954,7 +959,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,31 +124,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,31 +129,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -998,7 +1003,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -123,23 +156,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -123,23 +161,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
      crossAxisSize = nextCrossAxisSize
@@ -1038,7 +1043,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +217,451 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1069,7 +1074,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +      layoutIfNeeded()
 +    }
 +  }
-+  /// Whether an end-anchored list rests at its end. Only the user's scrolling changes it, so rows
++  /// Whether an end-anchored list rests at its end. Only the user's scrolling and toggles change it, so rows
 +  /// measuring themselves as they appear (which grows the content) keep it pinned.
 +  private var pinnedToEnd = false
 +  public var isPinnedToEnd: Bool { anchorsToEnd && pinnedToEnd }
@@ -1128,6 +1133,26 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +      passes += 1
 +    }
 +    heldRow = refreshedHeldRow() ?? rowToHold()
++    if let heldTail, tailBelowTouchedRow() < heldTail, position >= endOffset - 1 {
++      self.heldTail = nil
++      pinnedToEnd = true
++    }
++  }
++
++  /// The content from the touched row down as of its last toggle, while that keeps the list from following
++  /// its end. Only less of it lets go: a short chat is at its end the whole time an opened row grows.
++  private var heldTail: CGFloat?
++
++  public func holdTouchedRow(pausesFollow: Bool) {
++    guard anchorsToEnd, anchorId == nil, touchedRowId != nil, pausesFollow || !pinnedToEnd else { return }
++    heldTail = tailBelowTouchedRow()
++    pinnedToEnd = false
++  }
++
++  private func tailBelowTouchedRow() -> CGFloat {
++    guard let touchedRowId, let indexPath = diffableDataSource.indexPath(for: touchedRowId),
++      let frame = collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame else { return 0 }
++    return collectionViewLayout.collectionViewContentSize.height - frame.minY
 +  }
 +
 +  // MARK: Position
@@ -1263,6 +1288,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  public func scrollToEnd(animated: Bool) {
 +    guard !isHorizontal else { return }
 +    anchorId = nil
++    heldTail = nil
 +    pinnedToEnd = true
 +    setContentOffset(CGPoint(x: contentOffset.x, y: endOffset), animated: animated)
 +  }
@@ -1479,7 +1505,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      layoutIfNeeded()
    }
  
-@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +669,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1506,7 +1532,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
    }
  
-@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +686,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1520,7 +1546,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +730,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -2517,16 +2543,22 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -3,4 +3,6 @@
+@@ -1,7 +1,9 @@
+ package com.margelo.nitro.renderer
+ 
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
-@@ -32,3 +34,15 @@
+ import com.margelo.nitro.core.Callback
+@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
+   }
+ 
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2542,6 +2574,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.k
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -3045,10 +3078,10 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b50014dc577a 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..4261280e90bf81e6800656d51fa9e15c1799034e 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-@@ -1,24 +1,64 @@
+@@ -1,24 +1,72 @@
  package com.margelo.nitro.renderer
  
 +import android.animation.ValueAnimator
@@ -3056,6 +3089,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +import android.graphics.Color
 +import android.graphics.Outline
 +import android.view.HapticFeedbackConstants
++import android.view.MotionEvent
  import android.view.View
  import android.view.ViewGroup
 +import android.view.ViewOutlineProvider
@@ -3078,6 +3112,13 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +  var anchorsToEnd: Boolean
 +  val isPinnedToEnd: Boolean
 +  fun scrollToEnd(animated: Boolean)
++
++  /**
++   * Call before the row last touched opens or closes: it stays put until the user drags, and the list
++   * follows its end again once the row closing leaves it there. Unless [pausesFollow], a list already
++   * following its end keeps following.
++   */
++  fun holdTouchedRow(pausesFollow: Boolean)
 +  fun setExtraBottomPaddingPx(pixels: Int)
 +  fun setOnScrollDistanceFromEndChanged(listener: ((distancePx: Int) -> Unit)?)
 +}
@@ -3116,7 +3157,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private val recyclerView = RecyclerView(shell.context)
    private val layoutManager = LinearLayoutManager(shell.context)
    private val horizontal: Boolean get() = layoutManager.orientation == RecyclerView.HORIZONTAL
-@@ -42,6 +82,8 @@ class HybridListView private constructor(
+@@ -42,6 +90,8 @@ class HybridListView private constructor(
    private var snapshotCompletion: Callback<() -> Unit>? = null
    private var snapshotGeneration = 0L
    private var appliedFrame: Frame? = null
@@ -3125,7 +3166,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -52,21 +94,172 @@ class HybridListView private constructor(
+@@ -52,21 +102,220 @@ class HybridListView private constructor(
    private var nextCellId = 0
    private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
@@ -3139,6 +3180,13 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +  private var _anchorsToEnd = false
 +  private var pinnedToEnd = false
 +  private var userDragging = false
++  private var touchedRowId: String? = null
++
++  /**
++   * The pixels from the touched row down as of its last toggle, while that keeps the list from following
++   * its end. Only fewer let go: a short chat is at its end the whole time an opened row grows.
++   */
++  private var heldTail: Int? = null
 +  // The animated scroll to the end. It passes through offsets far from the end and can stop
 +  // short of rows that are still growing, so it does not decide whether the list is pinned.
 +  private var scrollingToEnd = false
@@ -3228,6 +3276,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +    if (horizontal || items.isEmpty()) return
 +    anchorId = null
 +    anchorPosition = RecyclerView.NO_POSITION
++    heldTail = null
 +    pinnedToEnd = true
 +    val last = items.lastIndex
 +    if (animated) {
@@ -3237,6 +3286,34 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +      scrollToEndNow()
 +    }
 +    reportDistanceFromEnd()
++  }
++
++  override fun holdTouchedRow(pausesFollow: Boolean) {
++    if (pinnedToEnd && !pausesFollow) return
++    if (!_anchorsToEnd || horizontal || anchorPosition != RecyclerView.NO_POSITION || touchedRowId == null) return
++    heldTail = tailBelowTouchedRow()
++    pinnedToEnd = false
++  }
++
++  private fun touchedCell(): View? {
++    for (index in 0 until layoutManager.childCount) {
++      val cell = layoutManager.getChildAt(index) ?: continue
++      if (items.getOrNull(layoutManager.getPosition(cell))?.descriptor?.id == touchedRowId) return cell
++    }
++    return null
++  }
++
++  private fun tailBelowTouchedRow(): Int {
++    val cell = touchedCell() ?: return 0
++    val last = layoutManager.findViewByPosition(items.lastIndex) ?: return Int.MAX_VALUE
++    return layoutManager.getDecoratedBottom(last) - cell.top
++  }
++
++  private fun followEndAfterClose() {
++    val tail = heldTail ?: return
++    if (tailBelowTouchedRow() >= tail || computeDistanceFromEndPx() > 1) return
++    heldTail = null
++    pinnedToEnd = true
 +  }
 +
 +  override fun setOnScrollDistanceFromEndChanged(listener: ((distancePx: Int) -> Unit)?) {
@@ -3276,7 +3353,10 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +        val scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
 +        ListScrollActivity.setScrolling(recyclerView, scrolling)
 +        userDragging = newState == RecyclerView.SCROLL_STATE_DRAGGING
-+        if (userDragging) scrollingToEnd = false
++        if (userDragging) {
++          scrollingToEnd = false
++          heldTail = null
++        }
 +        if (!scrolling) {
 +          if (_anchorsToEnd && !scrollingToEnd) {
 +            pinnedToEnd = computeDistanceFromEndPx() <= (24 * nativeState.density).roundToInt()
@@ -3298,10 +3378,19 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +          if (moving && !scrollingToEnd) pinnedToEnd = dist <= (24 * nativeState.density).roundToInt()
 +          distanceFromEndListener?.invoke(dist)
 +        }
++      }
++    })
++    recyclerView.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
++      override fun onInterceptTouchEvent(view: RecyclerView, event: MotionEvent): Boolean {
++        if (_anchorsToEnd && event.actionMasked == MotionEvent.ACTION_DOWN) {
++          val position = view.findChildViewUnder(event.x, event.y)?.let(layoutManager::getPosition)
++          touchedRowId = position?.let(items::getOrNull)?.descriptor?.id
++        }
++        return false
        }
      })
      recyclerView.clipToPadding = false
-@@ -94,6 +287,122 @@ class HybridListView private constructor(
+@@ -94,6 +343,122 @@ class HybridListView private constructor(
      onScroll = callback
    }
  
@@ -3424,7 +3513,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    /** How far the row's leading edge sits before the padded leading edge of the viewport, in pixels. */
    private fun startDistance(cell: View): Long {
      if (horizontal == false) return recyclerView.paddingTop.toLong() - cell.top
-@@ -173,7 +482,9 @@ class HybridListView private constructor(
+@@ -173,7 +538,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -3435,7 +3524,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -200,6 +511,8 @@ class HybridListView private constructor(
+@@ -200,6 +567,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3444,7 +3533,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      scheduleApply()
      return control
    }
-@@ -213,6 +526,8 @@ class HybridListView private constructor(
+@@ -213,6 +582,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -3453,7 +3542,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      scheduleApply()
    }
  
-@@ -260,6 +575,7 @@ class HybridListView private constructor(
+@@ -260,6 +631,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -3461,7 +3550,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -282,6 +598,7 @@ class HybridListView private constructor(
+@@ -282,6 +654,7 @@ class HybridListView private constructor(
      snapshotGeneration += 1
      pendingSnapshot = null
      snapshotCompletion = null
@@ -3469,7 +3558,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      cellRenderer = null
      anchorId = null
      anchorPosition = RecyclerView.NO_POSITION
-@@ -308,25 +625,32 @@ class HybridListView private constructor(
+@@ -308,25 +681,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -3511,7 +3600,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +659,69 @@ class HybridListView private constructor(
+@@ -335,24 +715,71 @@ class HybridListView private constructor(
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
        appliedCrossAxisSize = crossAxisSize
@@ -3571,6 +3660,8 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 -      if (hasAnchor) positionMeasuredAnchor()
 +      if (hasAnchor) {
 +        positionMeasuredAnchor()
++      } else if (heldTail != null) {
++        followEndAfterClose()
 +      } else if (restsAtEnd && laysOutContent) {
 +        // A row can grow after its snapshot, when a poster loads or a late row is measured. Every
 +        // layout pass of a list resting at its end puts the end back, as on iOS.
@@ -3588,7 +3679,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +729,7 @@ class HybridListView private constructor(
+@@ -360,6 +787,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3596,7 +3687,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      } finally {
        isApplying = false
-@@ -369,6 +739,7 @@ class HybridListView private constructor(
+@@ -369,6 +797,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3604,7 +3695,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +751,46 @@ class HybridListView private constructor(
+@@ -380,14 +809,51 @@ class HybridListView private constructor(
      }
    }
  
@@ -3612,10 +3703,15 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +   * The row a chat keeps in place through a snapshot. LinearLayoutManager keeps the first row, and
 +   * a chat's first row can be a "load earlier" control that stays put while history arrives under
 +   * it, which pushed the row being read off screen. The row in the middle of the viewport is held
-+   * instead, as on iOS. A pinned or anchored list goes where those say.
++   * instead, as on iOS, or the row being opened or closed. A pinned or anchored list goes where those say.
 +   */
 +  private fun rowToHold(): HeldRow? {
 +    if (!_anchorsToEnd || pinnedToEnd || horizontal || anchorPosition != RecyclerView.NO_POSITION) return null
++    val touched = if (heldTail != null) touchedCell() else null
++    if (touched != null) {
++      val position = layoutManager.getPosition(touched)
++      return HeldRow(items[position].descriptor.id, position, touched.top - recyclerView.paddingTop)
++    }
 +    val middle = recyclerView.height / 2
 +    for (index in 0 until layoutManager.childCount) {
 +      val cell = layoutManager.getChildAt(index) ?: continue
@@ -3652,7 +3748,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +804,8 @@ class HybridListView private constructor(
+@@ -401,7 +867,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3662,7 +3758,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +832,13 @@ class HybridListView private constructor(
+@@ -428,9 +895,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3676,7 +3772,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +904,52 @@ class HybridListView private constructor(
+@@ -496,6 +967,52 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3729,7 +3825,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +997,12 @@ class HybridListView private constructor(
+@@ -543,9 +1060,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3743,7 +3839,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +1011,23 @@ class HybridListView private constructor(
+@@ -554,12 +1074,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
