@@ -2,6 +2,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import { ModelOptionMemory } from "@t3tools/client-runtime/model-option-memory";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -12,6 +13,7 @@ import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   DiffColorScheme,
@@ -273,10 +275,14 @@ const Preferences = Schema.Struct({
   sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
+  foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
+  /** The model and options last picked for a new chat, which the next one starts on. */
+  lastModelSelection: Schema.NullOr(ModelSelection),
+  modelOptionMemory: ModelOptionMemory,
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
@@ -298,6 +304,7 @@ const Preferences = Schema.Struct({
   hostPressureDismissals: Schema.Array(HostPressureDismissal),
   /** The store release whose update notice was closed. */
   dismissedStoreUpdate: Schema.NullOr(Schema.String),
+  openedWrapped2026: Schema.Boolean,
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
@@ -350,9 +357,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
+  foldBackgroundUpdates: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
+  lastModelSelection: null,
+  modelOptionMemory: {},
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
@@ -368,6 +378,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   workflowQuestionKind: null,
   hostPressureDismissals: [],
   dismissedStoreUpdate: null,
+  openedWrapped2026: false,
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
@@ -546,6 +557,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.boringSidebarEnabled,
       DEFAULT_PREFERENCES.boringSidebarEnabled,
     ),
+    foldBackgroundUpdates: boolOr(
+      record.foldBackgroundUpdates,
+      DEFAULT_PREFERENCES.foldBackgroundUpdates,
+    ),
     labsWarningAccepted: boolOr(
       record.labsWarningAccepted,
       DEFAULT_PREFERENCES.labsWarningAccepted,
@@ -558,6 +573,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ThreadProjectRef,
       record.lastThreadProject,
       DEFAULT_PREFERENCES.lastThreadProject,
+    ),
+    lastModelSelection: nullableFieldOr(
+      ModelSelection,
+      record.lastModelSelection,
+      DEFAULT_PREFERENCES.lastModelSelection,
+    ),
+    modelOptionMemory: fieldOr(
+      ModelOptionMemory,
+      record.modelOptionMemory,
+      DEFAULT_PREFERENCES.modelOptionMemory,
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
@@ -608,6 +633,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.dismissedStoreUpdate,
       DEFAULT_PREFERENCES.dismissedStoreUpdate,
     ),
+    openedWrapped2026: boolOr(record.openedWrapped2026, DEFAULT_PREFERENCES.openedWrapped2026),
     reviewPrompt: nullableFieldOr(
       ReviewPromptHistory,
       record.reviewPrompt,

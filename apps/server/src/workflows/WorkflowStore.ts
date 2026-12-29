@@ -247,6 +247,7 @@ export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    /** True only for the caller that recorded this run. */
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -255,7 +256,7 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<boolean>;
     readonly runStatus: (
       runId: string,
       status: "running" | "waiting",
@@ -305,12 +306,18 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
-    /** Marks the step running and returns how many times it has now been started. */
+    /**
+     * Marks the step running and returns how many times it has now been started. `messageId` is
+     * the message an agent step is about to send.
+     */
     readonly stepStarted: (
       runId: string,
       name: string,
       kind: WorkflowStep["kind"],
+      messageId?: string,
     ) => Effect.Effect<number>;
+    /** The running agent step is about to send another message. */
+    readonly stepMessage: (runId: string, name: string, messageId: string) => Effect.Effect<void>;
     /** Takes back the start of a step that something outside it cut off: it was no try. */
     readonly stepCutOff: (runId: string, name: string) => Effect.Effect<void>;
     /** Forgets the step's earlier tries, so its next start counts as its first. */
@@ -585,6 +592,28 @@ export interface PlaceRow {
   readonly name: string;
   readonly state: "queued" | "returning";
 }
+
+/**
+ * Gives the turn a message started to the step that sent it, and says whether there is one: a
+ * running step of a run that has not ended. A step cut off while it launched never recorded its
+ * turn, and cancelling its run can only stop a turn that is recorded.
+ */
+export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* (turn: {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly turnId: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`
+    UPDATE workflow_steps
+    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId}
+    WHERE status = 'running' AND message_id = ${turn.messageId} AND EXISTS (
+      SELECT 1 FROM workflow_runs r WHERE r.run_id = workflow_steps.run_id AND r.ended_at IS NULL
+    )
+    RETURNING name
+  `;
+  return rows.length > 0;
+});
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -924,9 +953,10 @@ export const make = Effect.gen(function* () {
           ON CONFLICT DO NOTHING
           RETURNING run_id
         `.pipe(Effect.orDie);
-      if (inserted.length === 0) return;
+      if (inserted.length === 0) return false;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
+      return true;
     }),
     runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
       const at = yield* now;
@@ -1118,14 +1148,14 @@ export const make = Effect.gen(function* () {
       );
     }),
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, messageId) {
       const at = yield* now;
       const rows = yield* sql<{ attempts: number | bigint }>`
-        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
-        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
+        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at, message_id)
+        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at}, ${messageId ?? null})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
+            started_at = excluded.started_at, message_id = excluded.message_id
         RETURNING attempts
       `.pipe(
         Effect.orDie,
@@ -1133,6 +1163,11 @@ export const make = Effect.gen(function* () {
         Effect.uninterruptible,
       );
       return Number(rows[0]?.attempts ?? 1);
+    }),
+    stepMessage: Effect.fn("WorkflowStore.stepMessage")(function* (runId, name, messageId) {
+      yield* sql`
+        UPDATE workflow_steps SET message_id = ${messageId} WHERE run_id = ${runId} AND name = ${name}
+      `.pipe(Effect.orDie);
     }),
     stepCutOff: Effect.fn("WorkflowStore.stepCutOff")(function* (runId, name) {
       yield* write(
@@ -1736,9 +1771,12 @@ export const make = Effect.gen(function* () {
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
+      const exclude =
+        passed.size === 0
+          ? sql``
+          : sql`AND signal_id NOT IN (SELECT value FROM json_each(${jsonText([...passed])}))`;
       // One query, so a newer signal to one address does not go before an older one to another.
-      // The first `passed.size + 1` rows hold at least one that was not passed.
-      const rows = yield* sql<{
+      const [mail] = yield* sql<{
         signal_id: string;
         address: string;
         value_json: string;
@@ -1746,9 +1784,9 @@ export const make = Effect.gen(function* () {
       }>`
         SELECT signal_id, address, value_json, sender_json FROM workflow_mail
         WHERE ${sql.in("address", addresses.map(mailAddress))} AND expires_at > ${at}
-        ORDER BY rowid LIMIT ${passed.size + 1}
+        ${exclude}
+        ORDER BY rowid LIMIT 1
       `.pipe(Effect.orDie);
-      const mail = rows.find((row) => !passed.has(row.signal_id));
       const address = addresses.find((each) => mailAddress(each) === mail?.address);
       if (mail === undefined || address === undefined) return undefined;
       return {
@@ -1814,14 +1852,13 @@ export const make = Effect.gen(function* () {
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
       const open = (kind: string) =>
         sql`w.signalled_at IS NULL AND w.request_json IS NOT NULL AND json_extract(w.request_json, '$.kind') = ${kind}`;
-      // With no filter that narrows the runs first, start from the open questions, which are
-      // few, rather than probe the waits of every run ever kept. With one, that filter reads less.
+      // A cursor alone can leave most of the history to scan. Start from the open questions
+      // on every page unless another filter narrows the runs first.
       const openQuestionOf = (kind: string) =>
         filter.workflow === undefined &&
         filter.status === undefined &&
         filter.subject === undefined &&
         filter.keyPrefix === undefined &&
-        filter.before === undefined &&
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;

@@ -726,13 +726,14 @@ export function buildReviewParsedDiff(
 
   try {
     const cacheKey = buildPatchCacheKey(text, cacheScope);
-    const patchId = getReviewPatchId(cacheKey);
+    // The rows differ, so a line selected with whitespace shown must not name another without it.
+    const patchId = getReviewPatchId(ignoreWhitespace ? `${cacheKey}:ignore-whitespace` : cacheKey);
     const parsedPatches = runDiffParserSilently(() =>
       parsePatchFiles(text, { cacheKeyPrefix: cacheKey }),
     );
     const rawFiles = new Map<string, string | null>();
     if (!truncated) {
-      for (const rawFile of text.split(/(?=^diff --git )/m)) {
+      for (const rawFile of text.split(/(?<=\n)(?=diff --git )/)) {
         const header = rawFile.slice(0, rawFile.indexOf("\n"));
         rawFiles.set(header, rawFiles.has(header) ? null : rawFile);
       }

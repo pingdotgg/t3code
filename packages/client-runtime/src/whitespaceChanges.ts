@@ -2,16 +2,21 @@ import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { processFile } from "@pierre/diffs/utils/parsePatchFiles";
 import { diffArrays } from "diff";
 
-/** Runs of lines that both sides have, in order. */
+/** Runs of lines that both sides have, in order, or null when finding them takes too long. */
 export type MatchLines = (
   oldLines: ReadonlyArray<string>,
   newLines: ReadonlyArray<string>,
-) => ReadonlyArray<{ readonly old: number; readonly new: number; readonly count: number }>;
+) => ReadonlyArray<{ readonly old: number; readonly new: number; readonly count: number }> | null;
+
+// Moved lines cost lines times edits, and mobile matches on the UI's own thread.
+const MAX_LINE_EDITS = 1000;
 
 const matchLinesWithJsDiff: MatchLines = (oldLines, newLines) => {
   let oldIndex = 0;
   let newIndex = 0;
-  return diffArrays([...oldLines], [...newLines]).flatMap(({ added, removed, value }) => {
+  const runs = diffArrays([...oldLines], [...newLines], { maxEditLength: MAX_LINE_EDITS });
+  if (runs === undefined) return null;
+  return runs.flatMap(({ added, removed, value }) => {
     const run = { old: oldIndex, new: newIndex, count: value.length };
     if (!added) oldIndex += value.length;
     if (!removed) newIndex += value.length;
@@ -24,17 +29,25 @@ export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
 
 // A diff costs lines times edits, so a rewritten file would freeze the app. A line that only one
 // side has never matches: leaving those lines out and putting them back gives the same rows.
-function diffStrippedText(oldText: string, newText: string, matchLines: MatchLines) {
+// Context lines are always shared, so when no other line is, there is nothing to hide.
+function diffStrippedText(
+  oldText: string,
+  newText: string,
+  contextLines: number,
+  matchLines: MatchLines,
+) {
   const oldLines = oldText.split("\n").slice(0, -1);
   const newLines = newText.split("\n").slice(0, -1);
   const inOld = new Set(oldLines);
   const inNew = new Set(newLines);
   const oldShared = [...oldLines.keys()].filter((index) => inNew.has(oldLines[index]!));
   const newShared = [...newLines.keys()].filter((index) => inOld.has(newLines[index]!));
+  if (oldShared.length === contextLines && newShared.length === contextLines) return null;
   const shared = matchLines(
     oldShared.map((index) => oldLines[index]!),
     newShared.map((index) => newLines[index]!),
   );
+  if (shared === null) return null;
   let patch = `--- a\n+++ b\n@@ -1,${oldLines.length} +1,${newLines.length} @@\n`;
   let oldIndex = 0;
   let newIndex = 0;
@@ -61,14 +74,13 @@ export function hideWhitespaceChanges(
   let splitDelta = 0;
   let unifiedDelta = 0;
   const hunks = file.hunks.map((hunk) => {
+    const moved = {
+      ...hunk,
+      splitLineStart: hunk.splitLineStart + splitDelta,
+      unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
+    };
     // Re-diffing a one-sided hunk hides nothing but can move changed lines onto repeated context.
-    if (hunk.additionLines === 0 || hunk.deletionLines === 0) {
-      return {
-        ...hunk,
-        splitLineStart: hunk.splitLineStart + splitDelta,
-        unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
-      };
-    }
+    if (hunk.additionLines === 0 || hunk.deletionLines === 0) return moved;
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
@@ -80,9 +92,15 @@ export function hideWhitespaceChanges(
     const filtered =
       oldContents === newContents
         ? undefined
-        : diffStrippedText(oldContents, newContents, matchLines);
+        : diffStrippedText(
+            oldContents,
+            newContents,
+            hunk.deletionCount - hunk.deletionLines,
+            matchLines,
+          );
+    if (filtered === null) return moved;
     const next = {
-      ...hunk,
+      ...moved,
       additionLines: filtered?.additionLines ?? 0,
       deletionLines: filtered?.deletionLines ?? 0,
       hunkContent: filtered
@@ -99,8 +117,6 @@ export function hideWhitespaceChanges(
               deletionLineIndex: hunk.deletionLineIndex,
             },
           ],
-      splitLineStart: hunk.splitLineStart + splitDelta,
-      unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
       splitLineCount: filtered?.splitLineCount ?? hunk.additionCount,
       unifiedLineCount: filtered?.unifiedLineCount ?? hunk.additionCount,
     };
