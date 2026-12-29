@@ -256,6 +256,8 @@ export function getManagedEditorColors(
   );
 }
 
+const comparableName = (name: string) => name.trim().normalize("NFC").toLowerCase();
+
 /** A copy of a theme that is already installed, under a name and id no installed theme has. */
 export function copyOfInstalledTheme(
   theme: ThemeDefinition,
@@ -265,7 +267,10 @@ export function copyOfInstalledTheme(
   // A copy's name can belong to a theme installed under the id that name used to derive.
   const isFree = (copy: ThemeDefinition) => {
     const { id } = withInstalledThemeId(copy, installed);
-    return !installed.some((existing) => existing.id === id);
+    const name = comparableName(copy.label);
+    return !installed.some(
+      (existing) => existing.id === id || comparableName(existing.label) === name,
+    );
   };
   // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
   const name =
@@ -442,7 +447,7 @@ export function themeDraftProblem(
   draft: ThemeDraft,
   installed: ReadonlyArray<ThemeDefinition>,
 ): { readonly appearance: ThemeAppearance | null; readonly message: string | Msg } | null {
-  const name = draft.name.trim().normalize("NFC").toLowerCase();
+  const name = comparableName(draft.name);
   if (name === "") return { appearance: null, message: msg("Name your theme first.") };
   if (draft.name.trim().length > 48) {
     return { appearance: null, message: msg("Use 48 characters or fewer.") };
@@ -452,8 +457,7 @@ export function themeDraftProblem(
     (draft.editing === null && isReservedThemeId(id)) ||
     installed.some(
       (theme) =>
-        theme.id !== draft.editing?.id &&
-        (theme.id === id || theme.label.trim().normalize("NFC").toLowerCase() === name),
+        theme.id !== draft.editing?.id && (theme.id === id || comparableName(theme.label) === name),
     );
   if (taken) return { appearance: null, message: msg("Another theme has this name.") };
   for (const appearance of draft.appearances) {

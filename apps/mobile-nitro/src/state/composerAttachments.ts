@@ -644,11 +644,9 @@ export async function pickTextFile(
       throw new Error(mNow(msg`Could not read '${{ name: failedNames[0] ?? "" }}'.`));
     }
     if (file.sizeBytes > maxBytes) throw new Error(tooLarge);
-    const text = await t3Platform().readCacheFile(file.path);
-    if (text === undefined) {
-      throw new Error(mNow(msg`Could not read '${{ name: file.name }}'.`));
-    }
-    return { name: file.name, text };
+    // Not readCacheFile: it unpacks compressed files, which can be far larger than `maxBytes`.
+    const bytes = await t3Platform().readCacheFileBytes(file.path);
+    return { name: file.name, text: new TextDecoder().decode(new Uint8Array(bytes)) };
   } finally {
     discardAttachmentFiles(attachments);
   }

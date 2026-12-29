@@ -32,6 +32,8 @@ describe("mobile themes", () => {
       id: "rosewood-1",
       label: "Rosewood (1)",
     });
+    const renamed = { ...theme, id: "other", label: "Rosewood (1)" };
+    expect(copyOfInstalledTheme(theme, [theme, renamed]).label).toBe("Rosewood (2)");
   });
 
   it("drops saved entries it cannot read instead of the whole list", () => {
