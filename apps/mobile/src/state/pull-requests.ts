@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { isAppForeground, subscribeAppActive } from "../lib/appState";
 import { observePullRequestSummary } from "./pull-request-observations";
 import {
   EMPTY_PULL_REQUEST_STATS_CACHE,
@@ -66,6 +67,7 @@ export const filesViewedReadsFamily = Atom.family((_key: string) =>
 );
 
 export const composerPullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
+  deferDetailPoll: (refresh) => (isAppForeground() ? undefined : subscribeAppActive(refresh)),
   // Rows on pages past each listing's head; the head itself is patched where it is cached.
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {

@@ -44,6 +44,7 @@ import {
   withListedPullRequests,
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
 import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
@@ -92,6 +93,12 @@ export const filesViewedReadsKey = (target: {
 
 /** Pull request reads and commands, wired to keep list pages, stats, and viewed-files synced. */
 export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
+  deferDetailPoll: (refresh) =>
+    currentAppState() === "background"
+      ? onAppStateChange((state) => {
+          if (state === "active") refresh();
+        })
+      : undefined,
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {
       for (const atom of registry.getNodes().keys()) {
