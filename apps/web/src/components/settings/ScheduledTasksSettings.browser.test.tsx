@@ -386,6 +386,9 @@ describe("ScheduledTasksSettings", () => {
     await screen.rerender(
       <ScheduledTasksSettings environmentId={environmentId} taskId={task.id} />,
     );
+    // Any task's run sends the whole list again.
+    state.tasks = [{ ...live }];
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
     await page.getByRole("button", { name: "Save task" }).click();
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
     // Fields left out of the request keep their stored value.
