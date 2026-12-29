@@ -30,6 +30,7 @@ import {
   providerRowVersion,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
+import { refreshProvidersOn } from "@t3tools/client-runtime/refresh-providers";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -51,7 +52,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -62,7 +63,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
-import { Button } from "../../ui/Button.tsx";
+import { RowButton } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -74,7 +75,7 @@ import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.t
 import { EllipsisMenu, type EllipsisMenuItem } from "./EllipsisMenu.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { ProblemRow } from "./ProblemRow.tsx";
+import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import type { ProviderSignInKeyRow } from "./ProviderFields.tsx";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
@@ -92,6 +93,24 @@ export function ProvidersScreen() {
     newProviderEnvironments(online, projectSelected),
   );
   const readOnly = providersReadOnlyNote(online);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
+  const refresh = async () => {
+    if (refreshPending.current) return;
+    refreshPending.current = true;
+    setRefreshing(true);
+    const problem = await refreshProvidersOn(
+      online,
+      (target) =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, target, {
+          reportFailure: false,
+        }),
+      m,
+    );
+    refreshPending.current = false;
+    setRefreshing(false);
+    if (problem !== null) void showReason(m(msg("Could not refresh providers")), problem);
+  };
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
     if (cell !== undefined && others.length === 0) {
@@ -117,7 +136,12 @@ export function ProvidersScreen() {
   return (
     <>
       <SettingsFilterBar title={m(msg("Providers"))} />
-      <SettingsPage lazy>
+      <SettingsPage
+        lazy
+        {...(online.length === 0
+          ? {}
+          : { refreshControl: { refreshing, onRefresh: () => void refresh() } })}
+      >
         {online.length === 0 || projectSelected ? null : (
           <UpdateAllProviders
             // A failure belongs to the environments it ran on.
@@ -506,9 +530,8 @@ export function ProviderAccount(props: {
       <ActivityIndicator />
     </View>
   ) : install?.kind === "offer" && !active ? (
-    <Button
-      compact
-      tone="primary"
+    <RowButton
+      primary
       label={
         install.retry
           ? m(msg({ context: "verb, installs again after it failed" })`Retry`)
@@ -522,8 +545,7 @@ export function ProviderAccount(props: {
       }
     />
   ) : install?.kind === "running" && install.operationId !== null ? (
-    <Button
-      compact
+    <RowButton
       label={m(msg("Cancel"))}
       onPress={() => {
         const operationId = install.operationId!;
@@ -536,10 +558,9 @@ export function ProviderAccount(props: {
       }}
     />
   ) : documentationUrl && !signOutOfAgent ? (
-    <Button compact label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
+    <RowButton label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
   ) : active && state?.flowId ? (
-    <Button
-      compact
+    <RowButton
       label={m(msg("Cancel"))}
       disabled={disabled}
       onPress={() => {
@@ -561,9 +582,8 @@ export function ProviderAccount(props: {
     />
   ) : canSignIn && !signedIn ? (
     <View>
-      <Button
-        compact
-        tone="primary"
+      <RowButton
+        primary
         label={usesCredentials ? m(msg("Connect")) : m(msg("Sign in"))}
         disabled={disabled}
         onPress={() => start()}
