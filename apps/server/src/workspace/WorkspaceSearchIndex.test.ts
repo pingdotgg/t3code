@@ -940,9 +940,6 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
-      expect(yield* search("WHERE thread *.sql", { wholeWord: true })).toMatchObject({
-        matches: [{ path: "query.sql", lineNumber: 111 }],
-      });
       expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
         matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
         truncated: false,

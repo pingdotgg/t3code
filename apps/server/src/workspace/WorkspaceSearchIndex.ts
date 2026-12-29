@@ -600,46 +600,40 @@ interface WholeWordPrefilter {
   readonly exact: string;
 }
 
-// Both "user.id" and "WHERE thread" need boundaries before the per-file cap. Keep
-// fff's file filters outside the pattern and leave escapes and unusual spacing to its parser.
-function wholeWordLiteral(input: Omit<ProjectSearchContentsInput, "cwd">) {
-  if (!input.wholeWord || input.useRegex) return undefined;
-  const words = input.query.split(" ");
-  const filters: string[] = [];
-  const text: string[] = [];
-  for (const word of words) {
-    if (!word || /[\s\u0085\\]/u.test(word)) return undefined;
-    const token = input.caseSensitive || words.length === 1 ? word : word.toLowerCase();
-    if (isPlainGrepFilterWord(token, words.length)) filters.push(token);
-    else if (isGrepFilterWord(token)) return undefined;
-    else text.push(word);
-  }
-  const query = text.join(" ");
-  if (
-    !WORD_CHARACTER.test(codePointAt(query, 0) ?? "") ||
-    !WORD_CHARACTER.test(codePointBefore(query, query.length) ?? "")
-  )
-    return undefined;
-  return { query, filters };
+// The ends of "user.id" and "WHERE thread" need word boundaries just like a bare word. Leave fff's
+// filters, escapes (such as \n) and unusual spacing to its query parser.
+function canPrefilterWholeWord({
+  wholeWord,
+  useRegex,
+  query,
+}: Omit<ProjectSearchContentsInput, "cwd">) {
+  const words = query.split(" ");
+  return (
+    wholeWord &&
+    !useRegex &&
+    WORD_CHARACTER.test(codePointAt(query, 0) ?? "") &&
+    WORD_CHARACTER.test(codePointBefore(query, query.length) ?? "") &&
+    words.every((word) => word !== "" && !/[\s\u0085\\]/u.test(word)) &&
+    // Plain search lowercases a phrase first, which makes TYPE:sql a filter.
+    !words.some((word) => isGrepFilterWord(words.length > 1 ? word.toLowerCase() : word))
+  );
 }
 
 function buildWholeWordPrefilter(
   input: Omit<ProjectSearchContentsInput, "cwd">,
-  filters: readonly string[],
 ): WholeWordPrefilter {
-  // A leading escape keeps fff from treating the wrapped text (e.g. a/b) as another glob.
-  const withFilters = (pattern: string) =>
-    [`\\x00{0}${pattern.replaceAll(" ", "\\x20")}`, ...filters].join(" ");
+  // fff splits a regex at spaces and could read the pieces, or a pattern holding a/b, as filters.
+  const asText = (pattern: string) => `\\x00{0}${pattern.replaceAll(" ", "\\x20")}`;
   if (/^\p{ASCII}+$/u.test(input.query)) {
     const escaped = escapeRegExp(input.query);
     const flags = `${input.caseSensitive ? "" : "i"}-u`;
     return {
       // `-u` keeps `\b` and `i` to ASCII: plain search does not fold `ſ` or `K`, and any non-ASCII
       // neighbour stays a candidate.
-      pattern: withFilters(`(?${flags})\\b${escaped}\\b`),
+      pattern: asText(`(?${flags})\\b${escaped}\\b`),
       // No `u` flag: with it, `i` would fold `ſ` and `K` onto ASCII letters.
       word: new RegExp(escaped, input.caseSensitive ? "g" : "gi"),
-      exact: withFilters(`${WORD_START}(?${flags}:${escaped})${WORD_END}`),
+      exact: asText(`${WORD_START}(?${flags}:${escaped})${WORD_END}`),
     };
   }
   const { searchQuery, regexMode } = buildContentSearchQuery(input);
@@ -650,7 +644,7 @@ function buildWholeWordPrefilter(
     input.caseSensitive || regexMode || /\p{Uppercase}/u.test(searchQuery)
       ? literal
       : literal.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
-  const pattern = withFilters(`${WORD_START}${word}${WORD_END}`);
+  const pattern = asText(`${WORD_START}${word}${WORD_END}`);
   return { pattern, word: new RegExp(word, "gu"), exact: pattern };
 }
 
@@ -2806,13 +2800,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       input.wholeWord && input.useRegex ? simplifyWholeWordRegex(input.query) : undefined;
     if (wordRegex === "") return { matches: [], truncated: false };
     const searchInput = wordRegex === undefined ? input : { ...input, query: wordRegex };
-    const literal = wholeWordLiteral(input);
+    const prefilterWholeWord = canPrefilterWholeWord(input);
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
     const indexReady = yield* isContentIndexReady();
     if (!indexReady) {
-      const gitResult = yield* searchContentsWithGit(searchInput, literal?.filters.length === 0);
+      const gitResult = yield* searchContentsWithGit(searchInput, prefilterWholeWord);
       if (Option.isSome(gitResult)) return gitResult.value;
       yield* waitForIndexReady(
         cwd,
@@ -2828,8 +2822,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       );
       contentIndexPending = false;
     }
-    const wholeWordPrefilter =
-      literal && buildWholeWordPrefilter({ ...input, query: literal.query }, literal.filters);
+    const wholeWordPrefilter = prefilterWholeWord ? buildWholeWordPrefilter(input) : undefined;
     // After git's ASCII word check fell short, go straight to the exact boundaries.
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? {
