@@ -385,6 +385,7 @@ export function QueuedRunsControl({
                             />
                           }
                           label={title}
+                          disabled={busyRunId !== null || beforeRunId === undefined}
                         >
                           {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
                         </SharedTooltipTrigger>
