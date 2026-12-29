@@ -38,10 +38,12 @@ import {
   updateBearerConnection,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard } from "../../ui/uikit.ts";
-import { ActionRow, FieldRow, Note, SettingsPage } from "./controls.tsx";
+import { FieldRow, Note, SettingsPage } from "./controls.tsx";
 import { useEnvironmentAccess } from "./environmentActions.ts";
 import { showReason } from "./ProblemRow.tsx";
 
@@ -75,6 +77,7 @@ function Route(props: {
   readonly route: ConnectionRoute;
 }) {
   const m = useMessages();
+  const theme = useTheme();
   const navigation = useNavigation();
   const { presentation, routes, route } = props;
   const { environmentId } = presentation.entry.target;
@@ -184,6 +187,7 @@ function Route(props: {
       <SettingsPage lazy>
         <GroupedSection
           key="route"
+          separated
           {...(isPairedOverConnect(route)
             ? {
                 footer: m(msg("Removed when you sign out of T3 Connect or switch accounts.")),
@@ -193,6 +197,7 @@ function Route(props: {
           {editable ? (
             <FieldRow
               key="address"
+              grouped
               label={m(msg("Address"))}
               placeholder="192.168.1.100:8080"
               defaultValue={draft ?? saved}
@@ -222,12 +227,10 @@ function Route(props: {
             key="pair"
             footer={m(msg("Pair directly to keep working on this route when T3 Connect is down."))}
           >
-            <ActionRow
+            <GroupedRow
               icon="link"
-              title={m(msg("Pair directly"))}
-              busyTitle={m(msg("Pairing…"))}
-              busy={busy === "pair"}
-              spinner
+              title={busy === "pair" ? m(msg("Pairing…")) : m(msg("Pair directly"))}
+              accessory={busy === "pair" ? <ActivityIndicator /> : undefined}
               disabled={busy !== null}
               onPress={() => void pair()}
             />
@@ -235,10 +238,10 @@ function Route(props: {
         ) : null}
         {canRemoveRoute(routes, route) ? (
           <GroupedSection key="remove">
-            <ActionRow
+            <GroupedRow
               icon="trash"
               title={m(msg("Remove route"))}
-              destructive
+              tint={theme.danger}
               disabled={busy !== null}
               onPress={() => void remove()}
             />

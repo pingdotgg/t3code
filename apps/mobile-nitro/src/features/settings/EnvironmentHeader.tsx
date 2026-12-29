@@ -75,40 +75,39 @@ function MachineIcon() {
     if (appAtomRegistry.get(draft) === label) appAtomRegistry.set(draft, null);
     appAtomRegistry.set(iconPickerAtom(environmentId), iconPickerAnchor(icon, page));
   };
+  const tileProps = {
+    ref: tile,
+    layout: { width: 72, height: 72 },
+    style: {
+      background: picking ? theme.iconTile : theme.groupedCard,
+      cornerRadius: 18,
+      opacity: entry.enabled ? 1 : 0.5,
+    },
+  } as const;
   const icon = (
     <>
-      <View
-        ref={tile}
-        layout={{ width: 72, height: 72 }}
-        style={{
-          background: picking ? theme.iconTile : theme.groupedCard,
-          cornerRadius: 18,
-          opacity: entry.enabled ? 1 : 0.5,
-        }}
-      >
-        <View layout={ICON_LAYER}>
-          <Icon
-            name={MACHINE_SYMBOLS[resolveEnvironmentMachineKind(serverConfig)]}
-            size={34}
-            color={theme.foreground}
-          />
-        </View>
-        {/* Android decodes an icon for each pixel size it is drawn in, and shows nothing until then.
-            Drawn here while one is picked, the new icon is ready when it takes the old one's place. */}
-        {picking
-          ? Object.values(MACHINE_SYMBOLS).map((name) => (
-              <View key={name} layout={ICON_LAYER} style={{ opacity: 0 }}>
-                <Icon name={name} size={34} color={theme.foreground} />
-              </View>
-            ))
-          : null}
+      <View layout={ICON_LAYER}>
+        <Icon
+          name={MACHINE_SYMBOLS[resolveEnvironmentMachineKind(serverConfig)]}
+          size={34}
+          color={theme.foreground}
+        />
       </View>
+      {/* Android decodes an icon for each pixel size it is drawn in, and shows nothing until then.
+          Drawn here while one is picked, the new icon is ready when it takes the old one's place. */}
+      {picking
+        ? Object.values(MACHINE_SYMBOLS).map((name) => (
+            <View key={name} layout={ICON_LAYER} style={{ opacity: 0 }}>
+              <Icon name={name} size={34} color={theme.foreground} />
+            </View>
+          ))
+        : null}
       {access.canRename || access.canChangeIcon ? (
         <View
           layout={{
             position: "absolute",
-            right: 0,
-            bottom: 0,
+            right: -4,
+            bottom: -6,
             width: 26,
             height: 26,
             alignItems: "center",
@@ -121,13 +120,17 @@ function MachineIcon() {
       ) : null}
     </>
   );
-  const layout = { width: 80, height: 78, alignItems: "center" } as const;
-  return access.canChangeIcon ? (
-    <Pressable onPress={press} accessibilityTitle={m(msg("Change icon"))} layout={layout}>
-      {icon}
-    </Pressable>
-  ) : (
-    <View layout={layout}>{icon}</View>
+  return (
+    <View layout={{ width: 80, height: 78, alignItems: "center" }}>
+      {access.canChangeIcon ? (
+        // The tile itself, since the press effect takes the shape of what is pressed.
+        <Pressable {...tileProps} onPress={press} accessibilityTitle={m(msg("Change icon"))}>
+          {icon}
+        </Pressable>
+      ) : (
+        <View {...tileProps}>{icon}</View>
+      )}
+    </View>
   );
 }
 
@@ -154,6 +157,7 @@ function Name() {
           paddingLeft: 12,
           paddingRight: 12,
         }}
+        style={{ cornerRadius: 14 }}
       >
         <Text
           {...NAME_TEXT}
