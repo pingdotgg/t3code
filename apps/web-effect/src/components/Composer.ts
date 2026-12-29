@@ -39,6 +39,7 @@ import {
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { codeLanguageEntry } from "@t3tools/client-runtime/composer-editor/code-languages";
+import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -6934,6 +6935,15 @@ const pasteAttachLimit = (
         model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
       );
 
+/** apps/web: rich text after a divider or a closed code block starts on the next line. */
+const continuationBreak = ($: ComposerStep, text: string) =>
+  viewOf($).settings.richText &&
+  openQuestion($.model, $.props)?.question.initialAnswer === undefined &&
+  !/^\r?\n/.test(text) &&
+  endsWithDividerOrClosedCodeBlock($.model.draft)
+    ? "\n"
+    : "";
+
 /** apps/web's pasteTextAtEnd: a paste from outside the prompt goes at its end, folded when long. */
 const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean) => {
   if (text.length === 0) return $.model;
@@ -6958,7 +6968,7 @@ const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean)
     case "too-large-to-attach":
       return pasteTooLarge($, m, "attachment");
     case "inline": {
-      const next = $.model.draft + text;
+      const next = $.model.draft + continuationBreak($, text) + text;
       return writeDraft($, next, next.length, { placeCaret: true });
     }
   }
