@@ -457,27 +457,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("keeps a text generator and its key when another client adds one under its id", () =>
+  it.effect("a text generator's key changes only when an edit to it says so", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const id = ProviderInstanceId.make("openai");
-      const add = (apiKey: string) =>
-        service.updateSettings({
-          textGenerators: {
-            [id]: {
-              add: {
-                kind: "openaiCompatible",
-                baseUrl: "https://api.openai.com/v1",
-                apiKey,
-                enabled: true,
-              },
-            },
-          },
-        });
-      yield* add("first-key");
-      const error = yield* Effect.flip(add("second-key"));
+      const generator = (apiKey: string) => ({
+        kind: "openaiCompatible" as const,
+        baseUrl: "https://api.openai.com/v1",
+        apiKey,
+        enabled: true,
+      });
+      const save = (entry: NonNullable<ServerSettingsPatch["textGenerators"]>[typeof id]) =>
+        service.updateSettings({ textGenerators: { [id]: entry } });
+      const savedKey = service.getSettings.pipe(
+        Effect.map((settings) => settings.textGenerators[id]?.apiKey),
+      );
+      yield* save({ add: generator("first-key") });
+
+      // Another client that hasn't seen the first generator picks the same id.
+      const error = yield* Effect.flip(save({ add: generator("second-key") }));
       assert.equal(error.operation, "create-text-generator");
-      assert.equal((yield* service.getSettings).textGenerators[id]?.apiKey, "first-key");
+      assert.equal(yield* savedKey, "first-key");
+
+      yield* service.updateSettings({ responseStreamingMode: "turn" });
+      assert.equal(yield* savedKey, "first-key");
+
+      // Clients never see the key, so editing another field sends the redacted one back.
+      const shown = ServerSettingsModule.redactServerSettingsForClient(yield* service.getSettings, {
+        secretReferences: true,
+      }).textGenerators[id]!;
+      assert.notEqual(shown.apiKey, "first-key");
+      yield* save({ update: { ...shown, label: "Work" } });
+      assert.equal(yield* savedKey, "first-key");
+
+      yield* save({ update: generator("new-key") });
+      assert.equal(yield* savedKey, "new-key");
+      yield* save({ update: generator("") });
+      assert.equal(yield* savedKey, "");
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

@@ -84,6 +84,26 @@ it("removes one of two sources at the same address, and only its namesake elsewh
   ]);
 });
 
+it("keeps namesakes at a repeated localhost address separate on each machine", () => {
+  const source = (label: string) => ({
+    kind: "http",
+    url: "http://localhost:9000/quota",
+    label,
+    managementKey: "marker",
+    enabled: true,
+  });
+  const rows = buildUsageSourceRows([
+    environmentWith("a", { "a-personal": source("Personal"), "a-team": source("Team") }),
+    environmentWith("b", { "b-personal": source("Personal"), "b-team": source("Team") }),
+  ]);
+  expect(rows.map(({ cells }) => cells.map(({ id }) => id)).toSorted()).toEqual([
+    ["a-personal"],
+    ["a-team"],
+    ["b-personal"],
+    ["b-team"],
+  ]);
+});
+
 describe("editing a usage limit source", () => {
   const url = "https://hub.test";
   const environment = (id: string, managementKey: string, enabled: boolean) =>
@@ -117,4 +137,25 @@ describe("editing a usage limit source", () => {
       { "b-hub": { ...saved, managementKey: keys[1], enabled: true } },
     ]);
   });
+});
+
+it("lists a loopback quota source once per environment", () => {
+  const environment = (id: string, url: string) =>
+    ({
+      environmentId: EnvironmentId.make(id),
+      label: id,
+      online: true,
+      config: {
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          usageLimitSources: { quota: { kind: "http", url, managementKey: "", enabled: true } },
+        },
+      },
+    }) as unknown as ProvidersEnvironment;
+  const targets = (url: string) =>
+    buildUsageSourceRows([environment("a", url), environment("b", url)]).map(({ cells }) =>
+      cells.map((cell) => cell.environment.environmentId),
+    );
+  expect(targets("https://quota.test/quota")).toEqual([["a", "b"]]);
+  expect(targets("http://127.0.0.1:9000/quota")).toEqual([["a"], ["b"]]);
 });
