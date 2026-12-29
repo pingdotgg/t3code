@@ -118,7 +118,8 @@ export function HostedBrowserWebview(props: {
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
-  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
+  const desktopOverlay = useThreadPreviewState(threadRef).desktopByTabId[tabId];
+  const viewerSize = desktopOverlay?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -453,6 +454,8 @@ export function HostedBrowserWebview(props: {
         <div
           // Keyed here, not on the webview: a destroyed guest's element may already be detached.
           key={webviewGeneration}
+          // A guest paused on alert/confirm cannot tab back out to the dialog controls.
+          inert={!!desktopOverlay?.dialog}
           className="absolute"
           style={{
             left: layout.viewportX * fitScale,

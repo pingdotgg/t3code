@@ -39,6 +39,12 @@ export function DesktopPageDialog({
       )}
       role="dialog"
       aria-label={label}
+      tabIndex={-1}
+      ref={(node) => {
+        if (node && node.ownerDocument.activeElement?.getAttribute("data-preview-tab") === tabId) {
+          node.focus({ preventScroll: true });
+        }
+      }}
     >
       <div className="shrink-0 break-all text-xs text-muted-foreground" dir="ltr">
         {dialog.origin}
