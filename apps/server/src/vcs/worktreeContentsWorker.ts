@@ -151,7 +151,6 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     parentDev?: number,
     expectedIdentity?: { readonly dev: number; readonly ino: number },
   ) => {
-    refuseMountPoints(fs, logicalPath);
     const { fd, dir, stat } = openDirNoFollow(
       fs,
       openPath,
@@ -160,6 +159,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       expectedIdentity,
     );
     try {
+      refuseMountPoints(fs, dir);
       fs.fchmodSync(fd, stat.mode);
       fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -180,7 +180,6 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     expectedIdentity?: { readonly dev: number; readonly ino: number },
     retries = SNAPSHOT_DELETE_RETRIES,
   ): void => {
-    refuseMountPoints(fs, logicalPath);
     const { fd, dir, stat } = openDirNoFollow(
       fs,
       openPath,
@@ -189,6 +188,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       expectedIdentity,
     );
     try {
+      refuseMountPoints(fs, dir);
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const childOpen = NodePath.join(dir, entry.name);
         const childLogical = NodePath.join(logicalPath, entry.name);
@@ -218,6 +218,23 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
         expectedIdentity,
         retries - 1,
       );
+    }
+  };
+  const removeSnapshotRoot = (
+    folder: string,
+    identity: { readonly dev: number; readonly ino: number },
+  ) => {
+    const parentPath = NodePath.dirname(folder);
+    const { fd, dir } = openDirNoFollow(fs, parentPath, parentPath, undefined);
+    try {
+      const target = NodePath.join(dir, NodePath.basename(folder));
+      const stat = fs.lstatSync(target);
+      if (!stat.isDirectory() || stat.dev !== identity.dev || stat.ino !== identity.ino)
+        throw new Error(`'${folder}' changed before deletion`);
+      fs.rmdirSync(target);
+      snapshotDeleteBegun = true;
+    } finally {
+      fs.closeSync(fd);
     }
   };
   const moveTree = (from: string, to: string, { mode, dev } = fs.lstatSync(from)) => {
@@ -304,10 +321,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
             folder,
             folder,
             undefined,
-            () => {
-              fs.rmdirSync(folder);
-              snapshotDeleteBegun = true;
-            },
+            () => removeSnapshotRoot(folder, identity),
             identity,
           );
         }

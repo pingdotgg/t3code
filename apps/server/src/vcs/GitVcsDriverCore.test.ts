@@ -10722,6 +10722,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "never removes an outside empty folder if a snapshot parent swaps to a symlink before final rmdir",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const outside = yield* makeTmpDir("outside-rmdir-");
+          const outsideTarget = pathService.join(outside, "node_modules");
+          const fs = process.getBuiltinModule("node:fs");
+          fs.mkdirSync(outsideTarget);
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const { renameSync, symlinkSync } = fs;
+          let swapped = false;
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            unlink: (target) => {
+              if (!swapped) {
+                swapped = true;
+                const snapRoot = target.slice(
+                  0,
+                  target.indexOf("node_modules") + "node_modules".length,
+                );
+                const parentDir = pathService.dirname(snapRoot);
+                renameSync(parentDir, `${parentDir}.real`);
+                symlinkSync(outside, parentDir);
+              }
+            },
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /ELOOP|ENOTDIR|changed before deletion|The rest was not deleted/,
+          );
+          assert.isTrue(fs.existsSync(outsideTarget));
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       "never restores a partially deleted Btrfs snapshot after the first file is unlinked",
       () =>
         Effect.gen(function* () {
