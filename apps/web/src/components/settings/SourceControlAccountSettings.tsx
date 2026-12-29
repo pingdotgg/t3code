@@ -1,6 +1,7 @@
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -16,6 +17,7 @@ import { type ReactNode, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -268,13 +270,14 @@ export function SourceControlAccountSettings({
   const [revealed, setRevealed] = useState(false);
 
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const policy = useManagedPolicy(environmentId);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const settings = hostAccountSettings(
     definition,
     hosts,
     auth,
     projects.filter((project) => project.environmentId === environmentId),
-    writable,
+    writable && !isManagedSettingPath(policy, "sourceControlHosts"),
   );
   const tracked = useAtomValue(
     sourceControlEnvironment.trackedRepositories(environmentId, settings.paths),
