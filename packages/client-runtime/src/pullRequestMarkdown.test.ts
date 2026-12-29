@@ -157,6 +157,14 @@ describe("pull request body segmentation", () => {
     expect(split(`<video controls><!-- ${hidden} --><source src="${url}"></video>`)).toEqual([
       { id: "attachment:0", kind: "attachment", url, media: "video" },
     ]);
+    // regression: a `<video` in a comment, or after this video's own end tag, ended the embed early
+    for (const body of [
+      `<video controls>\n<!-- Use the <video> element -->\n<source src="${url}">\n</video>`,
+      `<video controls>\n<!-- <video src="https://example.org/before.mp4"> -->\n<source src="${url}">\n</video>`,
+      `<video controls>\n<source src="${url}">\n</video><video src="https://e.org/b.mp4"></video>`,
+    ]) {
+      expect(split(body)).toMatchObject([{ kind: "attachment", media: "video", url }]);
+    }
     const body = `<video><!--\n${hidden}\n--></video>`;
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },

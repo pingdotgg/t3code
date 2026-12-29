@@ -91,7 +91,8 @@ function videoTagSource(html: string): string | undefined {
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
-const VIDEO_TAG_OPEN_PATTERN = /<video\b/iu;
+// A comment is one unit, as in `VIDEO_SOURCE_TAG_PATTERN`: a `<video>` written in one opens nothing.
+const VIDEO_TAG_OR_COMMENT_PATTERN = /<!--.*?(?:-->|$)|<(\/?)video\b/gisu;
 const VIDEO_TAG_SELF_CLOSED_PATTERN = /^\s*<video\b(?:[^<>"']|"[^"]*"|'[^']*')*\/>\s*$/iu;
 
 /** Bounded like `VIDEO_TAG_MAX_LINES`; room for a before/after table with several rows. */
@@ -669,17 +670,27 @@ function splitBodyAt(
     }
     const lastCandidate = Math.min(index + VIDEO_TAG_MAX_LINES, lines.length) - 1;
     let cursor = index;
-    // One embed per tag: `/>` ends it on its line, and so does another video opening before a
-    // close, which is that video's. Reading on would swallow the lines between and that video.
-    let alone = VIDEO_TAG_SELF_CLOSED_PATTERN.test(line);
-    while (!alone && cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
-      if (VIDEO_TAG_OPEN_PATTERN.test(lines[cursor + 1]!)) alone = true;
-      else cursor += 1;
+    while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
+      cursor += 1;
     }
-    if (alone) cursor = index;
+    const block = lines.slice(index, cursor + 1).join("\n");
+    // One embed per tag: `/>` ends it on its line, and so does another video opening before a
+    // close, which is that video's. Taking that close would swallow the lines between and that
+    // video, so only the opening line goes, with the source found before the other video.
+    let embed = VIDEO_TAG_SELF_CLOSED_PATTERN.test(line) ? line : undefined;
+    if (embed === undefined) {
+      const tags = block.matchAll(VIDEO_TAG_OR_COMMENT_PATTERN);
+      tags.next();
+      for (const tag of tags) {
+        if (tag[1] === undefined) continue;
+        if (tag[1] === "") embed = block.slice(0, tag.index);
+        break;
+      }
+    }
+    if (embed !== undefined) cursor = index;
     const source =
-      alone || VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-        ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
+      embed !== undefined || VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
+        ? videoTagSource(embed ?? block)
         : undefined;
     const url = source === undefined ? undefined : (resolveUrl?.(source) ?? source);
     if (url !== undefined && webUrl(url) !== null) {
