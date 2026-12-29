@@ -23,7 +23,7 @@ import {
   COMPOSER_ATTACHMENT_DIRECTORY,
   isComposerAttachmentFileRetained,
   resolveOwnedComposerAttachmentFileUri,
-  isDocumentPickerCacheFile,
+  isPickerCacheFile,
 } from "./composerAttachmentFiles";
 import { canShrinkPhoto, imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -32,6 +32,7 @@ import {
   readLocalImageHeaderBytes,
   fitComposerImage,
   fitComposerImageFile,
+  removePhotoRender,
   renderPhoto,
   renderPhotoFile,
 } from "./composerImageFit";
@@ -335,14 +336,14 @@ export async function createComposerFileAttachment(input: {
   }
 }
 
-/** Deletes the cache copies `getDocumentAsync({ copyToCacheDirectory: true })` made once they are consumed. */
-export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>): Promise<void> {
+/** Deletes the cache copies Expo's document and photo pickers made once they are consumed. */
+export async function removePickerCacheFiles(uris: ReadonlyArray<string>): Promise<void> {
   if (uris.length === 0) {
     return;
   }
   const { File, Paths } = await import("expo-file-system");
   for (const uri of uris) {
-    if (!isDocumentPickerCacheFile(uri, Paths.cache.uri)) {
+    if (!isPickerCacheFile(uri, Paths.cache.uri)) {
       continue;
     }
     try {
@@ -431,6 +432,7 @@ export async function pickComposerFiles(input: {
           continue;
         }
         let fileUri = attachment.fileUri;
+        let renderUri: string | undefined;
         try {
           const candidate = await fitComposerImageFile({
             uri: fileUri,
@@ -439,6 +441,7 @@ export async function pickComposerFiles(input: {
           }).catch(() => {
             throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
           });
+          renderUri = candidate?.uri;
           const fitted =
             candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
               ? candidate
@@ -454,6 +457,8 @@ export async function pickComposerFiles(input: {
         } catch (cause) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
           throw cause;
+        } finally {
+          if (renderUri !== undefined) await removePhotoRender(renderUri);
         }
         attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
       } catch (cause) {
@@ -467,7 +472,7 @@ export async function pickComposerFiles(input: {
     }
     return { files: attachments, error };
   } finally {
-    await removeDocumentPickerCacheFiles(stagedUris);
+    await removePickerCacheFiles(stagedUris);
   }
 }
 
@@ -574,6 +579,8 @@ export async function pickComposerMedia(input: {
   } finally {
     if (source !== "library") {
       for (const asset of result.assets) await removeTemporaryCapture(asset.uri);
+    } else {
+      await removePickerCacheFiles(result.assets.map((asset) => asset.uri));
     }
   }
 }

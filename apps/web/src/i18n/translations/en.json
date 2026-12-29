@@ -7553,6 +7553,7 @@
   "deac3ea8d60804a3": "Disable",
   "568aae4a722512f5": "Granted scopes",
   "95e792b0c8b0121a": "Create a new link to share from this client.",
+  "2dd5b32bd8fa8e0e": ["Network access is off, so this link has no QR code. To pair over your local network, turn on Network access in Sharing & access. After ", { "i": 1, "v": "v" }, " ", "restarts, create a new link."],
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
   "13488d9b83ff07dc": "Share",
   "5adbfd44f824ee4e": "Reach this machine via",

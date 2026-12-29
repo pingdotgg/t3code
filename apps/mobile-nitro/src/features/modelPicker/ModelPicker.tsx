@@ -8,6 +8,7 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
+import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -64,11 +65,15 @@ import {
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
+  isQueuedRunEditSaving,
+  selectComposerModel,
+  useQueuedRunEdit,
+} from "../../state/threadRun.ts";
+import {
   type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadShells,
-  selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -123,10 +128,14 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 
-/** The thread's model and permissions as the next message uses them: the composer's picks first. */
+/**
+ * The model and permissions the composer's text runs with: an edited queued message's own model,
+ * else the composer's picks, else the thread's.
+ */
 export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
+  const queuedEdit = useQueuedRunEdit(ref);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
@@ -140,7 +149,9 @@ export function useThreadPicks(ref: ThreadRef | null) {
       : NO_PROJECT,
   );
   const selection: ModelSelection | null =
-    settings.modelSelection ??
+    (queuedEdit
+      ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
+      : settings.modelSelection) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project, null),
@@ -809,7 +820,7 @@ function ModelPickerContent() {
         target.onSelectModel(next);
       } else {
         rememberModelPick(target.threadId, next);
-        selectThreadModel(target, next);
+        selectComposerModel(target, next);
       }
     };
     const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
@@ -826,6 +837,7 @@ function ModelPickerContent() {
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
+        if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key) {
           applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
         }
