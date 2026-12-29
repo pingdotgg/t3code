@@ -16,6 +16,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -30,6 +31,7 @@ import {
   subscribe,
   subscribeVcsBranch,
   refreshVcsBranch,
+  type EnvironmentRpcFailure,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
@@ -137,9 +139,10 @@ const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(funct
 export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChanges")(function* (
   input: VcsListRefsInput,
   expectedRevision?: number,
-  registry?: AtomRegistry.AtomRegistry,
+  get?: Atom.AtomContext,
   persistedCacheReadable = true,
 ) {
+  const registry = get?.registry;
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const environmentId = supervisor.target.environmentId;
@@ -215,15 +218,21 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
             refresh().pipe(
               // Session removal can precede switchMap cancelling this refresh.
               Effect.catchTags({ EnvironmentRpcUnavailableError: () => Effect.never }),
-              Effect.tapError((error) =>
-                Effect.logWarning("Could not refresh Git refs.").pipe(
+              Effect.tapError((error) => {
+                // Keep the stream subscribed for the retry, but let the picker show what went wrong.
+                get?.setSelf(
+                  AsyncResult.failWithPrevious<VcsListRefsResult, typeof error>(error, {
+                    previous: get.self(),
+                  }),
+                );
+                return Effect.logWarning("Could not refresh Git refs.").pipe(
                   Effect.annotateLogs({
                     environmentId,
                     cwd: input.cwd,
                     ...safeErrorLogAttributes(error),
                   }),
-                ),
-              ),
+                );
+              }),
             ),
           ).pipe(
             Stream.retry(VCS_REFS_RETRY_SCHEDULE),
@@ -239,28 +248,6 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
 
   return Stream.concat(cachedRefs, refreshedRefs);
 });
-
-function cachedVcsRefsChanges(
-  environmentId: EnvironmentId,
-  input: VcsListRefsInput,
-  expectedRevision: number,
-  persistedCacheReadable: boolean,
-) {
-  return followStreamInEnvironment(
-    environmentId,
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const registry = yield* AtomRegistry.AtomRegistry;
-        return yield* makeCachedVcsRefsChanges(
-          input,
-          expectedRevision,
-          registry,
-          persistedCacheReadable,
-        );
-      }),
-    ),
-  );
-}
 
 // A background fetch moves refs without any client command, so lists already open reload on it.
 const reloadRefsWhenRevisionMoves =
@@ -298,13 +285,13 @@ export function createVcsEnvironmentAtoms<R, E>(
   const listRefsFamily = Atom.family((key: string) => {
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, VcsListRefsInput];
     return runtime
-      .atom((get) => {
+      .atom<VcsListRefsResult, EnvironmentRpcFailure<typeof WS_METHODS.vcsListRefs>>((get) => {
         const state = get(vcsRefsCacheStateAtom({ environmentId }));
-        return cachedVcsRefsChanges(
+        return followStreamInEnvironment(
           environmentId,
-          input,
-          state.revision,
-          state.persistedCacheReadable,
+          Stream.unwrap(
+            makeCachedVcsRefsChanges(input, state.revision, get, state.persistedCacheReadable),
+          ),
         );
       })
       .pipe(

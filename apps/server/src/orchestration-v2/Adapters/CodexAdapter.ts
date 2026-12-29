@@ -1068,6 +1068,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               model: input.modelSelection.model,
               reasoningEffort: effort ?? undefined,
               agentFeedback: input.agentFeedback ?? "off",
+              runtimePolicy: {
+                cwd: input.runtimePolicy.cwd,
+                parallelSubagentsEnabled: input.runtimePolicy.parallelSubagentsEnabled,
+              },
             },
             {
               browser: input.browserToolsAvailable ?? true,
@@ -4673,6 +4677,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               providerThreadId: providerThread.id,
               childThreadId,
               nativeTaskRef: codexNativeItemRef(input.nativeItemId),
+              nativeAgentId: input.nativeThreadId,
               prompt: input.prompt,
               title: input.title,
               model: reportedSelection?.model ?? input.model,
@@ -4934,10 +4939,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             readonly item: CodexSubAgentActivityItem;
           }) {
             const registeredSubagents = yield* Ref.get(subagentThreads);
+            // A legacy spawnAgent call may have registered this child before Codex sent its path.
+            const subagent = registeredSubagents.get(input.item.agentThreadId);
+            if (subagent && !subagent.task.title && input.item.agentPath) {
+              subagent.task = {
+                ...subagent.task,
+                title: input.item.agentPath,
+                updatedAt: yield* DateTime.now,
+              };
+              yield* emitProviderEvent({
+                type: "subagent.updated",
+                driver: CODEX_PROVIDER,
+                subagent: subagent.task,
+              });
+            }
             // A fresh session (server restart, idle release) sees an existing child only as interacted.
-            const resumed =
-              input.item.kind === "interacted" &&
-              !registeredSubagents.has(input.item.agentThreadId);
+            const resumed = input.item.kind === "interacted" && subagent === undefined;
             if (input.item.kind === "started" || resumed) {
               const context = input.context;
               if (context === undefined) return;
@@ -4977,7 +4994,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
-            const subagent = registeredSubagents.get(input.item.agentThreadId);
             if (subagent === undefined) {
               return;
             }

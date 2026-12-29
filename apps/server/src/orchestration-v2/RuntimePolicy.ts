@@ -1,7 +1,11 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  isDelegatedAppThread,
+  isListedThreadLineage,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
@@ -203,20 +207,26 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        // A GitHub token set on the provider instance itself names who that agent is.
-        const readEnvironment = serverSettings.getSettings.pipe(
-          Effect.map((settings) =>
-            (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
-              (variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN",
-            ),
-          ),
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((instanceSetsToken) =>
-            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
-          ),
-        );
-        const [workspace, checkoutEnvironment] = yield* Effect.all(
-          [readWorkspace, readEnvironment],
+        const readAgentSettings = Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          // A GitHub token set on the provider instance itself names who that agent is.
+          const instanceSetsToken = (
+            settings?.providerInstances[input.modelSelection.instanceId]?.environment ?? []
+          ).some((variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN");
+          return {
+            checkoutEnvironment: instanceSetsToken ? {} : yield* agentEnvironment.forCheckout(cwd),
+            parallelSubagentsEnabled:
+              settings?.parallelSubagentsEnabled === true &&
+              input.thread.interactionMode === "default" &&
+              isListedThreadLineage(input.thread.lineage) &&
+              !isDelegatedAppThread(input.thread) &&
+              input.thread.workflowRun == null,
+          };
+        });
+        const [workspace, { checkoutEnvironment, parallelSubagentsEnabled }] = yield* Effect.all(
+          [readWorkspace, readAgentSettings],
           {
             concurrency: 2,
           },
@@ -224,6 +234,7 @@ export const layerFromProjectStore: Layer.Layer<
         const progressEnv = progress.environmentFor({ threadId: input.thread.id });
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
+          parallelSubagentsEnabled,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           environment: {
             ...checkoutEnvironment,

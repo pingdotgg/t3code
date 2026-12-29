@@ -615,6 +615,10 @@ const toolOk = (
     ev("session.tool.success", { ...t, content, metadata, executed }, undefined, 2),
   ];
 };
+const childInstructions = buildRuntimeInstructions({
+  harness: "OpenCode",
+  runtimePolicy: { cwd: null, parallelSubagentsEnabled: false },
+});
 const subagentStart = (
   sid: string,
   id: string,
@@ -1820,6 +1824,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "subagent.updated",
         (e) => e.subagent.title === "Sleep" && e.subagent.childThreadId !== null,
       );
+      assert.equal(sleep.nativeAgentId, CHILD);
+      assert.equal(deep.nativeAgentId, DEEP);
       const events = harness.events();
       const root = events.find((e) => e.type === "provider_turn.updated");
       assert(root?.type === "provider_turn.updated" && root.providerTurn.runAttemptId !== null);
@@ -1918,14 +1924,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("gives native subagents T3 Code's instructions without the thread's model", () =>
     Effect.gen(function* () {
-      const forSubagents = buildRuntimeInstructions({ harness: "OpenCode" });
       const { thread } = yield* openResumed([
         ...promptSeq(),
         execStart(),
-        ...subagentStart(SESSION, "call-middle", MIDDLE, "Middle", true, forSubagents),
+        ...subagentStart(SESSION, "call-middle", MIDDLE, "Middle", true, childInstructions),
         returnedRunning("call-middle", MIDDLE),
         execStart(MIDDLE),
-        ...subagentStart(MIDDLE, "call-deep", DEEP, "Deep", true, forSubagents),
+        ...subagentStart(MIDDLE, "call-deep", DEEP, "Deep", true, childInstructions),
         // A child of a session T3 Code does not own gets nothing.
         ev("session.created", childCreated(CHILD, { parentID: "ses_unowned" })),
         execOk(),
@@ -4126,10 +4131,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...promptSeq(),
         execStart(),
         // It was never announced here, so the call that names it instructs it.
-        ...callAgain(
-          "call-again",
-          instructionsPut(CHILD, buildRuntimeInstructions({ harness: "OpenCode" })),
-        ),
+        ...callAgain("call-again", instructionsPut(CHILD, childInstructions)),
         execStart(CHILD),
         ev("session.step.started", {
           sessionID: CHILD,

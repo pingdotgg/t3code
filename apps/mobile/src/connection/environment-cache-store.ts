@@ -12,7 +12,6 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { VcsListRefsResult } from "@t3tools/contracts/git";
 import { ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -37,12 +36,6 @@ const StoredServerConfig = Schema.Struct({
   environmentId: Schema.String,
   config: ServerConfig,
 });
-const StoredVcsRefs = Schema.Struct({
-  schemaVersion: Schema.Literal(VCS_REFS_CACHE_SCHEMA_VERSION),
-  environmentId: Schema.String,
-  cwd: Schema.String,
-  refs: VcsListRefsResult,
-});
 
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredServerConfig),
@@ -60,8 +53,6 @@ const encodeServerConfigEnvelope = Schema.encodeEffect(
     })),
   ),
 );
-const decodeStoredVcsRefs = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredVcsRefs));
-const encodeStoredVcsRefs = Schema.encodeEffect(Schema.fromJsonString(StoredVcsRefs));
 
 function makeStoredServerConfigEncoder() {
   const encodedProviders = new WeakMap<ServerProviders[number], EncodedProviders>();
@@ -330,7 +321,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         kind: "vcs-refs",
         cacheKey: cwd,
         operation: "load-vcs-refs",
-        decode: decodeStoredVcsRefs,
+        decode: Persistence.decodeStoredVcsRefs,
         select: (stored) =>
           stored.environmentId === environmentId && stored.cwd === cwd
             ? Option.some(stored.refs)
@@ -340,7 +331,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     saveVcsRefs: Effect.fn("MobileEnvironmentCache.saveVcsRefs")(
       function* (environmentId, cwd, refs) {
         yield* waitUntilScrollIdle;
-        const payload = yield* encodeStoredVcsRefs({
+        const payload = yield* Persistence.encodeStoredVcsRefs({
           schemaVersion: VCS_REFS_CACHE_SCHEMA_VERSION,
           environmentId,
           cwd,

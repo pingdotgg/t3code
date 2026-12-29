@@ -1213,6 +1213,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   /** The remote run that answered this task, even if other sends joined that run. */
   remoteResultRunId: Schema.optional(RunId),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
+  /** ID the parent agent can use in a plan when it differs from the tool invocation ID. */
+  nativeAgentId: Schema.optional(Schema.String),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
   model: Schema.NullOr(Schema.String),
@@ -1852,6 +1854,9 @@ export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
   status: Schema.Literals(["pending", "running", "completed"]),
+  percent: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+  /** A delegated task ID or a provider's agent ID/path, scoped to the reporting thread. */
+  agentId: Schema.optional(TrimmedNonEmptyString),
   durationAnchorAt: Schema.optional(IsoDateTime),
   durationMs: Schema.optional(NonNegativeInt),
 });

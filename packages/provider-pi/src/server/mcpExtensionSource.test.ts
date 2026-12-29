@@ -6,13 +6,17 @@ import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+  taskInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
+  PI_T3_PARALLEL_SUBAGENTS_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -131,10 +135,14 @@ describe("Pi orchestration prompt section", () => {
     assert.isUndefined(await start());
     assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+    assert.include(sections.t3_code_orchestration, taskInstructions(true));
 
     bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
+    await bridge.commands.get(PI_T3_PARALLEL_SUBAGENTS_COMMAND)!("off");
     await start();
     assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
+    assert.include(sections.t3_code_orchestration, taskInstructions(false));
+    assert.notInclude(sections.t3_code_orchestration, taskInstructions(true));
   });
 });
 

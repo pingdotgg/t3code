@@ -10,7 +10,6 @@ import {
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { VcsStatusResult } from "@t3tools/contracts/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -28,10 +27,6 @@ import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.t
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
-  Atom.withLabel("nitro:draft-git:no-status"),
-);
-
 /**
  * apps/mobile's DraftThreadHeader git menu: the project checkout's branch and status with its
  * quick action. Review and More need a saved thread, so they wait for the first message.
@@ -39,18 +34,11 @@ const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
 export function useDraftGitMenu(
   project: EnvironmentProject | null,
   navigation: StackNavigationProp<DetailRoutes>,
+  status: VcsStatusResult | null,
 ): HeaderMenu | null {
   const m = useMessages();
   const cwd = project === null || project.workspaceRoot === "" ? null : project.workspaceRoot;
   const environmentId = project?.environmentId ?? null;
-  const status = AsyncResult.getOrElse(
-    useAtomValue<AsyncResult.AsyncResult<VcsStatusResult | null, unknown>>(
-      environmentId === null || cwd === null
-        ? NO_STATUS
-        : vcsEnvironment.status({ environmentId, input: { cwd } }),
-    ),
-    () => null,
-  );
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const operationLabel = vcsActionLabelText(
     useAtomValue(vcsActionManager.stateAtom({ environmentId, cwd })),

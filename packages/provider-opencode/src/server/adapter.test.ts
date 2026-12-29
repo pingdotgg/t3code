@@ -2106,6 +2106,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           "turn_item.updated",
           (e) => e.turnItem.type === "subagent" && e.turnItem.status !== "running",
         );
+        assert.equal(harness.subagents().at(-1)?.nativeAgentId, child);
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
         assert.deepEqual(
           harness

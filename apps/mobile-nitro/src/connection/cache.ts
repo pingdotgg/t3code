@@ -26,7 +26,7 @@ import { t3Platform, toArrayBuffer } from "../platform/native.ts";
 import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createImageStore } from "./imageStore.ts";
-import { createEnvironmentQueryStore } from "./queryCache.ts";
+import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
   isListScrolling()
@@ -272,6 +272,9 @@ const paths = {
   shell: (environmentId: EnvironmentId) => `${paths.environment(environmentId)}/shell.json`,
   serverConfig: (environmentId: EnvironmentId) =>
     `${paths.environment(environmentId)}/server-config.json`,
+  refs: (environmentId: EnvironmentId) => `${paths.environment(environmentId)}/vcs-refs`,
+  checkoutRefs: (environmentId: EnvironmentId, cwd: string) =>
+    `${paths.refs(environmentId)}/${hashQueryKey(cwd)}.json`,
   thread: (environmentId: EnvironmentId, threadId: string) =>
     `${paths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
 };
@@ -477,11 +480,32 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
       serverConfigReuse.forget(environmentId);
     }),
-    // The trial has no git UI, so refs are never cached.
-    loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")(() => Effect.succeedNone),
-    saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(() => Effect.void),
-    removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
-    clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
+    loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")((environmentId, cwd) =>
+      loadRecord({
+        path: paths.checkoutRefs(environmentId, cwd),
+        operation: "load-vcs-refs",
+        decode: Persistence.decodeStoredVcsRefs,
+        select: (stored) =>
+          stored.environmentId === environmentId && stored.cwd === cwd
+            ? Option.some(stored.refs)
+            : Option.none(),
+      }),
+    ),
+    saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(function* (environmentId, cwd, refs) {
+      const payload = yield* Persistence.encodeStoredVcsRefs({
+        schemaVersion: 1,
+        environmentId,
+        cwd,
+        refs,
+      }).pipe(Effect.mapError(persistenceError("save-vcs-refs")));
+      yield* write(paths.checkoutRefs(environmentId, cwd), payload, "save-vcs-refs");
+    }),
+    removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")((environmentId, cwd) =>
+      remove(paths.checkoutRefs(environmentId, cwd), "remove-vcs-refs"),
+    ),
+    clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")((environmentId) =>
+      remove(paths.refs(environmentId), "clear-vcs-refs"),
+    ),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);

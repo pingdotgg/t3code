@@ -1,16 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-reporter";
+import {
+  progressOverview,
+  progressRow,
+  progressStrip,
+} from "@t3tools/client-runtime/progress-reporter";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
-import {
-  summarizeProgress,
-  formatProgressCpu,
-  formatProgressEta,
-} from "@t3tools/shared/progressReporter";
-import { formatBytes } from "@t3tools/shared/formatBytes";
-import { useGT, useMessages, msg, part, plural } from "gt-react-native";
+import { useGT, useMessages, part, plural } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import Animated, { FadeInDown, FadeOutUp, ReduceMotion } from "react-native-reanimated";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironmentQuery } from "../../state/query";
@@ -21,7 +20,7 @@ const progressTone = {
   error: "bg-danger-foreground",
   completed: "bg-emerald-500",
   paused: "bg-warning-foreground",
-  normal: "bg-foreground-secondary",
+  normal: "bg-adaptive-sky-600-400",
   indeterminate: "bg-foreground-muted",
 };
 
@@ -33,7 +32,7 @@ function DismissProgress({ onPress }: { onPress: () => void }) {
       accessibilityLabel={gt`Dismiss progress`}
       hitSlop={6}
       onPress={onPress}
-      className="size-8 items-center justify-center"
+      className="size-9 items-center justify-center"
     >
       <SymbolView name="xmark" size={12} tintColorClassName="accent-foreground-muted" />
     </Pressable>
@@ -50,36 +49,30 @@ function ProgressRow({
   action?: ReactNode;
 }) {
   const display = progressRow(row, useMessages());
-  const metrics = [...(lane ? display.resources : []), display.rate].filter(Boolean).join(" · ");
-  const stats = [display.status, display.percent].filter(Boolean).join(" · ");
-
   const tone = progressTone[row.state];
+  const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
+  const stats = [display.status, display.percent].filter(Boolean).join(" · ");
   return (
     <View className="gap-1">
       <View className="flex-row items-center gap-1.5">
-        <View className="flex-1 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
-          <View className="grow basis-36 flex-row items-center gap-1.5">
-            <View className={`size-1.5 rounded-full ${tone}`} />
-            <Text
-              className={lane ? "shrink font-t3-medium text-xs" : "shrink font-t3-medium text-sm"}
-            >
-              {row.label}
-            </Text>
-            {row.detail && (
-              <Text className="shrink text-xs text-foreground-muted">{row.detail}</Text>
-            )}
-          </View>
-          <View className="max-w-full grow flex-row items-center justify-end gap-2">
-            {!!metrics && (
-              <Text className="shrink text-2xs text-foreground-muted tabular-nums">{metrics}</Text>
-            )}
-            {!!stats && <Text className="text-xs font-t3-medium tabular-nums">{stats}</Text>}
-          </View>
-        </View>
+        <View className={`size-1.5 rounded-full ${tone}`} />
+        <Text
+          numberOfLines={2}
+          className={
+            lane ? "min-w-0 flex-1 font-t3-medium text-xs" : "min-w-0 flex-1 font-t3-medium text-sm"
+          }
+        >
+          {row.label}
+        </Text>
+        {lane && !!stats && <Text className="font-t3-medium text-2xs tabular-nums">{stats}</Text>}
         {action}
       </View>
       <View
-        className="h-[2.5px] overflow-hidden rounded-full bg-subtle-strong"
+        className={
+          lane
+            ? "h-[2.5px] overflow-hidden rounded-full bg-subtle-strong"
+            : "h-1 overflow-hidden rounded-full bg-subtle-strong"
+        }
         accessibilityRole="progressbar"
         accessibilityLabel={row.label}
         accessibilityValue={
@@ -88,23 +81,44 @@ function ProgressRow({
       >
         <View className={`h-full rounded-full ${tone}`} style={{ width: display.width }} />
       </View>
-      {!lane && display.resources.length > 0 && (
-        <Text className="text-2xs text-foreground-muted tabular-nums">
-          {display.resources.join(" · ")}
-        </Text>
+      {(!!row.detail || (!lane && !!stats)) && (
+        <View className="flex-row items-start gap-2">
+          <Text className="min-w-0 flex-1 text-xs text-foreground-secondary" numberOfLines={2}>
+            {row.detail}
+          </Text>
+          {!lane && !!stats && <Text className="font-t3-medium text-xs tabular-nums">{stats}</Text>}
+        </View>
       )}
+      {!!metrics && <Text className="text-2xs text-foreground-muted tabular-nums">{metrics}</Text>}
+    </View>
+  );
+}
+
+const branchEnter = FadeInDown.duration(180)
+  .withInitialValues({ transform: [{ translateY: -5 }] })
+  .reduceMotion(ReduceMotion.System);
+const branchExit = FadeOutUp.duration(120).reduceMotion(ReduceMotion.System);
+
+function BuildBranch({ last, children }: { last: boolean; children: ReactNode }) {
+  return (
+    <View className="relative ps-[18px] pt-1.5">
+      {!last && (
+        <View className="absolute inset-y-0 start-[3px] w-px bg-adaptive-sky-500-a25-400-a25" />
+      )}
+      <View className="absolute start-[3px] top-0 h-[23px] w-[15px] rounded-es-lg border-s border-b border-adaptive-sky-500-a25-400-a25" />
+      {children}
     </View>
   );
 }
 
 export function ProgressTaskRows({
-  flat = false,
   task,
+  last,
   action,
   onOpen,
 }: {
   task: ProgressTaskSnapshot;
-  flat?: boolean;
+  last: boolean;
   action?: ReactNode;
   onOpen?: (() => void) | undefined;
 }) {
@@ -124,7 +138,7 @@ export function ProgressTaskRows({
           }
           hitSlop={6}
           onPress={() => setLanesExpanded((open) => !open)}
-          className="flex-row items-center gap-0.5 rounded-md px-1.5 py-1"
+          className="min-h-9 flex-row items-center gap-1 rounded-md px-2"
         >
           <Text className="text-2xs text-foreground-muted tabular-nums">
             {gt`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`}
@@ -142,7 +156,7 @@ export function ProgressTaskRows({
           accessibilityLabel={task.threadId ? gt`Open thread` : gt`System monitor`}
           hitSlop={6}
           onPress={onOpen}
-          className="size-7 items-center justify-center"
+          className="size-9 items-center justify-center"
         >
           <SymbolView
             name="arrow.up.right"
@@ -156,24 +170,22 @@ export function ProgressTaskRows({
     </View>
   );
   return (
-    <View
-      className={
-        flat
-          ? "gap-1.5 border-t border-separator py-2"
-          : "gap-1.5 rounded-[20px] bg-subtle px-3 py-2.5"
-      }
-    >
-      <ProgressRow row={task} action={headerAction} />
-      {lanesExpanded &&
-        task.lanes.map((lane, index) => (
-          <View
-            key={lane.id}
-            className={index ? "border-t border-border-subtle pt-1.5" : undefined}
-          >
-            <ProgressRow row={lane} lane />
-          </View>
-        ))}
-    </View>
+    <BuildBranch last={last}>
+      <View className="rounded-2xl border border-border-subtle bg-grouped-card px-3 py-2.5">
+        <ProgressRow row={task} action={headerAction} />
+        {lanesExpanded && lanes > 0 && (
+          <Animated.View entering={branchEnter} exiting={branchExit}>
+            {task.lanes.map((lane, index) => (
+              <BuildBranch key={lane.id} last={index === lanes - 1}>
+                <View className="rounded-xl bg-subtle px-2.5 py-2">
+                  <ProgressRow row={lane} lane />
+                </View>
+              </BuildBranch>
+            ))}
+          </Animated.View>
+        )}
+      </View>
+    </BuildBranch>
   );
 }
 
@@ -188,87 +200,34 @@ function ProgressStrip({
   onToggle: () => void;
   action: ReactNode;
 }) {
-  const m = useMessages();
-  const single = view.tasks.length === 1 ? view.tasks[0] : undefined;
-  const active = view.tasks.filter((task) => task.state !== "completed");
-  const count = active.length;
-  const lanes = active.reduce(
-    (total, task) => total + task.lanes.filter((lane) => lane.state !== "completed").length,
-    0,
-  );
-  const title =
-    single?.label ??
-    (count
-      ? m(
-          msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
-        )
-      : view.title);
-  const detail = lanes
-    ? m(
-        msg`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`,
-      )
-    : single?.detail;
-  const row: ProgressLaneSnapshot = single ?? {
-    ...view.tasks[0]!,
-    ...summarizeProgress(count ? active : view.tasks, false),
-    state: !count
-      ? "completed"
-      : active.some((task) => task.state === "error")
-        ? "error"
-        : active.every((task) => task.state === "paused")
-          ? "paused"
-          : "normal",
-  };
-  const display = progressRow(row, m);
-  const status =
-    row.state === "normal" && row.etaSeconds ? formatProgressEta(row.etaSeconds) : display.status;
-  const stats = [display.percent, (single || count) && status].filter(Boolean).join(" · ");
-  const resources = [
-    formatProgressCpu(row.resources?.cpuPercent),
-    row.resources?.memoryBytes != null ? formatBytes(row.resources.memoryBytes) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const summary = single
-    ? [
-        title,
-        detail,
-        view.activity,
-        display.percent,
-        display.status,
-        ...display.resources.slice(0, 2),
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : view.title;
-
-  const tone = progressTone[row.state];
+  const strip = progressStrip(view, useMessages());
+  const compare = !expanded && strip.previews.length > 0;
+  const tone = progressTone[strip.state];
   return (
     <View className="overflow-hidden rounded-xl bg-subtle">
       <View className="flex-row items-center pr-1">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={summary}
+          accessibilityLabel={strip.accessibilityLabel}
           accessibilityState={{ expanded }}
           hitSlop={5}
           onPress={onToggle}
-          className="min-h-[34px] flex-1 justify-center gap-0.5 px-2.5 py-1.5"
+          className="min-h-10 flex-1 justify-center gap-1 px-2.5 py-2"
         >
           <View className="flex-row items-center gap-1.5">
             <View className={`size-1.5 rounded-full ${tone}`} />
             <Text className="flex-1 text-xs font-t3-medium" numberOfLines={1}>
-              {title}
-              {!view.activity && detail && (
-                <Text className="text-xs text-foreground-muted"> · {detail}</Text>
-              )}
+              {[strip.label, strip.detail].filter(Boolean).join(" · ")}
             </Text>
-            {!!stats && <Text className="font-t3-medium text-xs tabular-nums">{stats}</Text>}
-            {!!resources && (
+            {!!strip.stats && (
+              <Text className="font-t3-medium text-xs tabular-nums">{strip.stats}</Text>
+            )}
+            {!compare && !!strip.resources && (
               <Text
                 className="max-w-[35%] shrink text-2xs text-foreground-muted tabular-nums"
                 numberOfLines={1}
               >
-                {resources}
+                {strip.resources}
               </Text>
             )}
             <SymbolView
@@ -277,17 +236,41 @@ function ProgressStrip({
               tintColorClassName="accent-foreground-muted"
             />
           </View>
-          {!expanded && !!view.activity && (
-            <Text className="pl-3 text-2xs text-foreground-muted" numberOfLines={1}>
-              {view.activity}
-            </Text>
+          {compare ? (
+            <View className="flex-row gap-3.5 py-0.5">
+              {strip.previews.map((preview) => (
+                <View key={preview.id} className="min-w-0 flex-1 gap-1">
+                  <View className="flex-row items-center gap-1">
+                    <Text className="flex-1 text-2xs text-foreground-secondary" numberOfLines={1}>
+                      {preview.label}
+                    </Text>
+                    <Text className="font-t3-medium text-2xs tabular-nums">{preview.value}</Text>
+                  </View>
+                  <View className="h-[3px] overflow-hidden rounded-full bg-subtle-strong">
+                    <View
+                      className={`h-full rounded-full ${progressTone[preview.state]}`}
+                      style={{ width: preview.width }}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : (
+            !expanded &&
+            !!strip.activity && (
+              <Text className="pl-3 text-2xs text-foreground-muted" numberOfLines={1}>
+                {strip.activity}
+              </Text>
+            )
           )}
         </Pressable>
         {action}
       </View>
-      <View className="h-0.5 bg-subtle-strong">
-        <View className={`h-full ${tone}`} style={{ width: display.width }} />
-      </View>
+      {!compare && (
+        <View className="h-0.5 bg-subtle-strong">
+          <View className={`h-full ${tone}`} style={{ width: strip.width }} />
+        </View>
+      )}
     </View>
   );
 }
@@ -321,16 +304,16 @@ export function ThreadProgressCard({
       />
     );
   }
-  const single = view.tasks.length === 1 ? view.tasks[0] : undefined;
+  const { single } = view;
   const cards =
     expanded &&
-    view.tasks.map((task) => {
+    view.tasks.map((task, index) => {
       const target = task.threadId;
       return (
         <ProgressTaskRows
-          flat={!threadId}
           key={task.id}
           task={task}
+          last={index === view.tasks.length - 1}
           action={!single && dismissAction(task)}
           onOpen={target && onOpenThread ? () => onOpenThread(target) : undefined}
         />
@@ -338,7 +321,7 @@ export function ThreadProgressCard({
     });
 
   return (
-    <View className={threadId ? "mx-3 mb-2 gap-1.5" : "gap-1.5"}>
+    <View className={threadId ? "mx-3 mb-2" : undefined}>
       {threadId ? (
         <ProgressStrip
           view={view}
@@ -366,14 +349,17 @@ export function ThreadProgressCard({
         ? expanded && (
             <ScrollView
               nestedScrollEnabled
-              className="max-h-56"
-              contentContainerClassName="gap-1.5"
+              className="max-h-[244px]"
               keyboardShouldPersistTaps="handled"
             >
-              {cards}
+              <Animated.View entering={branchEnter}>{cards}</Animated.View>
             </ScrollView>
           )
-        : cards}
+        : expanded && (
+            <Animated.View entering={branchEnter} exiting={branchExit}>
+              {cards}
+            </Animated.View>
+          )}
     </View>
   );
 }

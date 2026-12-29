@@ -2136,6 +2136,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           providerThreadId: childProviderThreadId,
           childThreadId,
           nativeTaskRef: ref(call.nativeId),
+          nativeAgentId: call.child?.sessionId,
           prompt: call.prompt,
           title: call.title,
           model: call.model,
@@ -6146,7 +6147,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .filter((part) => part !== undefined && part.length > 0)
           .join("\n\n");
       // A subagent can run another model or variant than its thread, so its copy names neither.
-      const forSubagents = withGuidance(buildRuntimeInstructions(runtime));
+      const forSubagents = withGuidance(
+        buildRuntimeInstructions({
+          ...runtime,
+          runtimePolicy: { ...runtime.runtimePolicy, parallelSubagentsEnabled: false },
+        }),
+      );
       if (forSubagents !== state.subagentInstructions?.value) {
         state.subagentInstructions = { value: forSubagents, sessions: new Set() };
       }

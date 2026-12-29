@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { progressRow } from "@t3tools/client-runtime/progress-reporter";
-import { summarizeProgress } from "@t3tools/shared/progressReporter";
-import { useGT, useMessages, part, plural } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -34,11 +32,6 @@ export function ActiveBuildsPill({ onOpenThread }: { onOpenThread: OpenThread })
   const [sheet, setSheet] = useState<"closed" | "open" | Destination>("closed");
   const title = gt`Active Builds & Lanes`;
   if (!summary && sheet === "closed") return null;
-  const count = summary?.tasks.length ?? 0;
-  const builds = gt`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`;
-  const percent = summary?.tasks[0]
-    ? progressRow({ ...summary.tasks[0], ...summarizeProgress(summary.tasks, false) }, m).percent
-    : "";
   return (
     <>
       {summary && (
@@ -51,7 +44,7 @@ export function ActiveBuildsPill({ onOpenThread }: { onOpenThread: OpenThread })
         >
           <View className="size-1.5 rounded-full bg-foreground-secondary" />
           <AppText className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {[builds, percent].filter(Boolean).join(" · ")}
+            {summary.pill}
           </AppText>
           <SymbolView name="chevron.up" size={12} tintColorClassName="accent-foreground-muted" />
         </Pressable>
@@ -71,15 +64,16 @@ export function ActiveBuildsPill({ onOpenThread }: { onOpenThread: OpenThread })
           <SheetScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
             {!summary && <AppText>{gt`No active builds`}</AppText>}
             {groups.map(({ environmentId, overview }) => (
-              <View key={environmentId} className="gap-2">
+              <View key={environmentId}>
                 <BuildHostName environmentId={environmentId} />
-                <AppText className="text-xs text-foreground-muted tabular-nums">
+                <AppText className="mt-1 text-xs text-foreground-muted tabular-nums">
                   {overview.title}
                 </AppText>
-                {overview.tasks.map((task) => (
+                {overview.tasks.map((task, index) => (
                   <ProgressTaskRows
                     key={task.id}
                     task={task}
+                    last={index === overview.tasks.length - 1}
                     onOpen={() => setSheet({ environmentId, threadId: task.threadId })}
                   />
                 ))}

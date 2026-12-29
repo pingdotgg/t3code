@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { summarizeProgress } from "@t3tools/shared/progressReporter";
-import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-reporter";
+import { progressOverview } from "@t3tools/client-runtime/progress-reporter";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { msg, part, plural } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
@@ -83,13 +82,7 @@ export function ActiveBuildsPill({
     onClearanceChange(clearance);
     return () => onClearanceChange(0);
   }, [clearance, onClearanceChange]);
-  const first = summary.tasks[0];
-  if (!first) return null;
-  const count = summary.tasks.length;
-  const builds = m(
-    msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
-  );
-  const percent = progressRow({ ...first, ...summarizeProgress(summary.tasks, false) }, m).percent;
+  if (!summary.tasks.length) return null;
   return (
     <View
       layout={{
@@ -127,7 +120,7 @@ export function ActiveBuildsPill({
           color={theme.foreground}
           numberOfLines={1}
         >
-          {[builds, percent].filter(Boolean).join(" · ")}
+          {summary.pill}
         </Text>
         <Icon name="chevron.right" size={12} color={theme.muted} />
       </Pressable>
@@ -146,22 +139,25 @@ export function ActiveBuildsScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Active Builds & Lanes")) }} />
-      <ScrollPage gap={16} paddingTop={16} paddingHorizontal={16} paddingBottom={24}>
+      <ScrollPage lazy gap={0} paddingTop={16} paddingHorizontal={16} paddingBottom={24}>
         {!groups.length && (
           <Text fontSize={14} color={theme.muted}>
             {m(msg("No active builds"))}
           </Text>
         )}
         {groups.map(({ environmentId, overview }) => (
-          <View key={environmentId} layout={{ gap: 8 }}>
-            <BuildHostName environmentId={environmentId} />
-            <Text fontSize={12} color={theme.muted}>
-              {overview.title}
-            </Text>
-            {overview.tasks.map((task) => (
+          <Fragment key={environmentId}>
+            <View key="header" layout={{ gap: 4, paddingTop: 10 }}>
+              <BuildHostName environmentId={environmentId} />
+              <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                {overview.title}
+              </Text>
+            </View>
+            {overview.tasks.map((task, index) => (
               <ProgressTaskRows
-                key={task.id}
+                key={`build:${task.id}`}
                 task={task}
+                last={index === overview.tasks.length - 1}
                 onOpen={() => {
                   if (!task.threadId) navigation.push("SystemMonitor", { environmentId });
                   else
@@ -174,7 +170,7 @@ export function ActiveBuildsScreen() {
                 }}
               />
             ))}
-          </View>
+          </Fragment>
         ))}
       </ScrollPage>
     </View>

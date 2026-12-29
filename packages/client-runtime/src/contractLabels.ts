@@ -208,6 +208,9 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
+export const parallelSubagentsDescription = msg(
+  "Let agents split independent tasks across subagents. This can use more of your plan. Turn off to delegate only when asked.",
+);
 export const draftSessionPrewarmDescription = msg(
   "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
 );

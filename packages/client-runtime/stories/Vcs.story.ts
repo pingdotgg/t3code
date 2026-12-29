@@ -248,6 +248,25 @@ describe("Spec: VCS Subscriptions, Cached Refs, and Stacked Actions", () => {
     },
   );
 
+  it.effect("shows a Git listing failure with saved refs and recovers on retry", () => {
+    const box = Vcs.box("vcs-refs-retry");
+    const input = { cwd: "/repo", limit: 100 };
+    return Story.make({
+      name: "vcs-refs-retry",
+      hosts: [box],
+      seedStorage: (storage) => Vcs.seedRefsCache(storage, box, input.cwd),
+    })(
+      Vcs.open(box, { refsServer: { failFirstList: true } }),
+      Vcs.mountListRefs(box, "repo", input),
+      Vcs.expectListRefsRequest(box, input),
+      Vcs.expectListRefsFailure(box, "repo"),
+      Story.advance("1 second"),
+      Vcs.expectListRefsRequest(box, input),
+      Vcs.awaitListRefsSuccess(box, "repo"),
+      Vcs.expectRefs(box, { cacheEntry: { cwd: input.cwd, refs: Vcs.LIVE_REFS } }),
+    );
+  });
+
   it.effect(
     "marks unfiltered listRefs loads with refresh:true after invalidation until a refresh commits",
     () => {

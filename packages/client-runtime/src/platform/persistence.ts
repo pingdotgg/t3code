@@ -1,5 +1,5 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult } from "@t3tools/contracts/git";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
 import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
@@ -17,6 +17,17 @@ import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/
 import type { ShellCacheOrigin } from "./orchestrationCache.ts";
 
 export type { ShellCacheOrigin };
+
+const StoredVcsRefs = Schema.fromJsonString(
+  Schema.Struct({
+    schemaVersion: Schema.Literal(1),
+    environmentId: EnvironmentId,
+    cwd: Schema.String,
+    refs: VcsListRefsResult,
+  }),
+);
+export const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefs);
+export const encodeStoredVcsRefs = Schema.encodeEffect(StoredVcsRefs);
 
 export interface CachedShellSnapshot extends DeferredShellSnapshot {
   readonly origin?: ShellCacheOrigin;

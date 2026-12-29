@@ -2,7 +2,10 @@ import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
-import { linuxMigrationConfirmation } from "@t3tools/client-runtime/contract-labels";
+import {
+  linuxMigrationConfirmation,
+  parallelSubagentsDescription,
+} from "@t3tools/client-runtime/contract-labels";
 import { isAkCodeServer } from "@t3tools/shared/cliRelease";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
@@ -423,6 +426,17 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 {projectSelected ? null : (
                   <SettingsSection>
+                    <SettingsSwitchRow
+                      icon="person.2"
+                      label={gt`Parallel subagents`}
+                      subtitle={managedSubtitle(
+                        "parallelSubagentsEnabled",
+                        m(parallelSubagentsDescription),
+                      )}
+                      value={uniform("parallelSubagentsEnabled")}
+                      disabled={disabledFor("parallelSubagentsEnabled")}
+                      onValueChange={(value) => write({ parallelSubagentsEnabled: value })}
+                    />
                     <SettingsSwitchRow
                       icon="text.bubble"
                       label={gt`Suggest next prompt`}

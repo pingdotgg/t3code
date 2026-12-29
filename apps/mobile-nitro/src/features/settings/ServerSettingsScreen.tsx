@@ -1,4 +1,7 @@
-import { linuxMigrationConfirmation } from "@t3tools/client-runtime/contract-labels";
+import {
+  linuxMigrationConfirmation,
+  parallelSubagentsDescription,
+} from "@t3tools/client-runtime/contract-labels";
 import { isAkCodeServer } from "@t3tools/shared/cliRelease";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
@@ -728,6 +731,11 @@ export function ServerSettingsScreen() {
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             {projectSelected ? null : (
               <GroupedSection>
+                {toggle(
+                  "parallelSubagentsEnabled",
+                  m(msg("Parallel subagents")),
+                  m(parallelSubagentsDescription),
+                )}
                 {toggle(
                   "promptSuggestionsEnabled",
                   m(msg("Suggest next prompt")),

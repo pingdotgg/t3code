@@ -11,10 +11,7 @@ import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { workRowCommandLabel } from "@t3tools/client-runtime/work-log/thread-feed";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  type SubagentThreadTarget,
-  subagentThreadTarget,
-} from "@t3tools/client-runtime/state/thread-subagents";
+import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   resolveUserMessageFileCards,
   resolveUserMessageDelivery,
@@ -105,7 +102,7 @@ import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
-import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { useOpenAgentThread } from "./threadInspectorContext.ts";
 import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
@@ -1523,26 +1520,6 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
       </View>
     </View>
   );
-}
-
-/** Opens an agent's thread as its rows do: in the inspector where the layout has one, else pushed. */
-function useOpenAgentThread() {
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const openInspectorPreview = useThreadInspectorPreviewOpener();
-  return (target: SubagentThreadTarget, title: string) => {
-    const { environmentId, threadId, linked } = target;
-    if (linked !== undefined) {
-      const params = { ...linked, environmentId, threadId, title };
-      if (openInspectorPreview !== null) openInspectorPreview({ type: "linkedThread", ...params });
-      else navigation.push("LinkedThread", params);
-      return;
-    }
-    if (openInspectorPreview !== null) {
-      openInspectorPreview({ type: "thread", environmentId, threadId, title });
-    } else {
-      navigation.push("Thread", { environmentId, threadId, title, subtitle: "" });
-    }
-  };
 }
 
 /** apps/mobile's ThreadReadWorkLogLink: the arrow on a thread-read row that opens the thread read. */

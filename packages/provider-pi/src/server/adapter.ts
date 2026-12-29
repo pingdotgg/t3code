@@ -105,6 +105,7 @@ import {
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE,
   T3_PI_CACHE_SESSION_ID_ENV,
+  PI_T3_PARALLEL_SUBAGENTS_COMMAND,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
@@ -715,6 +716,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      let subagentsMayBeDisabled = false;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -4370,6 +4372,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
+            const useSubagents = turnInput.runtimePolicy.parallelSubagentsEnabled !== false;
+            if (
+              !continuation &&
+              mcpSession !== undefined &&
+              (!useSubagents || subagentsMayBeDisabled)
+            ) {
+              yield* request({
+                type: "prompt",
+                message: `/${PI_T3_PARALLEL_SUBAGENTS_COMMAND} ${useSubagents ? "on" : "off"}`,
+              });
+              subagentsMayBeDisabled = !useSubagents;
+            }
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({

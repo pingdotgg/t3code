@@ -4657,7 +4657,11 @@ export default function ChatView(props: ChatViewProps) {
                         <>
                           <ThreadProgressBar environmentId={environmentId} threadId={threadId} />
                           {taskList?.active && (
-                            <ThreadTaskStrip key={threadId} progress={taskList} />
+                            <ThreadTaskStrip
+                              key={threadId}
+                              environmentId={environmentId}
+                              progress={taskList}
+                            />
                           )}
                         </>
                       ) : null}

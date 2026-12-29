@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
@@ -219,6 +219,47 @@ const layerTaskFolderPolicy = layerWithPolicy(undefined, {
     Layer.orDie,
   ),
 }).pipe(Layer.provideMerge(layerTaskFolderStore));
+
+it.effect("defaults to parallel work only on ordinary top-level turns and honors opt-out", () =>
+  Effect.gen(function* () {
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const parallel = (candidate: OrchestrationV2AppThread) =>
+      RuntimePolicy.RuntimePolicyV2.use((policy) =>
+        policy.resolve({ thread: candidate, modelSelection }),
+      ).pipe(Effect.map((policy) => policy.parallelSubagentsEnabled));
+    yield* Effect.gen(function* () {
+      assert.isTrue(yield* parallel(thread));
+      assert.isFalse(yield* parallel({ ...thread, interactionMode: "plan" }));
+      assert.isFalse(
+        yield* parallel({
+          ...thread,
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("linked"),
+            threadId: ThreadId.make("parent"),
+            title: "Remote parent",
+          },
+        }),
+      );
+      assert.isFalse(
+        yield* parallel({
+          ...thread,
+          lineage: {
+            ...thread.lineage,
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent",
+          },
+        }),
+      );
+    }).pipe(Effect.provide(layerTest));
+    assert.isFalse(
+      yield* parallel(thread).pipe(
+        Effect.provide(
+          layerWithPolicy(undefined, { settings: { parallelSubagentsEnabled: false } }),
+        ),
+      ),
+    );
+  }),
+);
 
 it.effect("resolves the checkpoint root without walking the workspace until turn start", () => {
   let lookups = 0;

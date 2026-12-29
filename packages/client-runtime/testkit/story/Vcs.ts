@@ -175,6 +175,7 @@ interface VcsOpenOptions {
   readonly refsServer?: {
     readonly gateLive?: boolean;
     readonly restartCwd?: string;
+    readonly failFirstList?: boolean;
     readonly initialDigest?: string;
     readonly pullFails?: boolean;
   };
@@ -451,11 +452,27 @@ export const Vcs = {
 
         if (options.refsServer !== undefined) {
           const { restartCwd, pullFails } = options.refsServer;
+          let failFirstList = options.refsServer.failFirstList;
 
           fakeHost.setRpcHandler(WS_METHODS.vcsListRefs, ({ socket, request, interrupted }) =>
             Effect.gen(function* () {
               const input = decodeVcsListRefsInput(request.payload);
               yield* Queue.offer(ctx.listRequests, input);
+              if (failFirstList) {
+                failFirstList = false;
+                socket.sendExitFail(
+                  request.id,
+                  encodeGitCommandError(
+                    new GitCommandError({
+                      operation: "listRefs",
+                      command: "git for-each-ref",
+                      cwd: input.cwd,
+                      detail: "failed to read refs",
+                    }),
+                  ),
+                );
+                return;
+              }
               if (restartCwd !== undefined && input.cwd === restartCwd) {
                 ctx.restartCalls += 1;
                 if (ctx.restartCalls === 1) {
@@ -832,6 +849,19 @@ export const Vcs = {
       ctx.listRefsAtoms.set(name, atom);
       ctx.registryUnmounts.push(requireRegistry(ctx, box).mount(atom));
     }),
+
+  expectListRefsFailure: (box: HostRef, name: string): StoryStep =>
+    expectStep(`listRefs '${name}' shows the failure with its saved refs`, (state) =>
+      Effect.gen(function* () {
+        const ctx = boxStore.require(state, box);
+        const atom = requireEntry(
+          ctx.listRefsAtoms.get(name),
+          `No listRefs atom '${name}' mounted on '${box.environmentId}'`,
+        );
+        const failure = yield* awaitAtom(requireRegistry(ctx, box), atom, AsyncResult.isFailure);
+        expect(AsyncResult.getOrThrow(failure)).toEqual(CACHED_REFS);
+      }),
+    ),
 
   awaitListRefsSuccess: (box: HostRef, name: string): StoryStep =>
     doStep(`await listRefs '${name}' success`, (state) =>

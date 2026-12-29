@@ -58,6 +58,7 @@ import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { taskInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
@@ -244,7 +245,12 @@ describe("CodexAdapter runtime policy", () => {
             const params = yield* CodexAdapter.buildCodexTurnStartParams({
               nativeThreadId: "native-mode-switch",
               codexInput: [{ type: "text", text: "test" }],
-              runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: null },
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode,
+                cwd: null,
+                parallelSubagentsEnabled: interactionMode === "default",
+              },
               modelSelection: {
                 instanceId: ProviderInstanceId.make("codex"),
                 model: "gpt-5.4",
@@ -266,6 +272,12 @@ describe("CodexAdapter runtime policy", () => {
             // Some Responses providers reject `detailed`; `auto` is the most detailed a model supports.
             assert.equal(params.summary, "auto");
             assert.equal(params.additionalContext !== undefined, hasT3Mcp === true);
+            if (hasT3Mcp) {
+              assert.include(
+                params.additionalContext?.t3_code_runtime?.value,
+                taskInstructions(interactionMode === "default"),
+              );
+            }
           }
         }
       }),
@@ -6710,7 +6722,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["activity", "spawn", "activity then spawn"] as const)(
+  it.effect.each(["activity", "spawn", "activity then spawn", "spawn then activity"] as const)(
     "creates a child from %s without inheriting the parent's effort",
     (source) =>
       Effect.gen(function* () {
@@ -6719,13 +6731,12 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
-                if (source !== "spawn") {
-                  yield* controller.emitSubagentStarted({
-                    parentThreadId: threadId,
-                    parentTurnId: turnId,
-                    childThreadId,
-                  });
-                }
+                const activity = controller.emitSubagentStarted({
+                  parentThreadId: threadId,
+                  parentTurnId: turnId,
+                  childThreadId,
+                });
+                if (source.startsWith("activity")) yield* activity;
                 if (source !== "activity") {
                   yield* controller.emitItem({
                     phase: "completed",
@@ -6746,6 +6757,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
                     },
                   });
                 }
+                if (source === "spawn then activity") yield* activity;
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
           },
@@ -6758,10 +6770,13 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         });
         const created = harness.eventsOf("app_thread.created");
         assert.lengthOf(created, 1);
+        const latest = harness.subagents().at(-1)!;
+        assert.equal(latest.nativeAgentId, childThreadId);
+        assert.equal(latest.title, source === "spawn" ? null : "/root/worker");
         assert.equal(
           created[0]?.appThread.modelSelection.options?.find((o) => o.id === "reasoningEffort")
             ?.value,
-          source === "spawn" ? "high" : undefined,
+          source.startsWith("spawn") ? "high" : undefined,
         );
         if (source !== "activity") {
           const completed = harness.subagents().find((s) => s.status === "completed");

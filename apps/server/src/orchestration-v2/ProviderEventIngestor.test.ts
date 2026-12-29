@@ -76,19 +76,25 @@ const layer = (() => {
   );
 })();
 
-const reportedBy = (runId: RunId) =>
+const reportedPlan = (runId: RunId, steps = plan.steps) =>
   Effect.gen(function* () {
     const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-    const [event] = yield* ingestor.normalize({
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* ingestor.ingestNormalized({
       providerSessionId: ProviderSessionId.make("provider-session:ingest-plan"),
       providerInstanceId: instanceId,
       threadId,
       runId,
-      event: { type: "plan.updated", driver: ProviderDriverKind.make("acp"), plan },
+      event: {
+        type: "plan.updated",
+        driver: ProviderDriverKind.make("acp"),
+        plan: { ...plan, steps },
+      },
     });
-    assert(event?.type === "plan.updated" && event.payload.kind === "todo_list");
-    assert.equal(event.payload.runId, originRunId);
-    return event.payload.reportedByRunId;
+    const stored = yield* projections.getPlan(threadId, plan.id);
+    assert(stored?.kind === "todo_list");
+    assert.equal(stored.runId, originRunId);
+    return stored;
   });
 
 const createThread = Effect.gen(function* () {
@@ -136,9 +142,44 @@ describe("ProviderEventIngestor plan updates", () => {
   it.effect("records the run that reported each todo list update", () =>
     Effect.gen(function* () {
       yield* createThread;
-      assert.equal(yield* reportedBy(laterRunId), laterRunId);
-      assert.equal(yield* reportedBy(originRunId), originRunId);
+      assert.equal((yield* reportedPlan(laterRunId)).reportedByRunId, laterRunId);
+      assert.equal((yield* reportedPlan(originRunId)).reportedByRunId, originRunId);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "extracts task progress and agent references without changing ordinary titles or details",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread;
+        const { steps } = yield* reportedPlan(originRunId, [
+          { id: "1", text: "Build [35%] [agent:/root/build]\nTarget 90%", status: "running" },
+          { id: "2", text: "Test [agent:node:test] [12%]", status: "pending" },
+          { id: "3", text: "Handle [101%]", status: "pending" },
+          { id: "4", text: "Ship [10%]", status: "pending", percent: 0, agentId: "node:ship" },
+        ]);
+        assert.deepEqual(
+          steps.map(({ text, percent, agentId }) => [text, percent, agentId]),
+          [
+            ["Build\nTarget 90%", 35, "/root/build"],
+            ["Test", 12, "node:test"],
+            ["Handle [101%]", undefined, undefined],
+            ["Ship", 0, "node:ship"],
+          ],
+        );
+        const finished = [
+          { id: "1", text: "Build\nTarget 90%", status: "completed" },
+          { id: "2", text: "Replace", status: "completed" },
+          { id: "4", text: "Ship [agent:node:replacement]", status: "completed" },
+        ] as const;
+        const completed = yield* reportedPlan(originRunId, finished);
+        assert.deepEqual(
+          completed.steps.map((step) => step.agentId),
+          ["/root/build", undefined, "node:replacement"],
+        );
+        const reused = yield* reportedPlan(laterRunId, finished);
+        assert.isUndefined(reused.steps[0]?.agentId);
+      }).pipe(Effect.provide(layer)),
   );
 });
 

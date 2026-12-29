@@ -21,7 +21,7 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -89,7 +89,7 @@ export function SystemMonitorScreen() {
             )}
           </GroupedSection>
         ) : (
-          <>
+          <Fragment key={host[0]}>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
               <Pressable
                 disabled={hosts.length === 1}
@@ -122,6 +122,7 @@ export function SystemMonitorScreen() {
             />
             {tab === "overview" && (
               <ThreadProgressCard
+                key="builds"
                 environmentId={host[0]}
                 onOpenThread={(threadId) =>
                   navigation.push("Thread", {
@@ -133,18 +134,18 @@ export function SystemMonitorScreen() {
                 }
               />
             )}
-            {tab === "overview" && <SonyHomeTheater key={host[0]} environmentId={host[0]} />}
+            {tab === "overview" && <SonyHomeTheater key="theater" environmentId={host[0]} />}
             {tab === "doctor" ? (
-              <EnvironmentDoctor key={host[0]} environmentId={host[0]} />
+              <EnvironmentDoctor key="doctor" environmentId={host[0]} />
             ) : tab === "ports" ? (
               <ListeningPorts
-                key={host[0]}
+                key="ports"
                 environmentId={host[0]}
                 threadId={params.environmentId === host[0] ? (params.threadId ?? null) : null}
               />
             ) : tab === "library" ? (
               <ProviderLibrary
-                key={host[0]}
+                key="library"
                 environmentId={host[0]}
                 onOpen={(threadId) =>
                   navigation.push("Thread", {
@@ -157,7 +158,7 @@ export function SystemMonitorScreen() {
               />
             ) : (
               <HostResources
-                key={host[0]}
+                key="resources"
                 environmentId={host[0]}
                 storage={tab === "storage"}
                 processes={tab === "processes"}
@@ -165,7 +166,7 @@ export function SystemMonitorScreen() {
                 onStorage={() => setTab("storage")}
               />
             )}
-          </>
+          </Fragment>
         )}
       </ScrollPage>
     </View>

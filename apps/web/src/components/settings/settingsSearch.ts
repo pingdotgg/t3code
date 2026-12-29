@@ -372,6 +372,13 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "parallel-subagents",
+    title: msg("Parallel subagents"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    environmentOnly: true,
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

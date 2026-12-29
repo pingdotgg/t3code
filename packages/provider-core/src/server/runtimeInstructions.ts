@@ -15,8 +15,15 @@ If the user wants no PR links, or this thread open after merges: unlink_pull_req
 If available, link_issue each issue you take on or file, even via CLI; skip ones you only read.
 </pull_request_linking>`;
 
-const PROGRESS_INSTRUCTIONS =
-  "For multi-step work, use your native todo or plan-tracking tool if available. Start with a short list, mark the current step in progress, and mark each step complete as you finish it, including the last. Revise the list when the scope changes. Leave blocked steps open. Skip lists for trivial tasks.";
+export function taskInstructions(parallelSubagentsEnabled = true): string {
+  const delegation = parallelSubagentsEnabled
+    ? "In a top-level thread, split substantial independent tasks across available subagents by default unless the user directs otherwise. Give each a distinct scope, launch them together and keep working while they run. Handle small or dependent changes yourself. Respect provider limits. Children only delegate when explicitly asked."
+    : "Work alone, including on reviews, unless explicitly asked to delegate.";
+  return (
+    delegation +
+    " For multi-step work, use your native todo or plan-tracking tool if available. Keep a short list current. Mark work in progress, complete each finished step including the last, and leave blocked steps open. Skip lists for trivial tasks. Update each title with its own measured progress, e.g. `Build [35%]`. Omit unknown percentages. For delegated steps append `[agent:<id>]` and keep it on updates. Use the exact returned T3 taskId or native agent ID. Codex also accepts its canonical path like `/root/build`."
+  );
+}
 
 /** Omit model and effort when the harness can change them without resending this text. */
 export function buildRuntimeInstructions(runtime: {
@@ -27,8 +34,9 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "parallelSubagentsEnabled">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -38,7 +46,7 @@ export function buildRuntimeInstructions(runtime: {
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
   const modelInfo = model && !isUnnamedSetting(model) ? `, as ${modelLabel}` : "";
   const effortInfo = effort && !isUnnamedSetting(effort) ? ` with ${effort} reasoning effort` : "";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer. ${PROGRESS_INSTRUCTIONS}</runtime_info>`;
+  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer. ${taskInstructions(runtime.runtimePolicy?.parallelSubagentsEnabled)}</runtime_info>`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =

@@ -3990,6 +3990,7 @@
   "6df2107ecf71b549": "Za duży do podglądu",
   "6df4c22a9ae17336": "Zarządzaj użyciem",
   "6e01051c277edcf0": "Strumieniowanie odpowiedzi",
+  "61a4707b53782406": "Równoległa praca podagentów",
   "6e01e12de3f3f856": "Ta maszyna nie może uruchamiać wątków bez projektu.",
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "6e111c855d823bcf": [
@@ -5759,6 +5760,7 @@
   "9a26c77caf8469e4": "Brak aktywnych agentów",
   "9a2772060dcbd67b": [["count", "plural", { "few": ["Próbowano przejrzeć ", ["count"], " pull requesty"], "many": ["Próbowano przejrzeć ", ["count"], " pull requestów"], "one": ["Próbowano przejrzeć ", ["count"], " pull request"], "other": ["Próbowano przejrzeć ", ["count"], " pull requestów"] }]],
   "923f23c203c37117": "Zadania",
+  "6512a6ce8d27a923": "Wpisz wartość procentową od 0 do 100. Pozostaw puste, aby używać wartości zgłaszanej przez agenta.",
   "4cfac1a091aae90a": "Wszystko gotowe",
   "1c367fe2e470c1f6": "Ukryj procent wykonanych zadań",
   "9b0172d210e3c6c0": "Pokaż procent wykonanych zadań",
@@ -8353,6 +8355,7 @@
   "dd4c9171aa1932db": "Kontekst przekazany",
   "dd4fa45481f39c2a": "Wybierz środowisko pull requesta",
   "dd51c3de69b95eeb": ["Polityka organizacji ", ["organization"], " nie pozwala na polecenia układu worktree projektów."],
+  "c31af355ed1c64cb": "Pozwól agentom rozdzielać niezależne zadania między podagentów. Może to zwiększyć zużycie limitu w ramach planu. Wyłącz tę opcję, aby zlecać zadania tylko na żądanie.",
   "dd55ffa14363ed2b": ["Polityka ", ["organization"], " nie zezwala na importowanie plików cookie przeglądarki."],
   "dd60a46ac888eaea": ["\"", ["role"], "\" nie jest obsługiwaną rolą koloru motywu."],
   "dd60f32ec278b01d": "Narzędzia agenta",

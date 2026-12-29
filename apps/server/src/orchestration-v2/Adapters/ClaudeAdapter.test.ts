@@ -933,7 +933,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
-  it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
+  it("invalidates live-query reuse when credentials, folders or delegation preferences change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = makeMcpSession(threadId);
     const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
@@ -958,6 +958,10 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }),
     );
     assert.notEqual(rotatedKey, initialKey);
+    assert.notEqual(
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, true),
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, false),
+    );
     const keyFor = (folderPath?: string) =>
       ClaudeAdapter.claudeEffectiveQueryPolicyKey(
         queryPolicy,

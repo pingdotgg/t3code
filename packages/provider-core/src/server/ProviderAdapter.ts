@@ -73,6 +73,7 @@ export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorks
 export const ProviderAdapterRuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  parallelSubagentsEnabled: Schema.optional(Schema.Boolean),
   cwd: Schema.NullOr(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),

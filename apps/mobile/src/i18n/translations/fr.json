@@ -3767,6 +3767,7 @@
   "6df2107ecf71b549": "Trop volumineux pour l’aperçu",
   "6df4c22a9ae17336": "Gérer l’utilisation",
   "6e01051c277edcf0": "Affichage progressif des réponses",
+  "61a4707b53782406": "Sous-agents en parallèle",
   "6e01e12de3f3f856": "Cette machine ne peut pas démarrer de fils sans projet.",
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "6e111c855d823bcf": [
@@ -5421,6 +5422,7 @@
   "9a26c77caf8469e4": "Aucun agent actif",
   "9a2772060dcbd67b": [["count", "plural", { "one": ["Tentative de revue de ", ["count"], " pull request"], "other": ["Tentative de revue de ", ["count"], " pull requests"] }]],
   "923f23c203c37117": "Tâches",
+  "6512a6ce8d27a923": "Saisissez un pourcentage de 0 à 100. Laissez le champ vide pour suivre les indications de l’agent.",
   "4cfac1a091aae90a": "Tout est terminé",
   "1c367fe2e470c1f6": "Masquer le pourcentage des tâches",
   "9b0172d210e3c6c0": "Afficher le pourcentage des tâches",
@@ -7811,6 +7813,7 @@
   "dd4c9171aa1932db": "Contexte transféré",
   "dd4fa45481f39c2a": "Choisir l’environnement des pull requests",
   "dd51c3de69b95eeb": ["La politique de ", ["organization"], " n’autorise pas les commandes de disposition des worktrees des projets."],
+  "c31af355ed1c64cb": "Autoriser les agents à répartir les tâches indépendantes entre des sous-agents. Cela peut consommer davantage de votre forfait. Désactivez cette option pour déléguer uniquement sur demande.",
   "dd55ffa14363ed2b": ["La politique de ", ["organization"], " n’autorise pas l’import des cookies du navigateur."],
   "dd60a46ac888eaea": ["« ", ["role"], " » n’est pas un rôle de couleur de thème pris en charge."],
   "dd60f32ec278b01d": "Outils de l’agent",

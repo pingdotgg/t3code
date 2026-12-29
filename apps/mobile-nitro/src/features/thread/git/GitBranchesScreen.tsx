@@ -1,19 +1,16 @@
-import { useAtomValue } from "@effect/atom-react";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import type { VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import * as Atom from "effect/reactivity/Atom";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { useBranchPages } from "../../../state/useBranchPages.ts";
 import { vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { GroupedSection } from "../../../ui/Grouped.tsx";
@@ -21,7 +18,8 @@ import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
-import { ChoiceRow, FieldRow } from "../../settings/controls.tsx";
+import { FieldRow } from "../../settings/controls.tsx";
+import { BranchFooter, BranchRow } from "./BranchRows.tsx";
 import {
   checkoutThreadBranch,
   createThreadBranch,
@@ -29,9 +27,6 @@ import {
   returnToThread,
   useThreadGit,
 } from "./threadGit.ts";
-
-const PAGE_SIZE = 100;
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
@@ -60,41 +55,14 @@ export function GitBranchesScreen() {
     );
   }, [cwd, threadRef.environmentId]);
 
-  const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
-  const pagesAtom = useMemo(
-    () =>
-      cwd === null
-        ? NO_PAGES
-        : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId: threadRef.environmentId,
-                  input: {
-                    cwd,
-                    refKind: "local",
-                    limit: PAGE_SIZE,
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
-              ),
-            ),
-          ),
-    [cursors, cwd, threadRef.environmentId],
-  );
-  const pages = useAtomValue(pagesAtom).flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null) as {
-      readonly refs: ReadonlyArray<VcsRef>;
-      readonly nextCursor: number | null;
-    } | null;
-    return page === null ? [] : [page];
+  const [query, setQuery] = useState("");
+  const pages = useBranchPages({
+    environmentId: threadRef.environmentId,
+    cwd,
+    query: sanitizeNewRefName(query.trim()),
+    refKind: "local",
   });
-  const seen = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) if (!ref.isRemote) seen.set(ref.name, ref);
-  const branches = [...seen.values()];
-  const nextCursor = pages.at(-1)?.nextCursor ?? null;
-  const loading = pages.length === 0;
-
+  const { branches } = pages;
   const currentBranch = resolveCheckoutBranch(
     git.status,
     branches.find((branch) => branch.current)?.name ?? target?.branch ?? null,
@@ -112,14 +80,17 @@ export function GitBranchesScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar title={{ text: m(msg("Branches & worktrees")) }} />
-      <ScrollPage lazy gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        <View key="branch" layout={{ gap: 12 }}>
+      <NavigationBar
+        title={{ text: m(msg("Branches & worktrees")) }}
+        search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
+      />
+      <ScrollPage lazy paddingTop={16} paddingBottom={24}>
+        <View key="branch" layout={{ gap: 12, paddingHorizontal: 16, paddingBottom: 24 }}>
           <GroupedSection title={m(msg("New branch"))}>
             <FieldRow
               verbatim
               placeholder="feature/mobile-polish"
-              defaultValue=""
+              defaultValue={newBranch}
               onChange={setNewBranch}
             />
           </GroupedSection>
@@ -137,7 +108,7 @@ export function GitBranchesScreen() {
             }}
           />
         </View>
-        <View key="worktree" layout={{ gap: 12 }}>
+        <View key="worktree" layout={{ gap: 12, paddingHorizontal: 16, paddingBottom: 24 }}>
           <GroupedSection title={m(msg("New worktree"))}>
             <FieldRow
               key={defaultBaseBranch}
@@ -148,7 +119,7 @@ export function GitBranchesScreen() {
             <FieldRow
               verbatim
               placeholder="feature/mobile-thread"
-              defaultValue=""
+              defaultValue={worktreeBranch}
               onChange={setWorktreeBranch}
             />
           </GroupedSection>
@@ -169,50 +140,49 @@ export function GitBranchesScreen() {
             }}
           />
         </View>
-        <GroupedSection
+        <Text
           key="existing"
-          title={m(msg("Existing branches"))}
-          {...(loading
-            ? { footer: m(msg("Loading branches...")) }
-            : branches.length === 0
-              ? { footer: m(msg("No local branches found.")) }
-              : {})}
+          fontSize={13}
+          fontWeight="medium"
+          color={theme.muted}
+          layout={{ paddingHorizontal: 24, paddingBottom: 8 }}
         >
-          {branches.map((branch) => {
-            const elsewhere =
-              !branch.current && branch.worktreePath !== null && branch.worktreePath !== cwd;
-            return (
-              <ChoiceRow
-                key={branch.name}
-                title={branch.name}
-                description={
-                  branch.worktreePath
-                    ? elsewhere
-                      ? m(msg("Checked out in another worktree"))
-                      : m(msg("Checked out in this thread"))
-                    : branch.isDefault
-                      ? m(msg("Default branch"))
-                      : m(msg("Local branch"))
-                }
-                selected={branch.current}
-                disabled={!allowed || elsewhere}
-                onPress={() => {
-                  if (target === null) return;
-                  void checkoutThreadBranch(target, branch.name).then(finish);
-                }}
-              />
-            );
-          })}
-        </GroupedSection>
-        {nextCursor === null ? null : (
-          <Button
-            key="more"
-            label={m(msg("Load more"))}
-            icon="arrow.down.circle"
-            fullWidth
-            onPress={() => setCursors((current) => [...current, nextCursor])}
-          />
-        )}
+          {m(msg("Existing branches"))}
+        </Text>
+        {branches.map((branch, index) => {
+          const elsewhere =
+            !branch.current && branch.worktreePath !== null && branch.worktreePath !== cwd;
+          return (
+            <BranchRow
+              key={`branch:${branch.name}`}
+              branch={branch}
+              first={index === 0}
+              last={index === branches.length - 1}
+              subtitle={
+                branch.worktreePath
+                  ? elsewhere
+                    ? m(msg("Checked out in another worktree"))
+                    : m(msg("Checked out in this thread"))
+                  : branch.isDefault
+                    ? m(msg("Default branch"))
+                    : m(msg("Local branch"))
+              }
+              selected={branch.current}
+              disabled={!allowed || elsewhere}
+              onPress={() => {
+                if (target === null) return;
+                void checkoutThreadBranch(target, branch.name).then(finish);
+              }}
+            />
+          );
+        })}
+        <BranchFooter
+          key={`footer:${pages.nextCursor}`}
+          pages={pages}
+          emptyLabel={
+            query.trim() ? m(msg("No matching branches")) : m(msg("No local branches found."))
+          }
+        />
       </ScrollPage>
     </View>
   );

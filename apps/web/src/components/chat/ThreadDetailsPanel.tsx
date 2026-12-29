@@ -348,6 +348,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.tasks && props.taskList ? (
               <ThreadDetailsTasks
                 key={props.threadId}
+                environmentId={props.environmentId}
                 progress={props.taskList}
                 compact={density !== "full"}
               />

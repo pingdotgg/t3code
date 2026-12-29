@@ -18,6 +18,7 @@ import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   ClientSettingsSchema,
   SidebarProjectGroupingMode,
+  TaskPercentageOverrides,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -324,8 +325,9 @@ const Preferences = Schema.Struct({
   resizeImageAttachments: Schema.Boolean,
   /** Open a thread at its last user message instead of its end. */
   openThreadsAtLastUserMessage: Schema.Boolean,
-  /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   showTaskPercentage: Schema.Boolean,
+  taskPercentageOverrides: TaskPercentageOverrides,
+  /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
@@ -395,6 +397,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
   showTaskPercentage: false,
+  taskPercentageOverrides: {},
   usageLimitsShowUsed: false,
 };
 
@@ -690,6 +693,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       DEFAULT_PREFERENCES.openThreadsAtLastUserMessage,
     ),
     showTaskPercentage: boolOr(record.showTaskPercentage, DEFAULT_PREFERENCES.showTaskPercentage),
+    taskPercentageOverrides: fieldOr(TaskPercentageOverrides, record.taskPercentageOverrides, {}),
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,

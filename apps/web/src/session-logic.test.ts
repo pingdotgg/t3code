@@ -1,5 +1,10 @@
-import { findLatestTaskList } from "@t3tools/client-runtime/task-progress";
 import {
+  findLatestTaskList,
+  setTaskPercentage,
+  taskProgressLabels,
+} from "@t3tools/client-runtime/task-progress";
+import {
+  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   CheckpointId,
@@ -20,12 +25,14 @@ import type {
   OrchestrationV2ExecutionNode,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
+  OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -1760,6 +1767,60 @@ describe("findLatestTaskList", () => {
 
   it("keeps the running step while its run is active", () => {
     expect(statuses("running")).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("follows each task's report and resolves only matching agents in the reporting run", () => {
+    const environmentId = EnvironmentId.make("local");
+    const active = withRun("running");
+    const plan = active.plans[0]!;
+    const agent = {
+      id: NodeId.make("task-1"),
+      threadId: plan.threadId,
+      runId,
+      parentNodeId: plan.nodeId,
+      origin: "provider_native",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: projection.thread.providerInstanceId,
+      providerThreadId: null,
+      childThreadId: ThreadId.make("child"),
+      nativeAgentId: "native-child",
+      nativeTaskRef: null,
+      prompt: "",
+      title: "/root/check",
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+    } satisfies OrchestrationV2Subagent;
+    const report = (percent: number, overrides = {}, agentId = agent.title) => {
+      const steps = [
+        { ...plan.steps[0]!, percent: 50 },
+        { ...plan.steps[1]!, percent, agentId },
+        { ...plan.steps[2]!, percent: 24, agentId: "/root/old" },
+      ];
+      const progress = findLatestTaskList({
+        ...active,
+        plans: [{ ...plan, steps }],
+        subagents: [
+          agent,
+          { ...agent, id: NodeId.make("old"), runId: RunId.make("old"), title: "/root/old" },
+        ],
+      })!;
+      return taskProgressLabels(progress, true, true, mSource, environmentId, overrides);
+    };
+    const { rows } = report(35);
+    expect(rows.map((row) => row.value)).toEqual([100, 35, 24]);
+    expect(rows[1]?.agent?.source.childThreadId).toBe(agent.childThreadId);
+    expect(report(35, {}, agent.nativeAgentId).rows[1]?.agent?.source).toBe(agent);
+    expect(report(35, {}, agent.id).rows[1]?.agent?.source).toBe(agent);
+    expect(rows[2]?.agent).toBeNull();
+    const overrides = setTaskPercentage({}, rows[1]!.key, 80);
+    expect(report(35, overrides).rows.map((row) => row.value)).toEqual([100, 80, 24]);
+    expect(report(42, overrides).rows[1]?.value).toBe(42);
+    expect(report(35, setTaskPercentage(overrides, rows[1]!.key, null)).rows[1]?.value).toBe(35);
   });
 
   it("stops showing a step as running once its run has ended", () => {

@@ -1,3 +1,5 @@
+import type { SubagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createContext, useContext } from "react";
 import type { DetailRoutes } from "../../routes.ts";
@@ -42,4 +44,24 @@ export function useThreadInspectorPreviewOpener():
   | ((target: ThreadInspectorPreviewTarget) => void)
   | null {
   return useContext(ThreadInspectorPreviewContext);
+}
+
+/** Opens an agent's thread as its rows do: in the inspector where the layout has one, else pushed. */
+export function useOpenAgentThread() {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
+  return (target: SubagentThreadTarget, title: string) => {
+    const { environmentId, threadId, linked } = target;
+    if (linked !== undefined) {
+      const params = { ...linked, environmentId, threadId, title };
+      if (openInspectorPreview !== null) openInspectorPreview({ type: "linkedThread", ...params });
+      else navigation.push("LinkedThread", params);
+      return;
+    }
+    if (openInspectorPreview !== null) {
+      openInspectorPreview({ type: "thread", environmentId, threadId, title });
+    } else {
+      navigation.push("Thread", { environmentId, threadId, title, subtitle: "" });
+    }
+  };
 }

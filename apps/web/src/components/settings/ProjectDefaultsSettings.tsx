@@ -1,4 +1,7 @@
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedRuntimeModeDenial,
+  parallelSubagentsDescription,
+} from "@t3tools/client-runtime/contract-labels";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -109,6 +112,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     { keepHiddenSelection: settings.fallbackModelSelection !== null && !mixedFallback },
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
+  const mixedParallel = useScopedSettingsMixed(["parallelSubagentsEnabled"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
@@ -450,6 +454,39 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               </Select>
             }
           />
+          {!isProjectScope && (
+            <SettingsRow
+              serverScoped
+              settingKeys={["parallelSubagentsEnabled"]}
+              mixed={mixedParallel}
+              {...searchableSetting("parallel-subagents")}
+              description={m(parallelSubagentsDescription)}
+              resetAction={
+                mixedParallel ||
+                settings.parallelSubagentsEnabled !==
+                  DEFAULT_SERVER_SETTINGS.parallelSubagentsEnabled ? (
+                  <SettingResetButton
+                    ariaLabel={gt`Reset to default`}
+                    onClick={() =>
+                      updateSettings({
+                        parallelSubagentsEnabled: DEFAULT_SERVER_SETTINGS.parallelSubagentsEnabled,
+                      })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <Switch
+                  aria-label={gt`Parallel subagents`}
+                  mixed={mixedParallel}
+                  checked={mixedParallel ? false : settings.parallelSubagentsEnabled}
+                  onCheckedChange={(enabled) =>
+                    updateSettings({ parallelSubagentsEnabled: enabled })
+                  }
+                />
+              }
+            />
+          )}
           {workspaceRow}
         </>
       ) : (

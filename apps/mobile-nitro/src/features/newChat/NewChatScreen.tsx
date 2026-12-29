@@ -185,7 +185,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
-  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation, context.status);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
@@ -360,8 +360,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
-    if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
-      return m(msg("Still reading the project's branches."));
+    if (ready && context.needsBranches)
+      return branchesResult._tag === "Failure"
+        ? m(msg("Couldn't load branches"))
+        : m(msg("Still reading the project's branches."));
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
@@ -447,8 +449,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           )}`,
         )
       : shownBranch === null
-        ? environmentReady && branchesResult._tag === "Initial"
-          ? m(msg("Loading branches…"))
+        ? environmentReady && context.needsBranches
+          ? branchesResult._tag === "Failure"
+            ? m(msg("Couldn't load branches"))
+            : m(msg("Loading branches…"))
           : m(msg("Choose branch"))
         : !worktree
           ? shownBranch
@@ -456,7 +460,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             ? m(msg`From ${{ branchName: shownBranch }} (remote)`)
             : m(msg`From ${{ branchName: shownBranch }}`);
   // Unread refs count as a repository, like apps/mobile, so the controls do not flash disabled.
-  const gitRepo = branchList === null ? !isScratchDraft : isGitRepo;
+  const gitRepo = isGitRepo || context.needsBranches;
 
   const environmentControl = (
     <Pressable

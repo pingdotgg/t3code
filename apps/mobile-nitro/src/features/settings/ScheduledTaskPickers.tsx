@@ -1,50 +1,40 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
-import {
-  scheduledTaskBaseBranches,
-  scheduledTaskWorktreeBaseRef,
-} from "@t3tools/client-runtime/scheduled-task-worktree";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { formatQueryError } from "../../state/forge.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
-import { vcsEnvironment } from "../../state/vcs.ts";
+import { useBranchPages } from "../../state/useBranchPages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+import { branchBadge, BranchFooter, BranchRow } from "../thread/git/BranchRows.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { scheduledTaskEditorAtom, updateScheduledTaskEditorDraft } from "./scheduledTaskDraft.ts";
 
 const NO_THREAD_SHELL = Atom.make(null);
 const NO_THREAD_FAMILY = Atom.make(AsyncResult.initial<never, never>());
-const PAGE_SIZE = 100;
-const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
 
 export function useScheduledTaskThread(
   environmentId: EnvironmentId | null,
@@ -78,87 +68,6 @@ export function useScheduledTaskDestinationLabel(
   return thread?.title.trim() || m(msg`Thread ${{ id: threadId }}`);
 }
 
-function branchBadge(
-  branch: VcsRef,
-  project: EnvironmentProject | null,
-  m: MessageResolver,
-): string | undefined {
-  if (branch.current) {
-    return m(msg({ context: "branch badge, the checked-out branch" })`current`);
-  }
-  if (branch.worktreePath && branch.worktreePath !== project?.workspaceRoot) {
-    return m(msg({ context: "branch badge, checked out in another worktree" })`worktree`);
-  }
-  if (branch.isRemote) {
-    return m(msg({ context: "branch badge, a remote-tracking branch" })`remote`);
-  }
-  if (branch.isDefault) {
-    return m(msg({ context: "branch badge, the repository default branch" })`default`);
-  }
-  return undefined;
-}
-
-export function useScheduledTaskBranches(
-  environmentId: EnvironmentId | null,
-  cwd: string | null,
-  query: string,
-) {
-  const [pagination, setPagination] = useState<{
-    readonly query: string;
-    readonly cursors: ReadonlyArray<number | undefined>;
-  }>({ query, cursors: FIRST_PAGE });
-  const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
-  const pagesAtom = useMemo(
-    () =>
-      environmentId === null || cwd === null || cwd === ""
-        ? NO_PAGES
-        : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId,
-                  input: {
-                    cwd,
-                    limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
-              ),
-            ),
-          ),
-    [cursors, cwd, environmentId, query],
-  );
-  const results = useAtomValue(pagesAtom);
-  const pages = results.flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null);
-    return page === null ? [] : [page];
-  });
-  const refs = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
-  const failed = results.find((result) => result._tag === "Failure");
-  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
-  return {
-    branches: [...refs.values()],
-    loaded: pages.length > 0,
-    loading: results.length > 0 && pages.length < results.length && failed === undefined,
-    error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,
-    loadMore:
-      nextCursor === null
-        ? null
-        : () => setPagination({ query, cursors: [...cursors, nextCursor] }),
-  };
-}
-
-function MoreRow(props: { readonly onLoad: () => void }) {
-  const m = useMessages();
-  useEffect(() => {
-    props.onLoad();
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mounted footer
-  }, []);
-  return <TextButton label={m(msg("Load more"))} onPress={props.onLoad} />;
-}
-
 function MissingDraft() {
   const m = useMessages();
   return (
@@ -184,15 +93,15 @@ export function ScheduledTaskBranchScreen() {
           (entry) =>
             entry.environmentId === session.environmentId && entry.id === session.draft.projectId,
         ) ?? null);
-  const pages = useScheduledTaskBranches(
-    session?.environmentId ?? null,
-    project?.workspaceRoot ?? null,
-    sanitizedQuery,
-  );
+  const pages = useBranchPages({
+    environmentId: session?.environmentId ?? null,
+    cwd: project?.workspaceRoot ?? null,
+    query: sanitizedQuery,
+    refKind: "local",
+  });
 
   if (session === null) return <MissingDraft />;
 
-  const visibleBranches = scheduledTaskBaseBranches(pages.branches, query);
   const selectedBranchName =
     trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !pages.loaded
       ? session.draft.baseRef
@@ -205,7 +114,7 @@ export function ScheduledTaskBranchScreen() {
         title={{ text: m(msg("Base branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={12} paddingBottom={24}>
+      <ScrollPage lazy paddingTop={12} paddingBottom={24}>
         <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
           <GroupedSection
             footer={m(msg("Fetches the base branch and starts the worktree from its remote."))}
@@ -219,77 +128,33 @@ export function ScheduledTaskBranchScreen() {
             />
           </GroupedSection>
         </View>
-        {visibleBranches.length === 0 ? (
-          <ListMessage
-            key="empty"
-            icon="arrow.triangle.branch"
-            title={
-              pages.loading
-                ? m(msg("Loading branches…"))
-                : project === null
-                  ? m(msg("This project is no longer available."))
-                  : pages.error !== null
-                    ? m(msg("Couldn't load branches"))
-                    : sanitizedQuery.length > 0
-                      ? m(msg("No matching branches"))
-                      : m(msg("No branches found"))
-            }
-            {...(pages.error !== null ? { detail: pages.error } : {})}
+        {pages.branches.map((branch, index) => (
+          <BranchRow
+            key={`branch:${branch.name}`}
+            branch={branch}
+            first={index === 0}
+            last={index === pages.branches.length - 1}
+            subtitle={branchBadge(branch, project, m)}
+            selected={branch.name === selectedBranchName}
+            disabled={false}
+            onPress={() => {
+              dismissKeyboard();
+              updateScheduledTaskEditorDraft((current) => ({ ...current, baseRef: branch.name }));
+              navigation.goBack();
+            }}
           />
-        ) : (
-          visibleBranches.map((branch) => {
-            const subtitle = branchBadge(branch, project, m);
-            const selected = branch.name === selectedBranchName;
-            return (
-              <Pressable
-                key={branch.name}
-                onPress={() => {
-                  dismissKeyboard();
-                  updateScheduledTaskEditorDraft((current) => ({
-                    ...current,
-                    baseRef: branch.name,
-                  }));
-                  navigation.goBack();
-                }}
-              >
-                <View
-                  layout={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                    minHeight: 52,
-                    paddingLeft: 20,
-                    paddingRight: 20,
-                    paddingTop: 6,
-                    paddingBottom: 6,
-                  }}
-                >
-                  <Icon name="arrow.triangle.branch" size={16} color={theme.iconMuted} />
-                  <View layout={{ flex: 1, gap: 2 }}>
-                    <Text
-                      fontSize={16}
-                      color={theme.foreground}
-                      numberOfLines={1}
-                      iosRenderer="label"
-                      ellipsizeMode="tail"
-                    >
-                      {branch.name}
-                    </Text>
-                    {subtitle === undefined ? null : (
-                      <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
-                        {subtitle}
-                      </Text>
-                    )}
-                  </View>
-                  {selected ? <Icon name="checkmark" size={16} color={theme.icon} /> : null}
-                </View>
-              </Pressable>
-            );
-          })
-        )}
-        {pages.loadMore === null ? null : (
-          <MoreRow key={`more:${visibleBranches.length}`} onLoad={pages.loadMore} />
-        )}
+        ))}
+        <BranchFooter
+          key={`footer:${pages.nextCursor}`}
+          pages={pages}
+          emptyLabel={
+            project === null
+              ? m(msg("This project is no longer available."))
+              : sanitizedQuery
+                ? m(msg("No matching branches"))
+                : m(msg("No branches found"))
+          }
+        />
       </ScrollPage>
     </View>
   );

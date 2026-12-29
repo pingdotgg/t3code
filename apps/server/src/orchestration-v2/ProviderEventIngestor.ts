@@ -17,6 +17,7 @@ import {
   OrchestrationV2StoredEvent,
   OrchestrationV2ProviderTurn,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2PlanStep,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -96,20 +97,47 @@ export type ProviderEventIngestorV2Error = typeof ProviderEventIngestorV2Error.T
 
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
-function withPlanStepDurations(
+// Native todo tools commonly accept only a title and status. Extract the two optional
+// annotations before comparing titles so a progress update doesn't restart the step's clock.
+function reportedStep(step: OrchestrationV2PlanStep): OrchestrationV2PlanStep {
+  const lineEnd = step.text.search(/[\r\n]/);
+  let title = lineEnd < 0 ? step.text : step.text.slice(0, lineEnd);
+  let percent: number | undefined;
+  let agentId: string | undefined;
+  for (let i = 0; i < 2; i++) {
+    const match = /[ \t]\[(?:(100|[1-9]?\d)%|agent:([^\s[\]]+))\]$/u.exec(title);
+    if (!match) break;
+    if (match[1] !== undefined && percent === undefined) percent = Number(match[1]);
+    else if (match[2] !== undefined && agentId === undefined) agentId = match[2];
+    else break;
+    title = title.slice(0, match.index).trimEnd();
+  }
+  if (!title || (percent === undefined && agentId === undefined)) return step;
+  return {
+    ...step,
+    text: lineEnd < 0 ? title : title + step.text.slice(lineEnd),
+    percent: step.percent ?? percent,
+    agentId: step.agentId ?? agentId,
+  };
+}
+
+function normalizeTodoList(
   plan: TodoListPlan,
   previous: TodoListPlan | undefined,
   occurredAt: DateTime.Utc,
 ): TodoListPlan {
   const occurredAtIso = DateTime.formatIso(occurredAt);
   const occurredAtMs = DateTime.toEpochMillis(occurredAt);
+  const reporter = plan.reportedByRunId ?? plan.runId;
+  const sameRun = reporter !== null && reporter === (previous?.reportedByRunId ?? previous?.runId);
   const previousById = new Map(previous?.steps.map((step) => [step.id, step]));
   // Provider step IDs may be positional. Changed text must not inherit another task's timing.
   const previousStep = (step: TodoListPlan["steps"][number]) => {
     const prior = previousById.get(step.id);
     return prior?.text === step.text ? prior : undefined;
   };
-  const hasNewCompletion = plan.steps.some((step) => {
+  const steps = plan.steps.map(reportedStep);
+  const hasNewCompletion = steps.some((step) => {
     const prior = previousStep(step);
     return step.status === "completed" && prior?.status !== "completed";
   });
@@ -117,9 +145,19 @@ function withPlanStepDurations(
 
   return {
     ...plan,
-    steps: plan.steps.map((step) => {
+    steps: steps.map((step) => {
       const prior = previousStep(step);
-      const baseStep = { id: step.id, text: step.text, status: step.status };
+      const { id, text, status, percent } = step;
+      // A final status-only update can omit the worker that did the task.
+      const agentId =
+        step.agentId ?? (sameRun && status === "completed" ? prior?.agentId : undefined);
+      const baseStep = {
+        id,
+        text,
+        status,
+        ...(percent === undefined ? {} : { percent }),
+        ...(agentId === undefined ? {} : { agentId }),
+      };
       if (step.status === "completed") {
         if (prior?.status === "completed") {
           return {
@@ -835,7 +873,8 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated": {
-              const { type, providerTurnId } = input.event.turnItem;
+              const { turnItem } = input.event;
+              const { type, providerTurnId } = turnItem;
               const outputKey = `${input.providerInstanceId}:${providerTurnId}`;
               // A late update of a turn already reported must not start its entries again.
               const open = providerTurnId != null && !completedTurnAnalytics.has(outputKey);
@@ -853,7 +892,6 @@ export const layer: Layer.Layer<
               }
               if (open && Object.hasOwn(TOOL_COUNT_FIELDS, type)) {
                 const items = toolItems.get(outputKey) ?? new Map<string, CountedTool>();
-                const { turnItem } = input.event;
                 // Each update of an item arrives here, so the count is by item id, up to a cap.
                 if (items.size < MAX_COUNTED_TOOL_ITEMS || items.has(turnItem.id)) {
                   items.set(turnItem.id, {
@@ -872,7 +910,11 @@ export const layer: Layer.Layer<
                   threadId: input.event.turnItem.threadId,
                   payload: capToolItemForStorage(
                     boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
+                      stripUnservedToolOutputImageBytes(
+                        turnItem.type === "todo_list"
+                          ? { ...turnItem, steps: turnItem.steps.map(reportedStep) }
+                          : turnItem,
+                      ),
                     ),
                   ),
                   runId: input.event.turnItem.runId,
@@ -898,14 +940,11 @@ export const layer: Layer.Layer<
                   : undefined;
               const payload =
                 plan.kind === "todo_list"
-                  ? {
-                      ...withPlanStepDurations(
-                        plan,
-                        previous?.kind === "todo_list" ? previous : undefined,
-                        occurredAt,
-                      ),
-                      ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
-                    }
+                  ? normalizeTodoList(
+                      input.runId === undefined ? plan : { ...plan, reportedByRunId: input.runId },
+                      previous?.kind === "todo_list" ? previous : undefined,
+                      occurredAt,
+                    )
                   : plan;
               return [
                 yield* makeDomainEvent(input, {

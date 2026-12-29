@@ -114,8 +114,8 @@ On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for co
       <br /><sub>One-Answer timeline folding (collapsed &amp; expanded intermediate wakes)</sub>
     </td>
     <td width="50%">
-      <img src="./docs/screenshots/ak-dark-progress-eta.png" alt="Live Progress and ETA bar during an Android ROM Ninja build" />
-      <br /><sub>Live Progress &amp; ETA bar for Ninja, Android ROM &amp; <code>oneios-tool</code> builds</sub>
+      <img src="./docs/screenshots/ak-dark-progress-eta.png" alt="Two concurrent builds with separate progress, time estimates and resource use for each lane" />
+      <br /><sub>Concurrent builds with lanes grouped by build</sub>
     </td>
   </tr>
 </table>
@@ -134,9 +134,15 @@ Open **Settings → System → Storage**, select a disk and start a scan. The co
 
 ### Live checklist
 
-Expand **Tasks** above the composer to see what’s in progress. Click the percentage control to switch between a count and a percentage on this device. When work finishes, open **Thread Details** to review the latest checklist.
+Select **%** next to **Tasks** above the composer to see progress for each task. Enter a value from 0 to 100 for an unfinished task, or clear it to follow the agent again. Edits stay on this device until the agent reports a change to that task. Select a linked subagent below a task to open its thread.
 
 ![Live checklist](./docs/screenshots/ak-dark-tasks.png)
+
+### Parallel subagents
+
+By default, AK Code asks agents to split independent work across available subagents. This can use more of your plan. Ask the agent to work alone for one request, or turn off **Settings → Threads → Parallel subagents** for the server.
+
+![Parallel subagents in Threads settings](./docs/screenshots/ak-dark-parallel-subagents.png)
 
 ### Remote file transfers
 
@@ -146,7 +152,7 @@ Open a file on a connected host to see bytes received and transfer speed. When t
 
 ### Build history
 
-Follow current work above the composer. Open **Thread details → Build history** to review completed runs and expand their lanes.
+Compare two running builds above the composer. Expand the summary to see all builds, then select a lane count to show or hide that build’s lanes. Open **Thread details → Build history** to review completed runs.
 
 <img src="./docs/screenshots/ak-dark-compact-progress.png" alt="Compact progress showing two active Android builds" />
 <img src="./docs/screenshots/ak-dark-build-history.png" alt="A completed build with its lane results in thread details" />

@@ -71,6 +71,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
+import { useBranchPages } from "../../state/useBranchPages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -112,7 +113,6 @@ import {
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
 import {
-  useScheduledTaskBranches,
   useScheduledTaskDestinationLabel,
   useScheduledTaskThread,
 } from "./ScheduledTaskPickers.tsx";
@@ -565,10 +565,9 @@ function ScheduledTaskEditor(props: {
 
   const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
   const automaticBaseRefCwd = automaticBaseRef ? (selectedProject?.workspaceRoot ?? null) : null;
-  const automaticBaseRefs = useScheduledTaskBranches(environmentId, automaticBaseRefCwd, "");
+  const automaticBaseRefs = useBranchPages({ environmentId, cwd: automaticBaseRefCwd });
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.branches);
-  const automaticBaseRefLoading =
-    automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
+  const automaticBaseRefLoading = automaticBaseRefs.loading;
 
   const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
   const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);

@@ -7,6 +7,7 @@ import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type ClientSettings,
   ClientSettingsSchema,
+  TaskPercentageOverrides,
   type SidebarProjectGroupingMode,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
@@ -45,6 +46,7 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 export { PullRequestListControls, PullRequestSavedView };
 const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
+const isTaskPercentageOverrides = Schema.is(TaskPercentageOverrides);
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
 
 export const IssueSavedView = Schema.Struct({
@@ -162,6 +164,7 @@ export interface Preferences {
   readonly codeWordBreak?: boolean;
   readonly markdownOpenMode?: ClientSettings["markdownOpenMode"];
   readonly showTaskPercentage?: boolean;
+  readonly taskPercentageOverrides?: ClientSettings["taskPercentageOverrides"];
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
@@ -303,6 +306,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeWordBreak?: boolean;
     markdownOpenMode?: ClientSettings["markdownOpenMode"];
     showTaskPercentage?: boolean;
+    taskPercentageOverrides?: ClientSettings["taskPercentageOverrides"];
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
@@ -446,6 +450,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.markdownOpenMode = parsed.markdownOpenMode;
   if (typeof parsed.showTaskPercentage === "boolean")
     preferences.showTaskPercentage = parsed.showTaskPercentage;
+  if (isTaskPercentageOverrides(parsed.taskPercentageOverrides))
+    preferences.taskPercentageOverrides = parsed.taskPercentageOverrides;
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")

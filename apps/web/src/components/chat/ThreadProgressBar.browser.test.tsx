@@ -108,14 +108,24 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
   const toggle = screen.getByRole("button", {
     name: /2 builds · 5 lanes · 68% · ETA 8m 40s · 64% CPU · 14.2 GB RAM/,
   });
+  await expect.element(toggle.getByText("oneios-tool · Android ROM")).toBeVisible();
+  await expect.element(toggle.getByText("AK Code Release")).toBeVisible();
   await toggle.click();
+  await expect.element(screen.getByRole("progressbar", { name: "Kernel" })).toBeVisible();
   expect(screen.container.querySelectorAll('[role="progressbar"]')).toHaveLength(7);
   await expect.element(screen.getByText("24 targets/s")).toBeVisible();
   await expect.element(screen.getByText("Disk I/O 420 MB/s")).toBeVisible();
   await expect.element(screen.getByText("3.2 GB RAM")).toBeVisible();
   await expect.element(screen.getByText("ETA 2m 5s")).toBeVisible();
+  await screen.getByRole("button", { name: "Collapse lanes for AK Code Release" }).click();
+  await expect
+    .element(screen.getByRole("progressbar", { name: "Android Nitro" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("progressbar", { name: "Kernel" })).toBeVisible();
+  await screen.getByRole("button", { name: "Expand lanes for AK Code Release" }).click();
+  await expect.element(screen.getByRole("progressbar", { name: "Android Nitro" })).toBeVisible();
   await toggle.click();
-  expect(screen.container.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
+  await expect.element(screen.getByRole("progressbar", { name: "Kernel" })).not.toBeInTheDocument();
   await screen.rerender(
     <ProgressOverview tasks={tasks.slice(0, 1)} environmentId={environmentId} threadId="thread" />,
   );

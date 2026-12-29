@@ -3662,6 +3662,7 @@
   "6df2107ecf71b549": "För stor för förhandsvisning",
   "6df4c22a9ae17336": "Hantera användning",
   "6e01051c277edcf0": "Strömning av svar",
+  "61a4707b53782406": "Parallella underagenter",
   "6e01e12de3f3f856": "Den här datorn kan inte starta trådar utan ett projekt.",
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "6e111c855d823bcf": [
@@ -5270,6 +5271,7 @@
   "9a26c77caf8469e4": "Inga aktiva agenter",
   "9a2772060dcbd67b": [["count", "plural", { "one": ["Försökte granska ", ["count"], " pull request"], "other": ["Försökte granska ", ["count"], " pull requests"] }]],
   "923f23c203c37117": "Uppgifter",
+  "6512a6ce8d27a923": "Ange ett procenttal från 0 till 100. Lämna fältet tomt för att följa agentens uppdateringar.",
   "4cfac1a091aae90a": "Allt klart",
   "1c367fe2e470c1f6": "Dölj procent för uppgifter",
   "9b0172d210e3c6c0": "Visa uppgifter i procent",
@@ -7607,6 +7609,7 @@
   "dd4c9171aa1932db": "Kontext överlämnad",
   "dd4fa45481f39c2a": "Välj miljö för pull requests",
   "dd51c3de69b95eeb": ["Policyn för ", ["organization"], " tillåter inte projekts layoutkommandon för worktrees."],
+  "c31af355ed1c64cb": "Låt agenter fördela oberoende uppgifter mellan underagenter. Det kan förbruka mer av kvoten i ditt abonnemang. Stäng av för att bara delegera på begäran.",
   "dd55ffa14363ed2b": ["Policyn för ", ["organization"], " tillåter inte import av cookies från webbläsare."],
   "dd60a46ac888eaea": ["”", ["role"], "” är inte en färgroll som stöds i teman."],
   "dd60f32ec278b01d": "Agentverktyg",

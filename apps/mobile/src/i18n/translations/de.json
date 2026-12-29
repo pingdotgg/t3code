@@ -3792,6 +3792,7 @@
   "6df2107ecf71b549": "Zu groß für eine Vorschau",
   "6df4c22a9ae17336": "Nutzung verwalten",
   "6e01051c277edcf0": "Antwort-Streaming",
+  "61a4707b53782406": "Parallele Unteragenten",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "6e111c855d823bcf": [
@@ -5498,6 +5499,7 @@
   "9a26c77caf8469e4": "Keine aktiven Agenten",
   "9a2772060dcbd67b": [["count", "plural", { "one": ["Versucht, ", ["count"], " Pull Request zu reviewen"], "other": ["Versucht, ", ["count"], " Pull Requests zu reviewen"] }]],
   "923f23c203c37117": "Aufgaben",
+  "6512a6ce8d27a923": "Gib einen Prozentsatz von 0 bis 100 ein. Lass das Feld leer, um die Angaben des Agenten zu übernehmen.",
   "4cfac1a091aae90a": "Alles erledigt",
   "1c367fe2e470c1f6": "Prozentanzeige ausblenden",
   "9b0172d210e3c6c0": "Aufgabenfortschritt in Prozent anzeigen",
@@ -7909,6 +7911,7 @@
   "dd4c9171aa1932db": "Kontext übergeben",
   "dd4fa45481f39c2a": "Pull-Request-Umgebung wählen",
   "dd51c3de69b95eeb": ["Die Richtlinie von ", ["organization"], " erlaubt keine Worktree-Layout-Befehle von Projekten."],
+  "c31af355ed1c64cb": "Agenten dürfen unabhängige Aufgaben auf Unteragenten verteilen. Das kann mehr Kontingent verbrauchen. Deaktiviere die Option, um nur auf Anfrage zu delegieren.",
   "dd55ffa14363ed2b": ["Die Richtlinie von ", ["organization"], " erlaubt keinen Import von Browser-Cookies."],
   "dd60a46ac888eaea": ["„", ["role"], "“ ist keine unterstützte Design-Farbrolle."],
   "dd60f32ec278b01d": "Agenten-Tools",

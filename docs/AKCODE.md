@@ -163,9 +163,17 @@ Open **Settings → System → Storage**, select a disk and start a scan. The co
 
 ### Live checklist
 
-Expand **Tasks** above the composer to see what’s in progress. Click the percentage control to switch between a count and a percentage on this device. When work finishes, open **Thread Details** to review the latest checklist.
+Select **%** next to **Tasks** above the composer to see progress for each task. Enter a value from 0 to 100 for an unfinished task, or clear it to follow the agent again. Edits stay on this device until the agent reports a change to that task. Completed tasks show 100%. Open **Thread Details** to review the latest checklist after a run ends.
 
 ![Live checklist](./screenshots/ak-dark-tasks.png)
+
+### Parallel subagents
+
+By default, AK Code asks agents to split independent work across available subagents. Providers control which tools are available. When the agent reports an assignment, select the linked subagent below the task to open its thread.
+
+Parallel work can use more of your plan. Ask the agent to work alone for one request, or turn off **Settings → Threads → Parallel subagents** for the server. With the switch off, you can still request subagents explicitly.
+
+![Parallel subagents in Threads settings](./screenshots/ak-dark-parallel-subagents.png)
 
 ### Remote file transfers
 
@@ -173,8 +181,12 @@ Open a file on a connected host to see bytes received and transfer speed. When t
 
 ![Remote file transfers](./screenshots/ak-dark-download.png)
 
+### Active builds and history
+
+Compare two running builds above the composer. With one build, the summary can show two active lanes side by side. Expand the summary to see all builds, then select a lane count to show or hide that build’s lanes.
+
 <p align="center">
-  <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
+  <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="Two concurrent builds with separate progress, time estimates and resource use for each lane" />
 </p>
 
 Finished builds leave the composer automatically. In **Thread details → Build history**, select a run to inspect its lanes, duration and recorded peak memory. The service keeps up to 12 recent results per thread and 64 across the service. It does not retain console output in build history.

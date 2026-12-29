@@ -852,6 +852,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
+  let parallelSubagents = true;
+  pi.registerCommand(piMcpConfig.PARALLEL_SUBAGENTS_COMMAND, {
+    description: "Use the thread's preference for splitting independent tasks across subagents",
+    handler: async (args) => {
+      parallelSubagents = args.trim() === "on";
+    },
+  });
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
@@ -860,6 +867,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
     const instructions =
       orchestration +
+      "\n\n" +
+      (parallelSubagents
+        ? piMcpConfig.PARALLEL_TASK_INSTRUCTIONS
+        : piMcpConfig.SOLO_TASK_INSTRUCTIONS) +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");

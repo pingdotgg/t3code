@@ -3735,6 +3735,7 @@
   "6df2107ecf71b549": "Grande demais para pré-visualizar",
   "6df4c22a9ae17336": "Gerenciar uso",
   "6e01051c277edcf0": "Streaming de respostas",
+  "61a4707b53782406": "Subagentes em paralelo",
   "6e01e12de3f3f856": "Esta máquina não pode iniciar threads sem projeto.",
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "6e111c855d823bcf": [
@@ -5391,6 +5392,7 @@
   "9a26c77caf8469e4": "Nenhum agente ativo",
   "9a2772060dcbd67b": [["count", "plural", { "one": ["Tentou revisar ", ["count"], " pull request"], "other": ["Tentou revisar ", ["count"], " pull requests"] }]],
   "923f23c203c37117": "Tarefas",
+  "6512a6ce8d27a923": "Insira uma porcentagem de 0 a 100. Deixe em branco para usar o valor informado pelo agente.",
   "4cfac1a091aae90a": "Tudo pronto",
   "1c367fe2e470c1f6": "Ocultar percentual de tarefas",
   "9b0172d210e3c6c0": "Mostrar percentual de tarefas",
@@ -7765,6 +7767,7 @@
   "dd4c9171aa1932db": "Contexto transferido",
   "dd4fa45481f39c2a": "Escolher ambiente dos pull requests",
   "dd51c3de69b95eeb": ["A política de ", ["organization"], " não permite comandos de layout de worktree de projetos."],
+  "c31af355ed1c64cb": "Permita que os agentes distribuam tarefas independentes entre subagentes. Isso pode consumir mais da cota do seu plano. Desative para delegar apenas quando solicitado.",
   "dd55ffa14363ed2b": ["A política de ", ["organization"], " não permite importar cookies do navegador."],
   "dd60a46ac888eaea": ["\"", ["role"], "\" não é um papel de cor de tema compatível."],
   "dd60f32ec278b01d": "Ferramentas do agente",

@@ -948,7 +948,7 @@ export function BranchToolbarBranchSelector({
       hasNextPage={hasNextPage}
       isFetchingNextPage={isFetchingNextPage}
       onLoadNext={branchRefState.loadNext}
-      statusText={branchStatusText}
+      statusText={branchRefState.error ?? branchStatusText}
       isLoadingRefs={branchRefState.isLoadingFirstPage}
       notice={
         refs.some((refName) => isWorktreeChangeBlockedForRef(refName))

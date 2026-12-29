@@ -49,9 +49,7 @@ function formatDisplayPercent(
   return `${rounded}%`;
 }
 
-export function progressRow(row: ProgressLaneSnapshot, m: M) {
-  const count = row.current != null && row.total != null ? `${row.current}/${row.total}` : "";
-  const rate = formatProgressRate(row.rate, row.rateUnit ?? row.unit);
+function progressValue(row: Pick<ProgressLaneSnapshot, "state" | "percent" | "etaSeconds">, m: M) {
   const status =
     row.state === "completed"
       ? m(msg("Completed"))
@@ -63,8 +61,16 @@ export function progressRow(row: ProgressLaneSnapshot, m: M) {
   return {
     percent: formatDisplayPercent(row.percent, row.state),
     width: `${row.percent ?? 35}%` as const,
-    rate: [count, rate].filter(Boolean).join(" · "),
     status,
+  };
+}
+
+export function progressRow(row: ProgressLaneSnapshot, m: M) {
+  const count = row.current != null && row.total != null ? `${row.current}/${row.total}` : "";
+  const rate = formatProgressRate(row.rate, row.rateUnit ?? row.unit);
+  return {
+    ...progressValue(row, m),
+    rate: [count, rate].filter(Boolean).join(" · "),
     resources: resourceLabels(row.resources, m),
   };
 }
@@ -99,26 +105,13 @@ export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, t
         a.startedAt.localeCompare(b.startedAt) ||
         a.id.localeCompare(b.id),
     );
-  const active = visible.filter((task) => task.state !== "completed");
-  const count = active.length;
-  const lanes = active.reduce(
+  const count = visible.length;
+  const single = count === 1 ? visible[0] : undefined;
+  const lanes = visible.reduce(
     (sum, task) => sum + task.lanes.filter((lane) => lane.state !== "completed").length,
     0,
   );
-  const running = active.flatMap((task) =>
-    task.lanes.filter((lane) => lane.state === "normal" || lane.state === "indeterminate"),
-  );
-  const current = running
-    .slice(0, 2)
-    .map((lane) => lane.label)
-    .join("  /  ");
-  const activity =
-    running.length > 2
-      ? `${current}  +${running.length - 2}`
-      : running.length === 1 && running[0]?.detail
-        ? `${current} · ${running[0].detail}`
-        : current;
-  const summary = summarizeProgress(active, false);
+  const summary = summarizeProgress(visible, false);
   const buildsLabel = m(
     msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
   );
@@ -138,13 +131,76 @@ export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, t
         .filter(Boolean)
         .join(" · ")
     : m(msg("Completed"));
-  const multiple = visible.length > 1 || lanes > 1;
+  const pill = [buildsLabel, percent].filter(Boolean).join(" · ");
+  return { tasks: visible, single, summary, compact, title, buildsLabel, lanesLabel, pill };
+}
+
+export function progressStrip(view: ReturnType<typeof progressOverview>, m: M) {
+  const { single, tasks, summary, lanesLabel } = view;
+  // Never let two lanes from the first build crowd a simultaneous build out of the summary.
+  const rows = single ? single.lanes.filter((lane) => lane.state !== "completed") : tasks;
+  const previews =
+    rows.length > 1
+      ? rows.slice(0, 2).map((row) => {
+          const display = progressValue(row, m);
+          return {
+            id: row.id,
+            label: row.label,
+            state: row.state,
+            width: display.width,
+            value:
+              row.state === "error" || row.state === "paused" ? display.status : display.percent,
+          };
+        })
+      : [];
+  const lane = single && rows.length === 1 ? rows[0] : undefined;
+  const activity = lane ? [lane.label, lane.detail].filter(Boolean).join(" · ") : "";
+  const label = single?.label ?? view.buildsLabel;
+  const detail = lanesLabel || single?.detail;
+  const state =
+    single?.state ??
+    (tasks.some((task) => task.state === "error")
+      ? "error"
+      : tasks.every((task) => task.state === "paused")
+        ? "paused"
+        : summary.percent === null
+          ? "indeterminate"
+          : "normal");
+  const row = single ?? { ...summary, state };
+  const display = progressValue(row, m);
+  const status =
+    state === "normal" && row.etaSeconds ? formatProgressEta(row.etaSeconds) : display.status;
+  const resources = [
+    formatProgressCpu(row.resources?.cpuPercent),
+    row.resources?.memoryBytes != null ? formatBytes(row.resources.memoryBytes) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const accessibilityLabel = [
+    single
+      ? [
+          label,
+          detail,
+          activity,
+          display.percent,
+          display.status,
+          ...resourceLabels(row.resources, m).slice(0, 2),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : view.title,
+    ...previews.map((item) => [item.label, item.value].filter(Boolean).join(" ")),
+  ].join(" · ");
   return {
-    tasks: visible,
+    label,
+    detail: activity ? "" : detail,
     activity,
-    compact,
-    title,
-    multiple,
-    showToggle: !threadId || multiple || !!visible[0]?.lanes.length,
+    previews,
+    accessibilityLabel,
+    resources,
+    stats: [display.percent, status].filter(Boolean).join(" · "),
+    state,
+    width: display.width,
+    percent: row.percent,
   };
 }

@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-reporter";
+import {
+  progressOverview,
+  progressRow,
+  progressStrip,
+} from "@t3tools/client-runtime/progress-reporter";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
-import { formatBytes } from "@t3tools/shared/formatBytes";
-import { formatProgressEta, summarizeProgress } from "@t3tools/shared/progressReporter";
 import { Link } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
@@ -20,10 +22,11 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
 const progressTone = {
-  normal: "text-foreground/80",
+  normal: "text-info",
   indeterminate: "text-muted-foreground",
   completed: "text-success",
   paused: "text-warning",
@@ -56,15 +59,43 @@ function ProgressRing({ percent }: { percent: number | null }) {
 
 function Resources({ labels }: { labels: string[] }) {
   return (
-    <div className="flex flex-wrap items-center gap-y-0.5 text-muted-foreground tabular-nums">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground tabular-nums">
       {labels.map((label) => (
-        <span
-          key={label}
-          className="not-first:before:mx-1.5 not-first:before:opacity-60 not-first:before:content-['·']"
-        >
+        <span key={label} className="whitespace-nowrap">
           {label}
         </span>
       ))}
+    </div>
+  );
+}
+
+function BuildBranch({
+  last,
+  lane,
+  children,
+}: {
+  last: boolean;
+  lane?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={cn("relative min-w-0", lane ? "ps-5 pt-1.5" : "ps-7 pt-2")}>
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 text-info/40",
+          lane ? "start-1.5 w-3.5" : "start-3.5 w-3.5",
+        )}
+      >
+        {!last && <span className="absolute inset-y-0 start-0 border-s border-current" />}
+        <span
+          className={cn(
+            "absolute start-0 top-0 w-full rounded-es-lg border-s border-b border-current",
+            lane ? "h-6" : "h-8",
+          )}
+        />
+      </span>
+      {children}
     </div>
   );
 }
@@ -80,12 +111,25 @@ function ProgressRow({
 }) {
   const display = progressRow(row, useMessages());
   return (
-    <div className={cn("min-w-0", lane && "py-1.5 last:pb-0")}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-        <div className="flex min-w-0 flex-1 basis-44 items-center gap-2">
+    <div
+      className={cn(
+        "min-w-0",
+        lane &&
+          "@lg:grid @lg:grid-cols-[minmax(0,1fr)_minmax(10rem,34%)] @lg:items-center @lg:gap-x-4 @lg:gap-y-1",
+      )}
+    >
+      <div
+        className={cn(
+          "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
+          lane && "@lg:contents",
+        )}
+      >
+        <div
+          className={cn("flex min-w-0 flex-1 items-center gap-2", lane ? "basis-32" : "basis-56")}
+        >
           <span className={progressTone[row.state]}>
             {lane ? (
-              <span className="block size-1.5 rounded-full bg-current opacity-75" />
+              <span className="block size-1.5 rounded-full bg-current" />
             ) : (
               <ProgressRing percent={row.percent} />
             )}
@@ -94,31 +138,18 @@ function ProgressRow({
             {row.label}
           </span>
           {action}
-          {row.detail && (
-            <span dir="auto" className="wrap-anywhere text-muted-foreground">
-              {row.detail}
-            </span>
-          )}
         </div>
-        <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 tabular-nums @max-md:text-2xs @md:gap-x-3">
-          {lane && display.resources.length > 0 && (
-            <div className="border-e border-foreground/15 pe-2 @md:pe-3">
-              <Resources labels={display.resources} />
-            </div>
-          )}
-          {display.rate && (
-            <span className="text-end wrap-anywhere text-muted-foreground @lg:min-w-[10ch]">
-              {display.rate}
+        <div className="ms-auto flex items-center gap-2 tabular-nums">
+          {display.status && (
+            <span
+              className={row.state === "normal" ? "text-muted-foreground" : progressTone[row.state]}
+            >
+              {display.status}
             </span>
           )}
-          <div className="flex items-center gap-2 @md:gap-3">
-            {display.status && (
-              <span className="text-end font-medium @lg:min-w-[11ch]">{display.status}</span>
-            )}
-            {display.percent && (
-              <span className="min-w-[4ch] text-end font-semibold">{display.percent}</span>
-            )}
-          </div>
+          {display.percent && (
+            <span className="min-w-[4ch] text-end font-semibold">{display.percent}</span>
+          )}
         </div>
       </div>
       <div
@@ -126,22 +157,28 @@ function ProgressRow({
         aria-label={row.label}
         aria-valuenow={row.percent ?? undefined}
         className={cn(
-          "mt-1 overflow-hidden rounded-full bg-foreground/10",
-          lane ? "h-[2.5px]" : "h-[3px]",
+          "my-1.5 overflow-hidden rounded-full bg-foreground/10 last:mb-0",
+          lane ? "h-0.5 @lg:col-start-2 @lg:row-start-2 @lg:my-0" : "h-1",
           progressTone[row.state],
         )}
       >
+        <div className="h-full rounded-full bg-current" style={{ width: display.width }} />
+      </div>
+      {(row.detail || display.rate || display.resources.length > 0) && (
         <div
           className={cn(
-            "h-full rounded-full bg-current transition-[width] duration-200 motion-reduce:transition-none",
-            lane && "opacity-75",
+            "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground",
+            lane && "@lg:col-start-1 @lg:row-start-2 @lg:ps-3.5",
           )}
-          style={{ width: display.width }}
-        />
-      </div>
-      {!lane && display.resources.length > 0 && (
-        <div className="mt-1 text-2xs">
-          <Resources labels={display.resources} />
+        >
+          {row.detail && (
+            <span dir="auto" className="min-w-0 wrap-anywhere text-xs">
+              {row.detail}
+            </span>
+          )}
+          <Resources
+            labels={display.rate ? [display.rate, ...display.resources] : display.resources}
+          />
         </div>
       )}
     </div>
@@ -161,51 +198,16 @@ function ProgressStrip({
   flat,
   overview,
   expanded,
-  onToggle,
   onDismiss,
 }: {
   flat?: boolean;
   overview: ReturnType<typeof progressOverview>;
   expanded: boolean;
-  onToggle: () => void;
   onDismiss: ((id: string) => void) | undefined;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-  const active = overview.tasks.filter((task) => task.state !== "completed");
-  const single = overview.tasks.length === 1 ? overview.tasks[0] : undefined;
-  const count = active.length;
-  const lanes = (single ? single.lanes : active.flatMap((task) => task.lanes)).filter(
-    (lane) => lane.state !== "completed",
-  ).length;
-  const label =
-    single?.label ??
-    (count
-      ? gt`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`
-      : overview.title);
-  const detail = lanes
-    ? gt`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`
-    : single?.detail;
-  const row: ProgressLaneSnapshot = single ?? {
-    ...overview.tasks[0]!,
-    ...summarizeProgress(count ? active : overview.tasks, false),
-    state: !count
-      ? "completed"
-      : active.some((task) => task.state === "error")
-        ? "error"
-        : active.every((task) => task.state === "paused")
-          ? "paused"
-          : "normal",
-  };
-  const display = progressRow(row, m);
-  const status =
-    row.state === "normal" && row.etaSeconds ? formatProgressEta(row.etaSeconds) : display.status;
-  const resources = [
-    row.resources?.cpuPercent != null ? display.resources[0] : "",
-    row.resources?.memoryBytes != null ? formatBytes(row.resources.memoryBytes) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const strip = progressStrip(overview, useMessages());
+  const single = overview.single;
+  const compare = !expanded && strip.previews.length > 0;
   return (
     <div
       className={
@@ -213,46 +215,31 @@ function ProgressStrip({
       }
     >
       <div className="flex items-center pe-2">
-        <button
-          type="button"
-          aria-label={
-            single
-              ? [
-                  label,
-                  detail,
-                  overview.activity,
-                  display.percent,
-                  display.status,
-                  ...display.resources.slice(0, 2),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : overview.title
-          }
-          aria-expanded={expanded}
-          onClick={onToggle}
+        <CollapsibleTrigger
+          aria-label={strip.accessibilityLabel}
           className="flex min-h-[34px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-xl px-3 py-1.5 text-start font-medium hover:bg-foreground/5"
         >
           <span className="flex w-full min-w-0 items-center gap-2">
-            <span className={progressTone[row.state]}>
-              <ProgressRing percent={row.percent} />
+            <span className={progressTone[strip.state]}>
+              <ProgressRing percent={strip.percent} />
             </span>
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <span dir="auto" className="truncate">
-                {label}
+                {strip.label}
               </span>
-              {detail && !overview.activity && (
-                <span className="max-w-1/2 shrink-0 truncate font-normal text-muted-foreground">
-                  · {detail}
+              {strip.detail && (
+                <span
+                  dir="auto"
+                  className="max-w-1/2 shrink-0 truncate font-normal text-muted-foreground"
+                >
+                  · {strip.detail}
                 </span>
               )}
             </span>
-            <span className="shrink-0 font-semibold tabular-nums">
-              {[display.percent, (single || count) && status].filter(Boolean).join(" · ")}
-            </span>
-            {resources && (
+            <span className="shrink-0 font-semibold tabular-nums">{strip.stats}</span>
+            {strip.resources && (
               <span className="hidden font-normal text-muted-foreground tabular-nums @md:inline">
-                {resources}
+                {strip.resources}
               </span>
             )}
             {expanded ? (
@@ -261,20 +248,49 @@ function ProgressStrip({
               <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
             )}
           </span>
-          {!expanded && overview.activity && (
-            <span className="w-full truncate ps-5.5 text-2xs font-normal text-muted-foreground">
-              {overview.activity}
+          {compare ? (
+            <span className="grid w-full grid-cols-2 gap-4 pt-1 pb-1">
+              {strip.previews.map((preview) => (
+                <span key={preview.id} className="min-w-0">
+                  <span className="mb-1 flex items-center justify-between gap-2 text-2xs">
+                    <span dir="auto" className="truncate text-muted-foreground">
+                      {preview.label}
+                    </span>
+                    <span className="shrink-0 tabular-nums">{preview.value}</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "block h-0.5 overflow-hidden rounded-full bg-foreground/10",
+                      progressTone[preview.state],
+                    )}
+                  >
+                    <span
+                      className="block h-full rounded-full bg-current"
+                      style={{ width: preview.width }}
+                    />
+                  </span>
+                </span>
+              ))}
             </span>
+          ) : (
+            !expanded &&
+            strip.activity && (
+              <span
+                dir="auto"
+                className="w-full truncate ps-5.5 text-2xs font-normal text-muted-foreground"
+              >
+                {strip.activity}
+              </span>
+            )
           )}
-        </button>
+        </CollapsibleTrigger>
         {onDismiss && single && <DismissProgress onClick={() => onDismiss(single.id)} />}
       </div>
-      <div className={cn("h-0.5 bg-foreground/10", progressTone[row.state])}>
-        <div
-          className="h-full bg-current transition-[width] duration-200 motion-reduce:transition-none"
-          style={{ width: display.width }}
-        />
-      </div>
+      {!compare && (
+        <div className={cn("h-0.5 bg-foreground/10", progressTone[strip.state])}>
+          <div className="h-full bg-current" style={{ width: strip.width }} />
+        </div>
+      )}
     </div>
   );
 }
@@ -299,6 +315,7 @@ export function ProgressOverview({
   const [expanded, setExpanded] = useState(false);
   const [collapsedBuilds, setCollapsedBuilds] = useState<ReadonlySet<string>>(() => new Set());
   if (!overview.tasks.length) return null;
+  const collapsible = !!threadId || monitor;
   const toggleBuildLanes = (taskId: string) => {
     setCollapsedBuilds((prev) => {
       const next = new Set(prev);
@@ -308,92 +325,105 @@ export function ProgressOverview({
     });
   };
   return (
-    <section
-      aria-label={gt`Active progress`}
-      className="@container space-y-2 text-xs text-foreground"
-    >
-      {threadId || monitor ? (
-        <ProgressStrip
-          flat={monitor}
-          overview={overview}
-          expanded={expanded}
-          onToggle={() => setExpanded(!expanded)}
-          onDismiss={onDismiss}
-        />
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <h2 className="text-sm font-semibold">{gt`Active Builds & Lanes`}</h2>
-          <span className="text-muted-foreground tabular-nums">{overview.title}</span>
-        </div>
-      )}
-      {((!threadId && !monitor) || expanded) && (
-        <div className={cn("space-y-2", (threadId || monitor) && "max-h-[40dvh] overflow-y-auto")}>
-          {overview.tasks.map((task) => {
-            const lanes = task.lanes.length;
-            const lanesExpanded = !collapsedBuilds.has(task.id);
-            return (
-              <div
-                key={task.id}
-                className={
-                  monitor
-                    ? "border-b px-4 py-2"
-                    : "rounded-2xl border border-border/60 bg-card px-3.5 py-2.5"
-                }
-              >
-                <ProgressRow
-                  row={task}
-                  action={
-                    <div className="flex items-center gap-1">
+    <section aria-label={gt`Active progress`} className="@container text-xs text-foreground">
+      <Collapsible open={!collapsible || expanded} onOpenChange={setExpanded}>
+        {collapsible ? (
+          <ProgressStrip
+            flat={monitor}
+            overview={overview}
+            expanded={expanded}
+            onDismiss={onDismiss}
+          />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <h2 className="text-sm font-semibold">{gt`Active Builds & Lanes`}</h2>
+            <span className="text-muted-foreground tabular-nums">
+              <span className="@md:hidden">{overview.compact}</span>
+              <span className="hidden @md:inline">{overview.title}</span>
+            </span>
+          </div>
+        )}
+        <CollapsiblePanel animate={collapsible}>
+          <div className={cn(collapsible && "max-h-[40dvh] overflow-y-auto")}>
+            {overview.tasks.map((task, index) => {
+              const lanes = task.lanes.length;
+              const lanesExpanded = !collapsedBuilds.has(task.id);
+              return (
+                <BuildBranch key={task.id} last={index === overview.tasks.length - 1}>
+                  <div
+                    role="group"
+                    aria-label={task.label}
+                    className="rounded-2xl border border-border/70 bg-card px-3.5 py-3"
+                  >
+                    <Collapsible
+                      open={lanesExpanded}
+                      onOpenChange={() => toggleBuildLanes(task.id)}
+                    >
+                      <ProgressRow
+                        row={task}
+                        action={
+                          <div className="flex items-center gap-1">
+                            {lanes > 0 && (
+                              <CollapsibleTrigger
+                                aria-label={
+                                  lanesExpanded
+                                    ? gt`Collapse lanes for ${{ build: task.label }}`
+                                    : gt`Expand lanes for ${{ build: task.label }}`
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-foreground/5 px-1.5 py-1 text-2xs font-medium text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                              >
+                                <span>
+                                  {gt`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`}
+                                </span>
+                                <ChevronRightIcon
+                                  className={cn(
+                                    "size-3 motion-safe:transition-transform",
+                                    lanesExpanded && "rotate-90",
+                                  )}
+                                />
+                              </CollapsibleTrigger>
+                            )}
+                            {onDismiss && overview.tasks.length > 1 ? (
+                              <DismissProgress onClick={() => onDismiss(task.id)} />
+                            ) : !threadId && task.threadId ? (
+                              <Link
+                                to="/$environmentId/$threadId"
+                                params={{ environmentId, threadId: task.threadId }}
+                                onClick={onJump}
+                                aria-label={gt`Open thread for ${{ build: task.label }}`}
+                                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              >
+                                <ArrowUpRightIcon className="size-4" />
+                              </Link>
+                            ) : null}
+                          </div>
+                        }
+                      />
                       {lanes > 0 && (
-                        <button
-                          type="button"
-                          aria-expanded={lanesExpanded}
-                          aria-label={
-                            lanesExpanded
-                              ? gt`Collapse lanes for ${{ build: task.label }}`
-                              : gt`Expand lanes for ${{ build: task.label }}`
-                          }
-                          onClick={() => toggleBuildLanes(task.id)}
-                          className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-normal text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-                        >
-                          <span>
-                            {gt`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`}
-                          </span>
-                          {lanesExpanded ? (
-                            <ChevronDownIcon className="size-3" />
-                          ) : (
-                            <ChevronRightIcon className="size-3" />
-                          )}
-                        </button>
+                        <CollapsiblePanel>
+                          {task.lanes.map((lane, index) => (
+                            <BuildBranch key={lane.id} lane last={index === lanes - 1}>
+                              <div
+                                className="rounded-lg bg-foreground/[0.04] px-2.5 py-2 motion-safe:animate-step-in"
+                                style={{
+                                  animationDelay: `${Math.min(index, 5) * 24}ms`,
+                                  animationFillMode: "backwards",
+                                }}
+                              >
+                                <ProgressRow row={lane} lane />
+                              </div>
+                            </BuildBranch>
+                          ))}
+                        </CollapsiblePanel>
                       )}
-                      {onDismiss && overview.tasks.length > 1 ? (
-                        <DismissProgress onClick={() => onDismiss(task.id)} />
-                      ) : !threadId && task.threadId ? (
-                        <Link
-                          to="/$environmentId/$threadId"
-                          params={{ environmentId, threadId: task.threadId }}
-                          onClick={onJump}
-                          aria-label={gt`Open thread for ${{ build: task.label }}`}
-                          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <ArrowUpRightIcon className="size-4" />
-                        </Link>
-                      ) : null}
-                    </div>
-                  }
-                />
-                {lanes > 0 && lanesExpanded && (
-                  <div className="mt-1 divide-y divide-foreground/5">
-                    {task.lanes.map((lane) => (
-                      <ProgressRow key={lane.id} row={lane} lane />
-                    ))}
+                    </Collapsible>
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                </BuildBranch>
+              );
+            })}
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
     </section>
   );
 }
@@ -453,10 +483,6 @@ export function ActiveBuilds({
     />
   );
   if (!pill) return content;
-  const { percent } = summarizeProgress(overview.tasks, false);
-  const percentLabel = progressRow({ ...first, percent }, m).percent;
-  const count = overview.tasks.length;
-  const builds = gt`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -469,9 +495,8 @@ export function ActiveBuilds({
           />
         }
       >
-        <ProgressRing percent={percent} />
-        {builds}
-        {percent != null && <span className="text-muted-foreground">· {percentLabel}</span>}
+        <ProgressRing percent={overview.summary.percent} />
+        {overview.pill}
       </PopoverTrigger>
       <PopoverPopup side="top" align="end">
         <div className="w-[min(42rem,80vw)]">{content}</div>
