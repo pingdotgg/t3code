@@ -1308,18 +1308,24 @@ describe("DesktopWindow", () => {
             bounds = next;
           });
           didCreateWindow(popout.window, { frameName: `t3-thread-popout:${index}` });
-          return { x: bounds.x, y: bounds.y };
+          return { popout, position: { x: bounds.x, y: bounds.y } };
         };
 
         // The third has no room left below, so it starts again from the top.
+        const popouts = [open(1), open(2), open(3)];
         assert.deepEqual(
-          [open(1), open(2), open(3)],
+          popouts.map(({ position }) => position),
           [
             { x: 420, y: 60 },
             { x: 448, y: 88 },
             { x: 476, y: 25 },
           ],
         );
+
+        // One step from the default place still covers a window dragged slightly down and right.
+        for (const { popout } of popouts.slice(1)) popout.windowListeners.get("closed")?.();
+        popouts[0]!.popout.window.setBounds({ x: 440, y: 70, width: 1080, height: 800 });
+        assert.deepEqual(open(4).position, { x: 476, y: 25 });
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );

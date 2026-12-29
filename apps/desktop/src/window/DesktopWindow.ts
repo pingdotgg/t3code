@@ -269,7 +269,12 @@ function cascadedPopoutBounds(
         Math.abs(open.x - x) < THREAD_POPOUT_CASCADE_PX &&
         Math.abs(open.y - y) < THREAD_POPOUT_CASCADE_PX,
     );
-  for (let tries = openPopouts.length; tries > 0 && coversPopout(); tries -= 1) {
+  const tried = new Set<string>();
+  while (coversPopout()) {
+    const position = `${x},${y}`;
+    // Wrapped back to a place already tried, so no step finds a free one.
+    if (tried.has(position)) return bounds;
+    tried.add(position);
     x += THREAD_POPOUT_CASCADE_PX;
     y += THREAD_POPOUT_CASCADE_PX;
     if (x + bounds.width > workArea.x + workArea.width) x = workArea.x;
