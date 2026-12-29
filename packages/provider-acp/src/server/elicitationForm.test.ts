@@ -100,6 +100,60 @@ describe("parseElicitationForm", () => {
     });
   });
 
+  it("asks each title-only field its own question in a multi-field form", () => {
+    const message = "Audit of web-1: SSH accepts passwords. Two updates are pending.";
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          changes: {
+            type: "array",
+            title: "Which changes should I make?",
+            items: {
+              anyOf: [
+                { const: "password", title: "Disable SSH passwords" },
+                { const: "updates", title: "Install updates" },
+              ],
+            },
+          },
+          console: {
+            type: "string",
+            title: "Can you reach the provider console?",
+            oneOf: [
+              { const: "yes", title: "Yes" },
+              { const: "no", title: "No" },
+            ],
+          },
+          details: { type: "string", title: "Maintenance window" },
+        },
+      },
+      message,
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => question.question),
+      [
+        `${message}\n\nWhich changes should I make?`,
+        "Can you reach the provider console?",
+        "Maintenance window",
+      ],
+    );
+
+    // A single title-only field still asks the message, which is its context.
+    const single = parseElicitationForm(
+      {
+        type: "object",
+        properties: { details: { type: "string", title: "Maintenance window" } },
+      },
+      message,
+    );
+    assert(single !== undefined);
+    assert.deepStrictEqual(
+      single.questions.map((question) => question.question),
+      [message],
+    );
+  });
+
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
     const items = { type: "string", enum: ["web", "mobile"] };
     const form = parseElicitationForm(

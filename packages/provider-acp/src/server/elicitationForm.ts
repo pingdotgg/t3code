@@ -310,15 +310,29 @@ export function parseElicitationForm(
     }
   }
   const folded = new Set(companions.values());
+  const askCount = parsedFields.filter(({ id }) => !folded.has(id)).length;
+  const intro = text(message);
   const questions: OrchestrationV2UserInputQuestion[] = [];
   for (const { id, property, options } of parsedFields) {
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
+    const title = text(property.title);
+    // In a multi-field form a title-only field asks its own title; repeating the
+    // shared message on every step hides the real question in the header. The
+    // message still appears once, as intro on the first such question.
+    const titleQuestion =
+      askCount > 1 && title !== undefined
+        ? questions.length === 0 && intro !== undefined && !title.includes(intro)
+          ? intro.includes(title)
+            ? intro
+            : `${intro}\n\n${title}`
+          : title
+        : undefined;
     questions.push({
       id,
-      header: text(property.title) ?? `Question ${questions.length + 1}`,
-      question: text(property.description) ?? message,
+      header: title ?? `Question ${questions.length + 1}`,
+      question: text(property.description) ?? titleQuestion ?? message,
       options,
       ...(kind === "text" ||
       kind === "number" ||
