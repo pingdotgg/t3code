@@ -920,7 +920,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     environmentId !== null &&
     relativePath !== null &&
     downloadResource !== null &&
-    fileContents !== null
+    // The HTML preview loads the file itself, so its text is not read.
+    (fileContents !== null || filePreviewKind({ name: relativePath }) === "html")
       ? {
           name: basename(relativePath),
           mimeType: textFileShareMimeType(relativePath),
@@ -965,7 +966,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     relativePath !== null &&
     fileContents !== null &&
     (resolvedActiveMode === "source" || isMarkdownPreviewFile(relativePath));
-  const shownTextKey = JSON.stringify([environmentId, threadId, relativePath, resolvedActiveMode]);
+  const shownTextKey = JSON.stringify([targetKey, resolvedActiveMode]);
   // Another file or view mode ends the selection, so coming back shows the usual view.
   if (textSelectionKey !== null && textSelectionKey !== shownTextKey) setTextSelectionKey(null);
   const selectingText = canSelectText && textSelectionKey === shownTextKey;

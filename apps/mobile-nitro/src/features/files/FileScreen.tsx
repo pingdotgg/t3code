@@ -231,7 +231,7 @@ export function ThreadFileScreen() {
         <AssetFile key={params.path} {...fileProps} view={view} />
       ) : (
         <TextFile
-          key={params.path}
+          key={JSON.stringify([cwd, params.path])}
           {...fileProps}
           kind={view}
           {...(params.line === undefined ? {} : { line: params.line })}
@@ -474,11 +474,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     setRendered(next);
   };
 
-  // Workspace-file URLs serve only previewable types; an attachment download serves any file.
+  // An attachment download serves any file type. It names the folder, not the thread: the server
+  // has no thread for a new chat, and needs one to serve a network path as `media-file`.
   const downloadUrl = () =>
     refreshAssetUrl(threadRef.environmentId, {
-      _tag: "media-file",
-      threadId: threadRef.threadId,
+      _tag: "draft-workspace-file",
+      cwd,
       path: absolutePath,
       disposition: "attachment",
     });
