@@ -47,6 +47,17 @@ export class VoiceTranscriptionError extends Schema.TaggedError<VoiceTranscripti
   },
 ) {}
 
+/**
+ * The languages on-device dictation tries, in order: the keyboard's, then all of the device's.
+ * The keyboard's can repeat, because a recognizer may accept a substitute only for a device language.
+ */
+export function onDeviceDictationLocales(
+  keyboard: string | null | undefined,
+  device: readonly string[],
+): string[] {
+  return keyboard ? [keyboard, ...device] : [...device];
+}
+
 export function throwIfVoiceTranscriptionAborted(signal: AbortSignal): void {
   if (signal.aborted) {
     throw new VoiceTranscriptionError({

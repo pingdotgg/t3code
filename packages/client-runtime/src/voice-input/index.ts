@@ -51,6 +51,7 @@ export {
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,
+  onDeviceDictationLocales,
   throwIfVoiceTranscriptionAborted,
   type PreparedVoiceTranscription,
   type VoiceStreamingSession,

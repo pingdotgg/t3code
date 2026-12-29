@@ -5,6 +5,7 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 import {
   VoiceTranscriptionError,
+  onDeviceDictationLocales,
   throwIfVoiceTranscriptionAborted,
   type PreparedVoiceTranscription,
   type VoiceTranscriber,
@@ -100,7 +101,7 @@ async function prepareLocales(
   const keyboard = await native.keyboardLanguage?.().catch(() => null);
   throwIfVoiceTranscriptionAborted(signal);
   let unsupported: VoiceTranscriptionError | undefined;
-  for (const locale of new Set([...(keyboard ? [keyboard] : []), ...locales])) {
+  for (const locale of onDeviceDictationLocales(keyboard, locales)) {
     try {
       return await prepareLocale(native, locale, signal);
     } catch (error) {

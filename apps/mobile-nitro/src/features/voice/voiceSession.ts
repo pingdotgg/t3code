@@ -3,6 +3,7 @@ import {
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
+  onDeviceDictationLocales,
   throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
   type PreparedVoiceTranscription,
@@ -61,8 +62,8 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   const voice = getNativeVoice();
   const keyboard = await voice.keyboardLocale().catch(() => undefined);
   throwIfVoiceTranscriptionAborted(signal);
-  const locales = new Set([...(keyboard ? [keyboard] : []), ...voice.preferredLocales()]);
-  for (const locale of locales) {
+  const locales = onDeviceDictationLocales(keyboard, voice.preferredLocales());
+  for (const [index, locale] of locales.entries()) {
     let supported: string | undefined;
     try {
       supported = await voice.prepareAppleSpeech(locale);
@@ -75,8 +76,9 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
       });
     }
     throwIfVoiceTranscriptionAborted(signal);
-    // Android answers an unsupported language with any installed one; try the device languages first.
-    if (locale === keyboard && supported?.split(/[-_]/)[0] !== locale.split("-")[0]) continue;
+    // Android answers an unsupported language with any installed one. Only a device language takes it.
+    const fromKeyboard = keyboard !== undefined && index === 0;
+    if (fromKeyboard && supported?.split(/[-_]/)[0] !== locale.split("-")[0]) continue;
     if (supported !== undefined) return supported;
   }
   throw new VoiceTranscriptionError({
