@@ -169,10 +169,11 @@ export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string 
     .map(escapeRegExp)
     .join("|");
   // ICU and java.util.regex need a bounded lookbehind. Past the bound, a known mention links.
-  const marks = `${DIRECTION_MARK}{0,8}`;
   const closed = (open: string, close: string) =>
-    `${LINK_TAIL}*(?<=${open}${marks}model:[^\\s,"'${open}${close}]{1,256})${close}`;
-  return `(?<![^\\s,(\\["'“‘\\u200E\\u200F]${marks})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
+    `${LINK_TAIL}*(?<=${open}${DIRECTION_MARK}{0,8}model:[^\\s,"'${open}${close}]{1,256})${close}`;
+  // apps/mobile's renderer ignores a pattern with a quantifier in its first lookbehind.
+  const inWord = `[^\\s,(\\["'“‘\\u200E\\u200F]`;
+  return `(?<!${inWord})(?<!${inWord}${DIRECTION_MARK}{1,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
 }
 
 /** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
