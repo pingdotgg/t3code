@@ -4467,6 +4467,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const VOICE_THREAD_TITLE_PREFIX = "command:voice-thread-title:";
+  const VOICE_THREAD_TITLE_REPLY_SUFFIX = ":reply";
+
   const onlyRecordings = (files: ReadonlyArray<ChatAttachment>) =>
     files.length > 0 && files.every((file) => voiceMessageDuration(file) !== null);
 
@@ -4501,13 +4504,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
       return;
-    // Both triggers share an outbox id unless the first reply failed to produce a title.
-    const id = `command:voice-thread-title:${run.id}`;
-    const last = thread.lastTitleRegeneration;
-    const retry = trigger === "completion" && last?.requestId === id && last.status !== "renamed";
-    const commandId = CommandId.make(retry ? `${id}:completed` : id);
-    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
-    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
+    const completionId = CommandId.make(`${VOICE_THREAD_TITLE_PREFIX}${run.id}`);
+    const replyId = CommandId.make(`${completionId}${VOICE_THREAD_TITLE_REPLY_SUFFIX}`);
+    const completionEffect = pendingThreadTitleGenerationEffect(completionId, threadId, {
+      type: "regenerate",
+    });
+    const replyEffect = pendingThreadTitleGenerationEffect(replyId, threadId, {
+      type: "regenerate",
+    });
+    // Wait for an in-flight or successful early attempt, and never rerun a completion attempt.
+    if (Option.isSome(yield* effectOutbox.get(completionEffect.id))) return;
+    const hasReplyAttempt = Option.isSome(yield* effectOutbox.get(replyEffect.id));
+    if (trigger === "reply" && hasReplyAttempt) return;
+    if (
+      trigger === "completion" &&
+      hasReplyAttempt &&
+      !(
+        thread.lastTitleRegeneration?.requestId === replyId &&
+        thread.lastTitleRegeneration.status !== "renamed"
+      )
+    )
+      return;
+    const commandId = trigger === "reply" ? replyId : completionId;
+    const effect = trigger === "reply" ? replyEffect : completionEffect;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -21004,6 +21023,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* titleOnFirstReply(event.payload, sequence);
         }
       }
+    }
+    if (
+      command.type === "thread.title.regeneration.complete" &&
+      committed.committed &&
+      committed.storedEvents.length > 0 &&
+      command.outcome !== undefined &&
+      command.outcome.status !== "renamed" &&
+      command.requestId.startsWith(VOICE_THREAD_TITLE_PREFIX) &&
+      command.requestId.endsWith(VOICE_THREAD_TITLE_REPLY_SUFFIX)
+    ) {
+      const runId = RunId.make(
+        command.requestId.slice(
+          VOICE_THREAD_TITLE_PREFIX.length,
+          -VOICE_THREAD_TITLE_REPLY_SUFFIX.length,
+        ),
+      );
+      yield* projectionStore.getRun(command.threadId, runId).pipe(
+        Effect.flatMap((run) =>
+          run !== undefined && run.status === "completed"
+            ? retitleVoiceThread(command.threadId, run, "completion")
+            : Effect.void,
+        ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to retry a voice thread title after completion", {
+                threadId: command.threadId,
+                requestId: command.requestId,
+                cause,
+              }),
+        ),
+      );
     }
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
