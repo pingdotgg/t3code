@@ -1484,10 +1484,10 @@ const make = Effect.gen(function* () {
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    /** The runs, with their continuations, that the answers to a cut run's questions started. */
-    const readAnswerRuns = Effect.fnUntraced(function* (cut: OrchestrationV2Run) {
+    /** The runs, with their continuations, that the answers to these runs' questions started. */
+    const readAnswerRuns = Effect.fnUntraced(function* (askedIn: ReadonlySet<RunId>) {
       const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
-        turnItemRunIds: [cut.id],
+        turnItemRunIds: [...askedIn],
         turnItemTypes: ["user_input_request"],
         turnItemStatuses: ["completed"],
       });
@@ -1499,7 +1499,7 @@ const make = Effect.gen(function* () {
       if (messageIds.length === 0) return undefined;
       const { messages } = yield* getProjectThreadRecords(input, ["messages"], { messageIds });
       const runIds = messages.flatMap(({ runId }) =>
-        runId === null || runId === cut.id ? [] : [runId],
+        runId === null || askedIn.has(runId) ? [] : [runId],
       );
       if (runIds.length === 0) return undefined;
       const runs = yield* readRunsWith(runIds);
@@ -1588,14 +1588,20 @@ const make = Effect.gen(function* () {
           latest = next;
           continue;
         }
-        if (!wasCutOwingOutput(latest)) break;
+        // A continuation that ended without the cut run's result leaves it to the answer too.
+        const continuationOwesOutput =
+          followed.size > 1 &&
+          isTerminalRunStatus(latest.status) &&
+          latest.outputSchema !== undefined &&
+          latest.output === undefined;
+        if (!wasCutOwingOutput(latest) && !continuationOwesOutput) break;
         // The answer to its open question starts the run that gives the result. Checked before
         // looking for that run, so an answer committed in between is still found.
         followsAnswers = true;
         questionPending = yield* orchestrator
           .recoveredQuestionPending(input.threadId, latest)
           .pipe(Effect.mapError(loadError));
-        const answered = yield* readAnswerRuns(latest);
+        const answered = yield* readAnswerRuns(followed);
         if (answered === undefined || followed.has(answered.answer.id)) break;
         questionPending = false;
         chain = answered.runs;

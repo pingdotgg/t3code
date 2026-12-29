@@ -915,7 +915,10 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("waitForThread returns the result of the turn that answered a cut run's question", () =>
+it.effect.each([
+  { carriedOn: "cut run's question", continued: false },
+  { carriedOn: "cut run's question after its continuation ended without one", continued: true },
+])("waitForThread returns the result of the turn that answered a $carriedOn", ({ continued }) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -927,12 +930,19 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
       completedAt: now,
       outputSchema: { type: "object" },
     });
+    const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+      ordinal: 2,
+      completedAt: now,
+      outputSchema: { type: "object" },
+      restartContinuationOfRunId: cut.id,
+    });
     const requestId = RuntimeRequestId.make("request:color");
     const nodeId = NodeId.make("node:color");
     yield* sink.write({
       events: [
         threadCreatedEvent("thread", thread),
         runEvent("cut", "run.created", cut),
+        ...(continued ? [runEvent("continuation", "run.created", continuation)] : []),
         {
           id: EventId.make("question-node"),
           type: "node.updated",
@@ -994,11 +1004,15 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
       threadId: thread.id,
       projectId: thread.projectId,
       runId: cut.id,
+      untilOutput: true,
       timeoutMs: 15_000,
     });
     const unanswered = yield* wait.pipe(Effect.forkChild);
     yield* TestClock.adjust(15_000);
-    expect(yield* Fiber.join(unanswered)).toMatchObject({ timedOut: true, run: { id: cut.id } });
+    expect(yield* Fiber.join(unanswered)).toMatchObject({
+      timedOut: true,
+      run: { id: continued ? continuation.id : cut.id },
+    });
 
     const waiter = yield* wait.pipe(Effect.forkChild);
     yield* TestClock.adjust(0);
@@ -1014,7 +1028,7 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
       commandId: CommandId.make("submit"),
       json: '{"color":"Teal"}',
     });
-    expect(runId).not.toBe(cut.id);
+    expect([cut.id, continuation.id]).not.toContain(runId);
     const answer = (yield* orchestrator.getThreadProjection(thread.id)).runs.find(
       (run) => run.id === runId,
     )!;
