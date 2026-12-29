@@ -1301,7 +1301,7 @@ export const layer = Layer.effect(
             }).pipe(Effect.ignoreCause({ log: true })),
           { concurrency: "unbounded", discard: true },
         );
-        // A rename keeps the instance live, so its new label only arrives from a fresh read.
+        // A rename or a usage access answer keeps the instance live, so it only arrives from a fresh read.
         const published = new Map(
           (yield* Ref.get(providersRef)).map((provider) => [provider.instanceId, provider]),
         );
@@ -1315,7 +1315,8 @@ export const layer = Layer.effect(
               const previous = published.get(instance.instanceId);
               if (
                 previous?.displayName !== provider.displayName ||
-                previous?.accentColor !== provider.accentColor
+                previous?.accentColor !== provider.accentColor ||
+                previous?.usageLimits?.usageAccessDenied !== provider.usageLimits?.usageAccessDenied
               ) {
                 yield* syncProvider(provider, source);
               }
