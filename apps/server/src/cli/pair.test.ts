@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises Node HTTP and filesystem boundaries.
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import type * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -9,7 +11,7 @@ import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -371,6 +373,101 @@ describe("t3 pair", () => {
         assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
       }),
     ).pipe(Effect.provide(layerCliRuntime)),
+  );
+
+  it.effect(
+    "does not print the HTTP tailnet address when Tailscale Serve has the server's port",
+    () =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const fetch = yield* FetchHttpClient.Fetch;
+          const port = Number(new URL(origin).port);
+          const nodeOs: typeof NodeOS = NodeModule.createRequire(import.meta.url)("node:os");
+          const tailnetUrl = `http://100.101.102.103:${port}`;
+          const interfaces = {
+            tailscale0: [
+              {
+                address: "100.101.102.103",
+                netmask: "255.255.255.255",
+                family: "IPv4" as const,
+                mac: "00:00:00:00:00:00",
+                internal: false,
+                cidr: "100.101.102.103/32",
+              },
+            ],
+          };
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const spy = vi.spyOn(nodeOs, "networkInterfaces").mockReturnValue(interfaces);
+              NodeModule.syncBuiltinESMExports();
+              return spy;
+            }),
+            (spy) =>
+              Effect.sync(() => {
+                spy.mockRestore();
+                NodeModule.syncBuiltinESMExports();
+              }),
+          );
+          const spawner = ChildProcessSpawner.make((command) => {
+            const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+            const stdout =
+              args[0] === "status"
+                ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.101.102.103"],"CapMap":{"https":null}}}'
+                : JSON.stringify({
+                    TCP: { [port]: { HTTPS: true } },
+                    Web: {
+                      [`host-a.tail.ts.net:${port}`]: { Handlers: { "/": { Proxy: origin } } },
+                    },
+                  });
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                exitStatus: Effect.succeed({
+                  _tag: "Exited",
+                  code: ChildProcessSpawner.ExitCode(0),
+                }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.make(new TextEncoder().encode(stdout)),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          });
+
+          const baseDir = yield* makeFixtureDir("t3-pair-ts-same-port-");
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "0.0.0.0", privateNetworkOnly: true, devUrl: undefined },
+              port,
+            }),
+          });
+
+          const output = yield* captureStdout(
+            runCli(["pair", "--base-dir", baseDir]).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(HostProcess.NetworkInterfaces, () => interfaces),
+              Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+                if (String(input).startsWith(origin)) return fetch(input, init);
+                return String(input).startsWith("https://")
+                  ? Response.json(testDescriptor)
+                  : new Response("Client sent an HTTP request to an HTTPS server.\n", {
+                      status: 400,
+                    });
+              }),
+            ),
+          );
+
+          assert.notInclude(output, `Pairing URL: ${tailnetUrl}/`);
+        }),
+      ).pipe(Effect.provide(layerCliRuntime)),
   );
 
   it.effect("mints a token and prints a QR pairing URL for a live server", () =>
