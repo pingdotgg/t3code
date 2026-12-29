@@ -5,6 +5,11 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "@t3tools/shared/mobileTheme";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -128,16 +133,19 @@ export function normalizeProviderAccentColor(value: string | undefined): string 
   return /^#[0-9a-fA-F]{6}$/u.test(trimmed) ? trimmed : undefined;
 }
 
-export function providerAccentForegroundColor(accentColor: string) {
-  const linearChannel = (offset: number) => {
-    const value = Number.parseInt(accentColor.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance =
-    0.2126 * linearChannel(1) + 0.7152 * linearChannel(3) + 0.0722 * linearChannel(5);
-  const whiteContrast = 1.05 / (luminance + 0.05);
-  // Picking the higher WCAG ratio puts black on saturated mid-tones, where tiny letters smudge.
-  return whiteContrast >= 3 ? "#ffffff" : "#000000";
+/**
+ * A quiet tint of the account color for a tag, with letters in a deeper (light) or paler (dark)
+ * shade of it. The letters keep at least 4.5:1 on the fill for any `#rrggbb` accent. The fill is
+ * opaque because the tag covers part of the provider logo.
+ */
+export function providerAccentTagColors(accentColor: string, appearance: "light" | "dark") {
+  const mix = (amount: number, base: string) =>
+    flattenThemeColor(themeColorWithAlpha(accentColor, amount), base);
+  const [fill, letters] =
+    appearance === "dark"
+      ? [mix(0.26, "#111111"), mix(0.5, "#ffffff")]
+      : [mix(0.17, "#fcfcfc"), mix(0.52, "#000000")];
+  return { fill, letters: themeColorWithContrast(letters, fill) };
 }
 
 /**

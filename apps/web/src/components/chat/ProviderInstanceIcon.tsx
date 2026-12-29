@@ -2,7 +2,7 @@ import { type CSSProperties, memo } from "react";
 
 import {
   normalizeProviderAccentColor,
-  providerAccentForegroundColor,
+  providerAccentTagColors,
   providerInstanceGlyphs,
   providerInstanceInitials,
   providerInstanceTabMetrics,
@@ -114,10 +114,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const accentStyle = accentColor
-    ? ({
-        "--provider-accent": accentColor,
-        "--provider-accent-foreground": providerAccentForegroundColor(accentColor),
-      } as CSSProperties)
+    ? ({ "--provider-accent": accentColor } as CSSProperties)
     : undefined;
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
@@ -139,15 +136,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const placement = props.badgePlacement ?? (compact ? "inline" : "overlap");
   const corner = placement === "corner";
   const inline = placement === "inline";
+  const light = accentColor && providerAccentTagColors(accentColor, "light");
+  const dark = accentColor && providerAccentTagColors(accentColor, "dark");
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
         className={cn(
           "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
           inline ? "relative self-end" : "absolute",
-          accentColor
-            ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
-            : "text-foreground",
+          !accentColor && "text-foreground",
         )}
         style={{
           height: rem(tab.height),
@@ -157,8 +154,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           borderRadius: rem(tab.borderRadius),
           fontSize: rem(tab.fontSize),
           boxShadow: `0 0 0 ${rem(tab.ring)} ${indicatorBackground}`,
-          ...(accentColor
-            ? {}
+          ...(light && dark
+            ? {
+                background: `light-dark(${light.fill}, ${dark.fill})`,
+                color: `light-dark(${light.letters}, ${dark.letters})`,
+              }
             : {
                 background:
                   "light-dark(color-mix(in srgb, var(--foreground) 10%, var(--background)), color-mix(in srgb, var(--foreground) 24%, var(--background)))",
