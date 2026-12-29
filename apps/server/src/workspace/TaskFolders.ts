@@ -214,6 +214,7 @@ export class TaskFolders extends Context.Service<
      * The worktree an existing thread asks for in its project folder: a task folder with the
      * default repositories when the project there tracks Git folders. Null otherwise, and for a
      * request that names its path or checks out an existing branch, which stay a single worktree.
+     * One made ahead of a send never becomes a task folder, so it is refused where one is due.
      */
     readonly createForProjectFolder: (
       input: VcsCreateWorktreeInput,
@@ -1730,7 +1731,7 @@ const make = Effect.gen(function* () {
   const createForProjectFolder: TaskFolders["Service"]["createForProjectFolder"] = Effect.fn(
     "TaskFolders.createForProjectFolder",
   )(function* (input, { projectCommands }) {
-    if (input.path !== null || input.newRefName === undefined) return null;
+    if (input.path !== null || (!input.ahead && input.newRefName === undefined)) return null;
     const project = yield* projects
       .findActiveByWorkspaceRoot(input.cwd)
       .pipe(Effect.mapError(fail("plan", "Could not read the project")));
@@ -1738,6 +1739,14 @@ const make = Effect.gen(function* () {
     const { projectId } = project.value;
     const taskPlan = yield* plan({ projectId });
     if (taskPlan === null) return null;
+    if (input.ahead || input.newRefName === undefined) {
+      // Every edit asks again once this ends, so it is held as long as an early worktree is.
+      yield* Effect.sleep("5 minutes");
+      return yield* new TaskFolderError({
+        operation: "create",
+        detail: "This project's new threads work in a task folder, which is not made ahead.",
+      });
+    }
     const { taskFolder, branch } = yield* create({
       // Its result has no room for a warning, so no repository may be left out unannounced.
       plan: { ...taskPlan, optionalRepositories: [] },

@@ -12,8 +12,10 @@ import { assert, it } from "@effect/vitest";
 import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -320,7 +322,7 @@ it.live.each([{ projectIsRepository: true }])(
   ({ projectIsRepository }) =>
     withState((state) =>
       Effect.gen(function* () {
-        const { path, tmp, run, repository } = yield* fixture;
+        const { path, tmp, run, repository, worktreeCount } = yield* fixture;
         const shop = projectIsRepository ? yield* repository("shop") : path.join(tmp, "shop");
         const api = yield* repository("shop/api");
         const web = yield* repository("web");
@@ -328,6 +330,21 @@ it.live.each([{ projectIsRepository: true }])(
         state.trackedFolders = tracked(api, web);
         const taskFolders = yield* TaskFolders.TaskFolders;
         const request = { cwd: shop, refName: "main", newRefName: "feature", path: null };
+
+        // One asked for while typing is held, then refused: null would make it an unused worktree.
+        const clock = yield* Clock.Clock;
+        const holdEndsAtOnce: Clock.Clock = Object.assign(Object.create(clock), {
+          sleep: (duration: Duration.Duration) =>
+            Duration.toMinutes(duration) === 5 ? Effect.void : clock.sleep(duration),
+        });
+        const refused = yield* taskFolders
+          .createForProjectFolder(
+            { cwd: shop, refName: "main", path: null, ahead: true },
+            { projectCommands: "permitted" },
+          )
+          .pipe(Effect.provideService(Clock.Clock, holdEndsAtOnce), Effect.flip);
+        assert.equal(refused._tag, "TaskFolderError");
+        assert.equal(yield* worktreeCount(shop), 1);
 
         const created = yield* taskFolders.createForProjectFolder(request, {
           projectCommands: "permitted",
