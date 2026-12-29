@@ -1,5 +1,6 @@
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -29,7 +30,9 @@ const SESSIONS_WITH_PROJECT = `session_v2 AS s LEFT JOIN project AS p
 
 // Large databases and long sessions take long enough to read to stall the server's own thread.
 const readOnlyWorkerLayer = (filename: string) =>
-  NodeSqliteClient.layer({ filename, readonly: true, writerWorker: true });
+  NodeSqliteClient.layer({ filename, readonly: true, writerWorker: true }).pipe(
+    Layer.catch(() => NodeSqliteClient.layer({ filename, readonly: true })),
+  );
 
 /** The database OpenCode 2 uses in a provider environment, or null when it keeps none on disk. */
 export function resolveOpenCodeDatabase(
@@ -72,7 +75,7 @@ export const listOpenCodeSessions = Effect.fn("listOpenCodeSessions")(function* 
        ORDER BY s.time_updated DESC LIMIT ?`,
       [limit],
     );
-  }).pipe(Effect.provide(readOnlyWorkerLayer(databasePath)));
+  }).pipe(NodeSqliteClient.readOnly, Effect.provide(readOnlyWorkerLayer(databasePath)));
 });
 
 /** A session's visible messages, or "limit" past `maxTextBytes`: part must not pass as the whole. */
@@ -160,5 +163,5 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
     });
     // One transaction, so messages OpenCode writes between pages stay out.
     return yield* sql.withTransaction(read);
-  }).pipe(Effect.provide(readOnlyWorkerLayer(databasePath)));
+  }).pipe(NodeSqliteClient.readOnly, Effect.provide(readOnlyWorkerLayer(databasePath)));
 });
