@@ -13920,18 +13920,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // Settlement and PR sweeps hold all matching rows. Drop unused fields before the
     // SQLite worker copies them to the server, using only keys from the stored schema.
-    const unusedSweepPaths = sql.literal(
-      Object.keys(OrchestrationV2AppThreadJsonSchema.fields)
-        .filter((key) => !Object.hasOwn(SweepThread.fields, key))
-        .map((key) => `'$.${key}'`)
-        .join(", "),
-    );
-    const unusedPullRequestPaths = sql.literal(
-      Object.keys(OrchestrationV2AppThreadJsonSchema.fields)
-        .filter((key) => !Object.hasOwn(PullRequestThread.fields, key))
-        .map((key) => `'$.${key}'`)
-        .join(", "),
-    );
+    const unusedThreadPaths = (used: object) =>
+      sql.literal(
+        Object.keys(OrchestrationV2AppThreadJsonSchema.fields)
+          .filter((key) => !Object.hasOwn(used, key))
+          .map((key) => `'$.${key}'`)
+          .join(", "),
+      );
+    const unusedSweepPaths = unusedThreadPaths(SweepThread.fields);
+    const unusedPullRequestPaths = unusedThreadPaths(PullRequestThread.fields);
     // Matches the client's hasUnseenPermissionDenial.
     const unseenPermissionDenial = (alias: string) => sql`(
       ${permissionDeniedShellRun(alias)}
