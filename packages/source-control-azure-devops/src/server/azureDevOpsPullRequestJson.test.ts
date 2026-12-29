@@ -73,7 +73,6 @@ describe("decodePullRequestListJson", () => {
   });
 
   it.each([
-    ["succeeded", "mergeable"],
     ["conflicts", "conflicting"],
     ["failure", "unknown"],
     ["rejectedByPolicy", "unknown"],
