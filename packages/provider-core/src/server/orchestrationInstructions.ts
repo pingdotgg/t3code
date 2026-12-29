@@ -15,7 +15,7 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 `;
 
 /** Its own export because Muse Code sends it without the rest of the orchestration text. */
-export const T3_CODE_SECRET_INSTRUCTIONS = `- A login, token, PIN, pairing code or sudo password only the user has: call \`request_secret\`, not a chat ask or handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's sudo file (<24h, same host), else \`grep -r fprintd /etc/pam.d; fprintd-list $USER\`. Both: \`send_to_user\` (touch, or card in 30s), \`sudo -S <cmd> </dev/null\`. If not: \`delivery:"file"\`. Only scheduling: \`schedule_task\`, don't run it.`;
+export const T3_CODE_SECRET_INSTRUCTIONS = `- A login, token, PIN, pairing code or sudo password only the user has: call \`request_secret\`, not a chat ask or handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's sudo file (<24h, same user@host), else \`grep -r fprintd /etc/pam.d; fprintd-list $USER\`. Both: \`send_to_user\` (touch, or card in 30s), \`sudo -S <cmd> </dev/null\`. If not: \`delivery:"file"\`. Only scheduling: \`schedule_task\`, don't run it.`;
 
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
@@ -50,7 +50,7 @@ Ordinary coding tasks need no T3 tools.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - Link threads with \`[title](link)\` for bare URIs. Copy formatted links verbatim.
 ${T3_CODE_SECRET_INSTRUCTIONS}
-- Add or change an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
+- Add or change an MCP server for T3's agents: \`t3_mcp_server_update\`, never settings.json.
 ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
     themeRouting
