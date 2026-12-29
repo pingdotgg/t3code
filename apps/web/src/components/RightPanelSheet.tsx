@@ -1,8 +1,9 @@
 import { T } from "gt-react";
 import { type ReactNode } from "react";
 
-import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
+import { isCodeSearchEscape } from "./files/fileEditorDismissal";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 import { useCloseMobileSidebarOnOpen } from "./ui/sidebar";
 
@@ -20,14 +21,12 @@ export function RightPanelSheet(props: {
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
-        if (eventDetails.reason === "escape-key") {
-          // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
-          if (eventDetails.event.repeat) return eventDetails.cancel();
-          // An Escape used in the code's search box closed the search. The code text marks every
-          // Escape as used, even with nothing to close, so that alone must not keep the sheet open.
-          const [source = null] = eventDetails.event.composedPath();
-          const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
-          if (eventDetails.event.defaultPrevented && inSearch) return eventDetails.cancel();
+        // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.repeat || isCodeSearchEscape(eventDetails.event))
+        ) {
+          return eventDetails.cancel();
         }
         props.onClose();
       }}
