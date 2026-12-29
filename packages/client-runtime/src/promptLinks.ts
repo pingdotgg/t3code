@@ -21,7 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
-import { parseUrl } from "@t3tools/shared/url";
+import { isWebUrl, parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
@@ -145,8 +145,9 @@ function mountedRepositoryOf(identity: RepositoryIdentity) {
   if (
     mount.length === 0 ||
     canonicalRepositoryPath(webRepository.join("/")) !== repository.join("/") ||
-    // `webUrl` is the upstream's. A fork shares its mount only on the same host, and a fork cloned
-    // over HTTPS already names the mount in its longer key.
+    // `webUrl` is the upstream's. Only a fork cloned over SSH from the same host borrows its mount:
+    // an HTTPS remote already names the fork's own path.
+    isWebUrl(identity.origin?.remoteUrl ?? "") ||
     host !== ownHost ||
     own.length !== repository.length
   ) {

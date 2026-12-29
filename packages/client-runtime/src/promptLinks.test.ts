@@ -255,20 +255,33 @@ describe("findPromptLinkProjects", () => {
 
   it("reopens a copied link in the SSH checkout of a forge served below a path", () => {
     const key = "forgejo.example.com/owner/repo";
-    const checkout = (webUrl: string, origin?: string) => ({
-      repositoryIdentity: { ...identity(key, origin), webUrl },
+    const checkout = (webUrl: string, origin?: RepositoryIdentity["origin"]) => ({
+      repositoryIdentity: { ...identity(key), webUrl, ...(origin ? { origin } : {}) },
     });
     const git = "https://forgejo.example.com/git/owner/repo";
     const own = checkout(git);
-    const fork = checkout(git, "forgejo.example.com/me/repo");
-    const httpsFork = checkout(git, "forgejo.example.com/git/you/repo");
+    const fork = checkout(git, {
+      canonicalKey: "forgejo.example.com/me/repo",
+      remoteUrl: "git@forgejo.example.com:me/repo.git",
+    });
+    const httpsFork = checkout(git, {
+      canonicalKey: "forgejo.example.com/git/you/repo",
+      remoteUrl: "https://forgejo.example.com/git/you/repo.git",
+    });
+    // Another service at the root of the same host.
+    const rootFork = checkout(git, {
+      canonicalKey: "forgejo.example.com/me/repo",
+      remoteUrl: "https://forgejo.example.com/me/repo.git",
+    });
     const nested = checkout(forgejoMounted.url);
-    const projects = [fork, httpsFork, nested, own];
-    for (const [project, url] of [
+    const projects = [rootFork, fork, httpsFork, nested, own];
+    for (const [project, url, matches = [project]] of [
       [own, git],
       [fork, "https://forgejo.example.com/git/me/repo"],
       [httpsFork, "https://forgejo.example.com/git/you/repo"],
       [nested, forgejoMounted.url],
+      // An SSH remote cannot tell the two services apart, so its checkout matches here too.
+      [rootFork, "https://forgejo.example.com/me/repo", [rootFork, fork]],
     ] as const) {
       const repository = promptLinkRepositoryOf(project.repositoryIdentity);
       const link = parseNewThreadLink(
@@ -276,7 +289,7 @@ describe("findPromptLinkProjects", () => {
       );
       const linked = link.ok && link.value.kind === "new" ? link.value.repository : null;
       expect(linked?.url).toBe(url);
-      expect(linked && findPromptLinkProjects(projects, linked)).toEqual([project]);
+      expect(linked && findPromptLinkProjects(projects, linked)).toEqual(matches);
     }
   });
 
