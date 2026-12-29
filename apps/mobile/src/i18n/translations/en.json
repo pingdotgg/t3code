@@ -6870,6 +6870,7 @@
   "7972b771c0723991": "Not a Git repository",
   "807d91669205d59a": [["branch"], " · Clean"],
   "208c7decf40ae86b": [["branch"], " · ", ["count", "plural", { "one": [["count"], " file"], "other": [["count"], " files"] }], " · +", ["insertions"], " −", ["deletions"]],
+  "ffa11564d01cb6e7": [["changes"], " · New files not counted"],
   "dc702d4d869058ac": ["Could not add ", ["name"]],
   "649cf2b56d20bc6c": "Repositories appear here once this thread changes them.",
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",

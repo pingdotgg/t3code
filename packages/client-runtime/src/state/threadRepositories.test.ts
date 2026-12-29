@@ -474,6 +474,7 @@ describe("repositorySectionSummary", () => {
       changedFiles: 1,
       insertions: 3,
       deletions: 1,
+      countsIncomplete: false,
       pullRequest: null,
     });
     expect(
@@ -493,6 +494,7 @@ describe("repositorySectionSummary", () => {
       changedFiles: 7,
       insertions: 12,
       deletions: 4,
+      countsIncomplete: false,
       pullRequest: null,
     });
   });

@@ -7122,6 +7122,7 @@
   "7972b771c0723991": "Inte ett Git-repo",
   "807d91669205d59a": [["branch"], " · Ren"],
   "208c7decf40ae86b": [["branch"], " · ", ["count", "plural", { "one": [["count"], " fil"], "other": [["count"], " filer"] }], " · +", ["insertions"], " −", ["deletions"]],
+  "ffa11564d01cb6e7": [["changes"], " · Nya filer räknas inte med"],
   "dc702d4d869058ac": ["Det gick inte att lägga till ", ["name"]],
   "649cf2b56d20bc6c": "Repon visas här när den här tråden ändrar dem.",
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",

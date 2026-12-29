@@ -7324,6 +7324,7 @@
   "7972b771c0723991": "Não é um repositório Git",
   "807d91669205d59a": [["branch"], " · Limpo"],
   "208c7decf40ae86b": [["branch"], " · ", ["count", "plural", { "one": [["count"], " arquivo"], "other": [["count"], " arquivos"] }], " · +", ["insertions"], " −", ["deletions"]],
+  "ffa11564d01cb6e7": [["changes"], " · Novos arquivos não contados"],
   "dc702d4d869058ac": ["Não foi possível adicionar ", ["name"]],
   "649cf2b56d20bc6c": "Os repositórios aparecem aqui quando esta thread os altera.",
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",

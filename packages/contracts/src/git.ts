@@ -256,6 +256,8 @@ const VcsStatusLocalShape = {
     filesDigest: Schema.optional(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
+    /** The totals were asked to include untracked lines, but those could not be counted. */
+    untrackedLinesUncounted: Schema.optional(Schema.Literal(true)),
   }),
   branchChanges: Schema.optional(
     Schema.Struct({
