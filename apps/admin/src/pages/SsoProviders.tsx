@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import type { CabriCodeAdminSsoProvider } from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -8,12 +9,15 @@ import { ConfirmButton } from "../components/ConfirmButton";
 import { FormDialog } from "../components/FormDialog";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
+import { GroupMappings, groupMappingsOf } from "../components/sso/GroupMappings";
+import { ScimTokens } from "../components/sso/ScimTokens";
 import { Alert } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Checkbox, Field, Input, NameField } from "../components/ui/field";
 import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
+import { Tab, TabList } from "../components/ui/tabs";
 import { toast } from "../components/ui/toast";
 import { ORG_ROLES } from "../lib/access";
 import { useAdmin } from "../lib/admin";
@@ -36,6 +40,9 @@ const providerSettings = (fields: FormData) => {
     autoProvisionOrgId: orgId === "" ? null : CabriCodeOrgId.make(orgId),
     defaultRole: text(fields, "defaultRole") === "admin" ? ("admin" as const) : ("member" as const),
     enabled: fields.has("enabled"),
+    enforceSso: fields.has("enforceSso"),
+    groupClaim: text(fields, "groupClaim"),
+    groupMappings: groupMappingsOf(fields),
   };
 };
 
@@ -177,6 +184,24 @@ export function ProviderFields({
         />
       </div>
       {orgs.isError && <ErrorNotice error={orgs.error} />}
+      <div className="flex flex-col gap-1.5">
+        <Field label="Group claim">
+          <Input
+            name="groupClaim"
+            className="font-mono"
+            defaultValue={provider?.groupClaim ?? "groups"}
+            required
+            maxLength={256}
+            pattern=".*\S.*"
+            autoComplete="off"
+          />
+        </Field>
+        <p className="text-xs text-muted-foreground">
+          The claim that lists someone's groups. Microsoft Entra ID sends the groups' object IDs
+          there, not their names.
+        </p>
+      </div>
+      <GroupMappings saved={provider?.groupMappings} />
       <div className="flex flex-col gap-1">
         <Checkbox
           name="trustEmailClaim"
@@ -194,6 +219,19 @@ export function ProviderFields({
         defaultChecked={provider?.enabled ?? true}
         label="Enabled: offer it on the sign-in page"
       />
+      <div className="flex flex-col gap-1">
+        <Checkbox
+          name="enforceSso"
+          defaultChecked={provider?.enforceSso}
+          label="Enforce SSO for these domains"
+        />
+        <p className="pl-6 text-xs text-muted-foreground">
+          While the provider is enabled, nobody with an address in its domains can sign in or sign
+          up with a password. Superadmins keep password access, to get back in when the provider
+          fails. This dashboard takes only passwords, so organization owners and admins in these
+          domains can no longer open it.
+        </p>
+      </div>
     </>
   );
 }
@@ -250,10 +288,11 @@ function ProviderList() {
   const providers = useQuery(ssoProvidersQuery);
   const orgs = useQuery(orgsQuery);
   return (
-    <Page
-      title="Single sign-on"
-      description="OpenID Connect providers people can sign in with."
-      actions={
+    <section aria-label="OIDC providers" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="max-w-prose text-muted-foreground">
+          OpenID Connect providers people can sign in with.
+        </p>
         <FormDialog
           label="Add provider"
           icon={<PlusIcon aria-hidden />}
@@ -265,8 +304,7 @@ function ProviderList() {
         >
           <ProviderFields />
         </FormDialog>
-      }
-    >
+      </div>
       <Alert role="note">
         Single sign-on covers signing in to the web, desktop and mobile apps. This dashboard only
         takes a password, on purpose: it is how you get back in when a provider is down or set up
@@ -311,6 +349,15 @@ function ProviderList() {
                     <Badge tone={provider.hasClientSecret ? "neutral" : "danger"}>
                       {provider.hasClientSecret ? "Secret set" : "No secret"}
                     </Badge>
+                    {provider.enforceSso && (
+                      <Badge tone={provider.enabled ? "warning" : "neutral"}>SSO enforced</Badge>
+                    )}
+                    {provider.groupMappings.length > 0 && (
+                      <Badge>
+                        {provider.groupMappings.length} group mapping
+                        {provider.groupMappings.length > 1 && "s"}
+                      </Badge>
+                    )}
                     {provider.trustEmailClaim && (
                       <Badge tone="warning">Trusts unverified email</Badge>
                     )}
@@ -324,15 +371,38 @@ function ProviderList() {
           </Table>
         )}
       </QueryState>
-    </Page>
+    </section>
   );
 }
 
 export function SsoProvidersPage() {
-  if (useAdmin().isSuperadmin) return <ProviderList />;
+  const { isSuperadmin } = useAdmin();
   return (
-    <Page title="Single sign-on" description="Only a superadmin can manage sign-in providers.">
-      <p className="text-muted-foreground">Ask a superadmin of this instance to change them.</p>
+    <Page
+      title="Single sign-on"
+      description={
+        isSuperadmin
+          ? "Connect identity providers for signing in and for provisioning."
+          : "Connect your identity provider to add and remove your organization's people."
+      }
+    >
+      {isSuperadmin ? (
+        <Tabs.Root defaultValue="oidc">
+          <TabList>
+            <Tab value="oidc">OIDC providers</Tab>
+            <Tab value="scim">SCIM provisioning</Tab>
+          </TabList>
+          <Tabs.Panel value="oidc" keepMounted>
+            <ProviderList />
+          </Tabs.Panel>
+          {/* Mounted throughout, so that a look at the other tab does not lose a new token. */}
+          <Tabs.Panel value="scim" keepMounted>
+            <ScimTokens />
+          </Tabs.Panel>
+        </Tabs.Root>
+      ) : (
+        <ScimTokens />
+      )}
     </Page>
   );
 }

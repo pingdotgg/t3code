@@ -2,6 +2,7 @@ import type {
   CabriCodeAdminSsoProvider,
   CabriCodeAdminSsoProviderCreateInput,
   CabriCodeAdminSsoProviderUpdateInput,
+  CabriCodeSsoGroupMapping,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type {
   CabriCodeConflictError,
@@ -10,7 +11,7 @@ import type {
   CabriCodeOrgId,
   CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +23,7 @@ import { encryptClientSecret } from "../auth/ssoCrypto.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { account } from "../persistence/auth-schema.ts";
-import { ssoProviders } from "../persistence/schema.ts";
+import { ssoGroupMappings, ssoProviders } from "../persistence/schema.ts";
 import {
   type AdminCaller,
   conflict,
@@ -71,7 +72,10 @@ export class SsoAdminService extends Context.Service<
   }
 >()("@cabricode/cloud/admin/SsoAdminService") {}
 
-const toProvider = (row: typeof ssoProviders.$inferSelect): CabriCodeAdminSsoProvider => ({
+const toProvider = (
+  row: typeof ssoProviders.$inferSelect,
+  groupMappings: ReadonlyArray<CabriCodeSsoGroupMapping>,
+): CabriCodeAdminSsoProvider => ({
   providerId: row.providerId,
   kind: row.kind,
   displayName: row.displayName,
@@ -84,9 +88,64 @@ const toProvider = (row: typeof ssoProviders.$inferSelect): CabriCodeAdminSsoPro
   autoProvisionOrgId: row.autoProvisionOrgId as CabriCodeOrgId | null,
   defaultRole: row.defaultRole,
   enabled: row.enabled,
+  enforceSso: row.enforceSso,
+  groupClaim: row.groupClaim,
+  groupMappings,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
+
+const loadMappings = async (
+  tx: CloudDb.CloudDatabase,
+  providerIds: ReadonlyArray<string>,
+): Promise<(providerId: string) => ReadonlyArray<CabriCodeSsoGroupMapping>> => {
+  const rows = await tx
+    .select({
+      providerId: ssoGroupMappings.providerId,
+      groupName: ssoGroupMappings.groupName,
+      orgId: ssoGroupMappings.orgId,
+      role: ssoGroupMappings.role,
+    })
+    .from(ssoGroupMappings)
+    .where(inArray(ssoGroupMappings.providerId, [...providerIds]))
+    .orderBy(asc(ssoGroupMappings.groupName), asc(ssoGroupMappings.orgId));
+  const byProvider = Map.groupBy(rows, ({ providerId }) => providerId);
+  return (providerId) =>
+    (byProvider.get(providerId) ?? []).map(({ groupName, orgId, role }) => ({
+      groupName,
+      orgId: orgId as CabriCodeOrgId,
+      role,
+    }));
+};
+
+const mapsTwice = (mappings: ReadonlyArray<CabriCodeSsoGroupMapping>) =>
+  new Set(mappings.map(({ orgId, groupName }) => `${orgId} ${groupName}`)).size < mappings.length;
+const MAPPED_TWICE = "A group can be mapped to an organization only once.";
+
+/** Refuses an org that does not exist or is suspended, unless the provider named it before. */
+const lockNamedOrgs = async (
+  tx: CloudDb.CloudDatabase,
+  orgIds: ReadonlyArray<string | null | undefined>,
+  before: ReadonlyArray<string | null> = [],
+) => {
+  for (const orgId of [...new Set(orgIds)].filter((id) => id != null).sort()) {
+    // One suspended since must not keep the other settings from being saved.
+    const refused = before.includes(orgId) ? undefined : await lockActiveOrg(tx, orgId);
+    if (refused) return refused;
+  }
+  return undefined;
+};
+
+/** Makes these all the mappings the provider has. */
+const replaceMappings = async (
+  tx: CloudDb.CloudDatabase,
+  providerId: string,
+  mappings: ReadonlyArray<CabriCodeSsoGroupMapping>,
+) => {
+  await tx.delete(ssoGroupMappings).where(eq(ssoGroupMappings.providerId, providerId));
+  if (mappings.length === 0) return;
+  await tx.insert(ssoGroupMappings).values(mappings.map((row) => ({ ...row, providerId })));
+};
 
 const isDiscoveryError = Schema.is(DiscoveryError);
 
@@ -119,18 +178,24 @@ export const layer = Layer.effect(
     return SsoAdminService.of({
       list: Effect.fn("SsoAdminService.list")(function* (caller) {
         yield* requireSuperadmin(caller);
-        const rows = yield* db.run("list-sso-providers", (tx) =>
-          tx
+        return yield* db.run("list-sso-providers", async (tx) => {
+          const rows = await tx
             .select()
             .from(ssoProviders)
-            .orderBy(asc(ssoProviders.displayName), asc(ssoProviders.providerId)),
-        );
-        return rows.map(toProvider);
+            .orderBy(asc(ssoProviders.displayName), asc(ssoProviders.providerId));
+          const mappingsOf = await loadMappings(
+            tx,
+            rows.map(({ providerId }) => providerId),
+          );
+          return rows.map((row) => toProvider(row, mappingsOf(row.providerId)));
+        });
       }),
 
       create: Effect.fn("SsoAdminService.create")(function* (caller, input) {
         yield* requireSuperadmin(caller);
         const { providerId, clientSecret, scopes = DEFAULT_SCOPES, autoProvisionOrgId } = input;
+        const { groupMappings = [] } = input;
+        if (mapsTwice(groupMappings)) return yield* invalid(MAPPED_TWICE);
         yield* Effect.tryPromise({
           try: () => discover(input.issuer, fetch),
           catch: (error) =>
@@ -139,7 +204,10 @@ export const layer = Layer.effect(
         return yield* transaction("create-sso-provider", async (tx) => {
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
-          const refused = autoProvisionOrgId && (await lockActiveOrg(tx, autoProvisionOrgId));
+          const refused = await lockNamedOrgs(tx, [
+            autoProvisionOrgId,
+            ...groupMappings.map(({ orgId }) => orgId),
+          ]);
           if (refused) return refused;
           const [created] = await tx
             .insert(ssoProviders)
@@ -156,31 +224,37 @@ export const layer = Layer.effect(
               autoProvisionOrgId: autoProvisionOrgId ?? null,
               defaultRole: input.defaultRole ?? "member",
               enabled: input.enabled ?? false,
+              enforceSso: input.enforceSso ?? false,
+              groupClaim: input.groupClaim ?? "groups",
               createdByUserId: caller.principal.userId,
             })
             .onConflictDoNothing()
             .returning();
           if (!created) return conflict("A provider with this id exists already.");
+          await replaceMappings(tx, providerId, groupMappings);
           // A sign-in that was under way while an earlier provider was deleted may have left one.
           await unlinkAccounts(tx, providerId);
           await audit(tx, caller, "created", providerId, {
             issuer: input.issuer,
             enabled: created.enabled,
+            enforceSso: created.enforceSso,
+            groupMappings,
             clientSecretChanged: true,
           });
-          return toProvider(created);
+          return toProvider(created, (await loadMappings(tx, [providerId]))(providerId));
         });
       }),
 
       update: Effect.fn("SsoAdminService.update")(function* (caller, providerId, input) {
         yield* requireSuperadmin(caller);
-        const { clientSecret, autoProvisionOrgId, ...settings } = input;
+        const { clientSecret, autoProvisionOrgId, groupMappings, ...settings } = input;
         const changed = Object.entries(input).flatMap(([name, value]) =>
           value === undefined || name === "clientSecret" ? [] : [name],
         );
         if (changed.length === 0 && clientSecret === undefined) {
           return yield* invalid("There is nothing to change.");
         }
+        if (groupMappings && mapsTwice(groupMappings)) return yield* invalid(MAPPED_TWICE);
         return yield* transaction("update-sso-provider", async (tx) => {
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
@@ -190,11 +264,12 @@ export const layer = Layer.effect(
             .where(eq(ssoProviders.providerId, providerId))
             .for("update");
           if (!current) return notFound("Provider");
-          const refused =
-            autoProvisionOrgId &&
-            // One suspended since must not keep the other settings from being saved.
-            autoProvisionOrgId !== current.autoProvisionOrgId &&
-            (await lockActiveOrg(tx, autoProvisionOrgId));
+          const before = (await loadMappings(tx, [providerId]))(providerId);
+          const refused = await lockNamedOrgs(
+            tx,
+            [autoProvisionOrgId, ...(groupMappings ?? []).map(({ orgId }) => orgId)],
+            [current.autoProvisionOrgId, ...before.map(({ orgId }) => orgId)],
+          );
           if (refused) return refused;
           const [updated] = await tx
             .update(ssoProviders)
@@ -209,11 +284,14 @@ export const layer = Layer.effect(
             })
             .where(eq(ssoProviders.providerId, providerId))
             .returning();
+          if (groupMappings) await replaceMappings(tx, providerId, groupMappings);
           await audit(tx, caller, "updated", providerId, {
             changed,
             clientSecretChanged: clientSecret !== undefined,
+            ...(settings.enforceSso !== undefined && { enforceSso: settings.enforceSso }),
+            ...(groupMappings && { groupMappings }),
           });
-          return toProvider(updated!);
+          return toProvider(updated!, (await loadMappings(tx, [providerId]))(providerId));
         });
       }),
 

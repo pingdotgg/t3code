@@ -14,7 +14,11 @@ describe("sanitizeSharedText", () => {
     ],
     ["JWTs", "got eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2ln back", "got [redacted] back"],
     ["CabriCode tokens", "cabshare_Zm9vYmFyYmF6 t3env_Zm9vYmFyYmF6", "[redacted] [redacted]"],
-    ["admin secrets", "cabri_adm_0123456789abcdef whsec_Zm9vYmFyYmF6", "[redacted] [redacted]"],
+    [
+      "admin secrets",
+      "cabri_adm_0123456789abcdef cabri_scim_0123456789abcdef whsec_Zm9vYmFyYmF6",
+      "[redacted] [redacted] [redacted]",
+    ],
     [
       "bearer tokens",
       "-H 'Authorization: Bearer Zm9vYmFyYmF6cXV4'",

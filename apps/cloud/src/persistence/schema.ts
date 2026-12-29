@@ -5,6 +5,7 @@ import type {
   CabriCodeOrgPolicyKeyStatus,
   CabriCodeOrgSettings,
   CabriCodeSsoDefaultRole,
+  CabriCodeSsoMappedRole,
   CabriCodeSsoProviderKind,
   CabriCodeWebhookDeliveryStatus,
   CabriCodeWorkflowStateKind,
@@ -322,6 +323,9 @@ export const ssoProviders = pgTable(
     }),
     defaultRole: text("default_role").notNull().default("member").$type<CabriCodeSsoDefaultRole>(),
     enabled: boolean("enabled").notNull().default(false),
+    /** Refuses passwords for its domains, except those of superadmins. */
+    enforceSso: boolean("enforce_sso").notNull().default(false),
+    groupClaim: text("group_claim").notNull().default("groups"),
     createdByUserId: text("created_by_user_id").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -333,6 +337,31 @@ export const ssoProviders = pgTable(
     check("cabricode_sso_providers_role", sql`${table.defaultRole} in ('admin', 'member')`),
     // Without a domain, every address the provider knows could sign in.
     check("cabricode_sso_providers_domains", sql`jsonb_array_length(${table.domains}) > 0`),
+  ],
+);
+
+/** What a group of the provider makes someone in an org. Never its owner. */
+export const ssoGroupMappings = pgTable(
+  "cabricode_sso_group_mappings",
+  {
+    id: id(),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => ssoProviders.providerId, { onDelete: "cascade" }),
+    groupName: text("group_name").notNull(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    role: text("role").notNull().$type<CabriCodeSsoMappedRole>(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_sso_group_mappings_once").on(
+      table.providerId,
+      table.groupName,
+      table.orgId,
+    ),
+    check("cabricode_sso_group_mappings_role", sql`${table.role} in ('admin', 'member', 'viewer')`),
   ],
 );
 
@@ -718,4 +747,94 @@ export const adminTokens = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index("cabricode_admin_tokens_org").on(table.orgId)],
+);
+
+// SCIM provisioning
+
+export const scimTokens = pgTable(
+  "cabricode_scim_tokens",
+  {
+    id: id(),
+    orgId: orgOrInstance(),
+    name: text("name").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    /** The token itself is never stored. */
+    tokenHash: text("token_hash").notNull().unique(),
+    lastUsedAt: instant("last_used_at"),
+    revokedAt: instant("revoked_at"),
+    createdByUserId: createdByUserId(),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_scim_tokens_org").on(table.orgId)],
+);
+
+export const scimIdentities = pgTable(
+  "cabricode_scim_identities",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** What the directory calls the person. */
+    externalId: text("external_id"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [index("cabricode_scim_identities_external").on(table.externalId)],
+);
+
+/**
+ * Whom an org's directory deactivated. They are no members any more, so this is all that lets the
+ * directory still see them and bring them back.
+ */
+export const scimDeactivations = pgTable(
+  "cabricode_scim_deactivations",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orgId, table.userId] }),
+    index("cabricode_scim_deactivations_user").on(table.userId),
+  ],
+);
+
+export const scimGroups = pgTable(
+  "cabricode_scim_groups",
+  {
+    id: id(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    externalId: text("external_id"),
+    displayName: text("display_name").notNull(),
+    mappedRole: text("mapped_role").notNull().default("member").$type<CabriCodeSsoMappedRole>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_scim_groups_name").on(table.orgId, table.displayName),
+    check("cabricode_scim_groups_role", sql`${table.mappedRole} in ('admin', 'member', 'viewer')`),
+  ],
+);
+
+export const scimGroupMembers = pgTable(
+  "cabricode_scim_group_members",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => scimGroups.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.groupId, table.userId] }),
+    index("cabricode_scim_group_members_user").on(table.userId),
+  ],
 );

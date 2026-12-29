@@ -18,6 +18,7 @@ import * as AdminService from "./admin/AdminService.ts";
 import * as AdminTokens from "./admin/AdminTokens.ts";
 import * as IssueAdminService from "./admin/IssueAdminService.ts";
 import * as PolicyAdminService from "./admin/PolicyAdminService.ts";
+import * as ScimAdminService from "./admin/ScimAdminService.ts";
 import * as SsoAdminService from "./admin/SsoAdminService.ts";
 import * as WebhookService from "./admin/WebhookService.ts";
 import * as AuthService from "./auth/AuthService.ts";
@@ -40,6 +41,7 @@ import * as IssueAccess from "./issues/IssueAccess.ts";
 import * as Issues from "./issues/Issues.ts";
 import * as IssueStream from "./issues/IssueStream.ts";
 import { pruneRateLimits } from "./rateLimits.ts";
+import * as ScimService from "./scim/ScimService.ts";
 import * as SharedThreads from "./sharing/SharedThreads.ts";
 import { refuseUpgrade } from "./tunnel/refuseUpgrade.ts";
 import * as TunnelHttpClient from "./tunnel/TunnelHttpClient.ts";
@@ -63,6 +65,8 @@ export const layerServices = Layer.mergeAll(
   PolicyAdminService.layer,
   WebhookService.layer,
   AdminTokens.layer,
+  ScimAdminService.layer,
+  ScimService.layer,
   AccountService.layer,
   SharedThreads.layer,
   TunnelServer.layer,

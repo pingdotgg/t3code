@@ -57,8 +57,7 @@ const PAGES = [
     to: "/sso",
     label: "Single sign-on",
     icon: KeyRoundIcon,
-    keywords: "sso oidc openid providers",
-    superadminOnly: true,
+    keywords: "sso oidc openid providers scim provisioning directory okta entra",
   },
   {
     to: "/audit-logs",

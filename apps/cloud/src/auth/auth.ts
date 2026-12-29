@@ -42,7 +42,14 @@ import {
   parseRoles,
 } from "./organizations.ts";
 import { API_KEYS_DISABLED } from "./orgSettings.ts";
-import { type AutoProvision, autoProvision, checkSsoUser, sso } from "./sso.ts";
+import {
+  applyGroups,
+  autoProvision,
+  checkSsoUser,
+  requiresSso,
+  sso,
+  type SsoSignIn,
+} from "./sso.ts";
 
 /**
  * Audience of the JWTs `/api/auth/token` issues. The OAuth provider signs access tokens with the
@@ -274,8 +281,8 @@ const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   readonly activeOrganizationId: string | null;
   /** The instance admin invited this address, which vouches that it belongs to the invitee. */
   invitedByAdmin?: boolean;
-  /** The single sign-on provider adds the account under way to this org. */
-  autoProvision?: AutoProvision;
+  /** The provider that vouched for the person signing in, and what it says of them. */
+  sso?: SsoSignIn;
 }>();
 
 export const makeAuth = (
@@ -329,9 +336,9 @@ export const makeAuth = (
         const tx = openTransaction.getStore() ?? db;
         return checkSsoUser(tx, config, data, {
           isInvitedByAdmin: (email) => isInvitedByAdmin(tx, email),
-          onAutoProvision: (provision) => {
+          onSignIn: (signIn) => {
             const request = auditedRequest.getStore();
-            if (request) request.autoProvision = provision;
+            if (request) request.sso = signIn;
           },
         });
       },
@@ -427,10 +434,18 @@ export const makeAuth = (
         ) {
           throw new APIError("FORBIDDEN", { message: API_KEYS_DISABLED });
         }
-        if (ctx.path !== "/sign-up/email") return;
+        const isSignUp = ctx.path === "/sign-up/email";
+        if (!isSignUp && ctx.path !== "/sign-in/email") return;
+        const email = text(ctx.body?.email);
+        if (await requiresSso(db, email, { exceptSuperadmins: !isSignUp })) {
+          throw new APIError("FORBIDDEN", {
+            code: "SSO_REQUIRED",
+            message: "Sign in with single sign-on for this email domain.",
+          });
+        }
+        if (!isSignUp) return;
         const invitationId = ctx.headers?.get(INVITATION_HEADER);
         const invitation = invitationId ? await findPendingInvitation(db, invitationId) : undefined;
-        const email = text(ctx.body?.email);
         // Anyone may invite any address to their own org, so only an instance admin's invitation
         // verifies the address, and lets in someone who has no account yet.
         const invitedByAdmin =
@@ -456,9 +471,7 @@ export const makeAuth = (
           after: async (user, ctx) => {
             const orgId = await ensureDefaultOrg(db, user);
             const request = auditedRequest.getStore();
-            if (request?.autoProvision) {
-              await autoProvision(db, user.id, request.autoProvision, request.headers);
-            }
+            if (request?.sso) await autoProvision(db, user.id, request.sso, request.headers);
             await audit(
               {
                 action: "user.created",
@@ -492,6 +505,9 @@ export const makeAuth = (
       session: {
         create: {
           after: async (session, ctx) => {
+            const request = auditedRequest.getStore();
+            // Before the browser gets the session, so that it never has a role someone lost.
+            if (request?.sso) await applyGroups(db, session.userId, request.sso, request.headers);
             // Not in `before`: a sign-up opens its session before the user's own org exists.
             const activeOrganizationId = await findDefaultOrg(db, session.userId);
             await db

@@ -357,6 +357,18 @@ export type CabriCodeSsoProviderId = typeof CabriCodeSsoProviderId.Type;
 export const CabriCodeSsoDefaultRole = Schema.Literals(["admin", "member"]);
 export type CabriCodeSsoDefaultRole = typeof CabriCodeSsoDefaultRole.Type;
 
+/** What an identity provider's group may make someone. Owners are only made by hand. */
+export const CabriCodeSsoMappedRole = Schema.Literals(["admin", "member", "viewer"]);
+export type CabriCodeSsoMappedRole = typeof CabriCodeSsoMappedRole.Type;
+
+const SsoGroupName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
+export const CabriCodeSsoGroupMapping = Schema.Struct({
+  groupName: SsoGroupName,
+  orgId: CabriCodeOrgId,
+  role: CabriCodeSsoMappedRole,
+});
+export type CabriCodeSsoGroupMapping = typeof CabriCodeSsoGroupMapping.Type;
+
 /** `hasClientSecret` is all that is ever returned about the secret. */
 export const CabriCodeAdminSsoProvider = Schema.Struct({
   providerId: CabriCodeSsoProviderId,
@@ -371,6 +383,9 @@ export const CabriCodeAdminSsoProvider = Schema.Struct({
   autoProvisionOrgId: Schema.NullOr(CabriCodeOrgId),
   defaultRole: CabriCodeSsoDefaultRole,
   enabled: Schema.Boolean,
+  enforceSso: Schema.Boolean,
+  groupClaim: Schema.String,
+  groupMappings: Schema.Array(CabriCodeSsoGroupMapping),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -409,6 +424,14 @@ const SsoProviderOptions = {
   autoProvisionOrgId: Schema.optional(Schema.NullOr(CabriCodeOrgId)),
   defaultRole: Schema.optional(CabriCodeSsoDefaultRole),
   enabled: Schema.optional(Schema.Boolean),
+  /** Refuses passwords for its domains while it is enabled, except those of superadmins. */
+  enforceSso: Schema.optional(Schema.Boolean),
+  /** The claim of the ID token that lists someone's groups. */
+  groupClaim: Schema.optional(SsoGroupName),
+  /** All of them: what is left out is removed. */
+  groupMappings: Schema.optional(
+    Schema.Array(CabriCodeSsoGroupMapping).check(Schema.isMaxLength(200)),
+  ),
 };
 
 export const CabriCodeAdminSsoProviderCreateInput = Schema.Struct({
@@ -825,6 +848,48 @@ export const CabriCodeAdminTokenCreateInput = Schema.Struct({
 });
 export type CabriCodeAdminTokenCreateInput = typeof CabriCodeAdminTokenCreateInput.Type;
 
+// SCIM tokens
+
+export const CABRICODE_SCIM_TOKEN_PREFIX = "cabri_scim_";
+
+/** What an identity provider signs in to `/v1/scim/v2` with. */
+export const CabriCodeScimToken = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** Null provisions the whole instance. */
+  orgId: Schema.NullOr(CabriCodeOrgId),
+  name: Schema.String,
+  /** The start of the token, to tell it from others. */
+  tokenPrefix: Schema.String,
+  /** Up to a minute behind. */
+  lastUsedAt: Schema.NullOr(IsoDateTime),
+  revokedAt: Schema.NullOr(IsoDateTime),
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+});
+export type CabriCodeScimToken = typeof CabriCodeScimToken.Type;
+
+const ScimBaseUrl = TrimmedNonEmptyString;
+export const CabriCodeScimTokenList = Schema.Struct({
+  tokens: Schema.Array(CabriCodeScimToken),
+  scimBaseUrl: ScimBaseUrl,
+});
+export type CabriCodeScimTokenList = typeof CabriCodeScimTokenList.Type;
+
+/** The only answer that holds the token itself. */
+export const CabriCodeScimTokenCreated = Schema.Struct({
+  token: CabriCodeScimToken,
+  secret: TrimmedNonEmptyString,
+  scimBaseUrl: ScimBaseUrl,
+});
+export type CabriCodeScimTokenCreated = typeof CabriCodeScimTokenCreated.Type;
+
+export const CabriCodeScimTokenCreateInput = Schema.Struct({
+  /** Null or absent is the whole instance, for a superadmin alone. */
+  orgId: Schema.optional(Schema.NullOr(CabriCodeOrgId)),
+  name: ShortName,
+});
+export type CabriCodeScimTokenCreateInput = typeof CabriCodeScimTokenCreateInput.Type;
+
 // Endpoints
 
 const OrgParams = { orgId: CabriCodeOrgId };
@@ -1115,6 +1180,28 @@ const AdminTokensGroup = HttpApiGroup.make("adminTokens")
   )
   .middleware(CabriCodeAdminAuth);
 
+/** Session only, like the compliance tokens. */
+const ScimTokensGroup = HttpApiGroup.make("scimTokens")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/scim-tokens", {
+      query: { orgId: Schema.optional(CabriCodeOrgId) },
+      success: CabriCodeScimTokenList,
+      error: Errors,
+    }),
+    HttpApiEndpoint.post("create", "/v1/admin/scim-tokens", {
+      payload: CabriCodeScimTokenCreateInput,
+      success: CabriCodeScimTokenCreated,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("revoke", "/v1/admin/scim-tokens/:tokenId", {
+      params: { tokenId: TrimmedNonEmptyString },
+      success: CabriCodeScimToken,
+      // A conflict is one that is revoked already.
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth);
+
 /** Their metadata only: administering an org does not open the conversations through this API. */
 const SharedThreadSnapshotsGroup = HttpApiGroup.make("sharedThreadSnapshots")
   .add(
@@ -1297,5 +1384,6 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OrgPolicyGroup,
   WebhooksGroup,
   AdminTokensGroup,
+  ScimTokensGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

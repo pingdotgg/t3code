@@ -131,6 +131,7 @@ interface Target {
   readonly webhookId: string;
   readonly deliveryId: string;
   readonly tokenId: string;
+  readonly scimTokenId: string;
 }
 
 /** The issuer is known once the provider runs. */
@@ -183,6 +184,7 @@ const WEBHOOK = {
   events: ["never.*"],
 };
 const TOKEN = { orgId: ":orgId", name: "Mine", scopes: ["audit:read"] };
+const SCIM_TOKEN = { orgId: ":orgId", name: "Mine" };
 /** In an order in which one target can take them all. */
 const INTEGRATION_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/webhooks": WEBHOOK,
@@ -193,6 +195,8 @@ const INTEGRATION_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/webhooks/:webhookId": undefined,
   "POST /v1/admin/tokens": TOKEN,
   "DELETE /v1/admin/tokens/:tokenId": undefined,
+  "POST /v1/admin/scim-tokens": SCIM_TOKEN,
+  "DELETE /v1/admin/scim-tokens/:tokenId": undefined,
 };
 /** Every admin endpoint. One that is new to the contract has to be put in its place here. */
 const ORG_ROUTES: Record<string, object | undefined> = {
@@ -226,6 +230,7 @@ const SCOPED_ROUTES = [
   "GET /v1/admin/shared-threads",
   "GET /v1/admin/webhooks",
   "GET /v1/admin/tokens",
+  "GET /v1/admin/scim-tokens",
 ];
 const inOrg = (route: string) => `${route}${route.includes("?") ? "&" : "?"}orgId=:orgId`;
 const SUPERADMIN_ROUTES: Record<string, object | undefined> = {
@@ -261,7 +266,9 @@ const statusesOf = async (
   const statuses: Record<string, number> = {};
   for (const [route, body] of routes) {
     const [method, template] = route.split(" ") as [string, string];
-    const path = template.replace(/:(\w+)/gu, (_, name) => target[name as keyof Target]);
+    const path = template
+      .replace("scim-tokens/:tokenId", "scim-tokens/:scimTokenId")
+      .replace(/:(\w+)/gu, (_, name) => target[name as keyof Target]);
     const sent = body && JSON.parse(JSON.stringify(body).replaceAll(":orgId", () => target.orgId));
     statuses[route] = (await by(method, path, sent)).status;
   }
@@ -301,7 +308,14 @@ const newIntegrations = async (by: CloudUser, orgId: string) => {
     .json;
   const test = await done(by.api("POST", `/v1/admin/webhooks/${webhook.id}/test`));
   const { adminToken } = (await done(by.api("POST", "/v1/admin/tokens", { ...TOKEN, orgId }))).json;
-  return { webhookId: webhook.id, deliveryId: test.json.deliveryId, tokenId: adminToken.id };
+  const { token } = (await done(by.api("POST", "/v1/admin/scim-tokens", { ...SCIM_TOKEN, orgId })))
+    .json;
+  return {
+    webhookId: webhook.id,
+    deliveryId: test.json.deliveryId,
+    tokenId: adminToken.id,
+    scimTokenId: token.id,
+  };
 };
 /** An org's machine, pending invitation, grant, issue scope and policy, and someone in it. */
 const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
@@ -374,6 +388,9 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   webhooks: await rows(`select * from cabricode_webhooks where org_id = '${orgId}' order by id`),
   deliveries: await rows("select * from cabricode_webhook_deliveries order by id"),
   tokens: await rows(`select * from cabricode_admin_tokens where org_id = '${orgId}' order by id`),
+  scimTokens: await rows(
+    `select * from cabricode_scim_tokens where org_id = '${orgId}' order by id`,
+  ),
   user: await rows(`select role, banned from "user" where id = '${userId}'`),
   users: await rows(`select id from "user" order by id`),
   passwords: await rows(`select id, password from account where user_id = '${userId}' order by id`),
@@ -473,6 +490,7 @@ describe("the admin API", () => {
         for (const [path, key, id] of [
           ["/webhooks", "webhooks", ours.webhookId],
           ["/tokens", "tokens", ours.tokenId],
+          ["/scim-tokens", "tokens", ours.scimTokenId],
         ] as const) {
           expect((await read(`${path}${query}`))[key]).toMatchObject([{ orgId: ours.orgId, id }]);
         }
