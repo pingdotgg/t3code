@@ -495,6 +495,205 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+const customOAuthServer = (
+  handler: (ctx: {
+    readonly base: string;
+    readonly path: string;
+    readonly request: NodeHttp.IncomingMessage;
+    readonly response: NodeHttp.ServerResponse;
+    readonly body: string;
+    readonly json: (status: number, value: unknown) => void;
+  }) => void,
+) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<{ readonly base: string; readonly url: string; readonly close: () => void }>(
+          (resolve) => {
+            const server = NodeHttp.createServer((request, response) => {
+              let body = "";
+              request.on("data", (chunk) => (body += chunk));
+              request.on("end", () => {
+                const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+                const path = (request.url ?? "").split("?")[0] ?? "";
+                const json = (status: number, value: unknown) => {
+                  response.writeHead(status, { "content-type": "application/json" });
+                  response.end(JSON.stringify(value));
+                };
+                handler({ base, path, request, response, body, json });
+              });
+            });
+            server.listen(0, "127.0.0.1", () => {
+              const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+              resolve({ base, url: `${base}/mcp`, close: () => server.close() });
+            });
+          },
+        ),
+    ),
+    (server) => Effect.sync(server.close),
+  );
+
+const httpServer = (name: string, url: string): ResolvedMcpServer => ({
+  name,
+  transport: { type: "http", url, headers: [] },
+});
+
+it.effect("falls through a mismatched root resource document to the 401 challenge", () =>
+  Effect.gen(function* () {
+    const auth = yield* oauthServer();
+    const mock = yield* customOAuthServer(({ base, path, request, response, json }) => {
+      if (path === "/.well-known/oauth-protected-resource") {
+        return json(200, { resource: base, authorization_servers: ["https://other.example"] });
+      }
+      if (path === "/.well-known/oauth-authorization-server") {
+        return json(200, {
+          issuer: base,
+          authorization_endpoint: `${base}/authorize`,
+          token_endpoint: `${base}/token`,
+        });
+      }
+      if (path === "/mcp" && request.method === "GET") {
+        return response
+          .writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/prm"` })
+          .end();
+      }
+      if (path === "/prm") {
+        return json(200, { resource: `${base}/mcp`, authorization_servers: [auth.base] });
+      }
+      return json(404, {});
+    });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    assert.strictEqual(yield* oauth.status(httpServer("multi-service", mock.url)), "signedOut");
+    assert.strictEqual(
+      yield* oauth.status(httpServer("mismatched-only", `${mock.base}/other`)),
+      "noSignIn",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("elicits a 401 challenge via POST when GET returns 405, and skips POST on 200", () =>
+  Effect.gen(function* () {
+    const auth = yield* oauthServer();
+    const methods: Array<string> = [];
+    const openMethods: Array<string> = [];
+    let postMeta = { accept: "", contentType: "", body: "" };
+    const mock = yield* customOAuthServer(({ base, path, request, response, body, json }) => {
+      if (path === "/mcp") {
+        methods.push(request.method ?? "");
+        if (request.method === "GET") return response.writeHead(405).end();
+        if (request.method === "POST") {
+          postMeta = {
+            accept: request.headers.accept ?? "",
+            contentType: request.headers["content-type"] ?? "",
+            body,
+          };
+          return response
+            .writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/prm"` })
+            .end();
+        }
+      }
+      if (path === "/open") {
+        openMethods.push(request.method ?? "");
+        return response.writeHead(200).end();
+      }
+      if (path === "/prm") {
+        return json(200, { resource: `${base}/mcp`, authorization_servers: [auth.base] });
+      }
+      return json(404, {});
+    });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    assert.strictEqual(yield* oauth.status(httpServer("post-only", mock.url)), "signedOut");
+    assert.deepStrictEqual(methods, ["GET", "POST"]);
+    assert.include(postMeta.contentType, "application/json");
+    assert.include(postMeta.accept, "application/json");
+    assert.include(postMeta.accept, "text/event-stream");
+    assert.strictEqual(postMeta.body, "{}");
+
+    assert.strictEqual(
+      yield* oauth.status(httpServer("open-get", `${mock.base}/open`)),
+      "noSignIn",
+    );
+    assert.notInclude(openMethods, "POST");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "parses unquoted resource_metadata, challenge scope fallback, and skips mismatched auth-server metadata",
+  () =>
+    Effect.gen(function* () {
+      let offOriginHits = 0;
+      const foreign = yield* customOAuthServer(({ json }) => {
+        offOriginHits++;
+        json(200, {});
+      });
+      const mock = yield* customOAuthServer(({ base, path, request, response, json }) => {
+        if (request.method === "GET" && path === "/mcp") {
+          return response
+            .writeHead(401, {
+              "www-authenticate": `Basic realm="ignored", BEARER RESOURCE_METADATA = ${base}/prm , SCOPE = "mcp:read mcp:write"`,
+            })
+            .end();
+        }
+        if (request.method === "GET" && path === "/scoped") {
+          return response
+            .writeHead(401, {
+              "www-authenticate": `Bearer resource_metadata=${base}/prm-scoped, scope="fallback:scope"`,
+            })
+            .end();
+        }
+        if (request.method === "GET" && path === "/ssrf") {
+          return response
+            .writeHead(401, { "www-authenticate": `Bearer resource_metadata=${foreign.base}/prm` })
+            .end();
+        }
+        if (path === "/prm") {
+          return json(200, { resource: `${base}/mcp`, authorization_servers: [`${base}/tenant`] });
+        }
+        if (path === "/prm-scoped") {
+          return json(200, {
+            resource: `${base}/scoped`,
+            authorization_servers: [`${base}/tenant`],
+            scopes_supported: ["prm:read"],
+          });
+        }
+        if (path === "/.well-known/oauth-authorization-server/tenant") {
+          return json(200, {
+            issuer: base,
+            authorization_endpoint: `${base}/wrong-authorize`,
+            token_endpoint: `${base}/wrong-token`,
+          });
+        }
+        if (path === "/tenant/.well-known/openid-configuration") {
+          return json(200, {
+            issuer: `${base}/tenant`,
+            authorization_endpoint: `${base}/authorize`,
+            token_endpoint: `${base}/token`,
+            registration_endpoint: `${base}/register`,
+          });
+        }
+        if (path === "/register") return json(201, { client_id: "registered" });
+        return json(404, {});
+      });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server = httpServer("challenge-params", mock.url);
+      assert.strictEqual(yield* oauth.status(server), "signedOut");
+      const { authorizationUrl } = yield* oauth.start(server);
+      assert.strictEqual(new URL(authorizationUrl).searchParams.get("scope"), "mcp:read mcp:write");
+
+      const scopedStart = yield* oauth.start(httpServer("prm-scoped", `${mock.base}/scoped`));
+      assert.strictEqual(
+        new URL(scopedStart.authorizationUrl).searchParams.get("scope"),
+        "prm:read",
+      );
+
+      assert.strictEqual(
+        yield* oauth.status(httpServer("off-origin", `${mock.base}/ssrf`)),
+        "noSignIn",
+      );
+      assert.strictEqual(offOriginHits, 0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect(
   "distinguishes an untrusted MCP certificate from a failed connection and an HTTP 405",
   () =>
