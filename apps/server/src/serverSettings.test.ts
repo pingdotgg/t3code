@@ -2872,7 +2872,10 @@ it.effect(
         { term: "Post Gres", aliases: [] },
         { term: "Grafana" },
       ];
-      const own = { speechProjectCustomWords: [{ term: " ", aliases: [] }] };
+      const own = {
+        speechProjectCustomWords: [{ term: " ", aliases: [] }],
+        providerInstances: { "bad.key": { driver: "codex" } },
+      };
       yield* fs.writeFileString(
         settingsPath,
         JSON.stringify({
@@ -2880,7 +2883,8 @@ it.effect(
           providers: { codex: { binaryPath: "/opt/codex" } },
           speechAcceleration: "cpu",
           speechProjectCustomWords: shared,
-          projectSettingsOverrides: { [projectId]: own },
+          // The server trims project IDs.
+          projectSettingsOverrides: { [` ${projectId} `]: own },
         }),
       );
       const report = Option.getOrThrow(yield* ServerSettingsModule.readServerSettingsFileReport);

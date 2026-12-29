@@ -783,7 +783,8 @@ function skipInvalidProviderInstances(file: unknown): {
         if (!isPlainRecord(overrides)) return [projectId, overrides];
         const filtered = filterValidProviderInstanceKeys(overrides.providerInstances, skippedIds);
         if (filtered.skipped.length === 0) return [projectId, overrides];
-        projectProviderInstances.push([projectId, filtered.skipped]);
+        // The decoder trims project IDs, so an untrimmed one would be saved as a second project.
+        projectProviderInstances.push([projectId.trim(), filtered.skipped]);
         return [projectId, { ...overrides, providerInstances: filtered.value }];
       }),
     );
@@ -1177,7 +1178,8 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
   ) {
     const currentRecord = current as Record<string, unknown>;
     const defaultsRecord = defaults as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
+    // No prototype, so an entry named `__proto__` is stored like any other.
+    const next: Record<string, unknown> = Object.create(null);
 
     for (const key of Object.keys(currentRecord)) {
       if (ATOMIC_SETTINGS_KEYS.has(key)) {
