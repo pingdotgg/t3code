@@ -91,6 +91,7 @@ function videoTagSource(html: string): string | undefined {
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
+const DETAILS_TAG_PATTERN = /<(\/?)details(?=[\s>])/giu;
 
 /** Bounded like `VIDEO_TAG_MAX_LINES`; room for a before/after table with several rows. */
 const TABLE_MAX_LINES = 64;
@@ -438,7 +439,10 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
 }
 
 export type SplitPullRequestBodyOptions = {
-  /** Resolves the forge's root-relative links, so a `<video>` tag that uses one is lifted. */
+  /**
+   * Resolves the forge's root-relative links, so a `<video>` tag that uses one is lifted. Web keeps
+   * one inside `<details>` in its Markdown, which plays it there: lifting would end the disclosure.
+   */
   readonly resolveUrl?: ((url: string) => string) | undefined;
   /**
    * Also lifts relative media links and videos written as images, as GitLab writes its uploads: a
@@ -491,6 +495,7 @@ function splitBodyAt(
   } | null = null;
   let openComment = false;
   let openPre = false;
+  let openDetails = 0;
   // Whether the paragraph so far ends in a `<!--` that nothing closed yet: a comment only if the
   // parse says so, as a code span, an escape or a block that ends the paragraph can undo it.
   let commentOpener = false;
@@ -612,6 +617,10 @@ function splitBodyAt(
       markdown.push(line);
       continue;
     }
+    if (openFence === null) {
+      for (const tag of line.matchAll(DETAILS_TAG_PATTERN))
+        openDetails = Math.max(0, openDetails + (tag[1] ? -1 : 1));
+    }
     if (openFence !== null || INDENTED_CODE_PATTERN.test(line)) {
       markdown.push(line);
       continue;
@@ -627,8 +636,9 @@ function splitBodyAt(
       continue;
     }
 
+    const tagOptions = openDetails > 0 && !options?.liftRelativeMarkdownMedia ? undefined : options;
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, options);
+      const table = mediaTableAt(lines, index, lineStart, tagOptions);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -681,7 +691,7 @@ function splitBodyAt(
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
       ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
       : undefined;
-    const url = source === undefined ? undefined : (options?.resolveUrl?.(source) ?? source);
+    const url = source === undefined ? undefined : (tagOptions?.resolveUrl?.(source) ?? source);
     if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
       segments.push({

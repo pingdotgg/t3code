@@ -622,6 +622,19 @@ describe("change request media urls", () => {
         ],
       },
     ]);
+    const disclosure = `<details>\n<summary>Replay</summary>\n\n${body}\n\nNotes\n\n</details>`;
+    expect(
+      splitPullRequestBody(
+        `${disclosure}\n\n<video src="${upload("clip.mp4")}"></video>`,
+        () => [],
+        {
+          resolveUrl,
+        },
+      ),
+    ).toMatchObject([
+      { kind: "markdown", text: disclosure },
+      { kind: "attachment", media: "video", url: project + upload("clip.mp4") },
+    ]);
     const unsafe = '<video src="javascript:alert(1)"></video>';
     expect(splitPullRequestBody(unsafe, () => [], { resolveUrl })).toMatchObject([
       { kind: "markdown", text: unsafe },
