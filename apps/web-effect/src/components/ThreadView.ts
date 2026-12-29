@@ -338,6 +338,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import {
+  INTERACTIVE,
   openEscapeLayer,
   isShortcutBlockedByOpenLayer,
   openFloatingLayer,
@@ -4989,17 +4990,7 @@ const ThreadViewBase = Html.component({
                   .class("relative flex min-h-0 flex-1 flex-col")
                   .on(
                     "paste",
-                    ({ text, files }) =>
-                      meta?.providerSubagent != null || !pasteGoesToComposer()
-                        ? undefined
-                        : text.length > 0
-                          ? ThreadViewMessage.PastedOutsideComposer({ text })
-                          : // A pasted screenshot or file has no field to land in either.
-                            files.length > 0
-                            ? ThreadViewMessage.DroppedFiles({ files: [...files] })
-                            : window.desktopBridge?.takeWslImagePaste !== undefined
-                              ? ThreadViewMessage.PastedEmptyOutsideComposer()
-                              : undefined,
+                    (paste) => outsidePasteMessage(meta?.providerSubagent != null, paste),
                     { preventDefault: true },
                   )
                   .children(
@@ -5241,6 +5232,11 @@ const ThreadViewBase = Html.component({
                 h.div
                   .key("composer")
                   .onMount(LockSelectionDuringTimelineDrag({}))
+                  .on(
+                    "paste",
+                    (paste) => outsidePasteMessage(meta?.providerSubagent != null, paste),
+                    { preventDefault: true },
+                  )
                   .attr("data-workspace-area", "composer")
                   .attr("data-workspace-order", "2")
                   .attr("tabindex", "-1")
@@ -6697,18 +6693,36 @@ function startRename<R, L>(step: ThreadViewStep<R, L>, title: string) {
 }
 
 /**
- * apps/web's paste-to-focus: a paste that lands on the conversation itself (a click there blurs
- * the prompt) has no field to go into, so the composer takes it.
+ * apps/web's paste-to-focus: a paste that lands on the conversation or the composer's empty space
+ * (a click there blurs the prompt) has no field to go into, so the composer takes it. Chromium
+ * aims it at a nearby button the click left the selection in, which only a focused one keeps.
  */
 const pasteGoesToComposer = () => {
   const active = typeof document === "undefined" ? null : focusedActiveElement();
   return (
     active === null ||
     (active.closest(PASTE_TARGETS) === null &&
+      active.closest(INTERACTIVE) === null &&
       active.closest('[data-v2-item-type="secret_request"]') === null &&
       openFloatingLayer() === null)
   );
 };
+
+/** A paste outside the prompt, which the composer takes when nothing else does. */
+const outsidePasteMessage = (
+  subagent: boolean,
+  { text, files }: { readonly text: string; readonly files: ReadonlyArray<File> },
+) =>
+  subagent || !pasteGoesToComposer()
+    ? undefined
+    : text.length > 0
+      ? ThreadViewMessage.PastedOutsideComposer({ text })
+      : // A pasted screenshot or file has no field to land in either.
+        files.length > 0
+        ? ThreadViewMessage.DroppedFiles({ files: [...files] })
+        : window.desktopBridge?.takeWslImagePaste !== undefined
+          ? ThreadViewMessage.PastedEmptyOutsideComposer()
+          : undefined;
 
 const PASTE_TARGETS = [
   "input",

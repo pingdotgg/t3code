@@ -77,6 +77,18 @@ it.effect(
     }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
 );
 
+it.effect("a paste aimed at an unfocused composer button goes into the composer", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.fire(HtmlLocator.role("button", { name: "Attach files" }), "paste", {
+      text: "from the footer",
+      files: [],
+    });
+    assert.strictEqual(yield* editorValue, "from the footer");
+  }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
+);
+
 it.effect("a paste outside the composer after a divider or code block starts on a new line", () =>
   Effect.gen(function* () {
     const play = yield* openApp;
