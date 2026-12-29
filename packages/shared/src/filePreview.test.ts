@@ -419,6 +419,11 @@ describe("attachment preview classification", () => {
       );
     }
   });
+  it("shows Traditional Chinese in GBK, where many characters end in an ASCII byte", () => {
+    // 設定檔 (configuration file)
+    const bytes = new Uint8Array([0xd4, 0x4f, 0xb6, 0xa8, 0x99, 0x6e]);
+    expect(decodeFilePreviewText(bytes).text).toBe("設定檔");
+  });
   it("keeps ANSI color sequences in UTF-8 logs", () => {
     const log = "\x1b[31mFAIL\x1b[0m\n".repeat(50);
     expect(decodeFilePreviewText(new TextEncoder().encode(log)).text).toBe(log);
