@@ -6,7 +6,6 @@ import * as Atom from "effect/reactivity/Atom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({ lastAtom: null as Atom.Atom<unknown> | null }));
-vi.mock("react", () => ({ useMemo: <A>(factory: () => A) => factory() }));
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return {
@@ -18,7 +17,8 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("@t3tools/client-runtime/state/session", () => ({
+vi.mock("@t3tools/client-runtime/state/session", async (original) => ({
+  ...(await original<typeof import("@t3tools/client-runtime/state/session")>()),
   createEnvironmentSessionAtoms: () => ({
     sessionStateAtom: Atom.family((_id: EnvironmentId) =>
       Atom.make(AsyncResult.initial<AuthSessionState, Error>()).pipe(Atom.keepAlive),

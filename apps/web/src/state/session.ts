@@ -1,13 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  createEnvironmentsWithScopeAtom,
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
+  sessionHasScope,
 } from "@t3tools/client-runtime/state/session";
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   AuthRelayConfigureScope,
-  sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
@@ -16,7 +17,9 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
+import { environmentAtomList } from "./environmentAtomList";
+
+export { sessionHasScope };
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 export const environmentSessionStatesAtom = environmentAtomList(
@@ -63,33 +66,15 @@ export function useEnvironmentSessionId(environmentId: EnvironmentId | null): st
   );
 }
 
-export function sessionHasScope(
-  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
-  scope: AuthEnvironmentScope,
-): boolean {
-  const session = AsyncResult.getOrElse(result, () => null);
-  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
-}
-
-const environmentsWithScopeAtom = Atom.family((key: string) => {
-  const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
-  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
-  const statesAtom = environmentSessionStatesAtom(idsKey);
-  return Atom.make((get) => {
-    const states = get(statesAtom);
-    return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
-  }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
-});
+const environmentsWithScopeAtom = createEnvironmentsWithScopeAtom(
+  environmentSession.sessionStateAtom,
+);
 
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
   scope: AuthEnvironmentScope,
 ): ReadonlySet<EnvironmentId> {
-  return useAtomValue(
-    environmentsWithScopeAtom(
-      `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
-    ),
-  );
+  return useAtomValue(environmentsWithScopeAtom(environments, scope));
 }
 
 export function readEnvironmentScope(

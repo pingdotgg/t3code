@@ -62,6 +62,43 @@ const isSessionResponse = Schema.is(AuthSessionState);
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
 
+/** Whether the host has answered and grants this session `scope`. */
+export function sessionHasScope(
+  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  scope: AuthEnvironmentScope,
+): boolean {
+  const session = AsyncResult.getOrElse(result, () => null);
+  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+}
+
+/** The environments whose session holds a scope. Equal requests share one atom. */
+export function createEnvironmentsWithScopeAtom(
+  sessionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>,
+) {
+  const family = Atom.family((key: string) => {
+    const [scope, ...environmentIds] = key.split("\n") as [
+      AuthEnvironmentScope,
+      ...EnvironmentId[],
+    ];
+    return Atom.make(
+      (get): ReadonlySet<EnvironmentId> =>
+        new Set(environmentIds.filter((id) => sessionHasScope(get(sessionStateAtom(id)), scope))),
+    ).pipe(
+      // Every session revalidation emits a new result, mostly with the same grants.
+      Atom.withEquality<ReadonlySet<EnvironmentId>>(
+        (left, right) => left.size === right.size && [...left].every((id) => right.has(id)),
+      ),
+      Atom.withLabel(`environments-with-scope:${key}`),
+    );
+  });
+  return (
+    environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+    scope: AuthEnvironmentScope,
+  ) => family([scope, ...environments.map(({ environmentId }) => environmentId)].join("\n"));
+}
+
 /**
  * True only when the host said no: its session lacks the scope, or it rejected the credential.
  * A lookup that is still pending or failed on the network is not a denial.

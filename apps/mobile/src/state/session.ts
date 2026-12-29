@@ -1,21 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  createEnvironmentsWithScopeAtom,
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
+  sessionHasScope,
 } from "@t3tools/client-runtime/state/session";
-import {
-  type AuthEnvironmentScope,
-  type AuthSessionState,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
+import { type AuthEnvironmentScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+
+export { sessionHasScope };
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 
@@ -29,14 +28,6 @@ export function useEnvironmentSessionId(environmentId: EnvironmentId | null): st
       : environmentSession.sessionStateAtom(environmentId),
     (result) => AsyncResult.getOrElse(result, () => null)?.sessionId ?? null,
   );
-}
-
-export function sessionHasScope(
-  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
-  scope: AuthEnvironmentScope,
-): boolean {
-  const session = AsyncResult.getOrElse(result, () => null);
-  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
 function sessionStateAtomFor(environmentId: EnvironmentId | null) {
@@ -66,24 +57,15 @@ export function useEnvironmentScopeDenied(
   );
 }
 
+const environmentsWithScopeAtom = createEnvironmentsWithScopeAtom(
+  environmentSession.sessionStateAtom,
+);
+
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
   scope: AuthEnvironmentScope,
 ): ReadonlySet<EnvironmentId> {
-  const permittedEnvironments = useMemo(
-    () =>
-      Atom.make((get) => {
-        const permitted = new Set<EnvironmentId>();
-        for (const { environmentId } of environments) {
-          if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
-            permitted.add(environmentId);
-          }
-        }
-        return permitted;
-      }),
-    [environments, scope],
-  );
-  return useAtomValue(permittedEnvironments);
+  return useAtomValue(environmentsWithScopeAtom(environments, scope));
 }
 
 export function readEnvironmentScope(

@@ -37,7 +37,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -235,6 +235,7 @@ function ArchivedThreadRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { thread } = props;
+  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const subtitle = [props.environmentLabel, thread.branch].filter((part): part is string =>
     Boolean(part),
   );
@@ -263,7 +264,7 @@ function ArchivedThreadRow(props: {
           ],
         }}
       >
-        {readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ? (
+        {canOperate ? (
           <SwipeActions
             actions={swipeActions(thread, m)}
             resetKey={key}

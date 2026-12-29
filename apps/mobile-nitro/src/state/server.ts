@@ -5,14 +5,12 @@ import {
 } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import {
+  createEnvironmentsWithScopeAtom,
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
+  sessionHasScope,
 } from "@t3tools/client-runtime/state/session";
-import {
-  type AuthEnvironmentScope,
-  type AuthSessionState,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
+import { type AuthEnvironmentScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -20,6 +18,8 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { appAtomRegistry } from "./registry.ts";
+
+export { sessionHasScope };
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 
@@ -34,15 +34,6 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
 
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
-
-/** Whether the host has answered and grants this session `scope`. */
-export function sessionHasScope(
-  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
-  scope: AuthEnvironmentScope,
-): boolean {
-  const session = AsyncResult.getOrElse(result, () => null);
-  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
-}
 
 export function readEnvironmentScope(
   environmentId: EnvironmentId,
@@ -69,6 +60,17 @@ export function useEnvironmentScope(
       : environmentSession.sessionStateAtom(environmentId),
     (result) => sessionHasScope(result, scope),
   );
+}
+
+const environmentsWithScopeAtom = createEnvironmentsWithScopeAtom(
+  environmentSession.sessionStateAtom,
+);
+
+export function useEnvironmentsWithScope(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> {
+  return useAtomValue(environmentsWithScopeAtom(environments, scope));
 }
 
 /** Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope. */
