@@ -189,9 +189,13 @@ function CredentialForm(props: {
       setProblem(m(msg("Enter a host.")));
       return;
     }
-    // An edit whose source went away is not "nothing typed": Save must not close the form over it.
-    const lostEdit = form.value !== opened && draft !== form.value;
-    const settled = settleCredential(credential, draft, sources, adding || lostEdit, m);
+    const settled = settleCredential(
+      credential,
+      { opened, entered: form.value },
+      sources,
+      adding,
+      m,
+    );
     if ("problem" in settled) setProblem(settled.problem);
     else if (settled.patch === null) leave();
     else void send(settled.patch);

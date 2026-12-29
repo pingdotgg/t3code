@@ -140,14 +140,18 @@ export const offeredCredentialDraft = (
 /** What saving the form sends; `patch` is null when nothing was typed, which keeps what is stored. */
 export function settleCredential(
   credential: SourceControlCredential,
-  draft: SecretSettingDraft,
+  drafts: { readonly opened: SecretSettingDraft; readonly entered: SecretSettingDraft },
   sources: ReadonlyArray<SecretRequestSource>,
-  /** Adding one, or losing an edit, needs a value even where one is already saved. */
-  needsValue: boolean,
+  /** Adding one needs a value, even where the host already has one. */
+  adding: boolean,
   resolve: M = mSource,
 ): { readonly patch: CredentialPatch | null } | { readonly problem: string } {
+  const { opened, entered } = drafts;
+  const draft = offeredCredentialDraft(entered, sources);
   if (credential.secret && isBlankSecretDraft(draft)) {
-    return isCredentialSet(credential) && !needsValue
+    // An edit whose source went away is not "nothing typed": Save must not close the form over it.
+    const lostEdit = entered !== opened && draft !== entered;
+    return isCredentialSet(credential) && !adding && !lostEdit
       ? { patch: null }
       : { problem: resolve(msg("Enter a value.")) };
   }

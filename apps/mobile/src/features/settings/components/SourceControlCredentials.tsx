@@ -138,9 +138,7 @@ export function SourceControlCredentialSheet(props: {
       setProblem(gt`Enter a host.`);
       return;
     }
-    // An edit whose source went away is not "nothing typed": Save must not close the form over it.
-    const lostEdit = entered !== opened && draft !== entered;
-    const settled = settleCredential(credential, draft, sources, adding || lostEdit, m);
+    const settled = settleCredential(credential, { opened, entered }, sources, adding, m);
     if ("problem" in settled) setProblem(settled.problem);
     else if (settled.patch === null) setOpen(false);
     else void send(settled.patch);
