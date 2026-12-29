@@ -528,16 +528,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     }
     if (text !== null && (await copyFileText(text))) return;
     if (!isCurrentFile()) return;
-    if (text === null) {
-      alert(
-        m(msg("Could not copy")),
-        m(msg("The file could not be loaded. Reconnect and try again.")),
-      );
-      return;
-    }
     const share = await confirmAlert({
       title: m(msg("Could not copy")),
-      message: m(msg("The clipboard could not take this file. Save or share it instead.")),
+      message:
+        text === null
+          ? m(msg("The file could not be loaded. Reconnect and try again."))
+          : m(msg("The clipboard could not take this file. Save or share it instead.")),
       confirmTitle: m(msg("Save or share")),
     });
     if (share && isCurrentFile()) await saveOrShare();

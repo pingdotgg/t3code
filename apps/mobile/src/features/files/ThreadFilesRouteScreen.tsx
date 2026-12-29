@@ -252,6 +252,7 @@ function useCopyFileContents(input: {
   readonly shareTextAction: { readonly disabled?: boolean; readonly run: () => void } | undefined;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const activeTargetRef = useRef<string | null>(null);
   // Layout effect so the commit that swaps or closes the file also retires a copy still in flight.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the active file and mount state across an async clipboard write
@@ -264,9 +265,11 @@ function useCopyFileContents(input: {
 
   return async () => {
     const { fileContents, shareTextAction, targetKey } = input;
+    // A screen pushed on top leaves this one mounted with the same target.
+    const isCurrentFile = () => activeTargetRef.current === targetKey && navigation.isFocused();
     if (fileContents === null || (await tryCopyTextWithHaptic(fileContents, { verify: true })))
       return;
-    if (activeTargetRef.current !== targetKey) return;
+    if (!isCurrentFile()) return;
     if (shareTextAction === undefined || shareTextAction.disabled) {
       Dialog.alert(gt`Could not copy`, gt`Try again.`);
       return;
@@ -280,7 +283,7 @@ function useCopyFileContents(input: {
         {
           text: gt`Save or share`,
           onPress: () => {
-            if (activeTargetRef.current === targetKey) shareTextAction.run();
+            if (isCurrentFile()) shareTextAction.run();
           },
         },
       ],
