@@ -261,7 +261,13 @@ const bodyText = (body: { readonly _tag: string }): string => {
   return "";
 };
 
-const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
+/** The exchange of the one-time token `slow`: when it was asked for, and leave to answer. */
+interface SlowExchange {
+  readonly asked: Deferred.Deferred<void>;
+  readonly answer: Deferred.Deferred<void>;
+}
+
+const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, slow: SlowExchange) =>
   HttpClient.make((request, url) => {
     requests.push({
       method: request.method,
@@ -292,13 +298,18 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
           capabilities: { repositoryIdentity: false, accessTokenRenewal: true },
         });
       case "/oauth/token":
-        return respond({
-          access_token: "access-1",
-          issued_token_type: AuthAccessTokenType,
-          token_type: "DPoP",
-          expires_in: 3600,
-          scope: "browser-host:serve",
-        });
+        return Effect.andThen(
+          bodyText(request.body).includes("slow")
+            ? Effect.andThen(Deferred.succeed(slow.asked, undefined), Deferred.await(slow.answer))
+            : Effect.void,
+          respond({
+            access_token: "access-1",
+            issued_token_type: AuthAccessTokenType,
+            token_type: "DPoP",
+            expires_in: 3600,
+            scope: "browser-host:serve",
+          }),
+        );
       case "/api/auth/websocket-ticket/browser-host":
         return respond({ ticket: "ws-ticket-1", expiresAt: "2026-12-11T13:00:00.000Z" });
       default:
@@ -317,6 +328,10 @@ const makeStorage = Effect.map(
 const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeof makeStorage>) {
   const browser = makeFakeBrowser();
   const requests: Array<RecordedRequest> = [];
+  const slow: SlowExchange = {
+    asked: yield* Deferred.make<void>(),
+    answer: yield* Deferred.make<void>(),
+  };
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
   // Every socket's frames land here; a test only reads them while one socket is open.
   const sent = yield* Queue.unbounded<ClientMessage>();
@@ -334,14 +349,14 @@ const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeo
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
           storage,
-          Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests)),
+          Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, slow)),
           webSocketConstructor,
         ),
       ),
     ),
   );
   const popup = yield* RpcTest.makeClient(PopupRpcs).pipe(Effect.provideContext(context));
-  return { browser, requests, sockets, dials, popup };
+  return { browser, requests, slow, sockets, dials, popup };
 });
 
 const startWorker = Effect.flatMap(makeStorage, startWorkerOn);
@@ -1078,6 +1093,12 @@ it.effect("a capture of what a window shows is dropped unless the tab was in fro
       api.tabs.onActivated.fire({ tabId: tab.id, windowId: 1 });
     });
     assert.isTrue(Option.isNone(glanced));
+    // The tab itself goes to another site and comes back.
+    const wandered = yield* capture(() => {
+      const known = { id: tab.id, windowId: 1, url: "", title: "", active: true } as const;
+      api.tabs.onUpdated.fire(tab.id, { status: "loading" }, { ...known, status: "loading" });
+    });
+    assert.isTrue(Option.isNone(wandered));
     // In a window of its own, the tab is in front there while the old window shows another.
     const moved = yield* capture(() => {
       api.tabs.get = (id) => get(id).then((known) => ({ ...known, windowId: 2 }));
@@ -1207,8 +1228,16 @@ it.effect("a browser the user removed or disconnected waits to be paired by hand
     const storage = yield* makeStorage;
     const first = yield* startWorkerOn(storage);
     yield* pairAndConnect(first);
+    // Removed while it pairs again: the server still has to answer, and does not bring it back.
+    const again = yield* first.popup
+      .PairFromLink({ link: `${SERVER}/pair#token=slow` })
+      .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(first.slow.asked);
     yield* first.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
+    yield* Deferred.succeed(first.slow.answer, undefined);
+    yield* Fiber.join(again);
     yield* settle;
+    assert.deepStrictEqual(yield* pairedIds(first), []);
 
     // The browser stops the worker at will. The same T3 Code may also answer on another port.
     const second = yield* startWorkerOn(storage);

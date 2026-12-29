@@ -120,7 +120,10 @@ const layerPopup = PopupRpcs.toLayer(
     // One at a time: each checks the environment against those already paired, and two at once
     // could both find it new and pair it at different addresses.
     const pairing = yield* Semaphore.make(1);
+    /** What the user removed since the pairing now running began, which it must not bring back. */
+    const removedMeanwhile = new Set<string>();
     const pair = Effect.fn("Background.pair")(function* (link: string) {
+      removedMeanwhile.clear();
       const paired = yield* Pairing.pair({
         link,
         clientLabel: browser.label,
@@ -131,6 +134,9 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
       );
+      if (removedMeanwhile.has(paired.environmentId)) {
+        return yield* refuse(`You removed "${paired.label}" while it was being paired.`);
+      }
       const origin = new URL(paired.httpBaseUrl).origin;
       yield* state.update((current) => ({
         ...current,
@@ -503,7 +509,8 @@ const layerPopup = PopupRpcs.toLayer(
           allowedOrigins: paired.allowedOrigins.filter((allowed) => allowed !== origin),
         })),
       RemoveEnvironment: ({ environmentId }) =>
-        connections.disconnect(environmentId).pipe(
+        Effect.sync(() => removedMeanwhile.add(environmentId)).pipe(
+          Effect.andThen(connections.disconnect(environmentId)),
           Effect.andThen(automation.closeEnvironment(environmentId)),
           Effect.andThen(
             state.update((current) => {
