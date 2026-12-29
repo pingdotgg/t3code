@@ -165,10 +165,11 @@ export function wrappedWebDocument(input: {
 
 export interface WrappedView {
   readonly environments: readonly EnvironmentWrappedStatus[];
+  readonly connectedSourceIds: readonly EnvironmentId[];
   readonly isPending: boolean;
   /** A machine is still being read. The story can start without it once `isPending` ends. */
   readonly isLoading: boolean;
-  /** Everything the ready machines know, as one year. Null while `isPending`. */
+  /** Everything the contributing machines know, as one year. Null while `isPending`. */
   readonly report: WrappedReport | null;
   /** Agents that wait for permission before their spend outside T3 Code can count. */
   readonly accessPrompts: ReadonlyArray<UsageAccessPrompt>;
@@ -209,6 +210,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
     );
     return Atom.make((get): WrappedView => {
       const sources: WrappedMachineSource[] = [];
+      const connectedSourceIds: EnvironmentId[] = [];
       const read = (
         environmentId: EnvironmentId,
         { connection, entry, serverConfig }: EnvironmentPresentation,
@@ -222,6 +224,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         // Reading it again can fail, and the saved year is still good then.
         const history = Option.getOrNull(AsyncResult.value(result));
         if (history !== null) {
+          if (isConnected) connectedSourceIds.push(environmentId);
           sources.push({
             environmentId,
             label,
@@ -327,6 +330,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       );
       return {
         environments: shown,
+        connectedSourceIds,
         isPending,
         isLoading: shown.some(({ status }) => status === "loading"),
         accessPrompts,
