@@ -22,12 +22,13 @@ export function startPaletteThreadDrag(
       distance: 6,
       onAttach: () => {},
       onFinish: endThreadContextDrag,
+      onMove: (event) => moveThreadContextDrag(event, { title, count: 1 }),
       onDrop: (point) => dropThreadContext(point, [{ ...thread, title }]),
     },
     onStart: () => {
       flushSync(() => dispatchCommandPalette({ _tag: "SetOpen", open: false }));
     },
-    onMove: (point) => moveThreadContextDrag(point, { title, count: 1 }),
+    onMove: () => {},
     onPending: () => {},
     onAbort: () => {},
     onCancel: () => {},

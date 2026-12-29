@@ -13,6 +13,7 @@ import {
   dropThreadContext,
   endThreadContextDrag,
   moveThreadContextDrag as moveThreadContextDragGhost,
+  popoutAt,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
@@ -2247,9 +2248,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
-  const moveThreadContextDrag = (point: { x: number; y: number }) => {
+  const moveThreadContextDrag = (point: PointerEvent) => {
     // Search results cannot reorder, so their context preview starts inside the list.
-    const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    const contextDrag =
+      searchResultsListRef.current !== null ||
+      pointerOutsideThreadList(point) ||
+      popoutAt(point) !== null;
     const folderMove = contextDrag ? null : resolveFolderMove(point);
     const overFolder = folderMove !== null;
     const scroll = dragScrollRef.current;
@@ -2290,7 +2294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
   };
-  const dropThreadContextDrag = (point: { x: number; y: number }) => {
+  const dropThreadContextDrag = (point: PointerEvent) => {
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;
@@ -2301,7 +2305,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       return true;
     }
-    if (!pointerOutsideThreadList(point)) return false;
+    if (!pointerOutsideThreadList(point) && !popoutAt(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
     return true;
