@@ -24,6 +24,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { customClaudeApiEndpointHost } from "@t3tools/shared/claudeEndpoint";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as LaunchedChild from "../process/launchedChild.ts";
@@ -58,7 +59,6 @@ import {
 } from "./Drivers/ClaudeHome.ts";
 import {
   claudeLaunchArgParseOptions,
-  customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,

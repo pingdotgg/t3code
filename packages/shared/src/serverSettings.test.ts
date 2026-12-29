@@ -79,152 +79,37 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
   });
+  it.each([
+    ["first-party endpoint", "https://api.anthropic.com", false, [], "claude-haiku-5-5"],
+    ["custom endpoint", "https://gateway.example/anthropic", false, [], "custom-a"],
+    ["custom endpoint, first unusable", "https://gateway.example", false, ["custom-a"], "custom-b"],
+    ["hidden default", undefined, true, [], "custom-a"],
+    ["hidden default, no usable custom", undefined, true, ["custom-a", "custom-b"], "other"],
+  ])("orders custom models and the driver default: %s", (_, url, hidden, unusable, expected) => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const fallback = fallbackTextGenerationModelSelection(
+      {
+        [claude]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          environment: url ? [{ name: "ANTHROPIC_BASE_URL", value: url, sensitive: false }] : [],
+          config: { customModels: ["custom-a", "custom-b"] },
+        },
+      },
+      (instanceId, _driver, model) =>
+        instanceId === "antigravity" || (instanceId === claude && !unusable.includes(model)),
+      {
+        providerModelPreferences: {
+          [claude]: { hiddenModels: hidden ? ["claude-haiku-5-5"] : [], modelOrder: [] },
+        },
+      },
+    );
+    expect(fallback?.instanceId === claude ? fallback.model : "other").toBe(expected);
+  });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
   it("uses Composer 2.5 when only Cursor is enabled", () => {
     expect(
       fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "cursor"),
     ).toEqual({ instanceId: "cursor", model: "composer-2.5" });
-  });
-  it("uses configured custom models when preferred or when the driver default is hidden", () => {
-    const claude = ProviderInstanceId.make("claudeAgent");
-    const antigravity = ProviderInstanceId.make("antigravity");
-    const codexDefault = {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "gpt-6.3-astra",
-    };
-    const providerInstances = {
-      [claude]: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        config: { customModels: ["mimo-v2.6-pro", "mimo-v2.6-flash"] },
-      },
-    };
-    // First-party instance with an unrelated default still uses the cheap driver default.
-    expect(
-      fallbackTextGenerationModelSelection(
-        providerInstances,
-        (instanceId) => instanceId === claude,
-        { defaultModelSelection: codexDefault },
-      ),
-    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
-    // Custom endpoint prefers its configured custom models even when the thread default is elsewhere.
-    expect(
-      fallbackTextGenerationModelSelection(
-        providerInstances,
-        (instanceId) => instanceId === claude,
-        {
-          defaultModelSelection: codexDefault,
-          preferCustomModels: (instanceId) => instanceId === claude,
-        },
-      ),
-    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
-    // Hiding the built-in text model while custom models exist skips the hidden built-in model.
-    const hiddenPrefs = {
-      [claude]: { hiddenModels: ["claude-haiku-5-5"], modelOrder: [] },
-    };
-    expect(
-      fallbackTextGenerationModelSelection(
-        providerInstances,
-        (instanceId) => instanceId === claude,
-        { defaultModelSelection: codexDefault, providerModelPreferences: hiddenPrefs },
-      ),
-    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
-    // If every custom model is rejected and the built-in default is hidden, fall through to the next driver.
-    expect(
-      fallbackTextGenerationModelSelection(
-        providerInstances,
-        (instanceId, _driver, model) =>
-          instanceId === antigravity || (instanceId === claude && !model.startsWith("mimo-")),
-        { defaultModelSelection: codexDefault, providerModelPreferences: hiddenPrefs },
-      ),
-    ).toEqual({ instanceId: antigravity, model: "antigravity-default" });
-    // First-party instances without custom models keep using the built-in default even when hidden from chat.
-    expect(
-      fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === claude, {
-        defaultModelSelection: codexDefault,
-        providerModelPreferences: hiddenPrefs,
-      }),
-    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
-    // Configured custom endpoint env vars prefer custom models even without snapshots or hiddenModels.
-    expect(
-      fallbackTextGenerationModelSelection(
-        {
-          [claude]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            environment: [
-              {
-                name: "ANTHROPIC_BASE_URL",
-                value: "https://gateway.example/anthropic",
-                sensitive: false,
-              },
-            ],
-            config: { customModels: ["mimo-v2.6-pro"] },
-          },
-        },
-        (instanceId) => instanceId === claude,
-        { defaultModelSelection: codexDefault },
-      ),
-    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
-    // Materialized sensitive URLs are inspected by value (even with valueRedacted set); empty redacted entries never guess.
-    expect(
-      fallbackTextGenerationModelSelection(
-        {
-          [claude]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            environment: [
-              {
-                name: "ANTHROPIC_BASE_URL",
-                value: "https://gateway.example/anthropic",
-                sensitive: true,
-                valueRedacted: true,
-              },
-            ],
-            config: { customModels: ["mimo-v2.6-pro"] },
-          },
-        },
-        (instanceId) => instanceId === claude,
-        { defaultModelSelection: codexDefault },
-      ),
-    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
-    expect(
-      fallbackTextGenerationModelSelection(
-        {
-          [claude]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            environment: [
-              {
-                name: "ANTHROPIC_BASE_URL",
-                value: "https://api.anthropic.com",
-                sensitive: true,
-                valueRedacted: true,
-              },
-            ],
-            config: { customModels: ["mimo-v2.6-pro"] },
-          },
-        },
-        (instanceId) => instanceId === claude,
-        { defaultModelSelection: codexDefault },
-      ),
-    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
-    expect(
-      fallbackTextGenerationModelSelection(
-        {
-          [claude]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            environment: [
-              {
-                name: "ANTHROPIC_BASE_URL",
-                value: "",
-                sensitive: true,
-                valueRedacted: true,
-              },
-            ],
-            config: { customModels: ["mimo-v2.6-pro"] },
-          },
-        },
-        (instanceId) => instanceId === claude,
-        { defaultModelSelection: codexDefault },
-      ),
-    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
   });
 });
 

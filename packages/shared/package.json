@@ -153,6 +153,7 @@
     "./thirdPartyLicenses": "./src/thirdPartyLicenses.ts",
     "./commandOutput": "./src/commandOutput.ts",
     "./claudeCompaction": "./src/claudeCompaction.ts",
+    "./claudeEndpoint": "./src/claudeEndpoint.ts",
     "./nodeSqliteClient": "./src/nodeSqliteClient.ts",
     "./orchestrationV2BoundedSnapshot": "./src/orchestrationV2BoundedSnapshot.ts",
     "./orchestrationV2DedupedBodies": "./src/orchestrationV2DedupedBodies.ts",

@@ -34,6 +34,7 @@ import {
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { customClaudeApiEndpointHost } from "./claudeEndpoint.ts";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
@@ -70,37 +71,17 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
-const CUSTOM_ENDPOINT_ENV_BY_DRIVER: Partial<
-  Record<ProviderDriverKind, { readonly variable: string; readonly firstPartyHost: string }>
-> = {
-  [ProviderDriverKind.make("claudeAgent")]: {
-    variable: "ANTHROPIC_BASE_URL",
-    firstPartyHost: "api.anthropic.com",
-  },
-  [ProviderDriverKind.make("codex")]: {
-    variable: "OPENAI_BASE_URL",
-    firstPartyHost: "api.openai.com",
-  },
-};
+const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 
+// Codex ignores OPENAI_BASE_URL; its endpoint comes from its own config, so only its snapshot knows it.
 function hasConfiguredCustomEndpoint(
   instance: ServerSettings["providerInstances"][ProviderInstanceId] | undefined,
-  driver: ProviderDriverKind,
 ): boolean {
-  const spec = CUSTOM_ENDPOINT_ENV_BY_DRIVER[driver];
-  if (!spec || !instance?.environment?.length) return false;
-  let entry: NonNullable<typeof instance.environment>[number] | undefined;
-  for (const candidate of instance.environment) {
-    if (candidate.name === spec.variable) entry = candidate;
-  }
-  if (!entry || typeof entry.value !== "string") return false;
-  const parsed = URL.parse(entry.value.trim());
-  return (
-    parsed !== null &&
-    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-    parsed.hostname !== "" &&
-    parsed.hostname.replace(/\.$/, "") !== spec.firstPartyHost
-  );
+  if (instance?.driver !== CLAUDE_DRIVER) return false;
+  const baseUrl = instance.environment?.findLast(
+    ({ name }) => name === "ANTHROPIC_BASE_URL",
+  )?.value;
+  return typeof baseUrl === "string" && customClaudeApiEndpointHost(baseUrl) !== undefined;
 }
 
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
@@ -114,39 +95,34 @@ export function fallbackTextGenerationModelSelection(
   },
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
-  // The thread default's custom model wins on its instance; on a custom endpoint or when the
-  // driver's built-in text model is hidden, configured custom models come before the driver default.
+  // The thread default's custom model wins on its instance. A custom endpoint may not serve the
+  // driver default, and a hidden one is unwanted, so there the configured custom models come first.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
     const config = instance?.config as { customModels?: unknown } | undefined;
-    const customEntries = readCustomModelEntries(config?.customModels);
+    const customModels = readCustomModelEntries(config?.customModels).map((entry) => entry.slug);
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
     const threadCustom =
-      threadDefault?.instanceId === instanceId &&
-      customEntries.some((entry) => entry.slug === threadDefault.model)
-        ? threadDefault
-        : undefined;
-    const driverDefaultHidden =
-      options?.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(
+      threadDefault?.instanceId === instanceId && customModels.includes(threadDefault.model)
+        ? [threadDefault]
+        : [];
+    // Custom models stay visible even when listed as hidden, as in the clients.
+    const defaultHidden =
+      options?.providerModelPreferences?.[instanceId]?.hiddenModels.includes(
         driverDefault.model,
-      ) === true && !customEntries.some((entry) => entry.slug === driverDefault.model);
-    if (
-      customEntries.length > 0 &&
-      (options?.preferCustomModels?.(instanceId) === true ||
-        hasConfiguredCustomEndpoint(instance, driver) ||
-        driverDefaultHidden)
-    ) {
-      const otherCustom = customEntries
-        .filter((entry) => entry.slug !== threadCustom?.model)
-        .map((entry) => ({ instanceId, model: entry.slug }));
-      return [
-        ...(threadCustom ? [threadCustom] : []),
-        ...otherCustom,
-        ...(driverDefaultHidden ? [] : [driverDefault]),
-      ];
-    }
-    return threadCustom ? [threadCustom, driverDefault] : [driverDefault];
+      ) === true && !customModels.includes(driverDefault.model);
+    const prefersCustom =
+      customModels.length > 0 &&
+      (defaultHidden ||
+        options?.preferCustomModels?.(instanceId) === true ||
+        hasConfiguredCustomEndpoint(instance));
+    if (!prefersCustom) return [...threadCustom, driverDefault];
+    return [
+      ...threadCustom,
+      ...customModels.map((model) => ({ instanceId, model })),
+      ...(defaultHidden ? [] : [driverDefault]),
+    ];
   };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(

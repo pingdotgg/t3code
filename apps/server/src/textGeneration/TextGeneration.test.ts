@@ -98,6 +98,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted, fallback on a custom endpoint",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -157,7 +158,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState === "exhausted, fallback on a custom endpoint" && instanceId === fallback
+          ? { auth: { status: "authenticated", type: "customEndpoint" } }
+          : {}),
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -187,7 +191,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           config: { customModels: [threadDefault.model] },
         },
       },
-      defaultModelSelection: threadDefault,
+      defaultModelSelection:
+        primaryState === "exhausted, fallback on a custom endpoint" ? selection : threadDefault,
       ...(primaryState === "disabled, fallback disabled for project"
         ? {
             projectSettingsOverrides: {
@@ -242,209 +247,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               model:
                 DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
             }
-          : threadDefault,
+          : primaryState === "exhausted, fallback on a custom endpoint"
+            ? { instanceId: fallback, model: threadDefault.model }
+            : threadDefault,
     ]);
   }),
-);
-
-it.effect(
-  "exhausted primary falls back to a custom-endpoint instance's custom model instead of the built-in driver default",
-  () =>
-    Effect.gen(function* () {
-      const codex = ProviderInstanceId.make("codex");
-      const claude = ProviderInstanceId.make("claudeAgent");
-      const antigravity = ProviderInstanceId.make("antigravity");
-      const calls: ModelSelection[] = [];
-      const makeInstance = (snapshot: ServerProvider): ProviderInstance => ({
-        instanceId: snapshot.instanceId,
-        driverKind: snapshot.driver,
-        continuationIdentity: {
-          driverKind: snapshot.driver,
-          continuationKey: snapshot.instanceId,
-        },
-        displayName: undefined,
-        enabled: true,
-        snapshot: makeStaticSnapshot(snapshot),
-        orchestrationAdapter: makeTestOrchestrationAdapter(snapshot.instanceId, snapshot.driver),
-        textGeneration: makeRecordingTextGeneration(
-          calls,
-          JSON.stringify({ title: "Generated title" }),
-        ),
-      });
-
-      const runWith = (options: {
-        readonly claudeModels: ServerProvider["models"];
-        readonly hideHaiku: boolean;
-      }) =>
-        Effect.gen(function* () {
-          const instances: ProviderInstance[] = [
-            makeInstance({
-              instanceId: codex,
-              driver: ProviderDriverKind.make("codex"),
-              enabled: true,
-              installed: true,
-              status: "ready",
-              auth: { status: "authenticated" },
-              version: null,
-              checkedAt: "1970-01-01T00:00:00Z",
-              models: [],
-              slashCommands: [],
-              skills: [],
-              usageLimits: {
-                checkedAt: "1970-01-01T00:00:00Z",
-                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
-              },
-            }),
-            makeInstance({
-              instanceId: claude,
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: true,
-              installed: true,
-              status: "ready",
-              auth: {
-                status: "authenticated",
-                type: "customEndpoint",
-                label: "Custom API endpoint",
-                endpoint: "https://gateway.example",
-              },
-              version: null,
-              checkedAt: "1970-01-01T00:00:00Z",
-              models: options.claudeModels,
-              slashCommands: [],
-              skills: [],
-            }),
-            makeInstance({
-              instanceId: antigravity,
-              driver: ProviderDriverKind.make("antigravity"),
-              enabled: true,
-              installed: true,
-              status: "ready",
-              auth: { status: "authenticated" },
-              version: null,
-              checkedAt: "1970-01-01T00:00:00Z",
-              models: [],
-              slashCommands: [],
-              skills: [],
-            }),
-          ];
-          const settingsLayer = ServerSettings.layerTest({
-            defaultModelSelection: { instanceId: codex, model: "gpt-6.3-astra" },
-            providerInstances: {
-              [claude]: {
-                driver: ProviderDriverKind.make("claudeAgent"),
-                config: { customModels: ["mimo-v2.6-pro", "mimo-v2.6-flash"] },
-              },
-              [antigravity]: {
-                driver: ProviderDriverKind.make("antigravity"),
-                enabled: true,
-                config: {},
-              },
-            },
-            ...(options.hideHaiku
-              ? {
-                  providerModelPreferences: {
-                    [claude]: { hiddenModels: ["claude-haiku-5-5"], modelOrder: [] },
-                  },
-                }
-              : {}),
-          });
-          const service = yield* TextGeneration.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                layerProviderInstanceRegistry(instances),
-                TextGenerators.layer.pipe(
-                  Layer.provide(
-                    Layer.succeed(
-                      HttpClient.HttpClient,
-                      HttpClient.make(() => Effect.die("unexpected http request")),
-                    ),
-                  ),
-                  Layer.provide(NodeServices.layer),
-                  Layer.provide(NodeCrypto.layer),
-                ),
-                layerEmptySourceControlRegistry,
-                ProviderInstallationGate.layer,
-              ).pipe(Layer.provideMerge(settingsLayer)),
-            ),
-          );
-          yield* service.generateThreadTitle({
-            cwd: "/tmp",
-            message: "hello",
-            linkedContext: "",
-            modelSelection: { instanceId: codex, model: "gpt-6-luna" },
-          });
-        });
-
-      // Custom endpoint with bundled Claude models still picks its configured custom model.
-      yield* runWith({
-        claudeModels: [
-          {
-            slug: "claude-haiku-5-5",
-            name: "Claude Haiku 5.5",
-            isCustom: false,
-            capabilities: null,
-          },
-          { slug: "mimo-v2.6-pro", name: "mimo-v2.6-pro", isCustom: true, capabilities: null },
-          { slug: "mimo-v2.6-flash", name: "mimo-v2.6-flash", isCustom: true, capabilities: null },
-        ],
-        hideHaiku: false,
-      });
-      // When the first custom model cannot generate text, it tries the next custom model.
-      yield* runWith({
-        claudeModels: [
-          {
-            slug: "claude-haiku-5-5",
-            name: "Claude Haiku 5.5",
-            isCustom: false,
-            capabilities: null,
-          },
-          {
-            slug: "mimo-v2.6-pro",
-            name: "mimo-v2.6-pro",
-            isCustom: true,
-            supportsTextGeneration: false,
-            capabilities: null,
-          },
-          { slug: "mimo-v2.6-flash", name: "mimo-v2.6-flash", isCustom: true, capabilities: null },
-        ],
-        hideHaiku: true,
-      });
-      // When all custom models are unusable and Haiku is hidden, fall through to the next provider.
-      yield* runWith({
-        claudeModels: [
-          {
-            slug: "claude-haiku-5-5",
-            name: "Claude Haiku 5.5",
-            isCustom: false,
-            capabilities: null,
-          },
-          {
-            slug: "mimo-v2.6-pro",
-            name: "mimo-v2.6-pro",
-            isCustom: true,
-            supportsTextGeneration: false,
-            capabilities: null,
-          },
-          {
-            slug: "mimo-v2.6-flash",
-            name: "mimo-v2.6-flash",
-            isCustom: true,
-            supportsTextGeneration: false,
-            capabilities: null,
-          },
-        ],
-        hideHaiku: true,
-      });
-
-      expect(calls).toEqual([
-        { instanceId: claude, model: "mimo-v2.6-pro" },
-        { instanceId: claude, model: "mimo-v2.6-flash" },
-        {
-          instanceId: antigravity,
-          model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("antigravity")],
-        },
-      ]);
-    }),
 );
 
 it.effect.each(["openrouter", "opencode"] as const)(
