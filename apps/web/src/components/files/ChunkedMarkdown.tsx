@@ -13,6 +13,13 @@ import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey } from "~/markdown-links";
 import { serverEnvironment } from "~/state/server";
+import {
+  FileSelectionToolbar,
+  resolveVisibleSelectionPlacement,
+  type FileLineSelectionRange,
+  type ResolvedFileSelection,
+} from "./FileSelectionToolbar";
+import type { ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { countLineBreaks } from "./fullFileText";
@@ -217,6 +224,82 @@ function useSelectedRowIndices(container: HTMLElement | null) {
   return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
 }
 
+/** Match text runs in reading order. A passage has a reliable source line only when
+ * walking from both ends agrees, including the context around repeated passages. */
+function markdownSelection(
+  container: HTMLElement | null,
+  text: string,
+): ResolvedFileSelection | null {
+  const selection = container?.ownerDocument.getSelection();
+  if (!container || !selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const range = selection.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer) || !range.toString().trim()) return null;
+  const placement = resolveVisibleSelectionPlacement(
+    container.getBoundingClientRect(),
+    Array.from(range.getClientRects()),
+  );
+  if (!placement) return null;
+
+  const runs: string[] = [];
+  let first = -1;
+  let last = -1;
+  for (const row of container.querySelectorAll("[data-markdown-find-row]")) {
+    const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest('button,svg,style,.sr-only,[aria-hidden="true"]')) continue;
+      for (const match of (node.nodeValue ?? "").matchAll(/[^\r\n]+/g)) {
+        const value = match[0].trim();
+        if (!value) continue;
+        const start = match.index + match[0].indexOf(value);
+        if (
+          range.intersectsNode(node) &&
+          (node !== range.startContainer || range.startOffset < start + value.length) &&
+          (node !== range.endContainer || range.endOffset > start)
+        ) {
+          if (first < 0) first = runs.length;
+          last = runs.length;
+        }
+        runs.push(value);
+      }
+    }
+  }
+  if (first < 0) return null;
+  const locate = (index: number) => {
+    const value = runs[index]!;
+    const earliest = text.indexOf(value);
+    if (earliest < 0) return null;
+    if (text.indexOf(value, earliest + 1) < 0) return earliest;
+    // Only repeated text needs context. Unrelated labels added by the renderer
+    // must not prevent a unique selection elsewhere in the file.
+    let left = 0;
+    for (let i = 0; i < index; i++) {
+      const run = runs[i]!;
+      const offset = text.indexOf(run, left);
+      if (offset < 0) break;
+      left = offset + run.length;
+    }
+    let right = text.length;
+    for (let i = runs.length - 1; i > index; i--) {
+      const run = runs[i]!;
+      const offset = text.lastIndexOf(run, right - run.length);
+      if (offset < 0) break;
+      right = offset;
+    }
+    const offset = text.indexOf(value, left);
+    return offset >= 0 &&
+      offset + value.length <= right &&
+      offset === text.lastIndexOf(value, right - value.length)
+      ? offset
+      : null;
+  };
+  const start = locate(first);
+  const end = first === last ? start : locate(last);
+  if (start === null || end === null || end < start) return null;
+  const startLine = countLineBreaks(text.slice(0, start)) + 1;
+  const endLine = startLine + countLineBreaks(text.slice(start, end));
+  return { range: { startLine, endLine }, placement };
+}
+
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   /** The whole file, which copying all of it copies. */
@@ -228,6 +311,8 @@ export function ChunkedMarkdown(props: {
   readonly relativePath: string;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceMutationId: string | null;
+  readonly onQuoteSelection?: ((selection: ReadOnlySourceQuoteSelection) => void) | undefined;
+  readonly onCommentSelection?: ((range: FileLineSelectionRange) => void) | undefined;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
@@ -413,6 +498,18 @@ export function ChunkedMarkdown(props: {
       }
     >
       {list}
+      {props.onQuoteSelection && (
+        <FileSelectionToolbar
+          container={container}
+          resetKey={text}
+          resolveSelection={() => markdownSelection(container, text)}
+          onQuote={(range) => {
+            props.onQuoteSelection?.({ ...range, contents: text });
+            container?.ownerDocument.getSelection()?.removeAllRanges();
+          }}
+          {...(props.onCommentSelection ? { onComment: props.onCommentSelection } : {})}
+        />
+      )}
     </RenderedMarkdownFind>
   );
 }

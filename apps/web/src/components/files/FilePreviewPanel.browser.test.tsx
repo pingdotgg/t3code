@@ -1759,3 +1759,49 @@ it("saves every file selected in the explorer and carries on past one that fails
   // The second click lands while the first batch is still saving.
   expect(saved).toEqual(["b.txt", "c.txt"]);
 });
+
+it("quotes and comments on rendered Markdown selections", async () => {
+  using _settings = setup();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const contents =
+    "# Request policy\n\nThe default is **30 seconds**.\n\n## Retries\n\nThe default is **30 seconds**.\nRetry once.\n";
+  await using screen = await render(
+    <div style={{ height: 420, width: 650, display: "flex", flexDirection: "column" }}>
+      {markdownPreview(false, contents, "policy.md")}
+    </div>,
+  );
+  const strong = await vi.waitFor(() => {
+    const matches = screen.container.querySelectorAll("strong");
+    expect(matches).toHaveLength(2);
+    return matches[1]!;
+  });
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(strong);
+
+  await screen.getByRole("button", { name: "Quote selection in composer" }).click();
+  const comments = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments;
+  expect(comments()?.at(-1)).toMatchObject({
+    filePath: "policy.md",
+    rangeLabel: "L7",
+    diff: "The default is **30 seconds**.",
+  });
+
+  await userEvent.click(strong);
+  const tail = strong.parentElement!.lastChild!;
+  selection.setBaseAndExtent(tail, tail.textContent!.length, strong.firstChild!, 0);
+  await screen.getByRole("button", { name: "Comment on selection" }).click();
+  const box = screen.getByRole("textbox", { name: "Comment on lines L7 to L8" });
+  await box.fill("Check the retry policy.");
+  await screen.getByRole("button", { name: "Comment", exact: true }).click();
+  expect(comments()?.at(-2)?.rangeLabel).toBe("L7");
+  expect(comments()?.at(-1)).toMatchObject({
+    filePath: "policy.md",
+    rangeLabel: "L7 to L8",
+    text: "Check the retry policy.",
+    diff: "The default is **30 seconds**.\nRetry once.",
+  });
+});
