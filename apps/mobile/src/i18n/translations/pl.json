@@ -4577,6 +4577,9 @@
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " godz."],
   "82e06f1c9780e8ed": [["days"], " d."],
+  "e48dba0e71d104c4": [["minutes", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostała ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
+  "1b43172eb12c288d": [["hours", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostała ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
+  "fcc134741bd4606a": [["days", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostał ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -7472,7 +7475,6 @@
   "4ae5ac137a95b084": "Nie udało się zaktualizować celu",
   "8464aaadfb90bbfd": "Zatrzymaj pracę w tle",
   "21e816caa15266ba": "Uśpione",
-  "c92b6506debbe40f": ["Uśpione, pozostało ", ["time"]],
   "26eefc67379c4b39": "Dokończone",
   "a94e98bb5f6ae323": "Obudzone z uśpienia",
   "4a837115df4980bb": "Budzenie...",

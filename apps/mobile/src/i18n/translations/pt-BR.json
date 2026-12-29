@@ -4265,6 +4265,9 @@
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], "h"],
   "82e06f1c9780e8ed": [["days"], "d"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "one": ["Adiada, falta ", ["remaining"]], "other": ["Adiada, faltam ", ["remaining"]] }]],
+  "1b43172eb12c288d": [["hours", "plural", { "one": ["Adiada, falta ", ["remaining"]], "other": ["Adiada, faltam ", ["remaining"]] }]],
+  "fcc134741bd4606a": [["days", "plural", { "one": ["Adiada, falta ", ["remaining"]], "other": ["Adiada, faltam ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -6956,7 +6959,6 @@
   "4ae5ac137a95b084": "Não foi possível atualizar a meta",
   "8464aaadfb90bbfd": "Parar trabalho em segundo plano",
   "21e816caa15266ba": "Adiada",
-  "c92b6506debbe40f": ["Adiada, faltam ", ["time"]],
   "26eefc67379c4b39": "Concluída",
   "a94e98bb5f6ae323": "Despertada após o adiamento",
   "4a837115df4980bb": "Despertando...",
