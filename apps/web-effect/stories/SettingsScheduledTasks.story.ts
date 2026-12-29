@@ -73,6 +73,29 @@ it.effect("scheduled tasks start from an example, then create, pause and run", (
 );
 
 it.effect(
+  "the gate script example is a Windows command on a Windows server, as apps/web (#67582)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(inPage(HtmlLocator.role("button", { name: "New task" })));
+      yield* play
+        .expect(Locator.text("Runs before each scheduled run", { exact: false }))
+        .toExist();
+      yield* play
+        .expect(Locator.attr("placeholder", "git status --porcelain | findstr ."))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        tasksApp({
+          transport: (host) => {
+            host.descriptor = { ...host.descriptor, platform: { os: "windows", arch: "x64" } };
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
   "switching back to a scheduled task's project keeps its checkout path, as apps/web (#53892)",
   () =>
     Effect.gen(function* () {

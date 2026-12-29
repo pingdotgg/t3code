@@ -169,8 +169,10 @@ export class T3Connect extends Context.Service<
     /** The T3 Chat page where the signed-in user confirms the link. */
     readonly createT3ChatLinkRequest: Effect.Effect<string, T3ConnectRequestError>;
     readonly unlinkT3Chat: Effect.Effect<void, T3ConnectRequestError>;
+    /** Removes the link the user saw (`linkedAt`), never one the machine made since then. */
     readonly deregisterEnvironment: (
       environmentId: EnvironmentId,
+      linkedAt: string,
     ) => Effect.Effect<void, T3ConnectRequestError>;
     readonly unregisterDevice: (deviceId: string) => Effect.Effect<void, T3ConnectRequestError>;
     /** Pending and approved requests from machines joining through `t3 connect --for`. */
@@ -657,11 +659,22 @@ const make = Effect.gen(function* () {
     unlinkT3Chat: withToken("unlink-t3chat", (clerkToken) =>
       relay.unlinkT3Chat({ clerkToken }).pipe(Effect.asVoid),
     ),
-    deregisterEnvironment: Effect.fn("T3Connect.deregisterEnvironment")(function* (environmentId) {
-      yield* withToken("deregister", (clerkToken) =>
-        relay.unlinkEnvironment({ clerkToken, environmentId }),
-      );
-    }),
+    deregisterEnvironment: Effect.fn("T3Connect.deregisterEnvironment")(
+      function* (environmentId, linkedAt) {
+        const { ok } = yield* withToken("deregister", (clerkToken) =>
+          relay.unlinkEnvironment({ clerkToken, environmentId, linkedAt }),
+        );
+        if (!ok) {
+          return yield* new T3ConnectRequestError({
+            operation: "deregister",
+            text: [
+              msg("It was already removed or linked again. Check the updated list and try again."),
+            ],
+            traceId: null,
+          });
+        }
+      },
+    ),
     relayManaged: SubscriptionRef.changes(registry.entries).pipe(
       Stream.map((entries) =>
         [...entries].filter(([, entry]) => hasRelayRoute(entry)).map(([id]) => id),

@@ -99,6 +99,7 @@ const make = Effect.gen(function* () {
                     (answer) => answer.threadModeEnvironments,
                   ),
                   sendModeEnvironments: answers.flatMap((answer) => answer.sendModeEnvironments),
+                  serverOs: Object.assign({}, ...answers.map((answer) => answer.serverOs)),
                   gateScriptEnvironments: answers.flatMap(
                     (answer) => answer.gateScriptEnvironments,
                   ),

@@ -825,7 +825,11 @@ export const AddProjectToMachineDialog = Html.component({
               { preventDefault: true },
             ),
         shown.error
-          ? h.p.class("text-xs text-destructive-foreground").children(shown.error)
+          ? h.p
+              .key("ignored-files-error")
+              .attr("role", "alert")
+              .class("text-xs text-destructive-foreground")
+              .children(shown.error)
           : files.length === 0
             ? h.p
                 .class("text-xs text-muted-foreground")

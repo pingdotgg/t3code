@@ -65,6 +65,13 @@ it.effect("the checkout dialog asks for a reference it can read before it resolv
         Locator.text("Use a pull request URL, checkout command, 123, or #123.", { exact: false }),
       )
       .toExist();
+    // Read out as the reference changes, not as an alert, as apps/web.
+    yield* play
+      .expect(Locator.inside(HtmlLocator.role("dialog"), Locator.attr("aria-live", "polite")))
+      .toHaveText("Use a pull request URL, checkout command, 123, or #123.");
+    yield* play
+      .expect(Locator.inside(HtmlLocator.role("dialog"), HtmlLocator.role("alert")))
+      .toHaveCount(0);
     yield* play.expect(HtmlLocator.role("button", { name: "Local" })).toBeDisabled();
     yield* play.expect(HtmlLocator.role("button", { name: "Worktree" })).toBeDisabled();
     assert.lengthOf((yield* PlayServers).primary.pullRequests.checkouts, 0);

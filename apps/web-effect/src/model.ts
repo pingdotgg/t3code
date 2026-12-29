@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
+  OrchestrationV2MovedFrom,
   OrchestrationV2ThreadHandoff,
   OrchestrationV2UserInputQuestion,
   ThreadGroup,
@@ -199,6 +200,8 @@ export const ThreadItem = Schema.Struct({
   canMoveNow: Schema.optional(Schema.Boolean),
   /** The thread's move to a linked machine, for its composer's notice; absent without one. */
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /** The thread on a linked machine this one continues, if it was moved here. */
+  movedFrom: Schema.optional(OrchestrationV2MovedFrom),
   /** A task a linked environment delegated here; it opens from under its parent there. */
   delegated: Schema.optional(Schema.Boolean),
   /** client-runtime threadAwaitsAdoption: moved here over a limited link, not yet taken over. */
@@ -723,6 +726,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
   ...(shellThreadCanMoveNow(thread) ? { canMoveNow: true } : {}),
   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+  ...(thread.movedFrom === undefined ? {} : { movedFrom: thread.movedFrom }),
   ...(thread.delegatedFrom == null
     ? {}
     : {

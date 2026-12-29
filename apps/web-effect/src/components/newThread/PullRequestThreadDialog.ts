@@ -387,12 +387,13 @@ export const PullRequestThreadDialogNoDeps = Html.component({
               )} URL, checkout command, 123, or #123.`,
             )
           : null;
+    // Validation is read out from its live region, so only a request's failure is an alert.
     const error =
-      validation ??
-      (model.checkoutError?.target === checkoutTarget(props, shown.parsed)
-        ? model.checkoutError.message
-        : null) ??
-      shown.resolutionError;
+      validation !== null
+        ? null
+        : ((model.checkoutError?.target === checkoutTarget(props, shown.parsed)
+            ? model.checkoutError.message
+            : null) ?? shown.resolutionError);
     const pr = shown.resolved;
     const stateTone =
       pr?.state === "merged"
@@ -432,32 +433,43 @@ export const PullRequestThreadDialogNoDeps = Html.component({
               ),
             ),
             Dialog.Panel(h).children(
-              h.label.class("grid gap-1.5").children(
-                h.span
-                  .class("text-xs font-medium text-foreground capitalize")
-                  .children(fieldLabel(m, term)),
-                dialog
-                  .initialFocus(h.input)
-                  .ref(ReferenceInput)
-                  .attr("data-slot", "input")
-                  .attr("type", "text")
-                  .attr(
-                    "placeholder",
-                    m(
-                      msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`,
+              h.div.children(
+                h.label.class("grid gap-1.5").children(
+                  h.span
+                    .class("text-xs font-medium text-foreground capitalize")
+                    .children(fieldLabel(m, term)),
+                  dialog
+                    .initialFocus(h.input)
+                    .ref(ReferenceInput)
+                    .attr("data-slot", "input")
+                    .attr("type", "text")
+                    .attr(
+                      "placeholder",
+                      m(
+                        msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`,
+                      ),
+                    )
+                    .class(inputClass())
+                    .value(model.reference)
+                    .on("input", ({ value }) => Msg.UpdatedReference({ value }))
+                    .on(
+                      "keydown",
+                      ({ key, repeat, composing }): PullRequestThreadDialogMessage | undefined =>
+                        key === "Enter" &&
+                        !repeat &&
+                        !composing &&
+                        !shown.resolving &&
+                        !shown.pending
+                          ? Msg.PressedCheckout({ mode: "worktree" })
+                          : undefined,
+                      { preventDefault: true },
                     ),
-                  )
-                  .class(inputClass())
-                  .value(model.reference)
-                  .on("input", ({ value }) => Msg.UpdatedReference({ value }))
-                  .on(
-                    "keydown",
-                    ({ key, repeat, composing }): PullRequestThreadDialogMessage | undefined =>
-                      key === "Enter" && !repeat && !composing && !shown.resolving && !shown.pending
-                        ? Msg.PressedCheckout({ mode: "worktree" })
-                        : undefined,
-                    { preventDefault: true },
-                  ),
+                ),
+                h.p
+                  .attr("aria-live", "polite")
+                  .attr("aria-atomic", "true")
+                  .class(validation === null ? "sr-only" : "mt-4 text-xs text-destructive")
+                  .children(validation),
               ),
               pr !== null &&
                 h.div.class("rounded-xl border border-border/70 bg-muted/24 p-3").children(
@@ -504,7 +516,8 @@ export const PullRequestThreadDialogNoDeps = Html.component({
                       )}...`,
                     ),
                   ),
-              error !== null && h.p.class("text-xs text-destructive").children(error),
+              error !== null &&
+                h.p.attr("role", "alert").class("text-xs text-destructive").children(error),
             ),
             Dialog.Footer(h).children(
               Button(h, {

@@ -37,6 +37,7 @@ import {
   isProviderCheckoutInvestigationCapable,
 } from "@t3tools/contracts/server";
 import {
+  ExecutionEnvironmentPlatformOs,
   ThreadEnvMode,
   ScopedProjectRef,
   type ScopedThreadRef,
@@ -208,6 +209,8 @@ export const DataScheduledTasks = Schema.Struct({
   threadModeEnvironments: Schema.Array(EnvironmentId),
   /** Environments whose server can steer a running turn with a task's prompt. */
   sendModeEnvironments: Schema.Array(EnvironmentId),
+  /** Each environment's server OS, whose shell runs a task's gate script. */
+  serverOs: Schema.Record(Schema.String, ExecutionEnvironmentPlatformOs),
 });
 export type DataScheduledTasks = typeof DataScheduledTasks.Type;
 
@@ -1146,6 +1149,10 @@ const make = Effect.gen(function* () {
             )
               ? [environmentId]
               : [],
+            serverOs: Option.match(config, {
+              onNone: () => ({}),
+              onSome: (value) => ({ [environmentId]: value.environment.platform.os }),
+            }),
           })),
           Stream.mapError(
             (cause) => new SettingsDataRequestError({ operation: "scheduledTasks", cause }),

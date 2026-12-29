@@ -134,6 +134,48 @@ it.effect(
     ),
 );
 
+it.effect(
+  "Create link offers the addresses the server reports when the desktop has none, as apps/web (#67407)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          Locator.text("Create link", { exact: false }),
+        ),
+      );
+      const linkPage = HtmlLocator.role("dialog", { name: "Pairing link" });
+      yield* play
+        .expect(Locator.inside(linkPage, Locator.text("Reach this machine via", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(
+          Locator.inside(linkPage, Locator.text("http://192.168.1.20:3773/pair", { exact: false })),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/access",
+            primary: {
+              origin: "http://127.0.0.1:3773",
+              serverConfig: {
+                directEndpoints: [
+                  { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773" },
+                  { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773" },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
 it.effect("while broadcasting, other clients' names are hidden and can't be revoked", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

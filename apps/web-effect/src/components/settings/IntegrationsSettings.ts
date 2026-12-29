@@ -452,7 +452,9 @@ const ApprovalCode = (h: H, model: UseInAnotherAppModel, m: M) => {
               ),
           ]
         : h.p.class("text-xs text-muted-foreground").children(m(msg("The code expired."))),
-    model.error ? h.p.class("text-xs text-destructive-foreground").children(model.error) : null,
+    model.error
+      ? h.p.attr("role", "alert").class("text-xs text-destructive-foreground").children(model.error)
+      : null,
   );
 };
 
@@ -647,12 +649,14 @@ const GateScreen = (
               }).children(connecting ? m(msg("Connecting…")) : m(msg("Turn on"))),
               model.operationError
                 ? h.p
+                    .attr("role", "alert")
                     .class("text-xs text-destructive-foreground")
                     .children(resolveMarkedText(model.operationError, m))
                 : null,
               model.tunnelLimit !== null
                 ? h.div.class("space-y-2").children(
                     h.p
+                      .attr("role", "alert")
                       .class("text-sm text-destructive-foreground")
                       .children(m(msg("Your T3 Connect account is out of tunnels."))),
                     Button(h, {
