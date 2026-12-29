@@ -884,6 +884,12 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
+  /** Outline rows: nesting depth of this row's direct group (0 for top-level groups). */
+  groupDepth?: number | undefined;
+  /** Outline rows: whether each ancestor level `0..visualDepth-1` continues below this row. */
+  ancestorContinuationRails?: readonly boolean[] | undefined;
+  /** Outline rows: whether each ancestor level `0..visualDepth-1` contains the active thread. */
+  ancestorActiveRails?: readonly boolean[] | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
@@ -1898,6 +1904,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
+    const groupDepth = outline ? (props.groupDepth ?? 0) : 0;
+    const visualGroupDepth = Math.min(groupDepth, 6);
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
@@ -1921,11 +1929,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       variantAction === "unsnooze"
         ? props.snoozeSupported
         : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+    const nestedOutlineIndent =
+      outline && visualGroupDepth > 0 && props.dragInGroup !== false
+        ? `${20 + visualGroupDepth * 12}px`
+        : undefined;
     return (
       <li
         data-thread-item={threadKey}
         data-sidebar-section={props.section}
+        data-group-depth={groupDepth > 0 ? groupDepth : undefined}
         {...sortableRootProps}
+        style={
+          nestedOutlineIndent !== undefined
+            ? { ...sortableRootProps.style, paddingInlineStart: nestedOutlineIndent }
+            : sortableRootProps.style
+        }
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
@@ -1933,7 +1951,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
+          (props.dragInGroup ?? outline) && nestedOutlineIndent === undefined && "ps-5",
           outline && "relative",
           groupTint &&
             cn(
@@ -1944,22 +1962,44 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         )}
       >
         {outline && props.dragInGroup !== false ? (
-          // One opacity group: the rail and the branch share pixels where they meet, and two
-          // translucent lines add up there. It ends at the row surface.
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              "text-sidebar-foreground",
-              props.activeGroup ? "opacity-40" : "opacity-20",
-            )}
-          >
-            {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 border-s border-current" />
-            )}
-            {/* Meets the middle of the title line at any interface font size. */}
-            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
-          </span>
+          <>
+            {visualGroupDepth > 0
+              ? Array.from({ length: visualGroupDepth }, (_, level) =>
+                  props.ancestorContinuationRails?.[level] ? (
+                    <span
+                      key={level}
+                      aria-hidden
+                      style={{ insetInlineStart: `${12 + level * 12}px` }}
+                      className={cn(
+                        "pointer-events-none absolute -top-px bottom-0 border-s border-current text-sidebar-foreground",
+                        (props.ancestorActiveRails?.[level] ?? false) ? "opacity-40" : "opacity-20",
+                      )}
+                    />
+                  ) : null,
+                )
+              : null}
+            {/* One opacity group: the rail and the branch share pixels where they meet, and two
+                translucent lines add up there. It ends at the row surface. */}
+            <span
+              aria-hidden
+              style={
+                visualGroupDepth > 0
+                  ? { insetInlineStart: `${12 + visualGroupDepth * 12}px` }
+                  : undefined
+              }
+              className={cn(
+                "pointer-events-none absolute -top-px bottom-0 w-2 text-sidebar-foreground",
+                visualGroupDepth === 0 && "start-3",
+                props.activeGroup ? "opacity-40" : "opacity-20",
+              )}
+            >
+              {props.lastInGroup ? null : (
+                <span className="absolute inset-y-0 start-0 border-s border-current" />
+              )}
+              {/* Meets the middle of the title line at any interface font size. */}
+              <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+            </span>
+          </>
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}

@@ -1021,6 +1021,169 @@ describe("Working shelf (beta)", () => {
         // An ungrouped thread stays below every group.
         expect(resolveSidebarDropTarget(listed, "c", top)).toBeNull();
       });
+
+      describe("nested thread groups", () => {
+        const nestedHeading = (
+          group: string,
+          ancestors: readonly string[] = [],
+          opts: { collapsed?: true; hidden?: true } = {},
+        ): SidebarListItem => ({
+          kind: "group",
+          key: `heading:${group}`,
+          section: "active",
+          group,
+          ...(ancestors.length > 0 ? { ancestors } : {}),
+          ...(opts.collapsed ? { collapsed: true } : {}),
+          ...(opts.hidden ? { hidden: true } : {}),
+        });
+        const nestedMember = (
+          key: string,
+          group: string,
+          ancestors: readonly string[] = [],
+          hidden = false,
+        ): SidebarListItem => ({
+          kind: "thread",
+          key,
+          section: "active",
+          group,
+          ...(ancestors.length > 0 ? { ancestors } : {}),
+          ...(hidden ? { hidden: true } : {}),
+        });
+
+        const nestedList: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          marker("pinned-divider"),
+          nestedHeading("rootA"),
+          nestedMember("a1", "rootA"),
+          nestedHeading("childA1", ["rootA"]),
+          nestedHeading("leafA1", ["rootA", "childA1"]),
+          nestedMember("a2", "leafA1", ["rootA", "childA1"]),
+          nestedHeading("childA2", ["rootA"]),
+          nestedMember("a3", "childA2", ["rootA"]),
+          nestedHeading("rootB"),
+          nestedHeading("childB1", ["rootB"]),
+          nestedMember("b1", "childB1", ["rootB"]),
+          nestedMember("b2", "childB1", ["rootB"]),
+          row("loose", "active"),
+          marker("settled-header"),
+        ];
+
+        it("drags a parent group heading as one atomic subtree past a sibling group subtree", () => {
+          // Cannot drop parent onto its own child heading or grandchild thread.
+          expect(
+            resolveSidebarDropTarget(nestedList, "heading:rootA", "heading:childA1"),
+          ).toBeNull();
+          expect(resolveSidebarDropTarget(nestedList, "heading:rootA", "a2")).toBeNull();
+
+          // Dropping rootA onto rootB or inside rootB's child snaps past the entire rootB subtree.
+          for (const overId of ["heading:rootB", "heading:childB1", "b1"]) {
+            const target = resolveSidebarDropTarget(nestedList, "heading:rootA", overId)!;
+            expect(target).not.toBeNull();
+            expect(target.activeOrder).toEqual(["b1", "b2", "a1", "a2", "a3", "loose"]);
+            expect(target.rows).toEqual([
+              "heading:rootB",
+              "heading:childB1",
+              "b1",
+              "b2",
+              "heading:rootA",
+              "a1",
+              "heading:childA1",
+              "heading:leafA1",
+              "a2",
+              "heading:childA2",
+              "a3",
+              "loose",
+            ]);
+            expect(target.bounds).toEqual({ before: "b1", after: null });
+          }
+
+          // Dragging rootB up onto a2 inside rootA snaps before rootA's entire subtree.
+          const upTarget = resolveSidebarDropTarget(nestedList, "heading:rootB", "a2")!;
+          expect(upTarget).not.toBeNull();
+          expect(upTarget.activeOrder).toEqual(["b1", "b2", "a1", "a2", "a3", "loose"]);
+          expect(upTarget.bounds).toEqual({ before: null, after: "a1" });
+        });
+
+        it("reorders sibling subgroups within their parent and blocks moving outside their parent", () => {
+          const down = resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:childA2")!;
+          expect(down).not.toBeNull();
+          expect(down.activeOrder).toEqual(["a1", "a3", "a2", "b1", "b2", "loose"]);
+          expect(down.rows.slice(0, 7)).toEqual([
+            "heading:rootA",
+            "a1",
+            "heading:childA2",
+            "a3",
+            "heading:childA1",
+            "heading:leafA1",
+            "a2",
+          ]);
+
+          const up = resolveSidebarDropTarget(nestedList, "heading:childA2", "heading:childA1")!;
+          expect(up).not.toBeNull();
+          expect(up.activeOrder).toEqual(["a1", "a3", "a2", "b1", "b2", "loose"]);
+
+          // Moving a nested subgroup outside its parent is rejected.
+          expect(
+            resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:rootA"),
+          ).toBeNull();
+          expect(
+            resolveSidebarDropTarget(nestedList, "heading:childA1", "heading:rootB"),
+          ).toBeNull();
+          expect(resolveSidebarDropTarget(nestedList, "heading:childA1", "loose")).toBeNull();
+        });
+
+        it("drops a thread into a subgroup heading or between a parent thread and subgroup", () => {
+          const joinSubgroup = resolveSidebarDropTarget(nestedList, "loose", "b1")!;
+          expect(joinSubgroup.group).toBe("childB1");
+          expect(joinSubgroup.activeOrder).toEqual(["a1", "a2", "a3", "loose", "b1", "b2"]);
+          expect(joinSubgroup.bounds).toEqual({ before: "a1", after: "b1" });
+
+          const joinParent = resolveSidebarDropTarget(nestedList, "loose", "heading:childA1")!;
+          expect(joinParent.group).toBe("rootA");
+          expect(joinParent.activeOrder).toEqual(["a1", "loose", "a2", "a3", "b1", "b2"]);
+        });
+
+        it("skips hidden nested headings and threads when dropping past a collapsed parent", () => {
+          const collapsedNested: readonly SidebarListItem[] = [
+            marker("pinned-divider"),
+            nestedHeading("rootA", [], { collapsed: true }),
+            nestedHeading("childA1", ["rootA"]),
+            nestedMember("activeLeaf", "childA1", ["rootA"], false),
+            nestedMember("hiddenLeaf", "childA1", ["rootA"], true),
+            nestedHeading("childA2", ["rootA"], { hidden: true }),
+            nestedMember("hiddenSibling", "childA2", ["rootA"], true),
+            row("below", "active"),
+          ];
+          const fromTop: readonly SidebarListItem[] = [
+            marker("pinned-divider"),
+            nestedHeading("top"),
+            nestedMember("t1", "top"),
+            ...collapsedNested.slice(1),
+          ];
+          const pastCollapsed = resolveSidebarDropTarget(fromTop, "t1", "activeLeaf")!;
+          expect(pastCollapsed.group).toBeNull();
+          expect(pastCollapsed.activeOrder).toEqual([
+            "activeLeaf",
+            "hiddenLeaf",
+            "hiddenSibling",
+            "t1",
+            "below",
+          ]);
+
+          const ontoCollapsedRoot = resolveSidebarDropTarget(
+            collapsedNested,
+            "below",
+            "heading:rootA",
+          )!;
+          expect(ontoCollapsedRoot.group).toBe("rootA");
+          expect(ontoCollapsedRoot.activeOrder).toEqual([
+            "below",
+            "activeLeaf",
+            "hiddenLeaf",
+            "hiddenSibling",
+          ]);
+        });
+      });
     });
 
     describe("reordering with cached offline configuration", () => {

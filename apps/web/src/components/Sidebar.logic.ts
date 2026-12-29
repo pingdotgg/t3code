@@ -229,6 +229,8 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       /** The thread group this row lists under. */
       readonly group?: string;
+      /** Ancestor group IDs from root down to immediate parent in this section. */
+      readonly ancestors?: readonly string[];
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
     }
@@ -238,7 +240,11 @@ export type SidebarListItem =
       readonly key: string;
       readonly section: SidebarSection;
       readonly group: string;
+      /** Ancestor group IDs from root down to immediate parent in this section. */
+      readonly ancestors?: readonly string[];
       readonly collapsed?: true;
+      /** Hidden because an ancestor group in this section is collapsed. */
+      readonly hidden?: true;
     }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 
@@ -285,14 +291,27 @@ type SidebarDropTarget = {
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group;
-const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
-  item?.kind === "thread" && item.group === group && item.hidden === true;
+const inGroupSubtree = (item: SidebarListItem | undefined, group: string) =>
+  item !== undefined &&
+  item.kind !== "marker" &&
+  (item.group === group || (item.ancestors?.includes(group) ?? false));
+const hiddenInSubtree = (item: SidebarListItem | undefined, group: string) =>
+  item !== undefined &&
+  item.kind !== "marker" &&
+  item.hidden === true &&
+  inGroupSubtree(item, group);
+const itemGroupPath = (item: SidebarListItem | undefined): readonly string[] => {
+  if (!item || item.kind === "marker") return [];
+  if (item.group === undefined) return [];
+  return item.ancestors?.length ? [...item.ancestors, item.group] : [item.group];
+};
+const rootGroupOf = (item: SidebarListItem | undefined): string | undefined =>
+  itemGroupPath(item)[0];
 
 /**
- * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
- * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
- * group. A heading moves with its members, within its section and never into another group.
- * In Active, groups list above ungrouped threads, so a drop across that line returns null.
+ * Where a drag over `overId` puts the dragged row. A thread dropped under a heading or between
+ * members joins that group; a heading moves its entire subtree within its section (and parent if
+ * nested) and never into itself or another group. Active rejects drops across the groups/loose line.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
@@ -306,33 +325,41 @@ export function resolveSidebarDropTarget(
   if (!active || !over || active.kind === "marker") return null;
   if (over.kind === "marker" && over.marker === "attention-header") return null;
   let end = activeIndex + 1;
-  if (active.kind === "group") while (inGroup(items[end], active.group)) end += 1;
+  if (active.kind === "group") {
+    while (inGroupSubtree(items[end], active.group)) end += 1;
+    if (overIndex > activeIndex && overIndex < end) return null;
+  }
   const block = items.slice(activeIndex, end);
   const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
   const down = overIndex > activeIndex;
   let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
   if (!down && over.kind === "marker" && over.marker === "pinned-header") at += 1;
+  const activeAncestors = active.ancestors ?? [];
   const prior = rest[at - 1];
   if (active.kind === "group") {
-    const host = prior?.kind === "marker" ? undefined : prior?.group;
-    if (host !== undefined && inGroup(rest[at], host)) {
-      if (down) while (inGroup(rest[at], host)) at += 1;
-      else {
-        while (inGroup(rest[at - 1], host)) at -= 1;
-        at -= 1;
-      }
+    const host = itemGroupPath(prior).find((id) => !activeAncestors.includes(id));
+    if (host !== undefined && inGroupSubtree(rest[at], host)) {
+      if (down) while (inGroupSubtree(rest[at], host)) at += 1;
+      else while (inGroupSubtree(rest[at - 1], host)) at -= 1;
     }
   } else if (over.kind === "group" && !down) {
     // A collapsed heading takes the drop, whichever member the open thread leaves visible.
-    if (over.collapsed || !inGroup(items[overIndex + 1], over.group)) at += 1;
+    if (over.collapsed || !inGroupSubtree(items[overIndex + 1], over.group)) at += 1;
   } else if (down && over.kind === "thread" && over.group !== undefined) {
     // Below a collapsed group's visible row, the drop lands past the rows it hides.
-    while (hiddenIn(rest[at], over.group)) at += 1;
+    const rootGroup = rootGroupOf(over) ?? over.group;
+    while (hiddenInSubtree(rest[at], rootGroup)) at += 1;
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
   if (section === "attention" || section === "working" || section === "snoozed") return null;
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
+  const before = moved[at - 1];
+  const after = moved[at + block.length];
+  if (active.kind === "group" && activeAncestors.length > 0) {
+    const activeParent = activeAncestors.at(-1)!;
+    if (!inGroupSubtree(before, activeParent)) return null;
+  }
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
   const pinnedRows: string[] = [];
@@ -358,18 +385,18 @@ export function resolveSidebarDropTarget(
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
     else if (currentSection === section) listsGroup = true;
   }
-  const before = moved[at - 1];
-  const after = moved[at + block.length];
   const own = active.kind === "group" ? active.group : (active.group ?? null);
+  const sharedGroupBetweenBeforeAndAfter =
+    before?.kind === "thread" && before.group !== undefined
+      ? itemGroupPath(before).findLast((id) => inGroupSubtree(after, id))
+      : undefined;
   const group =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own
       : before?.kind === "group"
         ? before.group
-        : before?.kind === "thread" &&
-            before.group !== undefined &&
-            (inGroup(after, before.group) || before.group === own)
-          ? before.group
+        : before?.kind === "thread" && before.group !== undefined
+          ? (sharedGroupBetweenBeforeAndAfter ?? (before.group === own ? before.group : null))
           : null;
   const loose = (item: SidebarListItem | undefined) =>
     item?.kind === "thread" && item.group === undefined;
@@ -378,7 +405,7 @@ export function resolveSidebarDropTarget(
     .find((item, index, rest) =>
       item.kind === "marker"
         ? !item.marker.endsWith("-placeholder")
-        : item.kind === "thread" || inGroup(rest[index + 1], item.group),
+        : item.kind === "thread" || inGroupSubtree(rest[index + 1], item.group),
     );
   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
   const crosses =
@@ -386,7 +413,24 @@ export function resolveSidebarDropTarget(
       ? below?.kind === "group" || (below?.kind === "thread" && !loose(below))
       : loose(before);
   if (section === "active" && crosses) return null;
-  // The first member of a row's unit: the row itself, or the first member of its group.
+  const firstThreadInSubtree = (startIndex: number, unitGroup: string): string | null => {
+    let first = startIndex;
+    while (inGroupSubtree(moved[first - 1], unitGroup)) first -= 1;
+    let cursor = first;
+    while (cursor < moved.length && inGroupSubtree(moved[cursor], unitGroup)) {
+      const candidate = moved[cursor]!;
+      if (candidate.kind === "thread") return candidate.key;
+      cursor += 1;
+    }
+    return null;
+  };
+  const activeUnitAncestors =
+    active.kind === "group"
+      ? activeAncestors
+      : before?.kind === "group"
+        ? (before.ancestors ?? [])
+        : [];
+  // The first member of a row's unit: the row itself, or the first member of its group subtree.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
     if (!item) return null;
@@ -400,12 +444,12 @@ export function resolveSidebarDropTarget(
     // In Active, a unit is bounded only by units of its own kind.
     if (section === "active" && loose(item) === (group !== null)) return lead(index + step, step);
     if (loose(item)) return item.key;
-    let first = index;
-    while (inGroup(moved[first - 1], item.group!)) first -= 1;
-    if (item.kind === "group") first += 1;
-    const member = moved[first];
+    const unitGroup = itemGroupPath(item).find((id) => !activeUnitAncestors.includes(id));
+    if (unitGroup === undefined) {
+      return item.kind === "thread" ? item.key : lead(index + step, step);
+    }
     // A heading that lost its only member to this drag has no unit.
-    return inGroup(member, item.group!) ? sidebarListItemId(member!) : lead(index + step, step);
+    return firstThreadInSubtree(index, unitGroup) ?? lead(index + step, step);
   };
   const joins = active.kind === "thread" && group !== null;
   const next = items[activeIndex + 1];
@@ -419,6 +463,26 @@ export function resolveSidebarDropTarget(
       : undefined;
   let top = at;
   if (joins) while (inGroup(moved[top - 1], group)) top -= 1;
+  let beforeHeadingIndex = at - 1;
+  if (joins && before?.kind === "group") {
+    while (beforeHeadingIndex >= 0) {
+      const candidate = moved[beforeHeadingIndex];
+      if (
+        candidate?.kind !== "group" ||
+        (candidate.group !== group && !inGroupSubtree(before, candidate.group))
+      ) {
+        break;
+      }
+      beforeHeadingIndex -= 1;
+    }
+  }
+  const afterBound = joins
+    ? inGroup(after, group)
+      ? sidebarListItemId(after!)
+      : after !== undefined && inGroupSubtree(after, group)
+        ? firstThreadInSubtree(at + block.length, after.kind === "marker" ? group : after.group!)
+        : null
+    : lead(at + block.length, 1);
   return {
     ...(heir === undefined ? {} : { heir }),
     ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
@@ -432,12 +496,10 @@ export function resolveSidebarDropTarget(
       ? {
           bounds: {
             before:
-              joins && before?.kind === "thread" ? before.key : lead(at - (joins ? 2 : 1), -1),
-            after: joins
-              ? inGroup(after, group)
-                ? sidebarListItemId(after!)
-                : null
-              : lead(at + block.length, 1),
+              joins && before?.kind === "thread"
+                ? before.key
+                : lead(joins ? beforeHeadingIndex : at - 1, -1),
+            after: afterBound,
           },
         }
       : {}),

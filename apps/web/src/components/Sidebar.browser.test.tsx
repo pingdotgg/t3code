@@ -40,6 +40,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
+  readEnvironmentThreadGroupsEnabled,
   readThreadShell,
   useProjects,
   useQuietThreadShells,
@@ -47,7 +48,7 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -2061,5 +2062,248 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("sidebar nested thread groups", () => {
+  it("renders 3-level nested groups with aggregate counts, parent-only intermediate groups, and collapse rules", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const proj = project("t3code");
+    const rootRef = { id: "emergency-money", name: "Fatih Emergency Money" };
+    const midRef = { id: "funneling", name: "Funneling" };
+    const leafGroup = {
+      id: "warm-leads",
+      name: "Warm Leads",
+      parents: [rootRef, midRef],
+    };
+    const siblingLeafGroup = {
+      id: "cold-leads",
+      name: "Cold Leads",
+      parents: [rootRef, midRef],
+    };
+
+    const rootDirect = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("root-direct"),
+      title: "Root overview",
+      activeOrderKey: "a",
+      group: rootRef,
+    });
+    const warmLead1 = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("warm-1"),
+      title: "Follow up Sarah",
+      activeOrderKey: "b",
+      group: leafGroup,
+    });
+    const warmLead2 = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("warm-2"),
+      title: "Send deck to Budi",
+      activeOrderKey: "c",
+      group: leafGroup,
+    });
+    const coldLead = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("cold-1"),
+      title: "Cold outreach list",
+      activeOrderKey: "d",
+      group: siblingLeafGroup,
+    });
+
+    const startThread = vi.fn().mockResolvedValue(null);
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([rootDirect, warmLead1, warmLead2, coldLead]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => {
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
+
+    const tree = () => (
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+
+    await using screen = await render(tree());
+
+    const headingBtn = (groupId: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `li:not([aria-hidden="true"]) > button[data-sidebar-row="group:active:${groupId}"]`,
+      );
+
+    await expect.poll(() => headingBtn("emergency-money")).not.toBeNull();
+    await expect.poll(() => headingBtn("funneling")).not.toBeNull();
+    await expect.poll(() => headingBtn("warm-leads")).not.toBeNull();
+    await expect.poll(() => headingBtn("cold-leads")).not.toBeNull();
+
+    // Parent-only intermediate group ("Funneling") has 0 direct threads and aggregate count 3;
+    // root ("Fatih Emergency Money") has aggregate count 4; "Warm Leads" has 2.
+    expect(headingBtn("emergency-money")!.textContent).toContain("Fatih Emergency Money");
+    expect(headingBtn("emergency-money")!.textContent).toContain("4");
+    expect(headingBtn("funneling")!.textContent).toContain("Funneling");
+    expect(headingBtn("funneling")!.textContent).toContain("3");
+    expect(headingBtn("warm-leads")!.textContent).toContain("Warm Leads");
+    expect(headingBtn("warm-leads")!.textContent).toContain("2");
+
+    // Keyboard tree parent wiring connects nested headings to their parent outline.
+    expect(headingBtn("funneling")!.dataset.sidebarParent).toBe("group:active:emergency-money");
+    expect(headingBtn("warm-leads")!.dataset.sidebarParent).toBe("group:active:funneling");
+
+    // Visual DOM order: root -> rootDirect -> Funneling -> Warm Leads -> warm1 -> warm2 -> Cold Leads -> cold1.
+    const rowIds = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]"),
+    ).map((el) => el.dataset.sidebarRow);
+    expect(rowIds.slice(0, 8)).toEqual([
+      "group:active:emergency-money",
+      "local:root-direct",
+      "group:active:funneling",
+      "group:active:warm-leads",
+      "local:warm-1",
+      "local:warm-2",
+      "group:active:cold-leads",
+      "local:cold-1",
+    ]);
+
+    // Parent-only intermediate group's actions menu still offers "New thread in group" and "New subgroup…" using descendant destinations.
+    const funnelingActions = screen.getByRole("button", { name: "Group actions for Funneling" });
+    await userEvent.click(funnelingActions);
+    const newThreadInGroup = page.getByRole("menuitem", { name: "New thread in group" });
+    await expect.element(newThreadInGroup).toBeEnabled();
+    await expect.element(page.getByRole("menuitem", { name: "New subgroup…" })).toBeEnabled();
+    await expect.element(page.getByRole("menuitem", { name: "Edit group" })).toBeEnabled();
+    await userEvent.click(newThreadInGroup);
+    expect(startThread).toHaveBeenCalledWith(
+      { environmentId: proj.environmentId, projectId: proj.id },
+      { group: { id: "funneling", name: "Funneling", parents: [rootRef] } },
+    );
+
+    // Collapsing intermediate child ("Funneling") hides grandchild headings & threads while parent & direct thread stay visible.
+    await userEvent.click(headingBtn("funneling")!);
+    await expect.element(headingBtn("funneling")!).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Root overview")).toBeInTheDocument();
+    expect(headingBtn("warm-leads")).toBeNull();
+    expect(headingBtn("cold-leads")).toBeNull();
+    await expect.element(screen.getByText("Follow up Sarah")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Cold outreach list")).not.toBeInTheDocument();
+
+    // Re-expand Funneling, then collapse root ("Fatih Emergency Money"): all descendants hide.
+    await userEvent.click(headingBtn("funneling")!);
+    await expect.poll(() => headingBtn("warm-leads")).not.toBeNull();
+    await userEvent.click(headingBtn("emergency-money")!);
+    await expect.element(headingBtn("emergency-money")!).toHaveAttribute("aria-expanded", "false");
+    expect(headingBtn("funneling")).toBeNull();
+    expect(headingBtn("warm-leads")).toBeNull();
+    await expect.element(screen.getByText("Root overview")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Follow up Sarah")).not.toBeInTheDocument();
+
+    // When a grandchild thread is the active route thread, collapsing parent keeps that active thread
+    // and its ancestor chain visible while hiding non-active siblings and non-active sibling subgroups.
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(warmLead1.environmentId, warmLead1.id),
+    });
+    await screen.rerender(tree());
+    await expect.element(screen.getByText("Follow up Sarah")).toBeInTheDocument();
+    expect(headingBtn("funneling")).not.toBeNull();
+    expect(headingBtn("warm-leads")).not.toBeNull();
+    expect(headingBtn("cold-leads")).toBeNull();
+    await expect.element(screen.getByText("Send deck to Budi")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Root overview")).not.toBeInTheDocument();
+  });
+
+  it("caps visual indentation beyond depth 6 and shows a compact depth pill", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const proj = project("t3code");
+    const parents = Array.from({ length: 7 }, (_, index) => ({
+      id: `lvl-${index}`,
+      name: `Level ${index}`,
+    }));
+    const deepThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("deep-thread"),
+      title: "Deep task",
+      group: { id: "lvl-7", name: "Level 7", parents },
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([deepThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const pill = screen.getByTestId("sidebar-group-depth-pill");
+    await expect.element(pill).toHaveTextContent("L7");
+    const deepHeadingLi = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="lvl-7"]',
+    )!;
+    const cappedHeadingLi = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="lvl-6"]',
+    )!;
+    expect(deepHeadingLi.style.paddingInlineStart).toBe(cappedHeadingLi.style.paddingInlineStart);
   });
 });
