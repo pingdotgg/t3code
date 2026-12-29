@@ -2,7 +2,7 @@
 # Extracts the enriched-markdown fork's iOS and C++ sources into vendor/enrm for Package.swift, then
 # fetches the tree-sitter runtime and grammars its syntax highlighting compiles, pinned by the fork's
 # grammar-versions.json, and copies apps/mobile's link, file and chip icons into vendor/icons for the
-# link pills. The package is not a pnpm dependency here: it peers on react-native, which this app
+# link icons. The package is not a pnpm dependency here: it peers on react-native, which this app
 # does not have.
 set -euo pipefail
 module="$(cd "$(dirname "$0")/.." && pwd)"

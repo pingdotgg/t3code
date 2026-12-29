@@ -14,7 +14,7 @@ export declare class T3MarkdownView extends View {
   /** Holds back unfinished blocks (a table row still arriving) until they complete. */
   streaming: boolean;
   /**
-   * This document's own link variants (pills, icons) as JSON, tried before the style's. An entry
+   * This document's own link variants (labels, icons) as JSON, tried before the style's. An entry
    * `{ textLinkPattern }` is a regex whose matches in plain text become links to the matched text.
    */
   linksJson: string;

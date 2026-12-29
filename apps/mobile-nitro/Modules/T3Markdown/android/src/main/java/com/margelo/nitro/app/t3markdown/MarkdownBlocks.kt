@@ -222,9 +222,21 @@ private fun CharSequence.plainText(includeImageAlt: Boolean, selection: TextView
   val images = getSpans(0, length, MarkdownImageSpan::class.java)
   val codes = getSpans(0, length, BackgroundColorSpan::class.java)
   val markers = getSpans(0, length, ListMarkerSpan::class.java)
-  if (images.isEmpty() && codes.isEmpty() && markers.isEmpty()) return this
+  val linkLabels = getSpans(0, length, MarkdownLinkLabel::class.java)
+  if (images.isEmpty() && codes.isEmpty() && markers.isEmpty() && linkLabels.isEmpty()) return this
   val label = SpannableStringBuilder(this)
   if (selection != null) Selection.setSelection(label, selection.selectionStart, selection.selectionEnd)
+  // Strip only the layout wrappers; deleting from the builder preserves offsets inside the label.
+  for (linkLabel in linkLabels) {
+    val start = label.getSpanStart(linkLabel)
+    val end = label.getSpanEnd(linkLabel)
+    val shownStart = end - 1 - linkLabel.label.length
+    if (start < 0 || shownStart < start || end > label.length || end <= shownStart) continue
+    val prefix = label.subSequence(start, shownStart).toString()
+    if ((prefix == "\u2068\u2060" || prefix == "\u2068\u2060\uFFFC\u2060") && label[end - 1] == '\u2069') {
+      label.delete(end - 1, end).delete(start, shownStart)
+    }
+  }
   for (marker in markers) label.delete(label.getSpanStart(marker), label.getSpanEnd(marker))
   for (image in images) {
     val alt = if (includeImageAlt) image.alt.trim().ifEmpty { "image" } else ""
@@ -352,9 +364,6 @@ internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
   val line = layout.getLineForVertical(y)
   if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null
   val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-  val pill = spanned.getSpans(offset, offset, MarkdownPillLinkSpan::class.java).firstOrNull()
-    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownPillLinkSpan::class.java).firstOrNull() else null
-  if (pill != null) return pill.url
   return spanned.getSpans(offset, offset, MarkdownLinkSpan::class.java).firstOrNull()?.url
 }
 
