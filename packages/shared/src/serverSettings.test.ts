@@ -85,6 +85,66 @@ describe("fallbackTextGenerationModelSelection", () => {
       fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "cursor"),
     ).toEqual({ instanceId: "cursor", model: "composer-2.5" });
   });
+  it("uses configured custom models when preferred or when the driver default is hidden", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const antigravity = ProviderInstanceId.make("antigravity");
+    const codexDefault = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.3-astra",
+    };
+    const providerInstances = {
+      [claude]: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        config: { customModels: ["mimo-v2.6-pro", "mimo-v2.6-flash"] },
+      },
+    };
+    // First-party instance with an unrelated default still uses the cheap driver default.
+    expect(
+      fallbackTextGenerationModelSelection(
+        providerInstances,
+        (instanceId) => instanceId === claude,
+        { defaultModelSelection: codexDefault },
+      ),
+    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
+    // Custom endpoint prefers its configured custom models even when the thread default is elsewhere.
+    expect(
+      fallbackTextGenerationModelSelection(
+        providerInstances,
+        (instanceId) => instanceId === claude,
+        {
+          defaultModelSelection: codexDefault,
+          preferCustomModels: (instanceId) => instanceId === claude,
+        },
+      ),
+    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
+    // Hiding the built-in text model while custom models exist skips the hidden built-in model.
+    const hiddenPrefs = {
+      [claude]: { hiddenModels: ["claude-haiku-5-5"], modelOrder: [] },
+    };
+    expect(
+      fallbackTextGenerationModelSelection(
+        providerInstances,
+        (instanceId) => instanceId === claude,
+        { defaultModelSelection: codexDefault, providerModelPreferences: hiddenPrefs },
+      ),
+    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
+    // If every custom model is rejected and the built-in default is hidden, fall through to the next driver.
+    expect(
+      fallbackTextGenerationModelSelection(
+        providerInstances,
+        (instanceId, _driver, model) =>
+          instanceId === antigravity || (instanceId === claude && !model.startsWith("mimo-")),
+        { defaultModelSelection: codexDefault, providerModelPreferences: hiddenPrefs },
+      ),
+    ).toEqual({ instanceId: antigravity, model: "antigravity-default" });
+    // First-party instances without custom models keep using the built-in default even when hidden from chat.
+    expect(
+      fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === claude, {
+        defaultModelSelection: codexDefault,
+        providerModelPreferences: hiddenPrefs,
+      }),
+    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
+  });
 });
 
 describe("serverSettings helpers", () => {

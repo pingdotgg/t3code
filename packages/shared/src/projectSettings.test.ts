@@ -138,6 +138,7 @@ describe("resolveProjectSettings", () => {
 
   it("moves text generation off an instance the project turned off", () => {
     const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
       textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
@@ -147,10 +148,26 @@ describe("resolveProjectSettings", () => {
     };
     expect(
       resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection.instanceId,
-    ).toBe(ProviderInstanceId.make("claudeAgent"));
+    ).toBe(claude);
     expect(
       resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
     ).toEqual(settings.textGenerationModelSelection);
+
+    const customClaudeSettings = {
+      ...settings,
+      providerInstances: {
+        [claude]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { customModels: ["mimo-v2.6-pro"] },
+        },
+      },
+      providerModelPreferences: {
+        [claude]: { hiddenModels: ["claude-haiku-5-5"], modelOrder: [] },
+      },
+    };
+    expect(
+      resolveProjectSettings(customClaudeSettings, projectId).settings.textGenerationModelSelection,
+    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
   });
 });
 

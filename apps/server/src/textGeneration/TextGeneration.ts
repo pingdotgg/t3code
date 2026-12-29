@@ -147,7 +147,16 @@ export const make = Effect.gen(function* () {
               !exhaustedUsageWindow(provider, now, model)
             );
           },
-          { defaultModelSelection: settings.defaultModelSelection },
+          {
+            defaultModelSelection: settings.defaultModelSelection,
+            providerModelPreferences: settings.providerModelPreferences,
+            preferCustomModels: (instanceId) => {
+              const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+              return (
+                provider?.auth.type === "customEndpoint" || provider?.auth.endpoint !== undefined
+              );
+            },
+          },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;

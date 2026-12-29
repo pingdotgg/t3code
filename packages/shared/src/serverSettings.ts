@@ -74,21 +74,44 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
-  options?: { readonly defaultModelSelection?: ModelSelection | null },
+  options?: {
+    readonly defaultModelSelection?: ModelSelection | null;
+    readonly providerModelPreferences?: ServerSettings["providerModelPreferences"];
+    readonly preferCustomModels?: (instanceId: ProviderInstanceId) => boolean;
+  },
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
-  // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
+  // The thread default's custom model wins on its instance; on a custom endpoint or when the
+  // driver's built-in text model is hidden, configured custom models come before the driver default.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
     const config = instance?.config as { customModels?: unknown } | undefined;
+    const customEntries = readCustomModelEntries(config?.customModels);
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
-    return threadDefault?.instanceId === instanceId &&
-      readCustomModelEntries(config?.customModels).some(
-        (entry) => entry.slug === threadDefault.model,
-      )
-      ? [threadDefault, driverDefault]
-      : [driverDefault];
+    const threadCustom =
+      threadDefault?.instanceId === instanceId &&
+      customEntries.some((entry) => entry.slug === threadDefault.model)
+        ? threadDefault
+        : undefined;
+    const driverDefaultHidden =
+      options?.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(
+        driverDefault.model,
+      ) === true && !customEntries.some((entry) => entry.slug === driverDefault.model);
+    if (
+      customEntries.length > 0 &&
+      (options?.preferCustomModels?.(instanceId) === true || driverDefaultHidden)
+    ) {
+      const otherCustom = customEntries
+        .filter((entry) => entry.slug !== threadCustom?.model)
+        .map((entry) => ({ instanceId, model: entry.slug }));
+      return [
+        ...(threadCustom ? [threadCustom] : []),
+        ...otherCustom,
+        ...(driverDefaultHidden ? [] : [driverDefault]),
+      ];
+    }
+    return threadCustom ? [threadCustom, driverDefault] : [driverDefault];
   };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
