@@ -27,8 +27,12 @@ export function ColorSheet(props: {
   readonly onClose: () => void;
 }) {
   return (
-    // The lower height, the smallest a sheet can have, just fits the content.
-    <PresentedGroup presentation="formSheet" detents={[0.45, 0.9]} onDismiss={props.onClose}>
+    <PresentedGroup
+      presentation="formSheet"
+      detents={[0.45, 0.9]}
+      fitsContent
+      onDismiss={props.onClose}
+    >
       <SingleScreenStack title={props.title} headerShown>
         <ColorSheetContent {...props} />
       </SingleScreenStack>

@@ -39,7 +39,7 @@ export function ConnectOnboardingScreen() {
   // Saved before dismissing, so a quick sign-out and sign-in cannot outrun the write.
   const dontShowAgain = async () => {
     if (account !== null) await optOutOfConnectOnboarding(account.userId).catch(() => undefined);
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (
