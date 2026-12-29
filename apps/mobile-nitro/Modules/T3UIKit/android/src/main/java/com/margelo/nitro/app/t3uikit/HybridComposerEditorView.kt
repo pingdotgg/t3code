@@ -41,6 +41,13 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val IMAGE_READ_TIMEOUT_MS = 60_000L
 
 class HybridComposerEditorView
 private constructor(
@@ -202,8 +209,8 @@ private constructor(
     editor.onLargeTextPaste = { pastedText ->
       onPasteText?.callAndForget(pastedText, readDocument())
     }
-    editor.onImagePaste = { urls, providerFailed ->
-      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
+    editor.onImagePaste = { urls, loading, providerFailed ->
+      onPasteImages?.callAndForget(urls.toTypedArray(), loading, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -480,7 +487,10 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
+  var onImagePaste: ((List<String>, Boolean, Boolean) -> Unit)? = null
+
+  // Read access to a received payload's images lasts only while the payload is referenced.
+  private val loadingPastes = ArrayList<Any>()
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -501,7 +511,7 @@ class ComposerEditText(context: Context) : EditText(context) {
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
       val clip = payload.clip
-      if (pasteImages(clip)) return@setOnReceiveContentListener null
+      if (pasteImages(clip, payload)) return@setOnReceiveContentListener null
       if (hasTextPasteHandler) {
         val text = (0 until clip.itemCount)
           .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
@@ -663,7 +673,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
-        if (pasteImages(clip)) return true
+        if (pasteImages(clip, clip)) return true
         if (hasTextPasteHandler) {
           val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
           if (shouldInterceptLargeTextPaste(pasted)) {
@@ -689,20 +699,40 @@ class ComposerEditText(context: Context) : EditText(context) {
     return false
   }
 
-  private fun pasteImages(clip: ClipData): Boolean {
+  private fun pasteImages(clip: ClipData, source: Any): Boolean {
     if (!hasImagePasteHandler) return false
-    val urls = ArrayList<String>()
-    var failed = false
+    val images = ArrayList<Pair<Uri, String>>()
     for (i in 0 until clip.itemCount) {
       val uri = clip.getItemAt(i).uri ?: continue
       val mime = context.contentResolver.getType(uri) ?: continue
       if (!mime.startsWith("image/")) continue
-      val url = copyImageUriToTempFile(uri, mime)
-      if (url == null) failed = true else urls.add(url)
+      images.add(uri to mime)
     }
-    if (urls.isEmpty() && !failed) return false
-    onImagePaste?.invoke(urls, failed)
+    if (images.isEmpty()) return false
+    loadingPastes.add(source)
+    onImagePaste?.invoke(emptyList(), true, false)
+    CoroutineScope(Dispatchers.Main).launch {
+      val urls = copyImages(images).filterNotNull()
+      loadingPastes.remove(source)
+      onImagePaste?.invoke(urls, loadingPastes.isNotEmpty(), urls.size != images.size)
+    }
     return true
+  }
+
+  /** Gives up on the images still missing once none has arrived for a whole timeout. */
+  private suspend fun copyImages(images: List<Pair<Uri, String>>): List<String?> {
+    val arrivals = Channel<Pair<Int, String?>>(Channel.UNLIMITED)
+    // A blocked provider read ignores cancellation, so the reads are not children of the wait.
+    val reads = CoroutineScope(Dispatchers.IO)
+    images.forEachIndexed { index, (uri, mime) ->
+      reads.launch { arrivals.send(index to copyImageUriToTempFile(uri, mime)) }
+    }
+    val urls = arrayOfNulls<String>(images.size)
+    for (remaining in images.indices) {
+      val (index, url) = withTimeoutOrNull(IMAGE_READ_TIMEOUT_MS) { arrivals.receive() } ?: break
+      urls[index] = url
+    }
+    return urls.asList()
   }
 
   private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {

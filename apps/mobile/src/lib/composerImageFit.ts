@@ -4,6 +4,7 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
+import { withImageReadTimeout } from "@t3tools/client-runtime/image-read-timeout";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
@@ -80,7 +81,11 @@ async function renderPhotoLoop(
 ): Promise<{ base64: string | undefined; sizeBytes: number; uri: string }> {
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
   const bounds = options?.resize === false ? undefined : decodeBounds;
-  let image = await renderAndRelease(ImageManipulator.manipulate(uri, bounds));
+  // Renders share a queue, so a photo that never loads must not hold the ones behind it.
+  let image = await withImageReadTimeout(
+    renderAndRelease(ImageManipulator.manipulate(uri, bounds)),
+    (late) => late.release(),
+  );
   try {
     // Some native loaders fall back to a full decode when downsampling fails.
     let size = bounds ? fitImageAttachmentSize(image) : null;

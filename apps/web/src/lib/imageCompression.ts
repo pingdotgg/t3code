@@ -3,6 +3,7 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
+import { withImageReadTimeout } from "@t3tools/client-runtime/image-read-timeout";
 import { isHeicImage } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
@@ -35,8 +36,6 @@ export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
-/** A file still in the cloud, or on a network disk that stopped answering, can block a read for good. */
-const IMAGE_READ_TIMEOUT_MS = 60_000;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
 
@@ -58,42 +57,10 @@ export type CompressImageFileResult =
   | { ok: true; file: File; recompressed: boolean; imageSize?: ImageSize }
   | { ok: false; reason: ImageCompressionFailureReason };
 
-const imageArrivals = new WeakMap<File, Promise<boolean>>();
-
-/**
- * Resolves false when the file's first byte does not arrive in time. Call it for every image of a
- * paste up front: they are prepared one by one, and stalled files must time out together.
- */
-export function imageBytesArrive(file: File): Promise<boolean> {
-  let arrival = imageArrivals.get(file);
-  if (!arrival) {
-    arrival = new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), IMAGE_READ_TIMEOUT_MS);
-      const settle = () => {
-        clearTimeout(timer);
-        resolve(true);
-      };
-      // A failed read has settled too; the preparation reports it.
-      file.slice(0, 1).arrayBuffer().then(settle, settle);
-    });
-    imageArrivals.set(file, arrival);
-  }
-  return arrival;
-}
-
-/** The read itself cannot be cancelled, so a preparation that is given up on finishes unused. */
 function unreadableWhenStalled(
-  file: File,
   preparation: Promise<CompressImageFileResult>,
 ): Promise<CompressImageFileResult> {
-  return new Promise((resolve, reject) => {
-    const giveUp = () => resolve({ ok: false, reason: "unreadable" });
-    const timer = setTimeout(giveUp, IMAGE_READ_TIMEOUT_MS);
-    void imageBytesArrive(file).then((arrived) => {
-      if (!arrived) giveUp();
-    });
-    void preparation.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
+  return withImageReadTimeout(preparation).catch(() => ({ ok: false, reason: "unreadable" }));
 }
 
 export function isHeicImageFile(file: Pick<File, "name" | "type">): boolean {
@@ -633,7 +600,7 @@ function prepareHeicImage(file: File, resize = true) {
     resolveThumbnail = resolve;
   });
   const image = heicPreparationQueue
-    .then(() => unreadableWhenStalled(file, convertHeicImage(file, resolveThumbnail, resize)))
+    .then(() => unreadableWhenStalled(convertHeicImage(file, resolveThumbnail, resize)))
     .finally(() => resolveThumbnail(null));
   heicPreparationQueue = image.then(
     () => undefined,
@@ -720,7 +687,7 @@ export async function prepareImageForAttachment(
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
   if (!isHeicImageFile(file)) {
-    return unreadableWhenStalled(file, compressImageToByteLimit(file, maxBytes, { resize }));
+    return unreadableWhenStalled(compressImageToByteLimit(file, maxBytes, { resize }));
   }
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;

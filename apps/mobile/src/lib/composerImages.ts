@@ -2,6 +2,7 @@ import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
+import { withImageReadTimeout } from "@t3tools/client-runtime/image-read-timeout";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -812,7 +813,8 @@ export async function convertPastedImagesToAttachments(input: {
       const file = new File(uri);
       const reportedMimeType = file.type;
       const originalName = input.previewNames?.[index];
-      const previewBase64 = originalName === undefined ? undefined : await file.base64();
+      const previewBase64 =
+        originalName === undefined ? undefined : await withImageReadTimeout(file.base64());
       const sourceMimeType =
         previewBase64 !== undefined
           ? (imageMimeTypeFromBytes(
@@ -828,7 +830,8 @@ export async function convertPastedImagesToAttachments(input: {
         mimeType === sourceMimeType
           ? null
           : await renderPhoto(uri, "jpeg", { resize: input.resizeImages });
-      const pastedBase64 = rendered?.base64 ?? previewBase64 ?? (await file.base64());
+      const pastedBase64 =
+        rendered?.base64 ?? previewBase64 ?? (await withImageReadTimeout(file.base64()));
       const fitted =
         rendered ??
         (await fitComposerImage({
@@ -868,10 +871,9 @@ export async function convertPastedImagesToAttachments(input: {
         : `pasted-image.${extension}`;
       const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
       const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
-      const fileUri = await persistComposerAttachmentFile(
-        sourceUri,
-        name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      const fileUri = await withImageReadTimeout(
+        persistComposerAttachmentFile(sourceUri, name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
+        (late) => void removePersistedComposerAttachmentFile(late),
       );
       attachments.push(
         await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
