@@ -110,7 +110,7 @@ const putBack = Effect.fnUntraced(function* (
     else if (
       type !== "Directory" ||
       existing !== "Directory" ||
-      // A moved subvolume snapshot has its own device; merging its files out throws EXDEV.
+      // Files cannot be renamed out of a Btrfs subvolume, which has its own device number.
       (yield* fileSystem.lstat(source)).dev !== fromDev ||
       !(yield* putBack(source, target))
     )
