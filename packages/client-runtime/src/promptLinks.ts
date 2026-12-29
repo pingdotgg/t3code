@@ -134,6 +134,14 @@ const promptLinkSourceControl: PromptLinkSourceControl = {
 const sshRemoteOf = (identity: RepositoryIdentity): boolean =>
   isSshRemoteUrl((identity.origin ?? identity.locator).remoteUrl ?? "");
 
+/** The web server the checkout's own remote names, which only an HTTP(S) remote does. */
+function remoteAuthorityOf(identity: RepositoryIdentity): string | null {
+  const url = parseUrl((identity.origin ?? identity.locator).remoteUrl ?? "");
+  return url !== null && (url.protocol === "https:" || url.protocol === "http:")
+    ? url.host.toLowerCase()
+    : null;
+}
+
 /**
  * The checkout's own repository on a server that serves its pages and HTTPS clones below a path
  * (`/git/owner/name`). An SSH remote leaves that path out, and so does the repository key; only
@@ -206,10 +214,16 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  const authority = parseUrl(repository.url)?.host.toLowerCase();
+  const linked = parseUrl(repository.url);
+  const authority = linked?.host.toLowerCase();
   const exact = projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
     if (archivedAt != null || identity == null) return false;
-    if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return true;
+    if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) {
+      // Keys carry no port. A link that names one is to that server only, so a checkout whose
+      // remote names another is not it; a link without one may come from a key.
+      const remote = linked?.port ? remoteAuthorityOf(identity) : null;
+      return remote === null || remote === authority;
+    }
     const mounted = mountedRepositoryOf(identity);
     // A known web address names its port, and another port is another server.
     return (
@@ -227,12 +241,16 @@ export function findPromptLinkProjects<
   ) {
     return exact;
   }
-  const linked = `/${canonicalRepositoryPath(repository.path)}`;
+  const linkedPath = `/${canonicalRepositoryPath(repository.path)}`;
   return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
     if (archivedAt != null || identity == null) return false;
-    if (identity.webUrl !== undefined || !sshRemoteOf(identity)) return false;
+    if (!sshRemoteOf(identity)) return false;
     const [host, ...path] = repositoryKey(repositoryGroupingKeyOf(identity)).split("/");
-    return host === repository.host && linked.endsWith(`/${path.join("/")}`);
+    // The web URL is the primary remote's. On another host it says nothing of this server's path.
+    const pathKnown =
+      identity.webUrl !== undefined &&
+      (identity.origin === undefined || identity.canonicalKey.split("/")[0] === host);
+    return !pathKnown && host === repository.host && linkedPath.endsWith(`/${path.join("/")}`);
   });
 }
 

@@ -329,6 +329,24 @@ describe("findPromptLinkProjects", () => {
       expect(findPromptLinkProjects([standard, ported], copied(ported))).toEqual([ported]);
       expect(findPromptLinkProjects([ported, standard], copied(standard))).toEqual([standard]);
       expect(findPromptLinkProjects([ported, overHttps], copied(standard))).toEqual([overHttps]);
+      expect(findPromptLinkProjects([overHttps, ported], copied(ported))).toEqual([ported]);
+      const portedOverHttps = {
+        repositoryIdentity: {
+          ...overHttps.repositoryIdentity,
+          locator: {
+            ...overHttps.repositoryIdentity.locator,
+            remoteUrl: `https://${host}:3000/git/me/app.git`,
+          },
+          webUrl: `https://${host}:3000/git/me/app`,
+        },
+      };
+      expect(findPromptLinkProjects([overHttps, portedOverHttps], copied(ported))).toEqual([
+        portedOverHttps,
+      ]);
+      // A link without a port may come from a key, which has none.
+      expect(findPromptLinkProjects([portedOverHttps], copied(overHttps))).toEqual([
+        portedOverHttps,
+      ]);
       expect(copied(checkout({ origin: ssh("me/app"), login: false })).url).toBe(
         `https://${host}/me/app`,
       );
@@ -346,6 +364,15 @@ describe("findPromptLinkProjects", () => {
       expect(findPromptLinkProjects([elsewhere, rootHttps, unknown], link)).toEqual([unknown]);
       const known = checkout({ origin: ssh("me/app") });
       expect(findPromptLinkProjects([unknown, known], link)).toEqual([known]);
+      // The upstream's web URL, on another server, tells nothing of this server's path.
+      const foreignUpstream = {
+        repositoryIdentity: {
+          ...identity("codeberg.org/team/app"),
+          webUrl: "https://codeberg.org/team/app",
+          origin: { canonicalKey: `${host}/me/app`, remoteUrl: ssh("me/app") },
+        },
+      };
+      expect(findPromptLinkProjects([elsewhere, foreignUpstream], link)).toEqual([foreignUpstream]);
 
       const gitlab = {
         host: "gitlab.com",
