@@ -155,8 +155,9 @@ function useStopPhase(input: {
   }, [stopPhase]);
   const sendClickedAt = useRef<number | null>(null);
   const sendClickGuard = {
-    arm: () => {
-      sendClickedAt.current = Date.now();
+    // A click from the keyboard has no detail and leaves no pointer where Stop appears.
+    arm: (event: { detail: number }) => {
+      if (event.detail > 0) sendClickedAt.current = Date.now();
     },
     // A mouse that left Stop, or a key pressed on it, is not the click that sent the message.
     release: (event: { type: string; pointerType?: string }) => {
@@ -256,7 +257,7 @@ export function CollapsedComposerStopAction({
   });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
-    else sendClickGuard.arm();
+    else sendClickGuard.arm(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -545,7 +546,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
-        sendClickGuard.arm();
+        sendClickGuard.arm(event);
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}

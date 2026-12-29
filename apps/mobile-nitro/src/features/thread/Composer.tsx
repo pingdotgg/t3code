@@ -1249,6 +1249,9 @@ export const Composer = memo(function Composer(props: {
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const sendPressedAt = useRef<number | null>(null);
+  const stopUnlessRepeatingSend = () => {
+    if (!stopPressRepeatsSend(sendPressedAt.current, Date.now())) onStop?.();
+  };
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -1871,14 +1874,12 @@ export const Composer = memo(function Composer(props: {
         <RoundButton
           icon="stop.fill"
           title={m(msg("Stop agent"))}
-          onPress={() => {
-            if (!stopPressRepeatsSend(sendPressedAt.current, Date.now())) onStop();
-          }}
+          onPress={stopUnlessRepeatingSend}
           enabled={canOperate}
           filled
           large={usesLargeControls}
           tone="danger"
-          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
+          menu={canOperate ? <StopOverlay onStop={stopUnlessRepeatingSend} /> : null}
         />
       ) : showResume ? (
         <RoundButton
@@ -1896,7 +1897,8 @@ export const Composer = memo(function Composer(props: {
           enabled={canSend}
           busy={dictation.sendQueued || sendInFlight}
           onSend={(followUp) => {
-            sendPressedAt.current = Date.now();
+            // A tap passes no mode. A menu pick was not pressed where Stop appears.
+            if (followUp === undefined) sendPressedAt.current = Date.now();
             void send(followUp);
           }}
         />

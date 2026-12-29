@@ -1395,7 +1395,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     presentation={sendPresentation}
                     disabled={!canTapSend}
                     onSend={(followUp) => {
-                      sendPressedAt.current = Date.now();
+                      // A tap passes no mode. A menu pick was not pressed where Stop appears.
+                      if (followUp === undefined) sendPressedAt.current = Date.now();
                       void submitDraft(followUp);
                     }}
                   />
