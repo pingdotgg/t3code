@@ -6,6 +6,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PreviewTabId } from "@t3tools/contracts/preview";
 import type { BrowserNavigationTarget } from "@t3tools/contracts/previewAutomation";
 import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -44,7 +45,9 @@ interface NavigationInput {
 const isLoopbackUrl = (url: string) => {
   try {
     const { hostname } = new URL(normalizePreviewUrl(url));
-    return isLoopbackHost(hostname) || hostname.endsWith(".localhost");
+    return (
+      isLoopbackHost(hostname) || isLocalLoopbackHost(hostname) || /\.localhost\.?$/.test(hostname)
+    );
   } catch {
     return false;
   }
