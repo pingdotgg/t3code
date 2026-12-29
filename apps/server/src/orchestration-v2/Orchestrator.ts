@@ -4506,23 +4506,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     const completionId = CommandId.make(`${VOICE_THREAD_TITLE_PREFIX}${run.id}`);
     const replyId = CommandId.make(`${completionId}${VOICE_THREAD_TITLE_REPLY_SUFFIX}`);
+    const last = thread.lastTitleRegeneration;
+    // Outbox rows are pruned after 7 days, so check the recorded rename outcome first.
+    if (
+      (last?.requestId === replyId || last?.requestId === completionId) &&
+      last.status === "renamed"
+    )
+      return;
     const completionEffect = pendingThreadTitleGenerationEffect(completionId, threadId, {
       type: "regenerate",
     });
     const replyEffect = pendingThreadTitleGenerationEffect(replyId, threadId, {
       type: "regenerate",
     });
-    // Wait for an in-flight or successful early attempt, and never rerun a completion attempt.
+    // Wait for an in-flight early attempt, and never rerun a completion attempt.
     if (Option.isSome(yield* effectOutbox.get(completionEffect.id))) return;
     const hasReplyAttempt = Option.isSome(yield* effectOutbox.get(replyEffect.id));
     if (trigger === "reply" && hasReplyAttempt) return;
     if (
       trigger === "completion" &&
       hasReplyAttempt &&
-      !(
-        thread.lastTitleRegeneration?.requestId === replyId &&
-        thread.lastTitleRegeneration.status !== "renamed"
-      )
+      !(last?.requestId === replyId && last.status !== "renamed")
     )
       return;
     const commandId = trigger === "reply" ? replyId : completionId;
