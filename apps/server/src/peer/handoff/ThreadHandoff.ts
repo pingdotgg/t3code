@@ -1299,6 +1299,16 @@ const make = Effect.gen(function* () {
           message: "Only an agent running in a T3 thread can ask to move it.",
         });
       }
+      if (
+        input.environmentId === hereId ||
+        (input.environmentId === undefined && input.projectId !== undefined)
+      ) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message:
+            "This tool only moves threads to another machine; projectId needs that machine's environmentId. To change the project on this machine, tell the user to choose Move to project… from the thread's menu once your turn ends.",
+        });
+      }
       const threadId = scope.thread.threadId;
       const records = yield* threads
         .getThreadRecords(threadId, ["runs"], { runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES })
