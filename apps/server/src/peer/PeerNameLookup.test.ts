@@ -1,8 +1,11 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy.
+// oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy and inspects worker child-process streams.
+import type * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
+import * as NodeStream from "node:stream";
 
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -225,4 +228,179 @@ it("leaves a name to the proxy when the request goes through one", async () => {
     await peers.close();
     await new Promise((resolve) => proxy.close(resolve));
   }
+});
+
+interface FakeWorker {
+  readonly child: NodeChildProcess.ChildProcess;
+  readonly stdin: NodeStream.PassThrough | null;
+  readonly stdout: NodeStream.PassThrough;
+  readonly writes: Array<string>;
+  readonly kill: ReturnType<typeof vi.fn>;
+}
+
+const makeFakeWorker = (options?: {
+  readonly pid?: number;
+  readonly nullStdin?: boolean;
+  readonly failWrite?: boolean;
+}): FakeWorker => {
+  const stdout = new NodeStream.PassThrough();
+  const writes: Array<string> = [];
+  const stdin = options?.nullStdin
+    ? null
+    : new NodeStream.PassThrough({
+        write(chunk, _encoding, callback) {
+          writes.push(String(chunk));
+          if (options?.failWrite) {
+            callback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+            return;
+          }
+          callback();
+        },
+      });
+  const emitter = new NodeEvents.EventEmitter();
+  const kill = vi.fn(() => {
+    (child as { killed: boolean }).killed = true;
+    return true;
+  });
+  const child = Object.assign(emitter, {
+    pid: options?.pid ?? 1001,
+    stdin,
+    stdout,
+    stderr: null,
+    killed: false,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill,
+  }) as unknown as NodeChildProcess.ChildProcess;
+  return { child, stdin, stdout, writes, kill };
+};
+
+const withFakeWorkers = async (
+  workers: ReadonlyArray<FakeWorker>,
+  run: (resolver: ReturnType<typeof PeerNameLookup.makeWorkerResolver>) => Promise<void>,
+  idleTimeoutMs?: number,
+) => {
+  let index = 0;
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "linux",
+    ...(idleTimeoutMs === undefined ? {} : { idleTimeoutMs }),
+    spawn: (() => {
+      const next = workers[index++];
+      if (next === undefined) throw new Error("Unexpected extra worker spawn");
+      return next.child;
+    }) as typeof NodeChildProcess.spawn,
+  });
+  try {
+    await run(resolver);
+  } finally {
+    resolver.close();
+  }
+};
+
+it("ignores stray non-JSON stdout and rejects malformed replies without crashing or hanging", async () => {
+  const fake = makeFakeWorker();
+  await withFakeWorkers([fake], async (resolver) => {
+    const first = resolver.lookup("noise.example", { all: true });
+    const firstId = (JSON.parse(fake.writes[0]!) as { id: number }).id;
+    fake.stdout.write("stray startup banner\nnull\n123\n{}\n");
+    fake.stdout.write(`${JSON.stringify({ id: firstId, addresses: LOOPBACK })}\n`);
+    expect(await first).toEqual(LOOPBACK);
+
+    const badAddresses = resolver.lookup("bad-addresses.example", { all: true });
+    const badAddressesId = (JSON.parse(fake.writes[1]!) as { id: number }).id;
+    fake.stdout.write(`${JSON.stringify({ id: badAddressesId, addresses: null })}\n`);
+    await expect(badAddresses).rejects.toMatchObject({ code: "EAI_AGAIN" });
+
+    const missingFields = resolver.lookup("missing-fields.example", { all: true });
+    const missingFieldsId = (JSON.parse(fake.writes[2]!) as { id: number }).id;
+    fake.stdout.write(`${JSON.stringify({ id: missingFieldsId })}\n`);
+    await expect(missingFields).rejects.toMatchObject({ code: "EAI_AGAIN" });
+
+    const healthy = resolver.lookup("after-malformed.example", { all: true });
+    const healthyId = (JSON.parse(fake.writes[3]!) as { id: number }).id;
+    fake.stdout.write(`${JSON.stringify({ id: healthyId, addresses: LOOPBACK })}\n`);
+    expect(await healthy).toEqual(LOOPBACK);
+  });
+});
+
+it("closes the stdout readline interface when the worker is closed, exits, or idles out", async () => {
+  const first = makeFakeWorker({ pid: 2001 });
+  const second = makeFakeWorker({ pid: 2002 });
+  const third = makeFakeWorker({ pid: 2003 });
+  vi.useFakeTimers();
+  try {
+    await withFakeWorkers(
+      [first, second, third],
+      async (resolver) => {
+        const pending = resolver.lookup("in-flight.example", { all: true });
+        expect(first.stdout.listenerCount("data")).toBeGreaterThan(0);
+
+        resolver.close();
+        await expect(pending).rejects.toMatchObject({ code: "EAI_AGAIN" });
+        expect(first.kill).toHaveBeenCalledTimes(1);
+        expect(first.stdout.listenerCount("data")).toBe(0);
+
+        const afterRestart = resolver.lookup("after-restart.example", { all: true });
+        const secondId = (JSON.parse(second.writes[0]!) as { id: number }).id;
+        expect(second.stdout.listenerCount("data")).toBeGreaterThan(0);
+        second.stdout.write(`${JSON.stringify({ id: secondId, addresses: LOOPBACK })}\n`);
+        expect(await afterRestart).toEqual(LOOPBACK);
+
+        second.child.emit("exit", 0, null);
+        expect(second.stdout.listenerCount("data")).toBe(0);
+
+        const beforeIdle = resolver.lookup("before-idle.example", { all: true });
+        const thirdId = (JSON.parse(third.writes[0]!) as { id: number }).id;
+        third.stdout.write(`${JSON.stringify({ id: thirdId, addresses: LOOPBACK })}\n`);
+        expect(await beforeIdle).toEqual(LOOPBACK);
+
+        vi.advanceTimersByTime(50);
+        expect(resolver.pid()).toBeUndefined();
+        expect(third.stdin!.writableEnded).toBe(true);
+        expect(third.stdout.listenerCount("data")).toBe(0);
+      },
+      50,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("rejects or respawns instead of hanging when worker stdin is null, ended, or fails to write", async () => {
+  const nullStdin = makeFakeWorker({ pid: 3001, nullStdin: true });
+  const endedStdin = makeFakeWorker({ pid: 3002 });
+  const writeFailing = makeFakeWorker({ pid: 3003, failWrite: true });
+  const healthy = makeFakeWorker({ pid: 3004 });
+
+  await withFakeWorkers([nullStdin, endedStdin, writeFailing, healthy], async (resolver) => {
+    await expect(resolver.lookup("null-stdin.example", { all: true })).rejects.toMatchObject({
+      code: "EAI_AGAIN",
+    });
+    expect(nullStdin.kill).toHaveBeenCalledTimes(1);
+    expect(nullStdin.stdout.listenerCount("data")).toBe(0);
+
+    const okFirst = resolver.lookup("before-end.example", { all: true });
+    const okFirstId = (JSON.parse(endedStdin.writes[0]!) as { id: number }).id;
+    endedStdin.stdout.write(`${JSON.stringify({ id: okFirstId, addresses: LOOPBACK })}\n`);
+    expect(await okFirst).toEqual(LOOPBACK);
+
+    // Simulate stdin ending before the worker's exit event arrives; the next lookup respawns.
+    endedStdin.stdin!.end();
+    await expect(resolver.lookup("write-fails.example", { all: true })).rejects.toMatchObject({
+      code: "EAI_AGAIN",
+    });
+    expect(endedStdin.kill).toHaveBeenCalledTimes(1);
+    expect(endedStdin.stdout.listenerCount("data")).toBe(0);
+    expect(writeFailing.kill).toHaveBeenCalledTimes(1);
+    expect(writeFailing.stdout.listenerCount("data")).toBe(0);
+
+    const respawned = resolver.lookup("recovered.example", { all: true });
+    const respawnedId = (JSON.parse(healthy.writes[0]!) as { id: number }).id;
+    healthy.stdout.write(`${JSON.stringify({ id: respawnedId, addresses: LOOPBACK })}\n`);
+    expect(await respawned).toEqual(LOOPBACK);
+    expect(resolver.pid()).toBe(3004);
+  });
 });
