@@ -5,7 +5,10 @@ import {
   issueTrackerBindings,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderName,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   hasSourceControlHostSettings,
   sourceControlItemStatus,
@@ -142,7 +145,7 @@ function SourceControlProviderSettings(props: {
             oneLine
             title={status.line}
             chevron
-            onPress={() => Dialog.alert(definition.label, status.details ?? "")}
+            onPress={() => Dialog.alert(sourceControlProviderName(kind), status.details ?? "")}
           />
         </SettingsSection>
       )}
@@ -196,14 +199,6 @@ function SourceControlProviderSettings(props: {
   );
 }
 
-const useProviderTitle = (kind: SourceControlProviderKind) => {
-  const gt = useGT();
-  return (
-    sourceControlClients.find(kind)?.label ??
-    gt({ context: "settings page of one source control provider" })`Provider`
-  );
-};
-
 /** One forge for everything the Settings filter selects. */
 export function SettingsSourceControlHostRouteScreen({
   route,
@@ -212,7 +207,7 @@ export function SettingsSourceControlHostRouteScreen({
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const [only, ...others] = selectedTargets;
   return (
-    <DetailPage title={useProviderTitle(kind)}>
+    <DetailPage title={sourceControlProviderName(kind)}>
       {only === undefined ? (
         <Unavailable />
       ) : (
@@ -237,7 +232,7 @@ export function SettingsSourceControlProviderRouteScreen({
 }>) {
   const { environmentId, kind } = route.params;
   return (
-    <DetailPage title={useProviderTitle(kind)}>
+    <DetailPage title={sourceControlProviderName(kind)}>
       <SourceControlProviderSettings environmentId={environmentId} kind={kind} />
     </DetailPage>
   );

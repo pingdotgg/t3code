@@ -1,5 +1,5 @@
 import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";
@@ -398,20 +398,12 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="SourceControlHost"
         component={StandardSourceControlHostScreen}
-        options={({ route }) => ({
-          title:
-            sourceControlClients.find(route.params.kind)?.label ??
-            m(msg({ context: "settings page of one source control provider" })`Provider`),
-        })}
+        options={({ route }) => ({ title: sourceControlProviderName(route.params.kind) })}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"
         component={StandardSourceControlProviderScreen}
-        options={({ route }) => ({
-          title:
-            sourceControlClients.find(route.params.kind)?.label ??
-            m(msg({ context: "settings page of one source control provider" })`Provider`),
-        })}
+        options={({ route }) => ({ title: sourceControlProviderName(route.params.kind) })}
       />
       <SettingsStack.Screen
         name="SourceControlCredential"

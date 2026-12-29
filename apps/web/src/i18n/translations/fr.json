@@ -10857,7 +10857,7 @@
   "fa6f16ce77941aee": ["Disponible. ", { "i": 1, "v": "v" }],
   "982a73f38a37a67d": ["Tous les hôtes ", { "i": 1, "v": "v" }, " sont désactivés."],
   "e19f66eb35000cb4": [{ "i": 1, "v": "v" }, " n’est pas authentifié sur ce serveur. Connectez-vous ou configurez des identifiants avec l’outil", " ", { "t": "code", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "sur l’hôte du serveur pour activer les fonctionnalités de demande de modification."],
-  "696344e6437b63f0": ["Impossible de vérifier ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
+  "696344e6437b63f0": ["Could not verify ", { "i": 1, "v": "v" }, ". ", { "i": 2, "v": "v" }],
   "64481e76ed30c67f": "Disponible",
   "59045f37c3c67266": "Bientôt disponible",
   "2f547b15ac52a85e": "Proposer lors de l’ajout ou de la publication d’un projet",

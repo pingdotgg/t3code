@@ -8,6 +8,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   type SourceControlEnvironment,
+  sourceControlHostMatrixRow,
   sourceControlHostRows,
   sourceControlHostStatus,
 } from "./sourceControlHosts.ts";
@@ -51,4 +52,38 @@ it("lists a provider once and names the environment that differs", () => {
   expect(status("me", "me", "work")).toBe("Signed in");
   expect(status("me", null, "me")).toBe("Mixed · not signed in on server");
   expect(status(null, null, "me")).toBe("Mixed · signed in on studio");
+});
+
+it("keeps the two Bitbuckets apart and together when an older server knows only one", () => {
+  const [old, current] = ["old", "current"].map(environment);
+  const listing = (...kinds: ReadonlyArray<readonly [kind: string, label: string]>) =>
+    AsyncResult.success({
+      versionControlSystems: [],
+      sourceControlProviders: kinds.map(([kind, label]) => ({
+        kind,
+        label,
+        status: "available",
+        auth: { status: "unauthenticated", account: Option.none() },
+      })),
+    } as unknown as SourceControlDiscoveryResult);
+  const rows = sourceControlHostRows(
+    [old!, current!],
+    new Map([
+      [
+        old!.environmentId,
+        listing(["custom", "Custom"], ["bitbucket", "Bitbucket"], ["azure-devops", "Azure DevOps"]),
+      ],
+      [current!.environmentId, listing(["bitbucket-data-center", "Bitbucket Data Center"])],
+    ]),
+  );
+  expect(rows.map(({ label }) => label)).toEqual([
+    "Bitbucket Cloud",
+    "Bitbucket Data Center",
+    "Azure DevOps",
+    "Custom",
+  ]);
+  expect(sourceControlHostMatrixRow(rows[1]!).grid).toEqual({
+    name: "Bitbucket",
+    detail: "Data Center",
+  });
 });

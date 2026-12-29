@@ -21,6 +21,7 @@ import { isSourceControlProviderOffered } from "./operations/projects.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import {
   readHostCredentialSettings,
+  sourceControlProviderName,
   sourceControlClients,
   sourceControlProviderSummary,
 } from "./sourceControlClients.ts";
@@ -111,9 +112,14 @@ export function sourceControlHostRows(
   const labels = new Map(
     read.flatMap(({ items }) => items.map(({ kind, label }) => [kind, label] as const)),
   );
-  return [...labels].map(([kind, label]) => ({
+  // Servers list only the forges they know, so the first one's order can't place the others.
+  const known = sourceControlClients.definitions.map(({ kind }) => kind);
+  const order = (kind: SourceControlProviderKind) =>
+    known.includes(kind) ? known.indexOf(kind) : known.length;
+  const rows = [...labels].sort(([left], [right]) => order(left) - order(right));
+  return rows.map(([kind, label]) => ({
     kind,
-    label,
+    label: sourceControlProviderName(kind, label),
     cells: read.map(({ environment, discovery, items }) =>
       hostCell(
         environment,
@@ -151,14 +157,16 @@ export function sourceControlItemStatus(
   const definition = sourceControlClients.find(item.kind);
   const detail = Option.getOrNull(item.auth.detail);
   const details =
-    cell.state === "signed-out" && definition?.settings !== undefined
+    cell.state === "signed-out" && definition !== undefined && !definition.credentials
       ? // Before anything is saved, the server only says to fill in the fields on this same page.
         sourceControlCredentials(settings, definition, resolve).some(isCredentialSet)
         ? detail
         : null
       : cell.state === "ready" && detail === null
         ? null
-        : sourceControlProviderSummary(item, resolve);
+        : cell.state === "signed-out" && detail !== null
+          ? detail
+          : sourceControlProviderSummary(item, resolve);
   return {
     line: [Option.getOrNull(item.version), sourceControlHostState(cell, resolve)]
       .filter(Boolean)
@@ -187,11 +195,15 @@ export function sourceControlHostMatrixRow({ kind, label, cells }: SourceControl
         return { kind: "unknown", failed: false };
     }
   };
-  return reportedMatrixRow(
+  const row = reportedMatrixRow(
     kind,
     label,
     cells.map(({ environment, state }) => ({ environment, state: matrixStateOf(state) })),
   );
+  const edition = sourceControlClients.find(kind)?.edition;
+  return edition === undefined
+    ? row
+    : { ...row, grid: { name: label.slice(0, -edition.length).trim(), detail: edition } };
 }
 
 /** How a forge is doing, in one line: the same everywhere, or where it differs. */

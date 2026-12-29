@@ -19,6 +19,7 @@ import {
   sourceControlClients,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
+  sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
@@ -200,7 +201,7 @@ function SourceControlProviderSettings(props: {
             oneLine
             title={status.line}
             chevron
-            onPress={() => void showAlert(definition.label, status.details ?? "")}
+            onPress={() => void showAlert(sourceControlProviderName(kind), status.details ?? "")}
           />
         </GroupedSection>
       )}
