@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build",
+    "build": "MIMALLOC_ALLOW_THP=0 vp build",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --passWithNoTests",
     "i18n:generate": "gt generate && node scripts/i18n-seed-from-web.ts"
