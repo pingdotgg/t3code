@@ -19,6 +19,7 @@ import {
   type ComputerElement,
   type ComputerEvent,
   type ComputerInputEvent,
+  type ComputerKeyModifier,
   type ComputerStateSnapshot,
   type ComputerWindow,
   formatCleanAppName,
@@ -123,7 +124,69 @@ const TEXT_NAVIGATION_KEYS = new Set([
   "home",
   "end",
 ]);
-const DELETE_KEYS = new Set(["backspace", "delete", "del", "forwarddelete", "forward_delete"]);
+const DELETE_KEYS = new Set(["backspace", "delete", "del", "forwarddelete", "fwddelete"]);
+// Any other named key (Super, Launchpad, volume, a raw keysym) can act outside the app's window.
+const IN_WINDOW_KEYS = new Set([
+  ...TEXT_NAVIGATION_KEYS,
+  ...DELETE_KEYS,
+  "leftarrow",
+  "rightarrow",
+  "uparrow",
+  "downarrow",
+  "insert",
+  "ins",
+  "pageup",
+  "pgup",
+  "pagedown",
+  "pgdn",
+  "pgdown",
+  "pagedn",
+  "return",
+  "enter",
+  "tab",
+  "escape",
+  "esc",
+  "space",
+  "spacebar",
+  "shift",
+  "ctrl",
+  "control",
+  "alt",
+  "option",
+]);
+const KEY_MODIFIERS: Readonly<Record<string, ComputerKeyModifier>> = {
+  cmd: "cmd",
+  command: "cmd",
+  super: "cmd",
+  meta: "cmd",
+  win: "cmd",
+  windows: "cmd",
+  ctrl: "ctrl",
+  control: "ctrl",
+  alt: "alt",
+  option: "alt",
+  shift: "shift",
+};
+
+/**
+ * Splits a key such as "cmd+q", which the driver would split itself after the approval, so that the
+ * approval sees the same key and modifiers. Null when a part before the key is not a modifier.
+ */
+export const parseKeyPress = (
+  key: string,
+  modifiers: ReadonlyArray<ComputerKeyModifier> = [],
+): { readonly key: string; readonly modifiers: ReadonlyArray<ComputerKeyModifier> } | null => {
+  const parts = key.split("+").map((part) => part.trim());
+  const last = parts.pop()!;
+  const held = new Set(modifiers);
+  for (const part of parts) {
+    if (part.length === 0) continue;
+    const modifier = KEY_MODIFIERS[part.toLowerCase()];
+    if (modifier === undefined) return null;
+    held.add(modifier);
+  }
+  return { key: last.length > 0 ? last : "+", modifiers: [...held] };
+};
 
 const FILE_MANAGER_RE =
   /^(?:com\.apple\.finder|finder|(?:windows |file )?explorer(?:\.exe)?|(?:org\.gnome\.)?nautilus|(?:org\.kde\.)?dolphin|thunar|nemo|caja|pcmanfm(?:-qt)?|files)$/i;
@@ -136,8 +199,10 @@ export const isFullAccessKey = (
   modifiers: ReadonlyArray<string> = [],
   inFileManager = false,
 ): boolean => {
-  const name = key.trim().toLowerCase();
+  const lower = key.trim().toLowerCase();
+  const name = lower.length > 1 ? lower.replace(/[\s_-]/g, "") : lower;
   const held = new Set(modifiers.filter((modifier) => modifier !== "shift"));
+  if ([...name].length > 1 && !IN_WINDOW_KEYS.has(name) && !/^f\d{1,2}$/.test(name)) return true;
   // These delete the selected item in many apps, such as a file in Finder or a message in Mail.
   // A plain Backspace stays an edit: a file manager needs it to rename.
   if (DELETE_KEYS.has(name)) {
@@ -3045,8 +3110,21 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           detail: `Provide between 1 and ${MAX_BATCH_ACTIONS} actions per batch.`,
         });
       }
+      const actions: Array<ComputerActionItem> = [];
       for (let i = 0; i < options.actions.length; i++) {
         const action = options.actions[i]!;
+        if (action.kind === "key") {
+          const press = parseKeyPress(action.key, action.modifiers);
+          if (press === null) {
+            return yield* new ComputerControlError({
+              code: "invalid-input",
+              detail: `Action ${i} (key) has an unknown modifier in '${action.key}'. Use one key, with modifiers from cmd, ctrl, alt and shift.`,
+            });
+          }
+          actions.push({ ...action, ...press });
+        } else {
+          actions.push(action);
+        }
         if (
           action.kind === "click" &&
           action.ref === undefined &&
@@ -3100,7 +3178,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       };
       // Typing without a target goes where the batch last clicked.
       let onPassword = false;
-      const steps = options.actions.map((action) => {
+      const steps = actions.map((action) => {
         const targeted =
           ("ref" in action && action.ref !== undefined) ||
           ("x" in action && action.x !== undefined);
@@ -3136,7 +3214,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
       // A drop acts on the target window's app too, so that app needs its own approval.
       const dropWindows = new Map<string, ComputerWindow>();
-      for (const action of options.actions) {
+      for (const action of actions) {
         if (action.kind !== "drag" || action.toWindowId === undefined) continue;
         if (action.toWindowId === win?.windowId || dropWindows.has(action.toWindowId)) continue;
         if (win === undefined || deliveryMode !== "foreground") {
@@ -3364,7 +3442,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           // The window in front before this batch raised another one, to put back afterwards.
           let userWindow: ComputerWindow | undefined;
 
-          for (let i = 0; i < options.actions.length; i++) {
+          for (let i = 0; i < actions.length; i++) {
             const remoteErr = yield* assertRemoteAllowed(caller).pipe(Effect.result);
             if (remoteErr._tag === "Failure") {
               failedIndex = i;
@@ -3377,7 +3455,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
               errorDetail = preErr.detail;
               break;
             }
-            const action = options.actions[i]!;
+            const action = actions[i]!;
             if (action.kind === "wait") {
               let interrupted: ComputerControlError | null = null;
               for (let left = action.ms; left > 0 && interrupted === null; left -= WAIT_STEP_MS) {
@@ -3559,7 +3637,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             // The macOS driver waits up to 300 ms after each input to report new windows; only the
             // batch's last action needs that. Linux and Windows drivers reject the argument.
             const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
-            const settle = i < options.actions.length - 1 ? noWait : {};
+            const settle = i < actions.length - 1 ? noWait : {};
             const stepResult = yield* withDriverClient(
               async (client, signal) => {
                 // Return says nothing about whether the text before it arrived.
@@ -3733,7 +3811,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             completedCount += 1;
             // A plain click on an already selected item clears the rest of the selection only after the
             // double-click delay (Finder), which would undo a modified click sent before then.
-            const next = options.actions[i + 1];
+            const next = actions[i + 1];
             if (action.kind === "click" && next?.kind === "click" && !!next.modifiers?.length) {
               if (!action.modifiers?.length) yield* Effect.sleep("500 millis");
             }
@@ -3768,7 +3846,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             target: targetName,
             targetLabel,
             tool: "computer_act",
-            summary: `${summary} (${completedCount}/${options.actions.length})`,
+            summary: `${summary} (${completedCount}/${actions.length})`,
             tier,
             ...(grantId !== undefined ? { grantId } : {}),
             ok: failedIndex === undefined,

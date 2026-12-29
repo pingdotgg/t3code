@@ -38,6 +38,7 @@ import {
   filterUserFacingApps,
   isFullAccessKey,
   isLikelyBrowserAppName,
+  parseKeyPress,
   type ComputerCallerContext,
   type ComputerDriverClient,
   make,
@@ -932,6 +933,8 @@ describe("isFullAccessKey", () => {
       ["backspace", ["alt"]],
       ["Return", []],
       ["A", ["shift"]],
+      ["Page_Down", []],
+      ["F5", []],
     ] as const;
     const full = [
       ["q", ["cmd"]],
@@ -943,6 +946,12 @@ describe("isFullAccessKey", () => {
       ["left", ["ctrl"]],
       ["F4", ["alt"]],
       ["escape", ["cmd", "alt"]],
+      ["Super", []],
+      ["Meta", []],
+      ["Win", []],
+      ["Super_L", []],
+      ["keysym:0xffeb", []],
+      ["forward-delete", ["cmd"]],
     ] as const;
     for (const [key, modifiers] of act) expect(isFullAccessKey(key, modifiers)).toBe(false);
     for (const [key, modifiers] of full) expect(isFullAccessKey(key, modifiers)).toBe(true);
@@ -950,6 +959,25 @@ describe("isFullAccessKey", () => {
     expect(isFullAccessKey("Delete", [], true)).toBe(true);
     expect(isFullAccessKey("Delete", ["shift"], true)).toBe(true);
     expect(isFullAccessKey("BackSpace", [], true)).toBe(false);
+  });
+
+  it("reads modifiers out of the key as the driver does", () => {
+    for (const [key, modifiers, expected] of [
+      ["cmd+q", [], ["q", ["cmd"]]],
+      [" Command + Q ", [], ["Q", ["cmd"]]],
+      ["meta+shift+option+control+Delete", [], ["Delete", ["cmd", "shift", "alt", "ctrl"]]],
+      ["win+cmd+r", ["cmd"], ["r", ["cmd"]]],
+      ["+super+l", [], ["l", ["cmd"]]],
+      ["ctrl++", [], ["+", ["ctrl"]]],
+      ["+", ["cmd"], ["+", ["cmd"]]],
+      ["ctrl+super", [], ["super", ["ctrl"]]],
+    ] as const) {
+      expect(parseKeyPress(key, modifiers), key).toEqual({
+        key: expected[0],
+        modifiers: expected[1],
+      });
+    }
+    expect(parseKeyPress("hyper+q")).toBeNull();
   });
 });
 
@@ -1226,6 +1254,7 @@ describe("ComputerControlService with a fake driver", () => {
         ],
         [{ kind: "type", text: "secret", x: 20, y: 15 }],
         [{ kind: "key", key: "backspace", modifiers: ["cmd"] }],
+        [{ kind: "key", key: "Command+q" }],
         [{ kind: "type", text: "note" }],
       ] as const;
       t.asked.length = 0;
@@ -1235,8 +1264,10 @@ describe("ComputerControlService with a fake driver", () => {
         "full: click → type into a password field in Notes",
         "full: type into a password field in Notes",
         "full: press cmd+backspace in Notes",
+        "full: press cmd+q in Notes",
         "act: type in Notes",
       ]);
+      expect(t.calls.find(([, { key }]) => key === "q")?.[1]).toMatchObject({ modifiers: ["cmd"] });
     }).pipe(Effect.provide(layerDriver)),
   );
 
