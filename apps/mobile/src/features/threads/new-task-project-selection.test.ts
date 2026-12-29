@@ -116,6 +116,30 @@ describe("resolveEnvironmentProjectMatch", () => {
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
   });
+
+  it("keeps the folder of the repository on the target machine", () => {
+    const repositoryKey = "github.com/t3tools/t3code";
+    const at = (id: string, environmentId: string, rootPath: string, folder: string) => {
+      const project = makeProject(id, environmentId, {
+        repositoryKey,
+        workspaceRoot: `${rootPath}${folder}`,
+      });
+      return { ...project, repositoryIdentity: { ...project.repositoryIdentity!, rootPath } };
+    };
+    const root = at("root", "server", "/srv/t3code", "");
+    const web = at("web", "server", "/srv/t3code", "/apps/web");
+
+    expect(
+      resolveEnvironmentProjectMatch([root, web], at("mine", "mac", "/work/t3code", "/apps/web")),
+    ).toBe(web);
+    expect(resolveEnvironmentProjectMatch([web, root], at("mine", "mac", "/work/t3code", ""))).toBe(
+      root,
+    );
+    // Without that folder on the target, the repository's first project is still the match.
+    expect(
+      resolveEnvironmentProjectMatch([root], at("mine", "mac", "/work/t3code", "/apps/web")),
+    ).toBe(root);
+  });
 });
 
 describe("resolveDraftProjectSelection", () => {

@@ -11,6 +11,7 @@ import {
   OrchestrationMessageContext,
   type ComposerContextRecord,
 } from "@t3tools/contracts/composerContext";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
@@ -26,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -33,8 +35,8 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
- * chips name, kept as a file beside the environment caches so a draft survives leaving the thread
- * and relaunching. Attachments stay in `composerAttachments.ts`, except a new chat's, which are
+ * chips name, kept as a documents file so a draft survives leaving the thread, relaunching and the
+ * OS purging the cache. Attachments stay in `composerAttachments.ts`, except a new chat's, which are
  * saved with its picks so the unsent thread reopens whole after a relaunch.
  */
 const DRAFTS_FILE = "composer-drafts.json";
@@ -49,10 +51,11 @@ const NewChat = Schema.Struct({
   startFromOrigin: Schema.NullOr(Schema.Boolean),
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
+  group: Schema.optionalKey(ThreadGroup),
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,
-// whose copies live in the same cache directory as this file.
+// whose copies live in the cache directory.
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
@@ -138,8 +141,7 @@ function mergeNewChatPicks(
 }
 
 function load() {
-  loading ??= t3Platform()
-    .readCacheFile(DRAFTS_FILE)
+  loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
@@ -219,7 +221,7 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeCacheFile(
+      return t3Platform().writeDocumentFile(
         DRAFTS_FILE,
         encodeDocument({
           version: 1,
