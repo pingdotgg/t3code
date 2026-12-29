@@ -96,6 +96,7 @@ import { useComposerMenuProps } from "./chat/composerEventScope";
 import { cn } from "~/lib/utils";
 
 import { observeResize } from "~/lib/observeResize";
+import { isElementOfAnyWindow, isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
 
@@ -580,24 +581,29 @@ const COMPOSER_CONTEXT_LABEL_SELECTOR = "[data-composer-label]";
 
 /** A hidden or squeezed label's scrollWidth loses its tail, causing label/icon flapping. */
 function labelTextWidth(label: HTMLElement, range: Range): number {
-  const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+  const ownerDocument = label.ownerDocument;
+  const ownerWindow = ownerDocument.defaultView ?? window;
+  const walker = ownerDocument.createTreeWalker(label, NodeFilter.SHOW_TEXT);
   let width = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     range.selectNodeContents(node);
     width += range.getBoundingClientRect().width;
   }
   const motion = label.querySelector<HTMLElement>("[data-composer-label-motion]");
-  const maxWidth = motion ? Number.parseFloat(getComputedStyle(motion).maxWidth) : Number.NaN;
+  const maxWidth = motion
+    ? Number.parseFloat(ownerWindow.getComputedStyle(motion).maxWidth)
+    : Number.NaN;
   return Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
 }
 
 function animateLabelWidths(
   previousRects: ReadonlyMap<HTMLElement, DOMRect>,
   animations: Map<HTMLElement, Animation>,
+  ownerWindow: Window,
 ) {
   for (const animation of animations.values()) animation.cancel();
   animations.clear();
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (ownerWindow.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
   for (const [label, previousRect] of previousRects) {
     if (!label.isConnected) continue;
@@ -639,6 +645,7 @@ function useLabelsOverflow(): readonly [
 
   const attach = (current: HTMLDivElement | null) => {
     if (!current) return;
+    const ownerDocument = current.ownerDocument;
     const labelAnimations = new Map<HTMLElement, Animation>();
 
     const measure = () => {
@@ -646,19 +653,20 @@ function useLabelsOverflow(): readonly [
       const compact = current.hasAttribute("data-compact");
       const stripWidth = current.clientWidth;
       if (stripWidth === 0) return;
-      const stripStyle = getComputedStyle(current);
+      const ownerWindow = ownerDocument.defaultView ?? window;
+      const stripStyle = ownerWindow.getComputedStyle(current);
       const available =
         stripWidth -
         (Number.parseFloat(stripStyle.paddingInlineStart) || 0) -
         (Number.parseFloat(stripStyle.paddingInlineEnd) || 0);
       const contentWidth = (parent: Element): number => {
-        const gap = Number.parseFloat(getComputedStyle(parent).columnGap) || 0;
+        const gap = Number.parseFloat(ownerWindow.getComputedStyle(parent).columnGap) || 0;
         let width = 0;
         let counted = 0;
         for (const child of parent.children) {
-          if (!(child instanceof HTMLElement)) continue;
+          if (!isHTMLElementOfAnyWindow(child)) continue;
           if (child.offsetWidth === 0) continue;
-          const style = getComputedStyle(child);
+          const style = ownerWindow.getComputedStyle(child);
           const position = style.position;
           if (position === "absolute" || position === "fixed") continue;
           width +=
@@ -673,14 +681,14 @@ function useLabelsOverflow(): readonly [
       let needed = 0;
       let groups = 0;
       for (const child of current.children) {
-        if (!(child instanceof HTMLElement)) continue;
+        if (!isHTMLElementOfAnyWindow(child)) continue;
         const width = contentWidth(child);
         if (width <= 1) continue;
         groups += 1;
         needed += width;
       }
       needed += stripGap * Math.max(0, groups - 1);
-      const range = document.createRange();
+      const range = ownerDocument.createRange();
       for (const label of current.querySelectorAll<HTMLElement>("[data-composer-label]")) {
         needed += Math.max(0, labelTextWidth(label, range) - label.getBoundingClientRect().width);
       }
@@ -696,7 +704,7 @@ function useLabelsOverflow(): readonly [
         ),
       );
       flushSync(() => setOverflows(nextOverflows));
-      animateLabelWidths(previousRects, labelAnimations);
+      animateLabelWidths(previousRects, labelAnimations, ownerWindow);
     };
 
     let stopResize = () => {};
@@ -717,17 +725,18 @@ function useLabelsOverflow(): readonly [
     // can change the observed set; re-subscribing delivers a measure itself.
     const mutations = new MutationObserver((records) => {
       const elementsChanged = records.some((record) =>
-        [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element),
+        [...record.addedNodes, ...record.removedNodes].some(isElementOfAnyWindow),
       );
       if (elementsChanged) observeSizes();
       else measure();
     });
     mutations.observe(current, { childList: true, characterData: true, subtree: true });
-    document.fonts.addEventListener("loadingdone", measure);
+    const fonts = ownerDocument.fonts;
+    fonts?.addEventListener("loadingdone", measure);
     return () => {
       stopResize();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      fonts?.removeEventListener("loadingdone", measure);
       for (const animation of labelAnimations.values()) animation.cancel();
     };
   };
