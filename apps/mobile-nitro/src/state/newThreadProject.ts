@@ -80,7 +80,10 @@ interface NewChatSeed {
   readonly projectId: EnvironmentProject["id"] | null;
 }
 
-/** `seed`, moved to another machine when the project the draft would open on has no provider. */
+/**
+ * `seed`, with an archived or missing project dropped in favor of the environment's fallback,
+ * moved to another machine when the project the draft would open on has no provider.
+ */
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
@@ -94,10 +97,26 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
     environmentId === null
       ? undefined
       : appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.scratchWorkspaceRoot;
+  const seededEntry =
+    seed.environmentId !== null && seed.projectId !== null
+      ? projects.find(
+          (entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId,
+        )
+      : undefined;
+  const seededProject =
+    seededEntry !== undefined && isPickableProjectMember(seededEntry) ? seededEntry : null;
+  const environmentHasProjects =
+    seed.environmentId !== null &&
+    projects.some((entry) => entry.environmentId === seed.environmentId);
+  const droppedSeed =
+    seed.projectId !== null &&
+    seededProject === null &&
+    (seed.environmentId === null || seededEntry !== undefined || environmentHasProjects);
+  const fallbackSeed: NewChatSeed = droppedSeed
+    ? { environmentId: seed.environmentId, projectId: null }
+    : seed;
   const project =
-    projects.find(
-      (entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId,
-    ) ??
+    seededProject ??
     newChatFallbackProject({
       environmentId,
       projects: projects.filter(
@@ -106,7 +125,9 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
       threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
       useLastProject: readPreferences().useLastProjectForNewThreads,
     });
-  if (project === null) return seed;
+  if (project === null) return fallbackSeed;
   const target = readNewThreadProject(project);
-  return target === project ? seed : { environmentId: target.environmentId, projectId: target.id };
+  return target === project && !droppedSeed
+    ? fallbackSeed
+    : { environmentId: target.environmentId, projectId: target.id };
 }
