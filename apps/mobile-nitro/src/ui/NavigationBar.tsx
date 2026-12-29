@@ -57,7 +57,11 @@ function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
     a.title === b.title &&
     a.group === b.group &&
     a.on === b.on &&
-    a.subtitle === b.subtitle
+    a.subtitle === b.subtitle &&
+    a.systemImage === b.systemImage &&
+    a.destructive === b.destructive &&
+    a.disabled === b.disabled &&
+    a.keepsMenuOpen === b.keepsMenuOpen
   );
 }
 
