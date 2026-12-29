@@ -371,7 +371,8 @@ function LinkRowImpl({
               {author ? (
                 <PullRequestRowAuthor
                   actor={author}
-                  className="shrink-0"
+                  // In a narrow, indented row a long name would push the date under the actions button.
+                  className="shrink-0 pointer-coarse:max-w-2/5"
                   labelClassName="max-w-28"
                 />
               ) : null}
