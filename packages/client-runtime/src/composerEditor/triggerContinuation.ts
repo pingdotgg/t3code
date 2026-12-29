@@ -153,8 +153,9 @@ export function settleComposerSearch<
   if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
     const typed = foldName(text);
-    // WorkspaceEntries searches project-relative paths even when the query starts with ./.
-    const pathQuery = typed.replace(PATH_QUERY_PREFIX_PATTERN, "");
+    // File search ignores a leading "./", so its results match without it. A space right after it is prose.
+    const unprefixed = typed.replace(PATH_QUERY_PREFIX_PATTERN, "");
+    const pathQuery = /^\s/u.test(unprefixed) ? typed : unprefixed;
     const matchesModel = composerModelMentionMatcher(text);
     return (item: T) =>
       foldName(item.label).includes(typed) ||
