@@ -9,6 +9,7 @@ import type { GitActionProgress } from "../../state/use-vcs-action-state";
 export function GitActionProgressOverlay(props: {
   readonly progress: GitActionProgress;
   readonly onDismiss: () => void;
+  readonly singleLine?: boolean;
   readonly onOpenPullRequest?: (url: string) => Promise<boolean>;
 }) {
   const gt = useGT();
@@ -38,7 +39,7 @@ export function GitActionProgressOverlay(props: {
       onAccessibilityEscape={onDismiss}
     >
       <Toast
-        singleLine
+        singleLine={props.singleLine ?? true}
         message={progress.label ?? gt`Source control`}
         description={progress.description ?? undefined}
         tone={

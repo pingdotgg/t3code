@@ -300,8 +300,11 @@ type ThreadSettingsSessionProps = {
   readonly onClose: () => void;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
-  readonly runtimeMode: RuntimeMode;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  /** Absent when only a model is picked, which hides the runtime choice. */
+  readonly runtime?: {
+    readonly mode: RuntimeMode;
+    readonly onUpdate: (mode: RuntimeMode) => void;
+  };
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -318,9 +321,8 @@ type ThreadSettingsSessionValue = {
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtime: ThreadSettingsSessionProps["runtime"];
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -508,10 +510,10 @@ function ThreadSettingsSessionProvider(
     appliedRuntimeModeLimits,
     messages,
   );
-  const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
-    props.runtimeMode,
-    runtimeModeChoices,
-  );
+  const runtime = props.runtime && {
+    ...props.runtime,
+    mode: compatibleRuntimeModeForChoices(props.runtime.mode, runtimeModeChoices),
+  };
 
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
@@ -560,11 +562,13 @@ function ThreadSettingsSessionProvider(
     void Haptics.selectionAsync();
     if (selection) {
       props.onSelectModel(selection);
-      const mode = compatibleRuntimeModeForChoices(
-        props.runtimeMode,
-        runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
-      );
-      if (mode !== props.runtimeMode) props.onUpdateRuntimeMode(mode);
+      if (props.runtime) {
+        const mode = compatibleRuntimeModeForChoices(
+          props.runtime.mode,
+          runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
+        );
+        if (mode !== props.runtime.mode) props.runtime.onUpdate(mode);
+      }
     }
     props.onClose();
   };
@@ -581,9 +585,8 @@ function ThreadSettingsSessionProvider(
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
-    runtimeMode: compatibleRuntimeMode,
+    runtime,
     runtimeModeChoices,
-    onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -819,6 +822,7 @@ function ThreadSettingsOptionsItem(props: {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
+  const { runtime } = session;
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
     ? (configs
@@ -909,26 +913,28 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
+        {runtime ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "agent permission mode setting" })`Runtime`}
+              value={(() => {
+                const label = session.runtimeModeChoices.find(
+                  (choice) => choice.mode === runtime.mode,
+                )?.label;
+                return label === undefined ? undefined : m(label);
+              })()}
+              choices={session.runtimeModeChoices.map((choice) => ({
+                id: choice.mode,
+                label: m(choice.label),
+                description: choice.disabledReason ?? m(choice.description),
+                disabled: choice.disabledReason !== undefined,
+                selected: choice.mode === runtime.mode,
+                onPress: () => runtime.onUpdate(choice.mode),
+              }))}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -1086,13 +1092,16 @@ function ThreadSettingsMainContent(props: {
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
+  const hasOptions = session.runtime !== undefined || session.displayedDescriptors.length > 0;
   const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
+    !searching &&
+    hasOptions &&
+    height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
   const listItems =
-    searching || pinsOptions
+    searching || pinsOptions || !hasOptions
       ? catalogItems
       : [...catalogItems, { kind: "options", key: "options" } as const];
   const options = (
@@ -1343,8 +1352,10 @@ export function ExistingThreadSettingsRouteScreen({
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
-      runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
-      onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      runtime={{
+        mode: threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode,
+        onUpdate: (runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode }),
+      }}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1366,8 +1377,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
       restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
-      runtimeMode={flow.runtimeMode}
-      onUpdateRuntimeMode={flow.setRuntimeMode}
+      runtime={{ mode: flow.runtimeMode, onUpdate: flow.setRuntimeMode }}
       onClose={() => navigation.goBack()}
     />
   );

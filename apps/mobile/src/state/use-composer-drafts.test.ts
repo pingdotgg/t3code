@@ -1403,7 +1403,7 @@ describe("mobile composer drafts", () => {
       environmentId: EnvironmentId.make("environment-2"),
       projectId: ProjectId.make("project-2"),
     };
-    const key = createNewTaskDraft(from);
+    const key = createNewTaskDraft(from, { secondaryModel: true });
     setComposerDraftText(key, "moving house");
     appAtomRegistry.set(composerDraftsAtom, {
       ...appAtomRegistry.get(composerDraftsAtom),
@@ -1420,6 +1420,7 @@ describe("mobile composer drafts", () => {
     const moved = getComposerDraftSnapshot(key);
     expect(moved.text).toBe("moving house");
     expect(moved.runtimeMode).toBe("approval-required");
+    expect(moved.secondaryModel).toBe(true);
 
     expect(moved.workspaceSelection).toBeUndefined();
     expect(moved.project).toEqual({ ...to, createdAt });
@@ -1441,6 +1442,10 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+
+    // An ordinary new task can take over the open draft, even in the project it already has.
+    retargetNewTaskDraft(key, to, { secondaryModel: false });
+    expect(getComposerDraftSnapshot(key).secondaryModel).toBe(false);
   });
 
   it("keeps a new worktree's base when a new-task draft switches machine", () => {

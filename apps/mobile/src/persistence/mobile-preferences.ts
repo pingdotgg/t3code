@@ -203,6 +203,8 @@ export interface Preferences {
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
+  /** Where threads on the secondary model open. Unset or null follows other no-project threads. */
+  readonly secondaryThreadEnvironmentId?: EnvironmentId | null;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
     readonly model: string;
@@ -324,6 +326,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
+    secondaryThreadEnvironmentId?: EnvironmentId | null;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
@@ -554,6 +557,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
+  }
+  if (
+    parsed.secondaryThreadEnvironmentId === null ||
+    typeof parsed.secondaryThreadEnvironmentId === "string"
+  ) {
+    preferences.secondaryThreadEnvironmentId = parsed.secondaryThreadEnvironmentId;
   }
   if (Array.isArray(parsed.modelFavorites)) {
     preferences.modelFavorites = parsed.modelFavorites.filter(

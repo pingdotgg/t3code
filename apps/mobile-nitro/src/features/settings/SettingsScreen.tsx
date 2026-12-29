@@ -469,6 +469,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
+            msg("Secondary model"),
+            ...(input.environmentCount > 1 ? [msg("Secondary machine")] : []),
             msg({ context: "settings search keyword" })`response streaming`,
             msg("Agent browser access"),
             msg({ context: "settings search keyword" })`browser access`,

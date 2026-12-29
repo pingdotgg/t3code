@@ -26,6 +26,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
+import { NoProjectThreadCommands } from "./NoProjectThreadCommands";
 import {
   dispatchHardwareKeyboardCommand,
   getRegisteredHardwareKeyboardCommands,
@@ -36,18 +37,20 @@ import {
 import { threadJumpHints } from "./threadKeyboardShortcuts";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
-const EMPTY_COPY_FEEDBACK: GitActionProgress = {
+type Feedback = GitActionProgress & { readonly multiline?: boolean };
+
+const EMPTY_FEEDBACK: Feedback = {
   phase: "idle",
   label: null,
   description: null,
 };
-const COPY_FEEDBACK_DISMISS_MS = 3_000;
+const FEEDBACK_DISMISS_MS = 3_000;
 
-const CommandPaletteContext = createContext<ReactNode>(null);
+const WorkspaceOverlayContext = createContext<ReactNode>(null);
 
-/** Render inside the workspace so palette actions share its navigation and pane state. */
+/** Render inside the workspace so palette and shortcut actions share its navigation and pane state. */
 export function HardwareKeyboardCommandOverlay() {
-  return use(CommandPaletteContext);
+  return use(WorkspaceOverlayContext);
 }
 
 export function HardwareKeyboardCommandProvider({
@@ -77,31 +80,31 @@ export function HardwareKeyboardCommandProvider({
           ),
     [activeThread, activeThreadRef, messages],
   );
-  const [copyFeedback, setCopyFeedback] = useState<GitActionProgress>(EMPTY_COPY_FEEDBACK);
+  const [feedback, setFeedback] = useState<Feedback>(EMPTY_FEEDBACK);
   const copyRequestIdRef = useRef(0);
-  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dismissCopyFeedback = useCallback(() => {
-    if (copyFeedbackTimerRef.current !== null) {
-      clearTimeout(copyFeedbackTimerRef.current);
-      copyFeedbackTimerRef.current = null;
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismissFeedback = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
     }
-    setCopyFeedback(EMPTY_COPY_FEEDBACK);
+    setFeedback(EMPTY_FEEDBACK);
   }, []);
-  const showCopyFeedback = useCallback((feedback: GitActionProgress) => {
-    if (copyFeedbackTimerRef.current !== null) {
-      clearTimeout(copyFeedbackTimerRef.current);
+  const showFeedback = useCallback((feedback: Feedback) => {
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
     }
-    setCopyFeedback(feedback);
-    copyFeedbackTimerRef.current = setTimeout(() => {
-      copyFeedbackTimerRef.current = null;
-      setCopyFeedback(EMPTY_COPY_FEEDBACK);
-    }, COPY_FEEDBACK_DISMISS_MS);
+    setFeedback(feedback);
+    feedbackTimerRef.current = setTimeout(() => {
+      feedbackTimerRef.current = null;
+      setFeedback(EMPTY_FEEDBACK);
+    }, FEEDBACK_DISMISS_MS);
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copy feedback timer on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the feedback timer on unmount
   useEffect(
     () => () => {
-      if (copyFeedbackTimerRef.current !== null) {
-        clearTimeout(copyFeedbackTimerRef.current);
+      if (feedbackTimerRef.current !== null) {
+        clearTimeout(feedbackTimerRef.current);
       }
     },
     [],
@@ -148,7 +151,7 @@ export function HardwareKeyboardCommandProvider({
         const requestId = ++copyRequestIdRef.current;
         void copyThreadReference(copyTarget).then((didCopy) => {
           if (requestId !== copyRequestIdRef.current) return;
-          showCopyFeedback(
+          showFeedback(
             didCopy
               ? {
                   phase: "success",
@@ -196,7 +199,7 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+    [messages, copyTarget, navigation, pathname, showFeedback],
   );
 
   const palette = useMemo(
@@ -207,12 +210,31 @@ export function HardwareKeyboardCommandProvider({
     [closePalette, onCommand, paletteOpen, pathname],
   );
 
+  const showNotice = useCallback(
+    (label: string, description: string) =>
+      showFeedback({ phase: "error", label, description, multiline: true }),
+    [showFeedback],
+  );
+  const overlay = useMemo(
+    () => (
+      <>
+        <NoProjectThreadCommands onNotice={showNotice} />
+        {palette}
+      </>
+    ),
+    [palette, showNotice],
+  );
+
   return (
-    <CommandPaletteContext value={palette}>
+    <WorkspaceOverlayContext value={overlay}>
       <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
         {children}
       </T3KeyboardCommands>
-      <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
-    </CommandPaletteContext>
+      <GitActionProgressOverlay
+        progress={feedback}
+        singleLine={!feedback.multiline}
+        onDismiss={dismissFeedback}
+      />
+    </WorkspaceOverlayContext>
   );
 }

@@ -182,6 +182,8 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsThreads: [
     msg("Auto-settle"),
+    msg("Secondary model"),
+    msg("Secondary machine"),
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`default workspace`,
     msg({ context: "settings search keyword" })`default permissions`,

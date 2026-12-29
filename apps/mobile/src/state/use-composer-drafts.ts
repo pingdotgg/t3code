@@ -546,6 +546,8 @@ export interface ComposerDraft {
   readonly project?: ComposerDraftProject;
   /** A new task started from a group heading: its thread joins this group. */
   readonly group?: ThreadGroup;
+  /** Starts on the environment's secondary model, on whichever machine the draft moves to. */
+  readonly secondaryModel?: boolean;
 }
 
 export interface ComposerDraftProject {
@@ -625,6 +627,7 @@ const ComposerDraftSchema = Schema.Struct({
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
   group: Schema.optional(ThreadGroupSchema),
+  secondaryModel: Schema.optional(Schema.Boolean),
 });
 
 const decodeComposerDraft = Schema.decodeUnknownOption(ComposerDraftSchema);
@@ -2039,6 +2042,7 @@ export function clearComposerDraftContentState(
     workspaceSelection,
     project: _project,
     group: _group,
+    secondaryModel: _secondaryModel,
     ...retained
   } = existing;
   const draft = {
@@ -2337,7 +2341,7 @@ export function removeComposerDraftsForEnvironment(
 
 export function createNewTaskDraft(
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
-  group?: ThreadGroup,
+  options?: Pick<ComposerDraft, "group" | "secondaryModel">,
 ): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
@@ -2347,7 +2351,12 @@ export function createNewTaskDraft(
   };
   updateComposerDrafts((current) => ({
     ...current,
-    [draftKey]: { ...EMPTY_DRAFT, project: stamp, ...(group ? { group } : {}) },
+    [draftKey]: {
+      ...EMPTY_DRAFT,
+      project: stamp,
+      ...(options?.group ? { group: options.group } : {}),
+      ...(options?.secondaryModel ? { secondaryModel: true } : {}),
+    },
   }));
   return draftKey;
 }
@@ -2364,19 +2373,32 @@ export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | und
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
-  options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
+  options?: {
+    readonly keepPullRequestWorkspace?: boolean;
+    readonly keepWorktreeBase?: boolean;
+    /** Omitted keeps the draft's choice. */
+    readonly secondaryModel?: boolean;
+  },
 ): void {
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
     const stamp = existing?.project;
+    const secondaryModel = options?.secondaryModel ?? existing?.secondaryModel ?? false;
     if (
+      existing !== undefined &&
       stamp !== undefined &&
       stamp.environmentId === project.environmentId &&
       stamp.projectId === project.projectId
     ) {
-      return current;
+      return secondaryModel === (existing.secondaryModel ?? false)
+        ? current
+        : { ...current, [draftKey]: { ...existing, secondaryModel } };
     }
-    const { workspaceSelection, ...retained } = normalizeDraft(existing);
+    const {
+      workspaceSelection,
+      secondaryModel: _secondaryModel,
+      ...retained
+    } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const base = options?.keepWorktreeBase ? newWorktreeBase(workspaceSelection) : null;
     const keptWorkspaceSelection =
@@ -2405,6 +2427,7 @@ export function retargetNewTaskDraft(
       [draftKey]: {
         ...retained,
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
+        ...(secondaryModel ? { secondaryModel } : {}),
         attachments,
         project: {
           environmentId: project.environmentId,
@@ -2416,7 +2439,10 @@ export function retargetNewTaskDraft(
   });
 }
 
-/** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
+/**
+ * Moves a saved draft to a project picked for it, after loading. Returns false if absent or
+ * cancelled before the write.
+ */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
@@ -2425,7 +2451,7 @@ export async function retargetSavedNewTaskDraft(
   await waitForComposerDraftsLoaded();
   if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
     return false;
-  retargetNewTaskDraft(draftKey, project);
+  retargetNewTaskDraft(draftKey, project, { secondaryModel: false });
   return true;
 }
 

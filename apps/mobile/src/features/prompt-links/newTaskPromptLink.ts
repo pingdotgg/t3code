@@ -1,4 +1,3 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   StackActions,
@@ -16,12 +15,7 @@ import {
   parseNewThreadLink,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
-import {
-  executeAtomQuery,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -39,7 +33,7 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readNewThreadProject } from "../../state/new-thread-project";
-import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { environmentProjects } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
@@ -50,6 +44,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { workspaceConnections, workspaceStateAtom } from "../../state/workspace";
+import { alertNoScratchEnvironment, openScratchProject } from "../threads/openScratchProject";
 import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-link-actions";
 import {
   latestThreadEnvironmentIds,
@@ -297,7 +292,6 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 }
 
 async function openScratchDraft(request: LinkedDraftRequest) {
-  const m = await getMessages();
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
@@ -313,31 +307,11 @@ async function openScratchDraft(request: LinkedDraftRequest) {
       .map((environment) => environment.environmentId),
   );
   if (environmentId === null) {
-    Dialog.alert(
-      m(msg("Could not start without a project")),
-      m(msg("No connected environment offers threads without a project.")),
-    );
+    await alertNoScratchEnvironment();
     return;
   }
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    projectEnvironment.openScratch,
-    { environmentId, input: {} },
-    { reportFailure: false },
-  );
-  if (result._tag === "Failure") {
-    if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not start without a project")),
-        error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
-          : m(msg("The folder for threads without a project could not be created.")),
-      );
-    }
-    return;
-  }
-  await openProjectDraft(result.value, { ...request, pullRequest: null });
+  const project = await openScratchProject(environmentId);
+  if (project) await openProjectDraft(project, { ...request, pullRequest: null });
 }
 
 function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftRequest, m: M) {

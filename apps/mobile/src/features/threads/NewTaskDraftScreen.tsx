@@ -198,6 +198,7 @@ export function NewTaskDraftScreen(props: {
   readonly incomingShareId?: string;
   /** The group the new thread joins; stamped on the draft the route project creates. */
   readonly group?: ThreadGroup;
+  readonly secondaryModel?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -501,6 +502,10 @@ export function NewTaskDraftScreen(props: {
     }
     const initialEnvironmentId = props.initialProjectRef?.environmentId;
     const initialProjectId = props.initialProjectRef?.projectId;
+    const routeDraftOptions = {
+      ...(props.group ? { group: props.group } : {}),
+      secondaryModel: props.secondaryModel === true,
+    };
     if (initialEnvironmentId && initialProjectId) {
       const directProject =
         projects.find(
@@ -521,7 +526,7 @@ export function NewTaskDraftScreen(props: {
           selectedProject.id === directProject.id;
         if (props.initialProjectRef?.branch) {
           if (!showsDirectProject || !flow.draftKey) {
-            setProject(directProject, props.group);
+            setProject(directProject, routeDraftOptions);
             return;
           }
           // Checkout completed before mount; local mode reuses it while worktree mode would create another.
@@ -536,7 +541,7 @@ export function NewTaskDraftScreen(props: {
         }
         appliedInitialProjectKeyRef.current = directProjectKey;
         if (showsDirectProject) return;
-        setProject(directProject, props.group);
+        setProject(directProject, routeDraftOptions);
         return;
       }
 
@@ -591,6 +596,7 @@ export function NewTaskDraftScreen(props: {
     props.incomingShareId,
     props.draftId,
     props.group,
+    props.secondaryModel,
     navigation,
     selectedProject,
     selectedProjectKey,

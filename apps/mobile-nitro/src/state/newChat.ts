@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { savedNewThreadModel } from "@t3tools/client-runtime/operations/projects";
 import {
   CommandId,
   EnvironmentId,
@@ -94,6 +95,8 @@ export type NewChatDraft = {
   readonly pullRequestReference?: string;
   /** The group the thread joins; it stays when the draft moves to another project. */
   readonly group?: ThreadGroup;
+  /** Starts on the secondary model of whichever machine the draft is on. */
+  readonly secondaryModel?: boolean;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -109,7 +112,13 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+  updateNewChat({
+    environmentId,
+    projectId,
+    baseBranch: null,
+    repositories: null,
+    secondaryModel: false,
+  });
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */
@@ -298,8 +307,8 @@ export async function moveUnsentNewChats(
   });
 }
 
-/** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
-export function beginNewChat(): void {
+/** Where a new chat opens: the last project when `useLastProjectForNewThreads` is enabled. */
+export function newChatSeed() {
   const preferences = readPreferences();
   const previous = appAtomRegistry.get(newChatDraftAtom);
   const remembered = preferences.lastThreadProject;
@@ -310,13 +319,32 @@ export function beginNewChat(): void {
           environmentId: EnvironmentId.make(remembered.environmentId),
           projectId: ProjectId.make(remembered.projectId),
         }
-      : previous;
+      : // The machine of a secondary-model draft was chosen for that model only.
+        previous?.secondaryModel
+        ? null
+        : previous;
+  return readNewChatSeed({
+    environmentId: seed?.environmentId ?? null,
+    projectId: seed?.projectId ?? null,
+  });
+}
+
+/** Opens an ordinary draft where `newChatSeed` puts it. */
+export function beginNewChat(): void {
+  appAtomRegistry.set(newChatDraftAtom, { ...freshDraft(), ...newChatSeed() });
+}
+
+/** Opens a draft in a machine's folder for threads without a project. */
+export function beginNewChatWithoutProject(
+  scratch: ScopedProjectRef,
+  secondaryModel: boolean,
+): void {
   appAtomRegistry.set(newChatDraftAtom, {
     ...freshDraft(),
-    ...readNewChatSeed({
-      environmentId: seed?.environmentId ?? null,
-      projectId: seed?.projectId ?? null,
-    }),
+    environmentId: scratch.environmentId,
+    projectId: scratch.projectId,
+    workspaceMode: "local",
+    ...(secondaryModel ? { secondaryModel } : {}),
   });
 }
 
@@ -374,20 +402,21 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
  * the project's default, else the model last used for a new chat (`lastUsed`), else the provider
  * default. A default is swapped for the fallback while its limit is spent. The t3.json project
- * file's overrides are not read.
+ * file's overrides are not read. A `secondaryModel` draft tries the machine's secondary model first.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
   lastUsed: ModelSelection | null,
+  secondaryModel: boolean,
 ): ModelSelection | null {
   const settings = projectSettingsOf(config, project);
   const options = buildModelOptions(config, null, project?.id ?? null);
-  const projectDefault = settings.defaultModelSelection ?? null;
   const usableDefault =
-    projectDefault !== null && findModelOption(config, options, projectDefault) !== null
-      ? projectDefault
-      : null;
+    [
+      savedNewThreadModel(settings, project?.id ?? null, secondaryModel),
+      settings.defaultModelSelection,
+    ].find((saved) => findModelOption(config, options, saved) !== null) ?? null;
   const lastOption = findModelOption(config, options, lastUsed);
   const usableLast =
     lastUsed !== null &&
@@ -492,7 +521,8 @@ export async function startNewChat(input: {
   );
   const lastModel = readPreferences().lastModelSelection;
   const modelSelection =
-    settings.modelSelection ?? defaultNewThreadModel(config, project, lastModel);
+    settings.modelSelection ??
+    defaultNewThreadModel(config, project, lastModel, draft.secondaryModel === true);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
@@ -587,6 +617,8 @@ export function resetNewChat(sent: NewChatDraft): void {
   if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
   appAtomRegistry.set(
     newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
+    readPreferences().useLastProjectForNewThreads && !sent.secondaryModel
+      ? freshDraft(sent)
+      : freshDraft(),
   );
 }

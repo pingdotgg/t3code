@@ -52,6 +52,7 @@ const NewChat = Schema.Struct({
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
   group: Schema.optionalKey(ThreadGroup),
+  secondaryModel: Schema.optionalKey(Schema.Boolean),
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,

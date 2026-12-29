@@ -39,6 +39,8 @@ public final class T3KeyboardCommandsView: ExpoView {
     let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var commands = [
       enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: "New Task"),
+      enabledCommand("newTaskWithoutProject", input: "n", modifiers: [.command, .alternate], action: #selector(newTaskWithoutProject), title: "New Task Without Project"),
+      enabledCommand("newTaskWithoutProjectSecondary", input: "p", modifiers: [.command, .alternate], action: #selector(newTaskWithoutProjectSecondary), title: "New Task on Secondary Model"),
       enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find"),
       isPad
         ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette), title: "Command Palette")
@@ -149,6 +151,8 @@ public final class T3KeyboardCommandsView: ExpoView {
   }
 
   @objc private func newTask() { emit("newTask") }
+  @objc private func newTaskWithoutProject() { emit("newTaskWithoutProject") }
+  @objc private func newTaskWithoutProjectSecondary() { emit("newTaskWithoutProjectSecondary") }
   @objc private func openCommandPalette() { emit("commandPalette") }
   @objc private func paletteNext() { emit("paletteNext") }
   @objc private func palettePrevious() { emit("palettePrevious") }

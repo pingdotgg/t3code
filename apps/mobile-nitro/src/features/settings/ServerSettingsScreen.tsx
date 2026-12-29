@@ -62,6 +62,7 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
+import { SecondaryThreadSection } from "./SecondaryThreadSection.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -716,6 +717,14 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
+            {projectSelected ? null : (
+              <SecondaryThreadSection
+                targets={displayTargets}
+                disabled={disabledFor("secondaryModelSelection")}
+                managedReason={managed("secondaryModelSelection")}
+                onChange={(secondaryModelSelection) => write({ secondaryModelSelection })}
+              />
+            )}
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}

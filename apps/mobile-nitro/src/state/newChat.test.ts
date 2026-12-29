@@ -107,7 +107,9 @@ vi.mock("./threads.ts", () => ({
 
 import * as drafts from "./composerDrafts.ts";
 import {
+  beginNewChat,
   beginNewChatFromPullRequest,
+  beginNewChatWithoutProject,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
@@ -320,4 +322,50 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("starts a secondary chat on that machine's secondary model, or as usual without one", async () => {
+  const provider = (instanceId: string, model: string) => ({
+    instanceId,
+    driver: instanceId,
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+  });
+  const usual = { instanceId: "codex", model: "gpt-5" };
+  const secondary = { instanceId: "claudeAgent", model: "fable" };
+  const config = (secondaryModelSelection: object | null) => ({
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: usual, secondaryModelSelection },
+    providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
+  });
+  const scratch = {
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+  };
+  const before = saved.preferences;
+  const sentModel = async () => {
+    await send({ threadId: "unpicked" });
+    return enqueueNewChat.mock.lastCall?.[0].modelSelection;
+  };
+
+  beginNewChatWithoutProject(scratch, true);
+  saved.config = config(secondary);
+  expect(await sentModel()).toEqual(secondary);
+  saved.config = config({ instanceId: "claudeAgent", model: "retired" });
+  expect(await sentModel()).toEqual(usual);
+  expect(saved.preferences).toMatchObject({
+    lastModelSelection: (before as { lastModelSelection?: object }).lastModelSelection,
+  });
+
+  // Neither the next chat nor the one after a send takes over the model or its machine.
+  saved.preferences = { ...before, useLastProjectForNewThreads: true, lastThreadProject: null };
+  beginNewChat();
+  const next = { environmentId: null, projectId: null };
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject(next);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.secondaryModel).toBeUndefined();
+  beginNewChatWithoutProject(scratch, true);
+  resetNewChat(appAtomRegistry.get(newChatDraftAtom)!);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject(next);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.secondaryModel).toBeUndefined();
 });

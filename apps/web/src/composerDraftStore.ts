@@ -622,7 +622,7 @@ export interface DraftSessionState {
    * own draft for the project: it is never the one an ordinary New thread opens.
    */
   group?: ThreadGroup;
-  /** Starts on the environment's secondary model, on whichever machine the draft moves to. */
+  /** Starts on its machine's secondary model, until the draft moves to a project. */
   secondaryModel?: true;
   promotedTo?: ScopedThreadRef | null;
 }
