@@ -269,7 +269,7 @@ export function PullRequestActionsMenu({
               )} actions`
         }
       />
-      <MenuPopup align="end" side="bottom">
+      <MenuPopup align="end" side="bottom" data-copy-reference-menu="">
         <PullRequestThreadLinks
           display="menu-item"
           environmentId={environmentId}

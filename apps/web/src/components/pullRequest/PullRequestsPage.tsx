@@ -149,7 +149,7 @@ import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import {
-  OPEN_LAYER_SELECTOR,
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "../chat/composerFocusRedirect";
 
@@ -1642,7 +1642,7 @@ export function PullRequestsPage() {
   };
 
   const copyPullRequestFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (document.querySelector(OPEN_LAYER_SELECTOR) !== null) return;
+    if (document.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null) return;
     const target = readActiveCopyTarget();
     if (target === null) return;
     event.preventDefault();

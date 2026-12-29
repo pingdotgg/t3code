@@ -23,6 +23,7 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
   ESCAPE_LAYER_SELECTOR,
   OPEN_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
@@ -59,13 +60,14 @@ const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER_SELECTOR}:not([data-slot=
 function isBlockedByOpenLayer(command: KeybindingCommand, doc: Document): boolean {
   if (command === "threadPanel.toggle")
     return doc.querySelector(OPEN_LAYER_EXCEPT_THREAD_DETAILS) !== null;
+  if (command === "thread.copyReference")
+    return doc.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null;
   return (
     (command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
       command === "terminal.toggle" ||
-      command === "diff.toggle" ||
-      command === "thread.copyReference") &&
+      command === "diff.toggle") &&
     doc.querySelector(OPEN_LAYER_SELECTOR) !== null
   );
 }

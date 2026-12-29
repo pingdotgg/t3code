@@ -45,6 +45,9 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 /** An open layer other than the narrow right panel, whose sheet must not block its own shortcuts. */
 export const OPEN_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 
+/** Layers that block the copy link shortcut: all but a menu that shows the shortcut itself. */
+export const COPY_REFERENCE_BLOCKING_LAYER_SELECTOR = `${OPEN_LAYER_SELECTOR}:not([data-copy-reference-menu])`;
+
 /** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
 export const threadFindTakesEscape = (context: {
   terminalFocus: boolean;
