@@ -51,7 +51,7 @@ import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
 import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
-import { subscribePageReturn } from "../lib/documentActivity";
+import { isPageInView, subscribePageReturn, subscribeWindowFocus } from "../lib/documentActivity";
 import { primaryHttpLayer } from "../lib/runtime";
 import {
   readPrimaryEnvironmentTarget,
@@ -157,19 +157,14 @@ const layerWakeups = Layer.effect(
       // A window left visible beside another app never fires visibilitychange when refocused.
       Stream.callback<"application-focused">((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() => {
-            const listener = () => {
-              if (document.visibilityState === "visible") {
+          Effect.sync(() =>
+            subscribeWindowFocus((view) => {
+              if (isPageInView(view)) {
                 Queue.offerUnsafe(queue, "application-focused");
               }
-            };
-            window.addEventListener("focus", listener);
-            return listener;
-          }),
-          (listener) =>
-            Effect.sync(() => {
-              window.removeEventListener("focus", listener);
             }),
+          ),
+          (unsubscribe) => Effect.sync(() => unsubscribe()),
         ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(

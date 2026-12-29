@@ -1,3 +1,5 @@
+import { type ThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
+
 export interface DocumentActivity {
   readonly visible: boolean;
   readonly focused: boolean;
@@ -119,35 +121,138 @@ const subscribeVisibility =
   (listeners: Set<() => void>) =>
   (listener: () => void, view: Window): (() => void) => {
     view.document.addEventListener("visibilitychange", listener);
-    listeners.add(listener);
+    // Desktop hidden state applies only to the main window, so pop-outs must not hear it.
+    const trackDesktopState = isMainWindow(view);
+    if (trackDesktopState) listeners.add(listener);
     return () => {
       view.document.removeEventListener("visibilitychange", listener);
-      listeners.delete(listener);
+      if (trackDesktopState) listeners.delete(listener);
     };
   };
 
 export const subscribeWindowInView = subscribeVisibility(windowListeners);
 export const subscribePageInView = subscribeVisibility(pageListeners);
 
-/** Fires each time the main window's page comes back into view. */
+const hasWindowDocument = () => typeof window !== "undefined" && window.document !== undefined;
+
+const isWatchablePopoutWindow = (view: Window | undefined): view is Window =>
+  view !== undefined &&
+  !isMainWindow(view) &&
+  !view.closed &&
+  typeof view.addEventListener === "function" &&
+  typeof view.document?.addEventListener === "function";
+
+const pageReturnListeners = new Set<() => void>();
+const windowFocusListeners = new Set<(view: Window) => void>();
+const watchedPopouts = new Map<Window, () => void>();
+let stopWatchingReturns: (() => void) | null = null;
+
+function notifyPageReturn(): void {
+  for (const listener of Array.from(pageReturnListeners)) {
+    if (pageReturnListeners.has(listener)) listener();
+  }
+}
+
+function notifyWindowFocus(view: Window): void {
+  for (const listener of Array.from(windowFocusListeners)) {
+    if (windowFocusListeners.has(listener)) listener(view);
+  }
+}
+
+function watchPopoutWindow(view: Window): () => void {
+  const onVisibilityChange = () => {
+    if (!view.closed && isPageInView(view)) notifyPageReturn();
+  };
+  const onFocus = () => {
+    if (!view.closed) notifyWindowFocus(view);
+  };
+  view.document.addEventListener("visibilitychange", onVisibilityChange);
+  view.addEventListener("focus", onFocus);
+  return () => {
+    view.document.removeEventListener("visibilitychange", onVisibilityChange);
+    view.removeEventListener("focus", onFocus);
+  };
+}
+
+function syncPopoutWindows(popouts: ReadonlyArray<ThreadPopout>): void {
+  const activeViews = new Set<Window>();
+  for (const popout of popouts) {
+    if (isWatchablePopoutWindow(popout.window)) activeViews.add(popout.window);
+  }
+  for (const [view, stop] of watchedPopouts) {
+    if (activeViews.has(view)) continue;
+    watchedPopouts.delete(view);
+    stop();
+  }
+  for (const view of activeViews) {
+    if (watchedPopouts.has(view)) continue;
+    watchedPopouts.set(view, watchPopoutWindow(view));
+  }
+}
+
+function ensureWatchingReturns(): void {
+  if (stopWatchingReturns !== null) return;
+  const mainWindow = window;
+  const onMainFocus = () => notifyWindowFocus(mainWindow);
+  const stopMainPage = subscribePageInView(() => {
+    if (isPageInView(mainWindow)) notifyPageReturn();
+  }, mainWindow);
+  mainWindow.addEventListener("focus", onMainFocus);
+  syncPopoutWindows(useThreadPopoutStore.getState().popouts);
+  const stopStore = useThreadPopoutStore.subscribe((next, previous) => {
+    if (next.popouts !== previous.popouts) syncPopoutWindows(next.popouts);
+  });
+  stopWatchingReturns = () => {
+    stopStore();
+    for (const stop of watchedPopouts.values()) stop();
+    watchedPopouts.clear();
+    mainWindow.removeEventListener("focus", onMainFocus);
+    stopMainPage();
+  };
+}
+
+function stopWatchingReturnsIfIdle(): void {
+  if (pageReturnListeners.size > 0 || windowFocusListeners.size > 0) return;
+  stopWatchingReturns?.();
+  stopWatchingReturns = null;
+}
+
+/** Fires each time the main window or an open thread pop-out comes back into view. */
 export function subscribePageReturn(listener: () => void): () => void {
-  return subscribePageInView(() => {
-    if (isPageInView(window)) listener();
-  }, window);
+  if (!hasWindowDocument()) return () => {};
+  const entry = () => listener();
+  pageReturnListeners.add(entry);
+  ensureWatchingReturns();
+  return () => {
+    if (!pageReturnListeners.delete(entry)) return;
+    stopWatchingReturnsIfIdle();
+  };
+}
+
+/** Fires each time the main window or an open thread pop-out receives focus. */
+export function subscribeWindowFocus(listener: (view: Window) => void): () => void {
+  if (!hasWindowDocument()) return () => {};
+  const entry = (view: Window) => listener(view);
+  windowFocusListeners.add(entry);
+  ensureWatchingReturns();
+  return () => {
+    if (!windowFocusListeners.delete(entry)) return;
+    stopWatchingReturnsIfIdle();
+  };
 }
 
 /**
- * Fires on every window focus and every return to view. Unlike
- * `subscribeDocumentActivity` it does not wait for the cached activity to flip:
- * focus coming back from an iframe, or an alt-tab whose blur was missed, still
- * counts as a return.
+ * Fires on every window focus and every return to view across the main window and
+ * open thread pop-outs. Unlike `subscribeDocumentActivity` it does not wait for
+ * the cached activity to flip: focus coming back from an iframe, or an alt-tab
+ * whose blur was missed, still counts as a return.
  */
 export function subscribeDocumentReturn(listener: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  const unsubscribe = subscribePageReturn(listener);
-  window.addEventListener("focus", listener);
+  if (!hasWindowDocument()) return () => {};
+  const unsubscribePage = subscribePageReturn(listener);
+  const unsubscribeFocus = subscribeWindowFocus(() => listener());
   return () => {
-    window.removeEventListener("focus", listener);
-    unsubscribe();
+    unsubscribeFocus();
+    unsubscribePage();
   };
 }
