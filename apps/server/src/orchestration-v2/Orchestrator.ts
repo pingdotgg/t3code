@@ -2544,6 +2544,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
+  /** Null without a parent, or when this server never had it. */
+  const findDelegatingThread = ({ lineage }: OrchestrationV2AppThread) =>
+    lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null
+      ? findThread(lineage.parentThreadId)
+      : Effect.succeed(null);
+
+  const isClosedThread = (thread: OrchestrationV2AppThread) =>
+    thread.settledOverride === "settled" || thread.archivedAt !== null || thread.deletedAt !== null;
+
+  const isAbandonedSubagent = Effect.fn("Orchestrator.isAbandonedSubagent")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const seen = new Set<ThreadId>();
+    let parent = yield* findDelegatingThread(thread);
+    while (parent !== null && !seen.has(parent.id)) {
+      if (isClosedThread(parent)) return true;
+      seen.add(parent.id);
+      parent = yield* findDelegatingThread(parent);
+    }
+    return false;
+  });
+
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
   const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
     function* (threadId: ThreadId) {
@@ -9313,7 +9335,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const isArmed =
+        recovery?.autoResume === true &&
+        recovery.requestId === command.usageLimitRecoveryRequestId &&
+        recovery.runId === command.usageLimitContinuationOfRunId;
+      // Nobody waits for this work any more, so running it only spends the allowance.
+      const isAbandoned = isArmed && (yield* isAbandonedSubagent(projection.thread));
       if (
+        isAbandoned ||
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         !recovery?.autoResume ||
@@ -9339,17 +9368,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...projection.thread,
-            ...(recovery?.autoResume &&
-            recovery.requestId === command.usageLimitRecoveryRequestId &&
-            recovery.runId === command.usageLimitContinuationOfRunId &&
-            (projection.thread.archivedAt !== null ||
-              projection.thread.providerInstanceId !== run?.providerInstanceId ||
-              projection.runtimeRequests.some((request) => request.status === "pending") ||
-              (projection.thread.snoozedUntil != null &&
-                DateTime.toEpochMillis(projection.thread.snoozedUntil) >
-                  DateTime.toEpochMillis(now)))
-              ? { limitRecovery: { ...recovery, requestId: command.commandId } }
-              : {}),
+            ...(isAbandoned
+              ? {
+                  limitRecovery: {
+                    ...recovery,
+                    autoResume: false,
+                    snooze: false,
+                    requestId: command.commandId,
+                  },
+                }
+              : isArmed &&
+                  (projection.thread.archivedAt !== null ||
+                    projection.thread.providerInstanceId !== run?.providerInstanceId ||
+                    projection.runtimeRequests.some((request) => request.status === "pending") ||
+                    (projection.thread.snoozedUntil != null &&
+                      DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+                        DateTime.toEpochMillis(now)))
+                ? { limitRecovery: { ...recovery, requestId: command.commandId } }
+                : {}),
           },
         });
         return;

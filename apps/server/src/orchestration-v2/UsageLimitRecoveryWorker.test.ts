@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   RunId,
@@ -209,6 +210,10 @@ describe("limitRecoveryCommand arming", () => {
   it.effect.each([
     { cancel: "after its limit", cancelStatus: "failed", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
+    // regression: #30144
+    { cancel: "by settling its parent", cancelStatus: null, resumed: false },
+    { cancel: "by settling its grandparent", cancelStatus: null, resumed: false },
+    { cancel: "until its parent reopens", cancelStatus: null, resumed: true },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
@@ -405,6 +410,75 @@ describe("limitRecoveryCommand arming", () => {
           yield* worker.drain();
           yield* sweep;
           if (cancel === "after its limit") cancelled = yield* cancelTask;
+          const grandparentThreadId = ThreadId.make("thread:task-cancel-limit-grandparent");
+          const settledThreadId =
+            cancel === "by settling its grandparent" ? grandparentThreadId : parentThreadId;
+          const reopen = orchestrator.dispatch({
+            type: "thread.unsettle",
+            commandId: CommandId.make("reopen"),
+            threadId: settledThreadId,
+            reason: "user",
+          });
+          if (cancel.includes("parent")) {
+            const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+            const parentCompleted = yield* watch(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === parentRun.id &&
+                event.payload.status === "completed",
+            );
+            yield* Queue.offer(turns[0]!.events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: parent.providerTurns[0]!.providerThreadId,
+              providerTurnId: parent.providerTurns[0]!.id,
+              runOrdinal: turns[0]!.turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+            yield* Fiber.join(parentCompleted);
+            yield* worker.drain();
+            const lineage = {
+              parentThreadId: grandparentThreadId,
+              rootThreadId: grandparentThreadId,
+              relationshipToParent: "subagent",
+            } as const;
+            yield* eventSink.write({
+              events: [
+                threadCreatedEvent("event:grandparent", makeThread(grandparentThreadId, now), now),
+                {
+                  id: EventId.make("event:parent-lineage"),
+                  type: "thread.metadata-updated",
+                  threadId: parentThreadId,
+                  occurredAt: now,
+                  payload: { ...parent.thread, lineage },
+                },
+              ],
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make("settle"),
+              threadId: settledThreadId,
+            });
+            // A command made for an earlier choice leaves the current one armed.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("stale-resume"),
+              threadId: childThreadId,
+              messageId: MessageId.make("stale-resume"),
+              text: "Continue where you left off.",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              usageLimitContinuationOfRunId: child.turn.runId,
+              usageLimitRecoveryRequestId: CommandId.make("earlier-choice"),
+              createdBy: "agent",
+              creationSource: "server",
+            });
+            const { thread } = yield* orchestrator.getThreadProjection(childThreadId);
+            assert.isTrue(thread.limitRecovery?.autoResume);
+          }
+          if (cancel === "until its parent reopens") yield* reopen;
           if (cancel === "never") {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
@@ -443,6 +517,14 @@ describe("limitRecoveryCommand arming", () => {
             ),
             resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
           );
+          if (cancel.startsWith("by settling")) {
+            assert.isFalse(childAfter.thread.limitRecovery?.autoResume);
+            const settled = yield* orchestrator.getThreadProjection(settledThreadId);
+            assert.equal(settled.thread.settledOverride, "settled");
+            yield* reopen;
+            yield* sweep;
+            assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).runs, 1);
+          }
         }).pipe(Effect.provide(layerTest));
       }),
   );
