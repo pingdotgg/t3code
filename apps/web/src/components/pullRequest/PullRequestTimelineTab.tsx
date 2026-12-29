@@ -277,7 +277,10 @@ function ConversationCard({
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const editorOpen = editing && editable !== null;
+  const editingComment = editing
+    ? (editable ?? (event.comment && event.comment.kind !== "review" ? event.comment : null))
+    : null;
+  const editorOpen = editingComment !== null;
   const { setEditingIds } = reactions;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list which row to keep mounted, and lets go when the card unmounts by itself
   useEffect(() => {
@@ -290,11 +293,16 @@ function ConversationCard({
   });
 
   const save = async (body: string) => {
-    if (editable === null || saving || editable.kind === "review") return;
+    if (editingComment === null || saving || editingComment.kind === "review") return;
     setSaving(true);
     const result = await updateComment({
       environmentId: reactions.environmentId,
-      input: { ...reactions.reference, commentId: editable.id, kind: editable.kind, body },
+      input: {
+        ...reactions.reference,
+        commentId: editingComment.id,
+        kind: editingComment.kind,
+        body,
+      },
     });
     setSaving(false);
     if (result._tag === "Failure") {
@@ -378,10 +386,10 @@ function ConversationCard({
           <OpenOnHostButton url={event.url} onOpen={onOpen} />
         </div>
       </div>
-      {editing && editable !== null ? (
+      {editingComment !== null ? (
         <div className="px-2 pb-2 pt-3">
           <PullRequestMarkdownEditor
-            value={editable.body}
+            value={editingComment.body}
             cwd={cwd}
             environmentId={reactions.environmentId}
             completionScope={reactions.completionScope}

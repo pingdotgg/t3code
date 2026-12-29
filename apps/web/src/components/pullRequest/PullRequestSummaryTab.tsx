@@ -416,7 +416,9 @@ function CollapsedComment({
         <CollapsiblePanel>
           {open ? (
             <div className="px-3 pb-3">
-              {body === null && !editing.canEdit(comment) ? null : (
+              {body === null &&
+              !editing.canEdit(comment) &&
+              editing.editingId !== comment.id ? null : (
                 <CommentBody className="mt-2" comment={comment} editing={editing} />
               )}
               {replies ? <div className="mt-3">{replies}</div> : null}
@@ -960,7 +962,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <CommentLocation comment={comment} thread={thread} onOpenFile={onOpenFile} />
           </div>
         )}
-        {body === null && !canEditPullRequestComment(detail, comment) ? null : (
+        {body === null &&
+        !canEditPullRequestComment(detail, comment) &&
+        editingCommentId !== comment.id ? null : (
           <CommentBody className="px-3 py-3" comment={comment} editing={commentEditing} />
         )}
       </article>
