@@ -10134,7 +10134,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    // A read-only folder stops the delete partway, as a dev server writing into it does.
+    // A folder without access stops the delete partway, as a dev server writing into one does.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
       "loses nothing in a worktree whose folder cannot be fully deleted",
       () =>
@@ -10160,7 +10160,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* writeTextFile(worktreePath, `node_modules/pkg${index}/index.js`, "x\n");
           const blocked = pathService.join(worktreePath, "build");
           yield* writeTextFile(worktreePath, "build/out.txt", "output\n");
-          NodeFS.chmodSync(blocked, 0o555);
+          NodeFS.chmodSync(blocked, 0o000);
           const before = NodeFS.readdirSync(worktreePath).toSorted();
           const nodeModulesBefore = NodeFS.readdirSync(
             pathService.join(worktreePath, "node_modules"),
@@ -10192,6 +10192,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const pathService = yield* Path.Path;
           const folder = pathService.join(parent, "skills", "demo");
           yield* writeTextFile(folder, "SKILL.md", "demo\n");
+          NodeFS.symlinkSync("SKILL.md", pathService.join(folder, "README.md"));
           NodeFS.chmodSync(folder, 0o555);
           // Whatever the outcome, the temporary directory must stay deletable.
           yield* Effect.addFinalizer(() =>
@@ -10238,6 +10239,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             removeWorktreeContents(worktreePath, mark, process.pid);
 
             assert.deepEqual(NodeFS.readdirSync(root), []);
+          }),
+        );
+
+        it.effect("return with their mode when a removal fails", () =>
+          Effect.gen(function* () {
+            const pathService = yield* Path.Path;
+            const root = yield* makeTmpDir("git-worktrees-");
+            const worktreePath = pathService.join(root, "busy");
+            const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+            yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+            const folder = yield* readOnlyFolder(worktreePath);
+            const fs = process.getBuiltinModule("node:fs");
+            const { renameSync } = fs;
+            // `.git` moves last, so the read-only folder is already aside.
+            const rename = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+              if (from === pathService.join(worktreePath, ".git"))
+                throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+              renameSync(from, to);
+            });
+            yield* Effect.addFinalizer(() => Effect.sync(() => rename.mockRestore()));
+
+            assert.throws(() => removeWorktreeContents(worktreePath, mark, process.pid), /EBUSY/);
+
+            assert.equal(
+              NodeFS.readFileSync(pathService.join(folder, "SKILL.md"), "utf8"),
+              "demo\n",
+            );
+            assert.equal(NodeFS.statSync(folder).mode & 0o777, 0o555);
+            assert.deepEqual(NodeFS.readdirSync(root), ["busy"]);
           }),
         );
 
@@ -10386,7 +10416,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
           const fs = process.getBuiltinModule("node:fs");
           const blocked = pathService.join(worktreePath, "build");
-          fs.chmodSync(blocked, 0o555);
+          fs.chmodSync(blocked, 0o000);
           const { mkdirSync } = fs;
           const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
             if (/removing-[^/]+\/./.test(String(path)))

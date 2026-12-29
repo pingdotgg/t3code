@@ -90,6 +90,25 @@ export const linkedAdminDir = Effect.fn("WorktreeRemoval.linkedAdminDir")(functi
   );
 });
 
+const isWritable = Effect.fnUntraced(function* (folder: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.access(folder, { writable: true }).pipe(
+    Effect.as(true),
+    Effect.catchReason("PlatformError", "PermissionDenied", () => Effect.succeed(false)),
+  );
+});
+
+/** A folder must be writable to get another parent. It keeps its mode, also when the move fails. */
+const renameReadOnlyFolder = Effect.fnUntraced(function* (from: string, to: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { mode } = yield* fileSystem.lstat(from);
+  yield* fileSystem.chmod(from, mode | 0o200);
+  yield* fileSystem
+    .rename(from, to)
+    .pipe(Effect.tapError(() => fileSystem.chmod(from, mode).pipe(Effect.ignore)));
+  yield* fileSystem.chmod(to, mode);
+}, Effect.uninterruptible);
+
 /** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
 const putBack = Effect.fnUntraced(function* (
   from: string,
@@ -104,12 +123,17 @@ const putBack = Effect.fnUntraced(function* (
     const existing = yield* fileSystem
       .lstat(target)
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
-    if (existing === null) yield* fileSystem.rename(source, target);
+    if (existing === null)
+      yield* type === "Directory" && !(yield* isWritable(source))
+        ? renameReadOnlyFolder(source, target)
+        : fileSystem.rename(source, target);
     else if (
       type !== "Directory" ||
       existing.type !== "Directory" ||
       // Files cannot be renamed into or out of a Btrfs subvolume, which has its own device number.
       (yield* fileSystem.lstat(source)).dev !== existing.dev ||
+      // The worker moves a read-only folder as one piece, so the one in its place is a newer copy.
+      (!(yield* isWritable(source)) && (yield* fileSystem.readDirectory(source)).length > 0) ||
       !(yield* putBack(source, target))
     )
       emptied = false;
