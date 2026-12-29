@@ -21,6 +21,8 @@ function run() {
       if (list) {
         $.CFMakeCollectable(list);
         const count = $.CFArrayGetCount(list);
+        // Windows are listed front to back, so a dialog comes before the main window it covers.
+        let windowsInFront = 0;
         for (let i = 0; i < count; i++) {
           const w = ObjC.castRefToObject($.CFArrayGetValueAtIndex(list, i));
           if (
@@ -29,15 +31,16 @@ function run() {
           )
             continue;
           const b = ObjC.deepUnwrap(w.objectForKey("kCGWindowBounds"));
-          if (b.Width < 500 || b.Height < 350) continue;
-          result = {
-            x: b.X,
-            y: b.Y,
-            width: b.Width,
-            height: b.Height,
-            frontmost: !front.isNil() && front.processIdentifier === pid,
-          };
-          break;
+          if (b.Width >= 500 && b.Height >= 350)
+            result = {
+              x: b.X,
+              y: b.Y,
+              width: b.Width,
+              height: b.Height,
+              frontmost: !front.isNil() && front.processIdentifier === pid,
+              dialogOpen: windowsInFront > 0,
+            };
+          windowsInFront++;
         }
       }
     }

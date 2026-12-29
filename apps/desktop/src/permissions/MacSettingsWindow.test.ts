@@ -21,7 +21,7 @@ it("decodes partial updates and stops the one watcher process on disposal", () =
   const changed = vi.fn();
   const unavailable = vi.fn();
   const stop = watchMacSettingsWindow(changed, unavailable);
-  const state = { x: 10, y: 20, width: 723, height: 719, frontmost: true };
+  const state = { x: 10, y: 20, width: 723, height: 719, frontmost: true, dialogOpen: false };
   const line = JSON.stringify(state);
   child.stdout.emit("data", line.slice(0, 8));
   expect(changed).not.toHaveBeenCalled();

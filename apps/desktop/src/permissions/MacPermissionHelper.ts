@@ -134,7 +134,11 @@ export class MacPermissionHelper {
         finish();
         return;
       }
-      if (!settingsWindow || (!settingsWindow.frontmost && !window.isFocused())) {
+      if (
+        !settingsWindow ||
+        settingsWindow.dialogOpen ||
+        (!settingsWindow.frontmost && !window.isFocused())
+      ) {
         window.hide();
         return;
       }
