@@ -52,6 +52,7 @@ export function TimelineMinimap({
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
   stripMap,
+  onRailResize,
   onSelect,
 }: {
   scrollNode: HTMLElement;
@@ -64,6 +65,8 @@ export function TimelineMinimap({
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
+  /** The marks may have regrouped, so their in-view state needs a refresh. */
+  onRailResize: () => void;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
@@ -77,7 +80,9 @@ export function TimelineMinimap({
     if (!node) return;
     setRailHeight(node.getBoundingClientRect().height);
     return observeResize(node, ([entry]) => {
-      if (entry) setRailHeight(entry.contentRect.height);
+      if (!entry) return;
+      setRailHeight(entry.contentRect.height);
+      onRailResize();
     });
   };
 
