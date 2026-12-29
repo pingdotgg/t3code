@@ -26,7 +26,7 @@ const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commits|pull-requests\/\d+\/commits)\
 const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
 // Cloud has no context path, so a repository is two segments; a workspace lists its own pull requests.
 const CLOUD_PAGE_PATH =
-  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:(?:src|pull-requests|commits|branch|branches|pipelines|deployments|jira|admin)(?:\/|$)|downloads\/?$)/u;
+  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:(?:src|raw|annotate|history-node|diff|pull-requests|commits|branch|branches|pipelines|deployments|jira|admin)(?:\/|$)|downloads\/?$)/u;
 // The repository's own page, which a README heading's link opens with a fragment.
 const CLOUD_REPOSITORY_HOME_PATH =
   /^\/(?!(?:account|dashboard|product|repo|site|socialauth)\/)([^/]+\/[^/]+)\/?$/u;
@@ -125,7 +125,8 @@ export type BitbucketSettings = typeof settings.Type;
 export const definition = defineSourceControl({
   kind: KIND,
   label: "Bitbucket",
-  pickerLabel: "Bitbucket",
+  pickerLabel: "Bitbucket Cloud",
+  edition: "Cloud",
   icon,
   changeRequest: {
     shortLabel: "PR",
