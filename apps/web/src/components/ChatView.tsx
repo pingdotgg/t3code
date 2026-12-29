@@ -4416,6 +4416,7 @@ export default function ChatView(props: ChatViewProps) {
               providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
               enabled: threadFindEnabled,
+              skipCaptainWork: captainView !== null,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}

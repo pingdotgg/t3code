@@ -15,6 +15,7 @@ export function buildThreadFindInput({
   serverSkills,
   providerInstanceId,
   noneSelectedLabel,
+  skipCaptainWork,
 }: {
   readonly threadId: ThreadId;
   readonly query: string;
@@ -28,6 +29,7 @@ export function buildThreadFindInput({
   readonly serverSkills: boolean;
   readonly providerInstanceId?: ProviderInstanceId | null | undefined;
   readonly noneSelectedLabel: string;
+  readonly skipCaptainWork?: boolean;
 }): OrchestrationV2SearchThreadInput {
   return {
     threadId,
@@ -35,6 +37,7 @@ export function buildThreadFindInput({
     theme,
     noneSelectedLabel,
     findSentMessages: true,
+    ...(skipCaptainWork ? { skipCaptainWork } : {}),
     ...(start ? { start } : {}),
     ...(offset !== 0 ? { offset } : {}),
     ...(serverSkills

@@ -335,6 +335,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
         findSentMessages: Schema.Boolean,
+        skipCaptainWork: Schema.Boolean,
       }),
     ),
   );
@@ -419,11 +420,22 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme, noneSelectedLabel, findSentMessages = false } = input;
+      const {
+        threadId,
+        theme,
+        noneSelectedLabel,
+        findSentMessages = false,
+        skipCaptainWork = false,
+      } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
-      const active = yield* sql<{ cwd: string | null; sequence: number }>`
-      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd, (
+      const active = yield* sql<{
+        cwd: string | null;
+        promotedAt: string | null;
+        sequence: number;
+      }>`
+      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
+        json_extract(t.payload_json, '$.captain.promotedAt') AS promotedAt, (
         WITH RECURSIVE source_threads(thread_id) AS (
           SELECT ${threadId}
           UNION
@@ -445,11 +457,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
       const { sequence } = active[0];
       const cwd = active[0].cwd ?? undefined;
+      const hiddenFrom = skipCaptainWork ? active[0].promotedAt : null;
       const cacheKey = yield* encodeCacheKey({
         threadId,
         cwd,
         query: input.query,
         findSentMessages,
+        skipCaptainWork,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -466,6 +480,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId,
         cwd,
         findSentMessages,
+        skipCaptainWork,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -483,32 +498,56 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         run_id: FindDocument["runId"];
         toolName: string;
         output: string | null;
+        startedAt: string;
       }>`
         SELECT thread_id, turn_item_id, run_id,
           json_extract(payload_json, '$.toolName') AS toolName,
-          payload_json -> '$.output' AS output
+          payload_json -> '$.output' AS output,
+          COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) AS startedAt
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
           AND type = 'dynamic_tool' AND status = 'completed'
           AND inline_work_output = 1
           AND (instr(toolName, 'html_render') > 0 OR instr(toolName, 'send_to_user') > 0
-            OR toolName = 'execute')
+            OR instr(toolName, 'message_user') > 0 OR toolName = 'execute')
       `;
       const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
       const visuals = renders.length
         ? index.flatMap((row, position) => {
             const render = byId.get(row.sourceItemId);
             return render?.thread_id === row.sourceThreadId
-              ? [{ ...render, position, visibility: row.visibility }]
+              ? [
+                  {
+                    ...render,
+                    position,
+                    visibility: row.visibility,
+                    hidden: hiddenFrom !== null && render.startedAt >= hiddenFrom,
+                  },
+                ]
               : [];
           })
         : [];
+      // From its promotion on, a captain's chat shows only what the user wrote and what it sent.
+      const hiddenIds =
+        hiddenFrom === null
+          ? undefined
+          : new Set(
+              (yield* sql<{ id: TurnItemId }>`
+                SELECT turn_item_id AS id
+                FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${threadId}
+                  AND type IN ('user_message', 'assistant_message', 'proposed_plan', 'user_input_request')
+                  AND COALESCE(json_extract(payload_json, '$.startedAt'), json_extract(payload_json, '$.updatedAt')) >= ${hiddenFrom}
+                  AND (type <> 'user_message' OR json_extract(payload_json, '$.createdBy') IS NOT 'user')
+              `).map(({ id }) => id),
+            );
       const candidates = index
         .map((row, position) => ({ ...row, position }))
-        .filter((row) =>
-          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
-            row.item.type,
-          ),
+        .filter(
+          (row) =>
+            ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
+              row.item.type,
+            ) && !hiddenIds?.has(row.sourceItemId),
         );
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
@@ -642,7 +681,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               entryId: visual.turn_item_id,
               runId: visual.run_id,
             };
-            const page = htmlRenderFromToolItem(tool);
+            const page = visual.hidden ? undefined : htmlRenderFromToolItem(tool);
             const sent =
               page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
             if (sent !== undefined) {

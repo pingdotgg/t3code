@@ -495,6 +495,51 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finds in a captain's chat what that chat shows", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const { thread: created } = yield* projection.getThreadRecords(threadId, []);
+      yield* commit([
+        {
+          id: EventId.make("event:captain"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: at(10),
+          payload: { ...created, captain: { promotedAt: DateTime.formatIso(at(10)) } },
+        },
+      ]);
+      const during = (minute: number) => ({ startedAt: at(minute), completedAt: at(minute) });
+      const wrote = (id: string, ordinal: number, createdBy: "user" | "agent") => ({
+        ...item(id, ordinal, "release", "user_message"),
+        ...during(ordinal),
+        createdBy,
+      });
+      yield* putItems([
+        { ...item("before", 1, "release"), ...during(5) },
+        wrote("asked", 11, "user"),
+        wrote("woken", 12, "agent"),
+        { ...item("own text", 13, "release"), ...during(13) },
+        {
+          ...item("sent", 14, ""),
+          ...during(14),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__message_user",
+          input: { message: "release" },
+          output: { sentMessage: "release" },
+        },
+      ]);
+      const found = (skipCaptainWork: boolean) =>
+        projection
+          .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
+          .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
+
+      const shown = ["before", "asked", "sent"];
+      assert.deepEqual(yield* found(true), shown);
+      assert.deepEqual(yield* found(false), ["before", "asked", "woken", "own text", "sent"]);
+      assert.deepEqual(yield* found(true), shown);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
