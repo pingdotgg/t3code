@@ -1,11 +1,12 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import type { HistoryDirection } from "../navigationHistory";
+import { hasPendingHistoryMove, type HistoryDirection } from "../navigationHistory";
 
 const conversation =
   'main[data-slot="sidebar-inset"]:not([inert]) [data-chat-column]:not([inert]) [data-workspace-area="conversation"]';
+const readPane = () => document.querySelector<HTMLElement>(conversation);
 
 function readRect() {
-  const pane = document.querySelector<HTMLElement>(conversation);
+  const pane = readPane();
   if (!pane || pane.querySelector('[data-timeline-loading="true"]')) return null;
   const { x, y, width, bottom } = pane.getBoundingClientRect();
   const composer = pane
@@ -21,16 +22,17 @@ export function createHistorySwipePreview(router: AnyRouter) {
   const capture = bridge.captureHistoryPane;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const snapshots = new Map<string, { image: HTMLImageElement; size: string }>();
-  const sizeKey = ({ width, height }: NonNullable<ReturnType<typeof readRect>>) =>
-    `${width}x${height}/${document.documentElement.classList.contains("dark")}`;
+  const sizeKey = ({ x, y, width, height }: NonNullable<ReturnType<typeof readRect>>) =>
+    `${x},${y}/${width}x${height}/${document.documentElement.classList.contains("dark")}`;
   let timer: number;
+  let generation = 0;
   const lifetime = new AbortController();
   let overlay: HTMLDivElement | null = null;
   let dismiss = () => {};
   const canCapture = () =>
     !lifetime.signal.aborted && !overlay && !document.hidden && !reducedMotion.matches;
 
-  async function save() {
+  async function save(version: number) {
     const entry = window.navigation.currentEntry;
     const rect = readRect();
     if (!entry || !rect || !canCapture()) return;
@@ -40,32 +42,69 @@ export function createHistorySwipePreview(router: AnyRouter) {
     const image = new Image();
     image.src = src;
     await image.decode();
-    if (!canCapture() || window.navigation.currentEntry !== entry || sizeKey(rect) !== size) return;
+    const after = readRect();
+    if (
+      version !== generation ||
+      !canCapture() ||
+      window.navigation.currentEntry !== entry ||
+      !after ||
+      sizeKey(after) !== size
+    )
+      return;
     snapshots.delete(entry.key);
     snapshots.set(entry.key, { image, size });
     if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
   }
 
   const schedule = () => {
+    const version = ++generation;
     clearTimeout(timer);
-    timer = window.setTimeout(() => void save().catch(() => undefined), 180);
+    timer = window.setTimeout(() => void save(version).catch(() => undefined), 180);
   };
-  const onScroll = (event: Event) => {
-    if (!(event.target instanceof Element && event.target.closest(conversation))) return;
+  const invalidate = () => {
     const entry = window.navigation.currentEntry;
     if (entry) snapshots.delete(entry.key);
     schedule();
   };
-  const unsubscribe = router.subscribe("onRendered", schedule);
+  const onScroll = (event: Event) => {
+    if (event.target instanceof Element && event.target.closest(conversation)) invalidate();
+  };
+  const observer = new MutationObserver(invalidate);
+  let observedPane: HTMLElement | null = null;
+  const onRender = () => {
+    const pane = readPane();
+    if (pane !== observedPane) {
+      observer.disconnect();
+      observedPane = pane;
+      if (pane)
+        observer.observe(pane, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributeFilter: ["data-timeline-loading"],
+        });
+    }
+    schedule();
+  };
+  const unsubscribe = router.subscribe("onRendered", onRender);
   const cancel = () => dismiss();
   const signal = lifetime.signal;
   document.addEventListener("scroll", onScroll, { capture: true, signal });
   window.addEventListener("blur", cancel, { signal });
-  window.addEventListener("resize", cancel, { signal });
-  schedule();
+  window.addEventListener(
+    "resize",
+    () => {
+      cancel();
+      schedule();
+    },
+    { signal },
+  );
+  onRender();
   return {
+    dismiss: cancel,
     start(direction: HistoryDirection) {
       dismiss();
+      if (hasPendingHistoryMove()) return null;
       const entry = window.navigation.currentEntry;
       const rect = readRect();
       if (!entry || !rect || reducedMotion.matches) return null;
@@ -98,10 +137,12 @@ export function createHistorySwipePreview(router: AnyRouter) {
       };
       dismiss = close;
       const track = (distance: number) => {
+        if (overlay !== frame) return false;
         layers.forEach((image, index) => {
           const x = (Math.min(distance, rect.width) - index * rect.width) * sign;
           image.style.transform = `translateX(${x}px)`;
         });
+        return true;
       };
       return {
         track,
@@ -115,6 +156,7 @@ export function createHistorySwipePreview(router: AnyRouter) {
     },
     dispose() {
       lifetime.abort();
+      observer.disconnect();
       dismiss();
       clearTimeout(timer);
       unsubscribe();

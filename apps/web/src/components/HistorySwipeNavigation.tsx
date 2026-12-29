@@ -168,9 +168,16 @@ export function HistorySwipeNavigation() {
         gesture.distance >= SWIPE_TRIGGER_DISTANCE
           ? gesture.direction
           : null;
+      gesture = { kind: "ignored" };
       finishPreview(direction !== null);
       if (direction) navigateHistory(direction);
+      hideIndicator();
+    };
+    const onEntryChange = () => {
+      if (!gesture || gesture.kind === "ignored") return;
       gesture = { kind: "ignored" };
+      previews?.dismiss();
+      preview = undefined;
       hideIndicator();
     };
     // Chromium brackets each trackpad scroll, momentum included, with these.
@@ -229,7 +236,8 @@ export function HistorySwipeNavigation() {
       }
       if (gesture.notchesOnly) return;
       if (preview === undefined) preview = previews?.start(gesture.direction) ?? null;
-      if (preview) return preview.track(gesture.distance);
+      if (preview?.track(gesture.distance)) return;
+      preview = null;
       setSwipe({
         direction: gesture.direction,
         progress: Math.min(1, gesture.distance / SWIPE_TRIGGER_DISTANCE),
@@ -238,11 +246,13 @@ export function HistorySwipeNavigation() {
         tracking: true,
       });
     };
+    window.navigation?.addEventListener("currententrychange", onEntryChange);
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     return () => {
       previews?.dispose();
       unsubscribeScrollBegin?.();
       unsubscribeScrollEnd?.();
+      window.navigation?.removeEventListener("currententrychange", onEntryChange);
       window.removeEventListener("wheel", onWheel, { capture: true });
     };
   }, [router]);
