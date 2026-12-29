@@ -26,6 +26,7 @@ export async function presentWidgetNotification(
   pin: WidgetPin,
   notification: ThreadWidgetNotification,
   view: Window,
+  showThread: () => void,
 ) {
   if (pin.muted === true) return;
   const now = Date.now();
@@ -38,7 +39,10 @@ export async function presentWidgetNotification(
     void playNotificationSound("completion", () => true);
   }
   const title = pin.name;
-  const open = () => openWidgetNotification(threadRef, pin.id, notification.id);
+  const open = () => {
+    showThread();
+    openWidgetNotification(threadRef, pin, notification);
+  };
   if (view.document.visibilityState === "visible" && view.document.hasFocus()) {
     if (!inAppNotificationsEnabled || useWidgetLiveStore.getState().peek !== null) return;
     const m = await getMessages();

@@ -195,6 +195,13 @@ const make = Effect.gen(function* () {
       return yield* fail(`A thread holds up to ${MAX_WIDGETS_PER_THREAD} widgets. Unpin one.`);
     }
   });
+  const requireDataFits = Effect.fn("ThreadWidgetService.requireDataFits")(function* (
+    data: ThreadWidgetData,
+  ) {
+    if ((yield* encodeData(data)).length > MAX_DATA_LENGTH) {
+      return yield* fail("A widget keeps up to 512 KB of data.");
+    }
+  });
   const newId = random.uuidV4().pipe(
     Effect.map((id) => ThreadWidgetId.make(`thread-widget:${id}`)),
     Effect.orDie,
@@ -237,6 +244,7 @@ const make = Effect.gen(function* () {
       : fileSystem.remove(file, { force: true }).pipe(Effect.ignore);
   };
 
+  // Uninterruptible so a cancelled request cannot remove the page of a widget it has just saved.
   const publish = Effect.fn("ThreadWidgetService.publish")(function* (page: ThreadWidgetPage) {
     const id = page.id ?? (yield* newId);
     const resourceUri = `ui://t3-code/${encodeURIComponent(id)}`;
@@ -266,7 +274,10 @@ const make = Effect.gen(function* () {
         if (page.id !== undefined && current === undefined) {
           return yield* fail("This thread has no widget with that id. Call thread_widget_read.");
         }
-        if (current === undefined) yield* requireRoom(page.threadId);
+        if (current === undefined) {
+          yield* requireRoom(page.threadId);
+          yield* requireDataFits(page.data ?? {});
+        }
         const { source: _source, ...previous } = current?.widget ?? {
           id,
           threadId: page.threadId,
@@ -292,7 +303,7 @@ const make = Effect.gen(function* () {
           : removePage(replaced.app),
       ),
     );
-  });
+  }, Effect.uninterruptible);
 
   const change = Effect.fn("ThreadWidgetService.change")(function* (
     id: ThreadWidgetId,
@@ -314,9 +325,7 @@ const make = Effect.gen(function* () {
         if ((next.icon?.length ?? 0) > MAX_ICON_LENGTH) {
           return yield* fail("The icon is over 32 KB.");
         }
-        if ((yield* encodeData(next.data)).length > MAX_DATA_LENGTH) {
-          return yield* fail("A widget keeps up to 512 KB of data.");
-        }
+        yield* requireDataFits(next.data);
         const widget = { ...next, version: row.widget.version + 1 };
         yield* store(widget, row.path);
         return widget;

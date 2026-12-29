@@ -74,8 +74,8 @@ export function WidgetChatBar(props: {
     try {
       await send(context === undefined ? text : `${text}\n\n${context.text}`);
     } catch (error) {
-      // What was typed meanwhile wins over what failed to send.
-      if (!useWidgetLiveStore.getState().draft[key]) setWidgetLive("draft", key, draft);
+      const typedMeanwhile = useWidgetLiveStore.getState().draft[key];
+      setWidgetLive("draft", key, typedMeanwhile ? `${text}\n\n${typedMeanwhile}` : draft);
       showError(error, gt`Message not sent`);
     }
   };
@@ -232,6 +232,8 @@ function WidgetThreadMenu(props: {
             void changeWidget(threadRef, pin.id, {
               type: "set",
               linkedThreadId: threadId === threadRef.threadId ? null : threadId,
+            }).then((result) => {
+              if (result._tag === "Failure") showError(null, gt`Could not link the thread.`);
             });
           }}
           onNew={() => {

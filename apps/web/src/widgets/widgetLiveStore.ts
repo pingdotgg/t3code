@@ -1,9 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadWidgetNotification } from "@t3tools/contracts/threadWidget";
 import type { T3Command, T3Context, T3Status } from "@t3tools/shared/mcpAppHostApi";
 import { create } from "zustand";
 
 import { toastManager } from "../components/ui/toast";
+import { isConfirmDialogActive } from "../confirmDialog";
 import { useRightPanelStore } from "../rightPanelStore";
 import type { WidgetWireEvents } from "./widgetFeatures";
 import {
@@ -105,7 +107,10 @@ export function closePeek() {
 }
 export function leavePeek() {
   clearTimeout(peekTimer);
-  peekTimer = setTimeout(closePeek, PEEK_CLOSE_MS);
+  peekTimer = setTimeout(() => {
+    // Going to answer a question the app asked is not leaving it.
+    if (!isConfirmDialogActive()) closePeek();
+  }, PEEK_CLOSE_MS);
 }
 
 export function markWidgetRead(ref: ScopedThreadRef, pinId: string) {
@@ -130,12 +135,13 @@ export function runWidgetCommand(ref: ScopedThreadRef, pin: WidgetPin, command: 
   emitToWidget(widgetKey(ref, pin.id), "command", { id: command.id });
 }
 
-export function openWidgetNotification(ref: ScopedThreadRef, pinId: string, id: string) {
-  const pin = readWidgetPin(ref, pinId);
-  if (pin === undefined) return;
-  const data = pin.notifications.find((entry) => entry.id === id)?.data;
+export function openWidgetNotification(
+  ref: ScopedThreadRef,
+  pin: WidgetPin,
+  { id, data }: ThreadWidgetNotification,
+) {
   openWidget(ref, pin);
-  emitToWidget(widgetKey(ref, pinId), "notification", {
+  emitToWidget(widgetKey(ref, pin.id), "notification", {
     id,
     ...(data === undefined ? {} : { data }),
   });

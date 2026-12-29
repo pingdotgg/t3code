@@ -164,7 +164,7 @@ window.addEventListener("message",function(event){
 });
 var ready=ask("hello").then(function(hello){
   features=hello.features;
-  if(hello.data){version=hello.data.version;api.data=merge(hello.data.data,api.data);}
+  if(hello.data){newest=hello.data;version=newest.version;api.data=merge(hello.data.data,api.data);}
   apply("view",hello.view);apply("thread",hello.thread);
   fire("view",hello.view);if(hello.thread)fire("thread",hello.thread);
   return true;

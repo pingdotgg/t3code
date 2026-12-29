@@ -73,8 +73,21 @@ const between = (value: unknown, min: number, max: number) =>
     : undefined;
 
 const keyOf = ({ widget }: PinnedHost) => widgetKey(widget.threadRef, widget.pinId);
-const change = async ({ widget }: PinnedHost, edit: ThreadWidgetChange) =>
-  (await widget.change(edit)) !== undefined;
+const saves = new WeakMap<WidgetHost, { pending: number; version: number }>();
+const change = async ({ widget }: PinnedHost, edit: ThreadWidgetChange) => {
+  const save = saves.get(widget) ?? { pending: 0, version: 0 };
+  saves.set(widget, save);
+  save.pending += 1;
+  const version = await widget.change(edit).finally(() => (save.pending -= 1));
+  save.version = Math.max(save.version, version ?? 0);
+  return version !== undefined;
+};
+/** The pin, unless a change made here has yet to reach it: comparing with that would drop the next. */
+const settledPin = ({ widget }: PinnedHost) => {
+  const pin = widget.pin();
+  const save = saves.get(widget);
+  return save && (save.pending > 0 || (pin?.version ?? 0) < save.version) ? undefined : pin;
+};
 
 /** Any app T3 shows can call these. */
 const APP_FEATURES: Readonly<Record<string, Feature<WidgetFeatureHost>>> = {
@@ -107,7 +120,10 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
     change(host, { type: "dismiss", ...(typeof id === "string" ? { id } : {}) }),
   setBadge: ({ count }, host) => {
     const badge = Math.round(between(count, 0, 9999) ?? 0) || null;
-    return (host.widget.pin()?.badge ?? null) === badge || change(host, { type: "set", badge });
+    const pin = settledPin(host);
+    return (
+      (pin !== undefined && (pin.badge ?? null) === badge) || change(host, { type: "set", badge })
+    );
   },
   setStatus: ({ status }, host) => {
     if (!Predicate.isObject(status)) return setWidgetLive("status", keyOf(host), undefined);
@@ -124,7 +140,7 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
   setIdentity: (params, host) => {
     const name = text(params.title, 40);
     const icon = widgetIconDataUrl(params.icon);
-    const pin = host.widget.pin();
+    const pin = settledPin(host);
     const next = {
       ...(name === undefined || name === pin?.name ? {} : { name }),
       ...(icon === undefined || icon === pin?.icon ? {} : { icon }),
@@ -144,8 +160,9 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
   },
   setPeek: ({ height }, host) => {
     const peekHeight = Math.round(between(height, 80, 480) ?? 0) || null;
+    const pin = settledPin(host);
     return (
-      (host.widget.pin()?.peekHeight ?? null) === peekHeight ||
+      (pin !== undefined && (pin.peekHeight ?? null) === peekHeight) ||
       change(host, { type: "set", peekHeight })
     );
   },

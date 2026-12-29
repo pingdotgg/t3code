@@ -69,6 +69,11 @@ export function readWidgetPins(ref: ScopedThreadRef): ReadonlyArray<WidgetPin> {
 export const readWidgetPin = (ref: ScopedThreadRef, id: string) =>
   readWidgetPins(ref).find((pin) => pin.id === id);
 
+/** False also while the thread's widgets are not loaded, when nobody can tell. */
+export const isWidgetUnpinned = (ref: ScopedThreadRef, id: string) =>
+  AsyncResult.isSuccess(appAtomRegistry.get(widgetsAtom(ref))) &&
+  readWidgetPin(ref, id) === undefined;
+
 export const changeWidget = (
   ref: ScopedThreadRef,
   id: ThreadWidget["id"],

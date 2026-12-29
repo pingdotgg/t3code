@@ -231,6 +231,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     target: { pinId: string; title: string; cover: boolean },
   ) => void;
+  renameWidget: (ref: ScopedThreadRef, pinId: string, title: string) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -1343,6 +1344,24 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             });
             return cover ? { ...next, maximized: true } : next;
           }),
+        ),
+      renameWidget: (ref, pinId, title) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) =>
+            current.surfaces.some(
+              (surface) =>
+                surface.kind === "widget" && surface.pinId === pinId && surface.title !== title,
+            )
+              ? {
+                  ...current,
+                  surfaces: current.surfaces.map((surface) =>
+                    surface.kind === "widget" && surface.pinId === pinId
+                      ? { ...surface, title }
+                      : surface,
+                  ),
+                }
+              : current,
+          ),
         ),
       openWorkflowRun: (ref, target) =>
         set((state) =>

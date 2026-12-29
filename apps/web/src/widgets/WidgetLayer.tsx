@@ -3,10 +3,12 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { T3View } from "@t3tools/shared/mcpAppHostApi";
+import { useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, Maximize2Icon, PanelRightIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { isConfirmDialogActive } from "../confirmDialog";
 import { McpAppFrame } from "../components/chat/McpAppFrame";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -15,6 +17,7 @@ import { observeResize } from "../lib/observeResize";
 import { useOwnerWindow } from "../lib/ownerWindow";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { presentWidgetNotification } from "./presentWidgetNotification";
 import { WIDGET_COPY } from "./widgetCopy";
 import { TONE_DOT, WidgetIcon } from "./WidgetIcon";
@@ -64,9 +67,20 @@ export function WidgetLayer(props: {
     };
   }, []);
   const awake = pins.filter((pin) => pin.sleeps !== true).slice(0, MAX_BACKGROUND);
-  return pins.map((pin) => (
-    <WidgetSurface key={pin.id} {...props} pin={pin} background={settled && awake.includes(pin)} />
-  ));
+  return (
+    // The narrow window's panel is a modal sheet that hides the rest of the page from screen
+    // readers, except live regions. The apps drawn over it are part of it, so this is one.
+    <div aria-live="off">
+      {pins.map((pin) => (
+        <WidgetSurface
+          key={pin.id}
+          {...props}
+          pin={pin}
+          background={settled && awake.includes(pin)}
+        />
+      ))}
+    </div>
+  );
 }
 
 function WidgetSurface(props: {
@@ -147,10 +161,12 @@ function WidgetSurface(props: {
     const rect = anchor.getBoundingClientRect();
     box.style.top = `${rect.bottom + 8}px`;
     box.style.left = `${Math.max(8, Math.min(rect.left - 12, view.innerWidth - PEEK_WIDTH - 8))}px`;
+    // A question the app asked takes these presses.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closePeek();
+      if (event.key === "Escape" && !isConfirmDialogActive()) closePeek();
     };
     const onPointerDown = (event: PointerEvent) => {
+      if (isConfirmDialogActive()) return;
       const target = event.target as Node;
       if (!box.contains(target) && !anchor.contains(target)) closePeek();
     };
@@ -174,6 +190,17 @@ function WidgetSurface(props: {
   }, [anchor, inPanel, view, threadRef, pin.id]);
 
   const draft = useStableCallback(props.onDraftMessage);
+  const router = useRouter();
+  // Outlives this layer: a desktop notification may be clicked after the user has left the thread.
+  const showThread = useStableCallback(() => {
+    if (view !== window && !view.closed) return;
+    const params: { threadId?: string } = router.state.matches.at(-1)?.params ?? {};
+    if (params.threadId === threadRef.threadId) return;
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(threadRef),
+    });
+  });
   const seen = useRef<ReadonlySet<string> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops up news the server pushes, from an agent or the app
   useEffect(() => {
@@ -188,10 +215,14 @@ function WidgetSurface(props: {
     if (known === null) return;
     for (const entry of unread) {
       if (!known.has(`${entry.id}:${entry.at}`)) {
-        void presentWidgetNotification(threadRef, pin, entry, view);
+        void presentWidgetNotification(threadRef, pin, entry, view, showThread);
       }
     }
-  }, [pin, inPanel, threadRef, view]);
+  }, [pin, inPanel, threadRef, view, showThread]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent or the app can rename the widget while its tab, which the panel store names, is open
+  useEffect(() => {
+    useRightPanelStore.getState().renameWidget(threadRef, pin.id, pin.name);
+  }, [threadRef, pin.id, pin.name]);
   const detach = useRef<(() => void) | undefined>(undefined);
   const attachRunning = () => () => {
     detach.current?.();
@@ -218,7 +249,7 @@ function WidgetSurface(props: {
       className={cn(
         "fixed z-30 flex flex-col overflow-hidden [-webkit-app-region:no-drag]",
         !inPanel &&
-          "z-[60] origin-top-left rounded-xl border border-border bg-popover text-popover-foreground shadow-xl",
+          "z-45 origin-top-left rounded-xl border border-border bg-popover text-popover-foreground shadow-xl",
         !inPanel &&
           (shown === "peek" || previous.from === "peek") &&
           "motion-safe:transition-[opacity,scale,translate,visibility] motion-safe:duration-150 motion-safe:ease-out",
@@ -272,7 +303,7 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
     <>
       <div className="flex h-11 shrink-0 items-center gap-2 pr-1.5 pl-3">
         <WidgetIcon pin={pin} />
-        <span className="shrink-0 font-medium text-sm">{pin.name}</span>
+        <span className="min-w-0 truncate font-medium text-sm">{pin.name}</span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground text-xs">
           {status?.text ? (
             <>
@@ -317,7 +348,7 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
             <li key={entry.id} className="relative">
               <button
                 type="button"
-                onClick={() => openWidgetNotification(threadRef, pin.id, entry.id)}
+                onClick={() => openWidgetNotification(threadRef, pin, entry)}
                 className="flex w-full cursor-pointer gap-2.5 py-1.5 pr-9 pl-3.5 text-left text-xs outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
               >
                 <span

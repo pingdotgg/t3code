@@ -66,6 +66,7 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
@@ -179,6 +180,62 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
     await expect
       .poll(() => change.mock.calls.at(-1)?.[0])
       .toMatchObject({ type: "notify", notification: { title: "Offer from Demo", read: true } });
+  });
+
+  it("asks before a pinned app that took the focus sends after a press elsewhere in T3", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        injectMcpAppHostApi(`<script>
+addEventListener("message", ({ data }) => {
+  if (data === "go") setInterval(() => { window.focus(); t3.send("Not from the user"); }, 50);
+});
+t3.setBadge(1);
+</script>`),
+        DOCUMENT_PROOF,
+      ),
+    );
+    const threadRef = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+    };
+    const send = vi.fn(async () => undefined);
+    const change = vi.fn(async () => undefined);
+    await using screen = await render(
+      <>
+        <ConfirmDialogHost />
+        <button type="button">Elsewhere</button>
+        <McpAppFrame
+          {...threadRef}
+          conversationThreadId={threadRef.threadId}
+          itemId={null}
+          revision=""
+          app={{
+            attachmentId: "attachment",
+            server: "Demo",
+            tool: "show",
+            resourceUri: "ui://demo/app",
+          }}
+          widget={{
+            view: "panel",
+            threadRef,
+            pinId: "demo",
+            pin: () => undefined,
+            change,
+            draft: () => true,
+            onReady: () => undefined,
+          }}
+          onSendMessage={send}
+        />
+      </>,
+    );
+    await expect.poll(() => change.mock.calls.length).toBe(1);
+    await screen.getByRole("button", { name: "Elsewhere" }).click();
+    (screen.getByTitle("Demo app").element() as HTMLIFrameElement).contentWindow!.postMessage(
+      "go",
+      "*",
+    );
+    await expect.element(screen.getByText("Send this message from Demo?")).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("reports an unsupported server before mounting the app", async () => {

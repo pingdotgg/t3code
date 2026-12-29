@@ -49,6 +49,11 @@ it.layer(layer)("ThreadWidgetService", (it) => {
         yield* widgets.change(first.id, { type: "set", linkedThreadId: null });
         assert.lengthOf(yield* widgets.forAgent(agent), 0);
 
+        const tooMuch = yield* Effect.flip(
+          widgets.publish({ ...page, name: "Big", data: { text: "x".repeat(600 * 1024) } }),
+        );
+        assert.include(tooMuch.message, "512 KB");
+
         yield* widgets.change(first.id, { type: "remove" });
         assert.lengthOf(yield* widgets.forAgent(builder), 0);
       }),

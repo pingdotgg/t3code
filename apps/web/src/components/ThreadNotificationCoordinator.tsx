@@ -322,8 +322,10 @@ export function startThreadNotifications(
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
     const active = activeThread();
+    const windowFocused = document.visibilityState === "visible" && document.hasFocus();
     if (
       kind === "completion" &&
+      windowFocused &&
       active.environmentId === environmentId &&
       active.threadId !== undefined &&
       isThreadShownByWidget({ environmentId, threadId: active.threadId }, thread.id)
@@ -331,8 +333,7 @@ export function startThreadNotifications(
       return;
     if (
       inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
+      windowFocused &&
       // The main window has only a placeholder for a popped-out thread.
       (!isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
     ) {

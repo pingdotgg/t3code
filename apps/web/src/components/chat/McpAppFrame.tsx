@@ -335,17 +335,21 @@ export function McpAppFrame(props: {
     };
     const clicked = () =>
       document.activeElement === frameRef.current && navigator.userActivation?.isActive === true;
+    const pageInputIsRecent = () => performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS;
     const sendMessage = async (text: string) => {
       const { onSendMessage: send, widget } = readLive().props;
       if (send === undefined)
         throw new McpAppHostRefusal({ message: "Messages are not available here." });
-      // The user chose to keep this app, and the click says what to send. Nothing sends without one.
       if (widget !== undefined) {
         if (!clicked()) {
           throw new McpAppHostRefusal({ message: "Messages send only from a click in the app." });
         }
-        await send(text);
-        return;
+        // The user chose to keep this app, so a click in it is enough. After input elsewhere in T3
+        // there is no telling whether the click was in the app, so the user is asked.
+        if (!pageInputIsRecent()) {
+          await send(text);
+          return;
+        }
       }
       const approved = await ask(
         `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
@@ -452,7 +456,7 @@ export function McpAppFrame(props: {
           (!fullscreenSupported ||
             document.activeElement !== frameRef.current ||
             !navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+            pageInputIsRecent() ||
             readLive().props.awaitingUser === true ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
