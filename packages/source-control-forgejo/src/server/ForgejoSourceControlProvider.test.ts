@@ -1288,6 +1288,38 @@ it.effect(
   },
 );
 
+it.effect("says that a gt command timed out", () =>
+  Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const error = yield* cli.execute({ cwd: "/repo", args: ["pr", "list"] }).pipe(Effect.flip);
+    assert.strictEqual(error.detail, "Forgejo CLI command timed out after 30000ms.");
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, "/home/maria"),
+    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => {
+        throw new Error("gt must handle its own HTTP request");
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            Effect.fail(
+              new VcsProcessTimeoutError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                timeoutMs: input.timeoutMs ?? 0,
+              }),
+            ),
+        },
+      }),
+    ),
+  ),
+);
+
 it.effect("checks out a pull request with gt on the resolved server and account", () => {
   const commands: Array<ReadonlyArray<string>> = [];
   return Effect.gen(function* () {
