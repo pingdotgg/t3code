@@ -279,7 +279,36 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           // Offline repair does not migrate, so it must work on a database from before 159.
           yield* sql`DROP INDEX orchestration_v2_projection_threads_live_run_fork_idx`;
           yield* sql`DROP INDEX orchestration_v2_projection_threads_project_settled_idx`;
+          yield* sql`ALTER TABLE orchestration_events DROP COLUMN text_prefix_sequence`;
+          yield* sql`ALTER TABLE orchestration_events DROP COLUMN restored_payload_bytes`;
           yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 159`;
+          // A due prune mark and a deleted thread make the repair prune and purge events.
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              'deleted', 'project-1', 'Secret', 'codex', 'full-access', 'default',
+              '1969-12-01', '1969-12-01', '1969-12-01', '{"title":"Secret"}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+              actor_kind, payload_json, metadata_json, application_event_version
+            ) VALUES
+              ('old', 'thread', 'deleted', 0, 'message.updated', '1969-12-01', 'server', '{"text":"a"}', '{}', 2),
+              ('head', 'thread', 'deleted', 1, 'message.updated', '1969-12-01', 'server', '{"text":"ab"}', '{}', 2)
+          `;
+          yield* sql`
+            INSERT OR REPLACE INTO orchestration_v2_projection_metadata (
+              projection_name, schema_version, last_sequence, updated_at
+            )
+            SELECT name.value, 1, MAX(event.sequence), '1969-12-01T00:00:00.000Z'
+            FROM json_each('["thread-projections","event-log-prune-mark"]') AS name
+            CROSS JOIN orchestration_events AS event
+            GROUP BY name.value
+          `;
           yield* sql`PRAGMA auto_vacuum = NONE`;
           yield* sql`VACUUM`;
           yield* sql`CREATE TABLE retained_data (value TEXT)`;
@@ -342,12 +371,16 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.deepEqual(pauses, [], "offline doctor must not throttle compaction");
         assert.deepEqual(steps, ["prune-events", "vacuum", "rebuild-search", "checkpoint"]);
         assert.equal(result.deletedReceiptCount, 51);
+        assert.equal(result.deletedEventCount, 1);
         assert.isBelow(result.afterBytes, result.beforeBytes - 3 * 1024 * 1024);
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
           assert.deepEqual(yield* sql`PRAGMA freelist_count`, [{ freelist_count: 0 }]);
           assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [{ value: "keep" }]);
+          assert.deepEqual(yield* sql`SELECT event_id, event_type FROM orchestration_events`, [
+            { event_id: "head", event_type: "thread.deleted" },
+          ]);
           assert.deepEqual(
             yield* sql`
               SELECT messages.message_id AS "messageId"
