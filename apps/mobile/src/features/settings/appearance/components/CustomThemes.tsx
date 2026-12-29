@@ -230,6 +230,8 @@ export function ThemeEditorSheet(props: {
       open={open}
       onClose={props.onClose}
       onCloseRequest={askToClose}
+      // Discarding would not stop a save that has started.
+      dismissDisabled={saving}
       confirm={{ label: gt`Save`, onPress: () => void save() }}
     >
       <SheetFormScrollView ref={scroll} saving={saving}>

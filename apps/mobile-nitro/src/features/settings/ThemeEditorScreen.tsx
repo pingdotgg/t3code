@@ -59,10 +59,12 @@ export function ThemeEditorScreen() {
   const [opened] = useState(() =>
     themeDraft(customThemes.find((theme) => theme.id === themeId) ?? null),
   );
+  const [saving, setSaving] = useState(false);
   const { draft, setDraft, leave } = useGuardedDraft({
     key: `theme:${themeId ?? ""}`,
     initial: opened,
-    changed: (current) => current !== opened,
+    // Discarding would not stop a save that has started, so closing meanwhile does not offer it.
+    changed: (current) => current !== opened && !saving,
     reopen: () => navigation.push("ThemeEditor", { themeId }),
   });
   const active = useTheme().appearance;
@@ -70,7 +72,6 @@ export function ThemeEditorScreen() {
     draft.appearances.includes(active) ? active : (draft.appearances[0] ?? "light"),
   );
   const [attempted, setAttempted] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   // While it saves, the new theme is already in the list and would clash with its own draft.
   const problem = attempted && !saving ? themeDraftProblem(draft, customThemes) : null;

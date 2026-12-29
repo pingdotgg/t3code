@@ -22,11 +22,13 @@ export async function pickThemeFile(): Promise<{
   const file = result.canceled ? undefined : result.assets[0];
   if (file === undefined) return null;
   try {
-    if ((file.size ?? 0) > MAX_THEME_FILE_BYTES) {
+    const { File } = await import("expo-file-system");
+    const copy = new File(file.uri);
+    // The copy's own size: Android's picker leaves out a size the file's app does not report.
+    if (copy.size > MAX_THEME_FILE_BYTES) {
       throw new Error(m(msg("This file is too large to be a theme.")));
     }
-    const { File } = await import("expo-file-system");
-    return { name: file.name, text: await new File(file.uri).text() };
+    return { name: file.name, text: await copy.text() };
   } finally {
     await removePickerCacheFiles([file.uri]);
   }
