@@ -24,7 +24,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -33,7 +33,6 @@ import {
 } from "../threads/thread-settings-options";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
-import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
@@ -45,6 +44,13 @@ import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
+import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
+import {
+  BRANCH_NAMING_CHOICES,
+  BranchNamesSection,
+  WorktreeCleanupSection,
+  WorktreeLocationRow,
+} from "./WorktreeSettings";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { TextSettingRow, TextSettingSheet } from "./TextSetting";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
@@ -89,6 +95,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
+    "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -199,7 +206,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
-  const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
+  const queuedPatch = useRef<{
+    readonly key: string;
+    readonly patch: ServerSettingsPatch;
+    readonly settle: (saved: boolean) => void;
+  } | null>(null);
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId}`)
     .join(",");
@@ -220,14 +231,38 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
-  const write = (patch: ServerSettingsPatch) => {
+  /** Resolves whether everything saved. */
+  const runWrites = async (
+    writes: ReturnType<typeof planServerSettingsWrites>,
+    after: () => void,
+  ): Promise<boolean> => {
+    if (writes.length === 0) return true;
+    writeInFlight.current = true;
+    setPendingTargets(targets);
+    setPendingWrites((count) => count + 1);
+    const saved = await writeSettings(targets, writes);
+    writeInFlight.current = false;
+    setPendingTargets(null);
+    setPendingWrites((count) => count - 1);
+    after();
+    return saved;
+  };
+  /** Resolves whether everything saved. */
+  const write = async (patch: ServerSettingsPatch): Promise<boolean> => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
-      queuedPatch.current = {
-        key: targetsKey,
-        patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
-      };
-      return;
+      const joins = queued?.key === targetsKey;
+      if (!joins) queued?.settle(false);
+      return new Promise((resolve) => {
+        queuedPatch.current = {
+          key: targetsKey,
+          patch: joins ? { ...queued.patch, ...patch } : patch,
+          settle: (saved) => {
+            if (joins) queued.settle(saved);
+            resolve(saved);
+          },
+        };
+      });
     }
     if (
       !hasConnectedSelection ||
@@ -235,23 +270,36 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     )
-      return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
+      return false;
+    return runWrites(planServerSettingsWrites(targets, projectSelected, patch), () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       // These targets may not show this write yet, so send it again with the
       // queued patch; project overrides are replaced whole.
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
+      if (queued?.key === targetsKey) void write({ ...patch, ...queued.patch }).then(queued.settle);
+      else queued?.settle(false);
     });
   };
+
+  // Older environments always use the T3 home folder.
+  const offersLocation =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const texts = useWorktreeTexts({
+    targetsKey,
+    saved: {
+      worktreesDirectory: uniformMobileSetting(displayTargets, "worktreesDirectory"),
+      branchNamePrefix: uniformMobileSetting(displayTargets, "branchNamePrefix"),
+      branchNameInstructions: uniformMobileSetting(displayTargets, "branchNameInstructions"),
+    },
+    write,
+  });
+
   const clearProjectOverrides = () => {
     if (
       writeInFlight.current ||
@@ -260,17 +308,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
+    texts.discard();
+    void runWrites(planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]), () => {
       // Resending a draft over these pre-clear targets would undo the clear.
+      queuedPatch.current?.settle(false);
       queuedPatch.current = null;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
     });
   };
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
@@ -293,7 +335,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
-  const switchState = (key: "promptSuggestionsEnabled" | "enableAgentBrowserAccess") => ({
+  const switchState = (
+    key: "promptSuggestionsEnabled" | "enableAgentBrowserAccess" | "newWorktreesStartFromOrigin",
+  ) => ({
     ...settingSwitch(displayTargets, (settings) => settings[key], managed(key), m),
     disabled: disabledFor(key),
   });
@@ -338,9 +382,27 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   };
 
   return (
-    <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={m(PAGE_TITLES[props.page])}
+      menus={[environmentMenu]}
+      {...(texts.changed
+        ? {
+            confirm: {
+              label: gt`Save`,
+              loading: pendingWrites > 0,
+              onPress: () => {
+                Keyboard.dismiss();
+                texts.save();
+              },
+            },
+          }
+        : {})}
+    >
+      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-6 px-5 pt-4"
@@ -628,33 +690,66 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "worktrees" ? (
               <>
-                <SettingsSection title={gt`New worktrees`}>
-                  <SettingsSwitchRow
+                <SettingsSection
+                  title={gt`New worktrees`}
+                  footer={gt`Uses your local branch if the remote one is missing.`}
+                >
+                  <ScopedSwitchRow
                     icon="arrow.triangle.branch"
                     label={gt`Start from remote`}
-                    subtitle={managedSubtitle(
-                      "newWorktreesStartFromOrigin",
-                      gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`,
-                    )}
-                    value={uniform("newWorktreesStartFromOrigin")}
-                    disabled={disabledFor("newWorktreesStartFromOrigin")}
-                    onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
+                    description={gt`Use the latest remote commit`}
+                    state={switchState("newWorktreesStartFromOrigin")}
+                    saving={false}
+                    onChange={(on) => void write({ newWorktreesStartFromOrigin: on })}
                   />
                 </SettingsSection>
-                <SettingsSection footer={managed("worktreeSubmodules")}>
+                <SettingsSection
+                  separated
+                  footer={
+                    managed(
+                      "worktreeSubmodules",
+                      ...(offersLocation ? ["worktreesDirectory"] : []),
+                    ) ??
+                    (offersLocation
+                      ? gt`A new location does not move existing worktrees.`
+                      : undefined)
+                  }
+                >
                   {choiceRow("worktreeSubmodules", undefined, gt`Submodules`, SUBMODULE_CHOICES)}
+                  {offersLocation ? (
+                    <WorktreeLocationRow
+                      field={texts.field("worktreesDirectory")}
+                      disabled={disabledFor("worktreesDirectory")}
+                    />
+                  ) : null}
                 </SettingsSection>
-                <BranchNamingSettings
-                  key={targetsKey}
+                <BranchNamesSection
                   mode={uniform("branchNamingMode")}
-                  prefix={uniform("branchNamePrefix")}
-                  instructions={uniform("branchNameInstructions")}
+                  texts={texts}
+                  managed={managed(
+                    "branchNamingMode",
+                    "branchNamePrefix",
+                    "branchNameInstructions",
+                  )}
                   disabled={{
-                    mode: disabledFor("branchNamingMode"),
                     prefix: disabledFor("branchNamePrefix"),
                     instructions: disabledFor("branchNameInstructions"),
                   }}
-                  onChange={write}
+                >
+                  {choiceRow(
+                    "branchNamingMode",
+                    undefined,
+                    gt({ context: "how branch names are made" })`Naming`,
+                    BRANCH_NAMING_CHOICES,
+                  )}
+                </BranchNamesSection>
+                <WorktreeCleanupSection
+                  targets={displayTargets}
+                  projectSelected={projectSelected}
+                  disabled={disabled}
+                  managed={managed}
+                  write={write}
+                  onInherit={() => void write({ worktreeCleanup: null })}
                 />
               </>
             ) : null}
