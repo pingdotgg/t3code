@@ -284,9 +284,18 @@ it.effect(
       expect(yield* broker.getThreadBinding(threadId)).toBe("chrome-mac");
 
       // Only a browser with a person at it is handed a tab, and it gets time to wait for them.
-      yield* callTool("preview_act", { action: "handoff", reason: "Sign in." });
+      yield* callTool("preview_act", { action: "handoff", reason: "Sign in.", close: true });
       expect(chrome[2]).toMatchObject({ operation: "handoff", input: { reason: "Sign in." } });
       expect(chrome[2]?.timeoutMs).toBeGreaterThan(60_000);
+      // While they have it, nothing after the handoff runs, and the tab stays open.
+      yield* callTool("preview_act", {
+        actions: [
+          { action: "handoff", reason: "Sign in." },
+          { action: "press", key: "Enter" },
+        ],
+        close: true,
+      });
+      expect(operations(chrome)).toEqual(["open", "navigate", "handoff", "handoff"]);
 
       // "builtin" overrides both the binding and the preference, and the thread stays there:
       // the preferred browser is for a thread that has not chosen.
@@ -298,7 +307,7 @@ it.effect(
       }).pipe(Effect.flip);
       expect(noOneThere.message).toContain("built-in preview has no one there");
       expect(operations(builtIn)).toEqual(["open", "open", "open"]);
-      expect(operations(chrome)).toEqual(["open", "navigate", "handoff"]);
+      expect(operations(chrome)).toEqual(["open", "navigate", "handoff", "handoff"]);
       expect(yield* broker.listThreadBindings).toEqual([]);
 
       // A thread bound to a browser that went away names it instead of quietly using built-in.

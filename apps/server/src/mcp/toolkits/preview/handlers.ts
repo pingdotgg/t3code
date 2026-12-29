@@ -561,6 +561,8 @@ const handlers = {
       const { tabId } = input;
       if (action !== undefined) {
         const result = yield* invokeAction(action, input);
+        // The user still has the tab, so it is neither read nor closed.
+        if (action === "handoff" && result.resumed !== true) return result;
         return { ...result, ...(yield* finishAct(tabId, snapshot, close)) };
       }
       if (!actions) {
