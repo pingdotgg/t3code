@@ -5,6 +5,7 @@ import {
   issueTrackerCheckFailure,
   issueTrackerConnectTargets,
   issueTrackerEnvironmentIds,
+  issueTrackerMatrixRow,
   issueTrackerRows,
   issueTrackerState,
   issueTrackerStatus,
@@ -27,7 +28,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { IssueTrackerCredentialForm, Mark } from "./SourceControlScreens.tsx";
 
@@ -84,11 +85,22 @@ function useShowFailures() {
 export function IssueTrackerList(props: { readonly environments: ReadonlyArray<SettingsTarget> }) {
   const m = useMessages();
   const navigation = useNavigation<Navigation>();
-  const { rows, checking, failures } = useTrackerRows(props.environments);
+  const { environments, rows, checking, failures } = useTrackerRows(props.environments);
   const showFailures = useShowFailures();
   if (rows.length === 0 && !checking && failures.length === 0) return null;
   return (
-    <GroupedSection title={m(msg("Issue trackers"))} separated>
+    <EnvironmentMatrix
+      title={m(msg("Issue trackers"))}
+      rows={rows.map((host) => ({ ...issueTrackerMatrixRow(host), host }))}
+      environments={environments}
+      renderIcon={(row) => (
+        <Mark mark={`tracker-${row.host.tracker}`} fallback="circle.dashed" size={22} />
+      )}
+      note={(row) => ({ tone: "muted", text: issueTrackerStatus(row.host, m) })}
+      onOpen={({ host }) =>
+        navigation.push("IssueTrackerOverview", { tracker: host.tracker, name: host.label })
+      }
+    >
       {rows.length > 0 ? null : checking ? (
         <MatrixListRow title={m(msg("Checking…"))} dimmed />
       ) : (
@@ -98,23 +110,7 @@ export function IssueTrackerList(props: { readonly environments: ReadonlyArray<S
           onPress={() => void showFailures(failures)}
         />
       )}
-      {rows.map((row) => (
-        <MatrixListRow
-          key={row.tracker}
-          oneLine
-          leading={<Mark mark={`tracker-${row.tracker}`} fallback="circle.dashed" size={22} />}
-          title={row.label}
-          note={{ tone: "muted", text: issueTrackerStatus(row, m) }}
-          chevron
-          onPress={() =>
-            navigation.push("IssueTrackerOverview", {
-              tracker: row.tracker,
-              name: row.label,
-            })
-          }
-        />
-      ))}
-    </GroupedSection>
+    </EnvironmentMatrix>
   );
 }
 

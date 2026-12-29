@@ -218,6 +218,23 @@ export function matrixColumnLabels(
   );
 }
 
+/** A table row for something each environment reports on, whose plain row says it in a sentence. */
+export const reportedMatrixRow = (
+  key: string,
+  name: string,
+  cells: ReadonlyArray<{ readonly environment: MatrixEnvironment; readonly state: MatrixState }>,
+): MatrixRow => ({
+  key,
+  name,
+  count: null,
+  states: new Map(cells.map(({ environment, state }) => [environment.environmentId, state])),
+  added: new Set(
+    cells.flatMap(({ environment, state }) =>
+      state.kind === "on" ? [environment.environmentId] : [],
+    ),
+  ),
+});
+
 /** A plain row's trailing text: how many environments have it, or which one. */
 export function matrixCount(
   row: MatrixRow,

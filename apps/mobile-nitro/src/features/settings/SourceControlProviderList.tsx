@@ -4,6 +4,7 @@ import { sourceControlProviderSummary } from "@t3tools/client-runtime/source-con
 import {
   hasSourceControlHostSettings,
   type SourceControlEnvironment,
+  sourceControlHostMatrixRow,
   sourceControlHostRows,
   sourceControlHostState,
   sourceControlHostStatus,
@@ -25,7 +26,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { Mark } from "./SourceControlScreens.tsx";
@@ -56,24 +57,20 @@ export function SourceControlProviderList(props: {
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { rows, checking } = useHostRows(props.environments);
+  const { environments, rows, checking } = useHostRows(props.environments);
   // Version control, below, says that a scan failed and starts another.
   if (rows.length === 0 && !checking) return null;
   return (
-    <GroupedSection title={m(msg("Source control providers"))} separated>
+    <EnvironmentMatrix
+      title={m(msg("Source control providers"))}
+      rows={rows.map((host) => ({ ...sourceControlHostMatrixRow(host), host }))}
+      environments={environments}
+      renderIcon={(row) => <Mark mark={row.host.kind} fallback="arrow.triangle.branch" size={22} />}
+      note={(row) => ({ tone: "muted", text: sourceControlHostStatus(row.host, m) })}
+      onOpen={(row) => navigation.push("SourceControlHost", { kind: row.host.kind })}
+    >
       {rows.length === 0 ? <MatrixListRow title={m(msg("Checking…"))} dimmed /> : null}
-      {rows.map((row) => (
-        <MatrixListRow
-          key={row.kind}
-          oneLine
-          leading={<Mark mark={row.kind} fallback="arrow.triangle.branch" size={22} />}
-          title={row.label}
-          note={{ tone: "muted", text: sourceControlHostStatus(row, m) }}
-          chevron
-          onPress={() => navigation.push("SourceControlHost", { kind: row.kind })}
-        />
-      ))}
-    </GroupedSection>
+    </EnvironmentMatrix>
   );
 }
 

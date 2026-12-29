@@ -10,7 +10,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentServerConfig } from "./connection/presentation.ts";
-import { type MatrixEnvironment, oddCellOut } from "./environmentMatrix.ts";
+import {
+  type MatrixEnvironment,
+  type MatrixState,
+  oddCellOut,
+  reportedMatrixRow,
+} from "./environmentMatrix.ts";
 import { isSourceControlProviderOffered } from "./operations/projects.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -112,6 +117,33 @@ export const sourceControlHostState = (
   resolve: M,
 ): string =>
   account === null ? resolve(STATE_TEXT[state]) : resolve(msg`Signed in as ${{ account }}`);
+
+/** A forge as a table row. A missing sign-in is only marked where another environment has one. */
+export function sourceControlHostMatrixRow({ kind, label, cells }: SourceControlHostRow) {
+  const used = cells.some(({ state }) => state === "ready");
+  const matrixStateOf = (state: HostState): MatrixState => {
+    switch (state) {
+      case "ready":
+        return { kind: "on", text: STATE_TEXT.ready };
+      case "signed-out":
+        return used ? { kind: "sign-in" } : { kind: "none", text: STATE_TEXT["signed-out"] };
+      case "off":
+        return { kind: "off" };
+      case "missing":
+        return { kind: "none", text: STATE_TEXT.missing };
+      case "unverified":
+      case "failed":
+        return { kind: "unknown", failed: true };
+      case "checking":
+        return { kind: "unknown", failed: false };
+    }
+  };
+  return reportedMatrixRow(
+    kind,
+    label,
+    cells.map(({ environment, state }) => ({ environment, state: matrixStateOf(state) })),
+  );
+}
 
 /** How a forge is doing, in one line: the same everywhere, or where it differs. */
 export function sourceControlHostStatus({ cells }: SourceControlHostRow, resolve: M): string {

@@ -7,6 +7,7 @@ import {
 import {
   hasSourceControlHostSettings,
   type SourceControlEnvironment,
+  sourceControlHostMatrixRow,
   sourceControlHostRows,
   sourceControlHostState,
   sourceControlHostStatus,
@@ -25,7 +26,7 @@ import { sourceControlEnvironment } from "../../../state/sourceControl";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
-import { MatrixListRow } from "./EnvironmentMatrix";
+import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch";
 import { SettingsSection } from "./SettingsSection";
 
@@ -56,30 +57,26 @@ export function SourceControlProviderList(props: {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const { rows, checking } = useHostRows(props.environments);
+  const { environments, rows, checking } = useHostRows(props.environments);
   // Version control, below, says that a scan failed and starts another.
   if (rows.length === 0 && !checking) return null;
   return (
-    <SettingsSection title={gt`Source control providers`} separated>
-      {rows.length === 0 ? <MatrixListRow title={gt`Checking…`} dimmed /> : null}
-      {rows.map((row) => (
-        <MatrixListRow
-          key={row.kind}
-          oneLine
-          leading={
-            <SourceControlIcon
-              icon={sourceControlClients.find(row.kind)?.icon ?? null}
-              size={22}
-              colorClassName="accent-icon"
-            />
-          }
-          title={row.label}
-          note={{ tone: "muted", text: sourceControlHostStatus(row, m) }}
-          chevron
-          onPress={() => navigation.navigate("SettingsSourceControlHost", { kind: row.kind })}
+    <EnvironmentMatrix
+      title={gt`Source control providers`}
+      rows={rows.map((host) => ({ ...sourceControlHostMatrixRow(host), host }))}
+      environments={environments}
+      renderIcon={(row) => (
+        <SourceControlIcon
+          icon={sourceControlClients.find(row.host.kind)?.icon ?? null}
+          size={22}
+          colorClassName="accent-icon"
         />
-      ))}
-    </SettingsSection>
+      )}
+      note={(row) => ({ tone: "muted", text: sourceControlHostStatus(row.host, m) })}
+      onOpen={(row) => navigation.navigate("SettingsSourceControlHost", { kind: row.host.kind })}
+    >
+      {rows.length === 0 ? <MatrixListRow title={gt`Checking…`} dimmed /> : null}
+    </EnvironmentMatrix>
   );
 }
 

@@ -6,6 +6,7 @@ import {
   issueTrackerCheckFailure,
   issueTrackerConnectTargets,
   issueTrackerEnvironmentIds,
+  issueTrackerMatrixRow,
   issueTrackerRows,
   issueTrackerState,
   issueTrackerStatus,
@@ -23,7 +24,7 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { issueTrackerEnvironment } from "../../../state/issueTrackers";
 import { useEnvironmentsWithScope } from "../../../state/session";
 import type { SettingsTarget } from "../settings-environment-filter";
-import { MatrixListRow } from "./EnvironmentMatrix";
+import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix";
 import { IssueTrackerCredentialForm, IssueTrackerMark } from "./IssueTrackerSection";
 import { SettingsSection } from "./SettingsSection";
 
@@ -83,33 +84,33 @@ export function IssueTrackerList(props: { readonly environments: readonly Settin
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const { rows, checking, failures } = useTrackerRows(props.environments);
+  const { environments, rows, checking, failures } = useTrackerRows(props.environments);
   const showFailures = useShowFailures();
   if (rows.length === 0 && !checking && failures.length === 0) return null;
   return (
-    <SettingsSection title={gt`Issue trackers`} separated>
+    <EnvironmentMatrix
+      title={gt`Issue trackers`}
+      rows={rows.map((host) => ({ ...issueTrackerMatrixRow(host), host }))}
+      environments={environments}
+      renderIcon={(row) => <IssueTrackerMark tracker={row.host.tracker} />}
+      note={(row) => ({ tone: "muted", text: issueTrackerStatus(row.host, m) })}
+      onOpen={({ host }) =>
+        navigation.navigate("SettingsIssueTrackerOverview", {
+          tracker: host.tracker,
+          name: host.label,
+        })
+      }
+    >
       {rows.length > 0 ? null : checking ? (
         <MatrixListRow title={gt`Checking…`} dimmed />
       ) : (
-        <MatrixListRow title={gt`Couldn't check`} chevron onPress={() => showFailures(failures)} />
-      )}
-      {rows.map((row) => (
         <MatrixListRow
-          key={row.tracker}
-          oneLine
-          leading={<IssueTrackerMark tracker={row.tracker} />}
-          title={row.label}
-          note={{ tone: "muted", text: issueTrackerStatus(row, m) }}
+          title={gt`Couldn't check`}
           chevron
-          onPress={() =>
-            navigation.navigate("SettingsIssueTrackerOverview", {
-              tracker: row.tracker,
-              name: row.label,
-            })
-          }
+          onPress={() => void showFailures(failures)}
         />
-      ))}
-    </SettingsSection>
+      )}
+    </EnvironmentMatrix>
   );
 }
 

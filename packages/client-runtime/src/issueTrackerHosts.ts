@@ -8,6 +8,8 @@ import {
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
   oddCellOut,
+  type MatrixState,
+  reportedMatrixRow,
 } from "./environmentMatrix.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
 import type { SourceControlEnvironment } from "./sourceControlHosts.ts";
@@ -127,6 +129,32 @@ export const issueTrackerAccountState = (account: IssueTrackerConnection, resolv
     },
     resolve,
   );
+
+/** A tracker as a table row. A missing connection is only marked where another environment has one. */
+export function issueTrackerMatrixRow({ tracker, label, cells }: IssueTrackerRow) {
+  const used = cells.some(({ state }) => state === "connected");
+  const matrixStateOf = (state: TrackerState): MatrixState => {
+    switch (state) {
+      case "connected":
+        return { kind: "on", text: STATE_TEXT.connected };
+      case "disconnected":
+        return used ? { kind: "sign-in" } : { kind: "none", text: STATE_TEXT.disconnected };
+      case "rejected":
+        return { kind: "failed", text: STATE_TEXT.rejected };
+      case "missing":
+        return { kind: "none", text: STATE_TEXT.missing };
+      case "failed":
+        return { kind: "unknown", failed: true };
+      case "checking":
+        return { kind: "unknown", failed: false };
+    }
+  };
+  return reportedMatrixRow(
+    tracker,
+    label,
+    cells.map(({ environment, state }) => ({ environment, state: matrixStateOf(state) })),
+  );
+}
 
 /** How a tracker is doing, in one line: the same everywhere, or where it differs. */
 export function issueTrackerStatus({ cells }: IssueTrackerRow, resolve: M): string {
