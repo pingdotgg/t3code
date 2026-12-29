@@ -77,12 +77,12 @@ export function browseInputEndPaddingClass(input: {
   readonly hasHighlightedBrowseItem: boolean;
 }): string {
   if (input.willCreateProjectPath) {
-    return "*:data-[slot=autocomplete-input]:pr-38!";
+    return "ltr:*:data-[slot=autocomplete-input]:pr-38! rtl:*:data-[slot=autocomplete-input]:pl-38!";
   }
   if (input.hasHighlightedBrowseItem) {
-    return "*:data-[slot=autocomplete-input]:pr-30!";
+    return "ltr:*:data-[slot=autocomplete-input]:pr-30! rtl:*:data-[slot=autocomplete-input]:pl-30!";
   }
-  return "*:data-[slot=autocomplete-input]:pr-24!";
+  return "ltr:*:data-[slot=autocomplete-input]:pr-24! rtl:*:data-[slot=autocomplete-input]:pl-24!";
 }
 
 export type SearchOverlayMode = "command" | "files" | "content";
