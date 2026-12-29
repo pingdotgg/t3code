@@ -8853,22 +8853,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           truncated: false,
           snapshotStale: true,
         };
+      } else {
+        return yield* fail("Could not read repository references.");
       }
     }
 
-    const revisionArgs =
-      scope === "all"
-        ? allScopeOids !== null
-          ? ["--stdin", "--"]
-          : [
-              "--branches",
-              "--exclude=*/HEAD",
-              "--remotes",
-              "--tags",
-              ...(headSha ? [headSha] : []),
-              "--",
-            ]
-        : [headRevision, "--"];
+    const revisionArgs = scope === "all" ? ["--stdin", "--"] : [headRevision, "--"];
     const [result, uncommitted] = yield* Effect.all(
       [
         executeGit(
@@ -8876,6 +8866,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           cwd,
           [
             ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "--no-replace-objects",
             "log",
             "-z",
             "--no-notes",
@@ -8895,7 +8886,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...revisionArgs,
           ],
           {
-            env: { GIT_NO_LAZY_FETCH: "1" },
+            env: { GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" },
             ...(allScopeOids !== null ? { stdin: `${allScopeOids.join("\n")}\n` } : {}),
             maxOutputBytes: REVIEW_COMMIT_GRAPH_MAX_OUTPUT_BYTES,
             appendTruncationMarker: true,
