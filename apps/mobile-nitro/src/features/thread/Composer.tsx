@@ -11,10 +11,15 @@ import {
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import {
   isProviderSkillUserInvocable,
+  isSkillReloadCommand,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -1414,6 +1419,20 @@ export const Composer = memo(function Composer(props: {
       setError(failure);
       restoreDraft(text, records, sending, restoreReviewComments);
     };
+    const refreshReloadedSkills = (sentText: string) => {
+      if (!cwd || !isSkillReloadCommand(sentText)) return;
+      const instanceId =
+        picks.selection?.instanceId ??
+        appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))?.projection.thread
+          .modelSelection.instanceId;
+      if (!instanceId) return;
+      void runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.refreshProviders,
+        { environmentId, input: { instanceId, cwd, fresh: true } },
+        { reportFailure: false },
+      );
+    };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
     if (props.onSend) {
@@ -1431,6 +1450,13 @@ export const Composer = memo(function Composer(props: {
       if (failure === undefined) return;
       if (failure === null) {
         release();
+        if (
+          sendingReviewCommentIds.size === 0 &&
+          appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+            .phase === "connected"
+        ) {
+          refreshReloadedSkills(text);
+        }
         return true;
       }
       setHandingOff(false);
@@ -1540,6 +1566,7 @@ export const Composer = memo(function Composer(props: {
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
+      refreshReloadedSkills(reviewComments.text);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
