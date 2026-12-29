@@ -67,7 +67,7 @@ export function SaveMark({
           // Most saves finish before this appears.
           <span
             aria-hidden
-            className="text-muted-foreground transition-opacity delay-400 duration-(--motion-duration-fast) ease-out starting:opacity-0 motion-reduce:transition-none"
+            className="text-muted-foreground transition-opacity delay-400 duration-(--motion-duration-fast) ease-out starting:opacity-0 motion-reduce:duration-0"
           >
             <T>Saving…</T>
           </span>
