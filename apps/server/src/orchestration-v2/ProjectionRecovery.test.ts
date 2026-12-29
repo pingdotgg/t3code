@@ -1346,6 +1346,12 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
       plan.some((row) => row.detail.includes("provider_threads_owner_idx")),
       JSON.stringify(plan),
     );
+    assert.isTrue(
+      plan.some((row) =>
+        row.detail.includes("COVERING INDEX orchestration_v2_projection_subagents_id_thread_idx"),
+      ),
+      JSON.stringify(plan),
+    );
     assert.isFalse(
       plan.some((row) => /SEARCH (owner|n) USING INDEX .*nodes_thread/.test(row.detail)),
       JSON.stringify(plan),
