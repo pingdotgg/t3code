@@ -125,7 +125,9 @@ const ev = (
       id: `evt_${type.replaceAll(".", "")}0000`,
       created: 1,
       type,
-      ...(type.startsWith("rpc.") ? { location: { directory: WORK } } : {}),
+      ...(type.startsWith("rpc.") || type === "shell.created"
+        ? { location: { directory: WORK } }
+        : {}),
       data,
       durable: { aggregateID: SESSION, seq: 1, version },
     },
@@ -6181,6 +6183,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
         );
       }),
+  );
+
+  it.effect("[#67886] keeps a retired wake until the shell its execution started exits", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_wake";
+      const gate = makeProviderReplayGate(["reply", "exit"]);
+      const offered =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...bgLaunch(CHILD),
+          execOk(),
+          ...bgWake("msg_report", "CHILD_OK"),
+          ev("shell.created", { info: shellInfo(shellID) }, "reply"),
+          execOk(),
+          modelSel(SESSION, "ended"),
+          ev("shell.exited", { id: shellID, exit: 0, status: "exited" }, "exit"),
+          modelSel(SESSION, "exited"),
+        ],
+        { replayGate: gate },
+      ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+      const awaitModel = (model: string) =>
+        harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+        );
+      yield* thread.turn("hi");
+      yield* (yield* Deferred.await(offered)).clearIfCurrent!();
+      gate.release("reply");
+      yield* awaitModel("ended");
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      gate.release("exit");
+      yield* awaitModel("exited");
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
   );
 
   it.effect("shows external prompts sent while a continuation was pending", () =>

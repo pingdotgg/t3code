@@ -3993,6 +3993,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         shellDirectories: new Map(),
         ended: new Map(),
       };
+      // A shell's report can arrive without its exit.
+      yield* discardEndedWakes(state);
       state.wakes.push(wake);
       yield* Effect.logInfo("OpenCode started a turn on its own; asking for a continuation.", {
         providerThreadId: state.providerThread.id,
@@ -4486,6 +4488,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status: event.type === "shell.deleted" ? "killed" : event.data.status,
             exit: "exit" in event.data ? event.data.exit : undefined,
           });
+        for (const state of threads.values()) {
+          if (state.wakes.some((wake) => wake.shellDirectories.has(event.data.id)))
+            yield* discardEndedWakes(state);
+        }
         const shell = shells.get(event.data.id);
         if (shell === undefined || !shell.running || shell.stopping === true) return;
         if (event.type === "shell.exited")
@@ -6274,12 +6280,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const index = state.wakes.indexOf(wake);
       if (index < 0) return;
       wake.dropped = true;
-      // Only the held wake tracks its execution, so it goes once that ends.
-      if (wake.running) return;
+      // Only the held wake tracks its execution and the shells that started, so it outlasts both.
+      if (
+        wake.running ||
+        [...wake.shellDirectories.keys()].some((id) => shellInfo.get(id)?.status === "running")
+      )
+        return;
       discardWakes(state, state.wakes.splice(index, 1));
       yield* Effect.forkIn(stopStrays(state), sessionScope);
       yield* syncRosterAncestors(state);
     });
+
+    const discardEndedWakes = (state: ThreadState) =>
+      Effect.forEach(
+        state.wakes.filter((wake) => wake.dropped),
+        (wake) => discardWake(state, wake),
+        { discard: true },
+      );
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
