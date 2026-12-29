@@ -42,6 +42,28 @@ const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",
 } as React.HTMLAttributes<HTMLDivElement>;
 
+// When stuck below the top scroll fade, ::before masks scrolled code lines
+// inside the fade strip and behind ::after's rounded top corners.
+const STICKY_CODEBLOCK_HEADER_CLASS_NAME = cn(
+  "sticky top-0 z-10 rounded-t-lg bg-code",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:top-3",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:bg-transparent",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:pointer-events-none",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:absolute",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:inset-x-0",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:-top-3",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:h-[calc(0.75rem+var(--radius-lg))]",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:-z-10",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:before:bg-background",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:in-[.user-message-markdown]:before:bg-message",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:after:pointer-events-none",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:after:absolute",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:after:inset-0",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:after:-z-10",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:after:rounded-t-lg",
+  "in-[.messages-timeline-scroll.topbar-scroll-fade]:after:bg-code",
+);
+
 export function MarkdownCodeBlockFrame({
   as: Wrapper = "div",
   language,
@@ -66,14 +88,14 @@ export function MarkdownCodeBlockFrame({
   return (
     <Wrapper
       dir="ltr"
-      className="chat-markdown-codeblock my-[0.65rem] text-start overflow-clip rounded-lg border border-border/70 bg-secondary leading-snug dark:border-transparent dark:bg-input/32"
+      className="chat-markdown-codeblock my-[0.65rem] text-start overflow-clip rounded-lg border border-border/70 bg-secondary bg-clip-padding leading-snug dark:border-transparent dark:bg-input/32"
       data-language={language}
       data-wrap={wrapped ? "true" : "false"}
     >
       <div
         {...headerProps}
         className={cn(
-          "chat-markdown-codeblock-header flex items-center justify-between gap-2 pt-1.5 pr-1.5 pb-0 pl-3 select-none",
+          "chat-markdown-codeblock-header flex items-center justify-between gap-2 py-1.5 pr-1.5 pl-3 select-none",
           headerProps?.className,
         )}
       >
@@ -226,9 +248,7 @@ export function MarkdownCodeBlock({
       wrapped={canWrap && wrapped}
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
-        className: canWrap
-          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
-          : undefined,
+        className: canWrap ? STICKY_CODEBLOCK_HEADER_CLASS_NAME : undefined,
       }}
       actions={
         <span
