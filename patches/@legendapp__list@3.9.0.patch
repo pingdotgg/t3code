@@ -1,57 +1,57 @@
 diff --git a/animated.d.ts b/animated.d.ts
-index 30517af71de5820f99dff7fe9524bd8fe0df4aaa..c5ca74c49914a2652225b276446dab7bba2e3b93 100644
+index 30517af71de5820f99dff7fe9524bd8fe0df4aaa..3a7dcebf26efa6debcd809fbed899464748a4e4d 100644
 --- a/animated.d.ts
 +++ b/animated.d.ts
 @@ -645,6 +645,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/keyboard-legacy.d.ts b/keyboard-legacy.d.ts
-index d77f38dd19f1aece26ea1f021708a70d88f19deb..a0630ff8474bfba5a37cd2937739ed47dfbc3dbd 100644
+index d77f38dd19f1aece26ea1f021708a70d88f19deb..7a18ffcb28d31dfc1b6e0083e75dc11a40e571ed 100644
 --- a/keyboard-legacy.d.ts
 +++ b/keyboard-legacy.d.ts
 @@ -143,6 +143,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/keyboard.d.ts b/keyboard.d.ts
-index 4e5274352dd64d3683f7bd3ecce8b58679202c66..f3269ae63b66d3b12762cc6ff9418a7f9d05c971 100644
+index 4e5274352dd64d3683f7bd3ecce8b58679202c66..0610433bfe0d793af7eaf1b011f98210745fdb42 100644
 --- a/keyboard.d.ts
 +++ b/keyboard.d.ts
 @@ -161,6 +161,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/react-native.d.ts b/react-native.d.ts
-index 4c3bc016daca018a1334bf42996254249bb66b15..71e9d868b006fe419094aa58b4a5e9ebeb89a8f5 100644
+index 4c3bc016daca018a1334bf42996254249bb66b15..995c4cef6d9d1eb3774a865d5f7ed5a117211863 100644
 --- a/react-native.d.ts
 +++ b/react-native.d.ts
 @@ -645,6 +645,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6953cafc34ae73b424b7aed0c6080b9a948f9895 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..c227955fb59443b6528b71b68cebb742da4576eb 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1172,6 +1172,13 @@ function armAppScrollRearm(ctx) {
@@ -60,8 +60,8 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6953cafc34ae73b424b7aed0c6080b9a
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  // Raw length, because end-alignment padding can absorb the whole change in a short list.
-+  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++  // Only shrinking counts: a short list stays at its end while an opened row grows. Raw length, because end-alignment padding can absorb the change.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) < releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
 +    state.visibleContentAnchor = void 0;
 +    state.scheduledWork.cancel("appScrollRearm");
 +  }
@@ -177,7 +177,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6953cafc34ae73b424b7aed0c6080b9a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..d5c4f0579c5fd580973d8e6cc0afb4d151513254 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..f02b83167c1cf892696b93924e1fe2b95eb58d0a 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1151,6 +1151,13 @@ function armAppScrollRearm(ctx) {
@@ -186,8 +186,8 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d5c4f0579c5fd580973d8e6cc0afb4d1
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  // Raw length, because end-alignment padding can absorb the whole change in a short list.
-+  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++  // Only shrinking counts: a short list stays at its end while an opened row grows. Raw length, because end-alignment padding can absorb the change.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) < releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
 +    state.visibleContentAnchor = void 0;
 +    state.scheduledWork.cancel("appScrollRearm");
 +  }
@@ -303,20 +303,20 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d5c4f0579c5fd580973d8e6cc0afb4d1
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.d.ts b/react-native.web.d.ts
-index b639519650112548ee2f1e526d0b3f474ff49e84..c1b13f26a6eb625a5fcc833eb718b59025dd5332 100644
+index b639519650112548ee2f1e526d0b3f474ff49e84..33afd7f1eeb28b24183d020fd0e7785f78410d25 100644
 --- a/react-native.web.d.ts
 +++ b/react-native.web.d.ts
 @@ -672,6 +672,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/react-native.web.js b/react-native.web.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..cccba10cf695df591ef7af5732214088efa5a3a3 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..7fee1f1c1805e0306aaf6246f513b7ee8323ede5 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
 @@ -1138,6 +1138,13 @@ function armAppScrollRearm(ctx) {
@@ -325,8 +325,8 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..cccba10cf695df591ef7af5732214088
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  // Raw length, because end-alignment padding can absorb the whole change in a short list.
-+  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++  // Only shrinking counts: a short list stays at its end while an opened row grows. Raw length, because end-alignment padding can absorb the change.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) < releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
 +    state.visibleContentAnchor = void 0;
 +    state.scheduledWork.cancel("appScrollRearm");
 +  }
@@ -364,7 +364,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..cccba10cf695df591ef7af5732214088
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f733dd53bb775525d8020a4542a20c81484d7d36 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f3c6076d2b07ad0abfc74e16b7cf37e242d1957b 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
 @@ -1117,6 +1117,13 @@ function armAppScrollRearm(ctx) {
@@ -373,8 +373,8 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f733dd53bb775525d8020a4542a20c81
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  // Raw length, because end-alignment padding can absorb the whole change in a short list.
-+  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++  // Only shrinking counts: a short list stays at its end while an opened row grows. Raw length, because end-alignment padding can absorb the change.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) < releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
 +    state.visibleContentAnchor = void 0;
 +    state.scheduledWork.cancel("appScrollRearm");
 +  }
@@ -412,20 +412,20 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f733dd53bb775525d8020a4542a20c81
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.d.ts b/react.d.ts
-index b639519650112548ee2f1e526d0b3f474ff49e84..c1b13f26a6eb625a5fcc833eb718b59025dd5332 100644
+index b639519650112548ee2f1e526d0b3f474ff49e84..33afd7f1eeb28b24183d020fd0e7785f78410d25 100644
 --- a/react.d.ts
 +++ b/react.d.ts
 @@ -672,6 +672,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..092076975c879131bf11822091138a6bad1b94e3 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..34edc981010b2f5d9483af07f3854a698a59acd8 100644
 --- a/react.js
 +++ b/react.js
 @@ -1138,6 +1138,13 @@ function armAppScrollRearm(ctx) {
@@ -434,8 +434,8 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..092076975c879131bf11822091138a6b
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  // Raw length, because end-alignment padding can absorb the whole change in a short list.
-+  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++  // Only shrinking counts: a short list stays at its end while an opened row grows. Raw length, because end-alignment padding can absorb the change.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) < releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
 +    state.visibleContentAnchor = void 0;
 +    state.scheduledWork.cancel("appScrollRearm");
 +  }
@@ -686,7 +686,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..092076975c879131bf11822091138a6b
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..3134bccd5e026dbac1f0d97cbd1ddd52df07f254 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..21d9b1abf9f4ae713b502566761bd2156acc3a89 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -1117,6 +1117,13 @@ function armAppScrollRearm(ctx) {
@@ -695,8 +695,8 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..3134bccd5e026dbac1f0d97cbd1ddd52
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  // Raw length, because end-alignment padding can absorb the whole change in a short list.
-+  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++  // Only shrinking counts: a short list stays at its end while an opened row grows. Raw length, because end-alignment padding can absorb the change.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) < releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
 +    state.visibleContentAnchor = void 0;
 +    state.scheduledWork.cancel("appScrollRearm");
 +  }
@@ -947,27 +947,27 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..3134bccd5e026dbac1f0d97cbd1ddd52
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/reanimated.d.ts b/reanimated.d.ts
-index 2b2cde9993b19a0c2d407284274957d70f9f388c..4a0dcf315655a220da5a55141e1b82aad79492bc 100644
+index 2b2cde9993b19a0c2d407284274957d70f9f388c..20d3939dbb8e6d91f93929030709e4e5c596485e 100644
 --- a/reanimated.d.ts
 +++ b/reanimated.d.ts
 @@ -646,6 +646,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;
          offset: number;
 diff --git a/section-list.d.ts b/section-list.d.ts
-index bf531286d4edd26e86fbae4a7939a1396dc5792a..665522f60fb68b5eae1cb88871c787bfa5872363 100644
+index bf531286d4edd26e86fbae4a7939a1396dc5792a..ccb5e95131f139e5d6ff317ad25cc22551de0fb0 100644
 --- a/section-list.d.ts
 +++ b/section-list.d.ts
 @@ -702,6 +702,8 @@ type LegendListRef$1 = {
      anchorVisibleContent(options?: {
          key?: string;
          hold?: boolean;
-+        /** T3 patch: drop the hold once a content size change leaves the list at its end. */
++        /** T3 patch: drop the hold once the content has shrunk and the list rests at its end. */
 +        releaseAtEnd?: boolean;
      }): {
          key: string;

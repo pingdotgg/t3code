@@ -582,6 +582,60 @@ describe("MessagesTimeline work rows", () => {
     await expectFollowing();
   });
 
+  it("keeps an opened row in place when its output loads late in a short thread", async () => {
+    setup();
+    environmentQuery.data = null;
+    environmentQuery.error = null;
+    const props = baseProps();
+    const projectedItem = makeStreamingTimelineFixture().visibleTurnItems[1]!;
+    const timeline = () => (
+      <div style={{ height: 300, width: 900 }}>
+        <MessagesTimeline
+          {...props}
+          turnItemSource={{
+            detail: () => Atom.make(AsyncResult.initial()),
+            commandOutput: () => Atom.make(AsyncResult.initial()),
+          }}
+          timelineEntries={[
+            message("Run the command"),
+            work("late-output", {
+              label: "Example tool",
+              tone: "tool",
+              itemType: "command_execution",
+              toolLifecycleStatus: "completed",
+              projectedItem,
+              structuredPayload: projectedItem.item,
+            }),
+          ]}
+        />
+      </div>
+    );
+    await using screen = await renderElement(timeline());
+    const row = () =>
+      screen.container.querySelector<HTMLElement>(
+        '[data-timeline-row-kind="work"] [role="button"]',
+      )!;
+    await click(screen.button(/^Worked for/));
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const openedTop = row().getBoundingClientRect().top;
+    await click(row());
+    await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
+    using _timers = fakeTimers();
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    environmentQuery.data = {
+      output: { text: `${"output line\n".repeat(20)}OUTPUT_END`, truncated: false },
+      running: false,
+    };
+    await screen.rerender(timeline());
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("OUTPUT_END");
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight + 50);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(Math.abs(row().getBoundingClientRect().top - openedTop)).toBeLessThanOrEqual(1);
+  });
+
   it("keeps a turn the reader expanded open when the next run starts", async () => {
     const readRunId = RunId.make("read-run");
     const nextRunId = RunId.make("next-run");
