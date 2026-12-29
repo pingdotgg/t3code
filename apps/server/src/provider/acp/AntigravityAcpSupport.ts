@@ -729,11 +729,12 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
 
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
     if (Option.isNone(log)) return;
-    const port = Number(
-      /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
-        log.value,
-      )?.[1],
+    const portMatches = Array.from(
+      log.value.matchAll(
+        /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/gm,
+      ),
     );
+    const port = Number(portMatches.at(-1)?.[1]);
     if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
 
     const settled = HttpClient.post(

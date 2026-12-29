@@ -31,6 +31,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { acquireSharedRuntime } from "./SharedAcpProcessPool.ts";
 import {
   collectSessionConfigOptionValues,
   extractModelConfigId,
@@ -143,6 +144,15 @@ export interface AcpSessionRuntimeOptions {
   readonly onUndecodableNotification?: EffectAcpClient.AcpClientOptions["onUndecodableNotification"];
   /** Unadvertised model IDs accepted by the config option; the agent validates them. */
   readonly customModels?: ReadonlyArray<string>;
+  /**
+   * Namespace key enabling multi-session pooling over one shared ACP process when the agent
+   * advertises `sessionCapabilities.close`. Different keys/env/capabilities never share a process.
+   */
+  readonly sharedProcessPoolKey?: string;
+  /** Idle timeout in milliseconds before a shared ACP process with zero leases exits. */
+  readonly sharedProcessIdleMs?: number;
+  /** Optional hook invoked right before spawning a fresh physical shared ACP child process. */
+  readonly onBeforeSharedSpawn?: () => Effect.Effect<void>;
 }
 
 export interface AcpSessionRequestLogEvent {
@@ -351,6 +361,18 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   EffectAcpErrors.AcpError,
   ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
+  if (
+    options.sharedProcessPoolKey !== undefined &&
+    (yield* HostProcess.Environment).T3CODE_ACP_SHARED_POOL !== "0"
+  ) {
+    const shared = yield* acquireSharedRuntime({
+      ...options,
+      sharedProcessPoolKey: options.sharedProcessPoolKey,
+    });
+    if (Option.isSome(shared)) {
+      return shared.value;
+    }
+  }
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const runtimeScope = yield* Scope.fork(yield* Scope.Scope);
   const eventQueue = yield* Queue.unbounded<AcpSessionRuntimeEvent>();

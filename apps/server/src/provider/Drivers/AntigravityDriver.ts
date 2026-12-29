@@ -42,6 +42,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import { closeSharedAcpProcesses } from "@t3tools/provider-acp/server/SharedAcpProcessPool";
 import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
@@ -785,6 +786,17 @@ export const AntigravityDriver: ProviderDriver<
         childProcessSpawner: spawner,
         spawn,
         profileMcpNames,
+        ...(runtimeInput.onAuthorizationUrl === undefined
+          ? {
+              sharedProcessPoolKey: `antigravity:${instanceId}`,
+              ...(profileMcpLogFile === undefined
+                ? {}
+                : {
+                    onBeforeSharedSpawn: () =>
+                      fileSystem.remove(profileMcpLogFile, { force: true }).pipe(Effect.ignore),
+                  }),
+            }
+          : {}),
       });
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
@@ -991,7 +1003,9 @@ export const AntigravityDriver: ProviderDriver<
         Effect.suspend(() => provider.onSignedIn).pipe(
           Effect.andThen(publishCatalog(started, runtime)),
         ),
-      onSignedOut: Effect.suspend(() => provider.onSignedOut),
+      onSignedOut: closeSharedAcpProcesses(`antigravity:${instanceId}:`).pipe(
+        Effect.andThen(Effect.suspend(() => provider.onSignedOut)),
+      ),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });
