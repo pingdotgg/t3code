@@ -45,7 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -1873,9 +1873,17 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
   if (!trigger) throw new Error("composer model picker trigger missing");
-  await userEvent.click(trigger);
   const search = page.getByPlaceholder("Search models...");
-  await expect.element(search).toBeVisible();
+  await userEvent.hover(trigger);
+  await commands.pointerDown();
+  try {
+    await expect.element(search).toBeVisible();
+    // In a short window the menu can open under the mouse before release.
+    await page.getByRole("option").first().hover({ force: true });
+  } finally {
+    await commands.pointerUp();
+  }
+  await expect.element(search).toHaveFocus();
 
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
   await vi.waitFor(() =>
