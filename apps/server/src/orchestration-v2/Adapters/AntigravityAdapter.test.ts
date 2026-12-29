@@ -3950,6 +3950,13 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* awaitReply("On it.");
         assert.deepEqual(pendingTaskIds(), [agy.command.toolCallId]);
 
+        // A blank reply loop must not restart the agent under the earlier turn's command.
+        for (let second = 0; second < 40; second += 1) {
+          yield* agy.send(u.msg(" ".repeat(200)));
+          yield* TestClock.adjust("1 second");
+        }
+        assert.lengthOf(agy.harness.eventsOf("turn.terminal"), 1);
+
         yield* agy.send(u.cmdDone(agy.command));
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",

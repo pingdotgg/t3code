@@ -77,7 +77,6 @@ import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
-import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -313,7 +312,6 @@ const blankReplyChunkLength = (update: EffectAcpSchema.SessionUpdate) =>
 const notePromptProgressAt = (context: ActiveAcpTurn, now: number) => {
   context.lastProgressAt = now;
   context.blankReply = undefined;
-  context.blankReplyLooping.closeUnsafe();
 };
 
 const NATIVE_GOAL_TERMINAL_MARKER = /<!--\s*GOAL_(?:COMPLETE|CANCELLED)\s*-->/;
@@ -2204,9 +2202,7 @@ interface ActiveAcpTurn {
   /** Clock millis of the prompt's last progress. */
   lastProgressAt: number;
   /** Blank reply text streamed since the prompt's last progress. */
-  blankReply: { readonly since: number; chars: number } | undefined;
-  /** Open while `blankReply` is a runaway stream. */
-  readonly blankReplyLooping: Latch.Latch;
+  blankReply: AcpBlankReply | undefined;
   lastBackgroundProgressTokens: ReadonlyArray<string> | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
@@ -2221,6 +2217,12 @@ interface ActiveAcpTurn {
    * when it wrote one; a tool-only step has none.
    */
   completedPreSteerStep: { readonly reply: ActiveTextSegment | null } | null;
+}
+
+interface AcpBlankReply {
+  readonly since: number;
+  chars: number;
+  retiring: boolean;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -4114,6 +4116,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
+        let retireBlankReplyLoop: (
+          context: ActiveAcpTurn,
+          blank: AcpBlankReply,
+        ) => Effect.Effect<void> = () => Effect.void;
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -4137,13 +4143,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               notification === undefined ? undefined : blankReplyChunkLength(notification.update);
             if (blankLength === undefined) return notePromptProgressAt(context, now);
             if (notification?.sessionId !== context.nativeThreadId) return;
-            const blank = (context.blankReply ??= { since: now, chars: 0 });
+            const blank = (context.blankReply ??= { since: now, chars: 0, retiring: false });
             blank.chars += blankLength;
             if (
+              !blank.retiring &&
               blank.chars >= ACP_BLANK_REPLY_LOOP_CHARS &&
               now - blank.since >= ACP_BLANK_REPLY_LOOP_MILLIS
             ) {
-              context.blankReplyLooping.openUnsafe();
+              blank.retiring = true;
+              yield* retireBlankReplyLoop(context, blank);
             }
           });
         const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
@@ -11908,6 +11916,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           timeoutMillis: number,
           dispatched: Deferred.Deferred<void, never>,
           activity: AcpPromptBackgroundActivity | undefined,
+          blankLoop?: AcpBlankReply,
         ) {
           const retired = yield* runRuntimeCallbackAtGeneration(
             generation,
@@ -11921,9 +11930,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if ((yield* Ref.get(activeTurn)) !== context) return "done" as const;
               if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
               const now = yield* Clock.currentTimeMillis;
-              const blankLoop = context.blankReplyLooping.isOpen();
-              if (!blankLoop && context.lastProgressAt + timeoutMillis > now) {
-                return "rearm" as const;
+              if (blankLoop === undefined) {
+                if (context.lastProgressAt + timeoutMillis > now) return "rearm" as const;
+              } else {
+                if (context.blankReply !== blankLoop) return "rearm" as const;
+                // Replacing the agent ends commands earlier turns left running, so those keep
+                // the full inactivity timeout.
+                if (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId)) {
+                  context.blankReply = undefined;
+                  return "rearm" as const;
+                }
               }
               const previousTokens = context.lastBackgroundProgressTokens;
               context.lastBackgroundProgressTokens = activity?.progressTokens;
@@ -11937,7 +11953,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 notePromptProgressAt(context, now);
                 return "rearm" as const;
               }
-              context.inactivityWatchdog = undefined;
+              // The watchdog must not interrupt itself; a blank loop leaves it for finalizeTurn to stop.
+              if (blankLoop === undefined) context.inactivityWatchdog = undefined;
               openAgentRequests.clear();
               yield* quarantineNativeTransportAtGeneration(generation);
               yield* advanceRuntimeCallbackGeneration;
@@ -11973,7 +11990,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 failed?.failure ??
                   makeProviderFailure({
                     class: "provider_error",
-                    message: `${flavor.runtimeHarness ?? driver} ${blankLoop ? "kept sending only blank text" : `sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
+                    message: `${flavor.runtimeHarness ?? driver} ${context.blankReply !== undefined ? "kept sending only blank text" : `sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}`}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
                 failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
               );
@@ -11995,6 +12012,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return "retired" as const;
         });
 
+        retireBlankReplyLoop = Effect.fn("AcpAdapter.retireBlankReplyLoop")(
+          function* (context, blank) {
+            if (promptInactivityTimeoutMillis === undefined) return;
+            const generation = yield* Ref.get(runtimeCallbackGeneration);
+            const dispatched = context.promptDispatched;
+            // Forked: the update that found the loop holds the callback permit retirement needs.
+            yield* readPromptBackgroundActivity(context.nativeThreadId).pipe(
+              Effect.flatMap((activity) =>
+                runtimeTransitionPermit.withPermit(
+                  retireInactivePrompt(
+                    context,
+                    generation,
+                    promptInactivityTimeoutMillis,
+                    dispatched,
+                    activity,
+                    blank,
+                  ),
+                ),
+              ),
+              Effect.forkIn(sessionScope),
+            );
+          },
+        );
+
         const watchPromptInactivity = Effect.fn("AcpAdapter.watchPromptInactivity")(function* (
           context: ActiveAcpTurn,
           generation: number,
@@ -12008,11 +12049,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           while (context.promptDispatched === dispatched) {
             const sliceStartedAt = yield* Clock.currentTimeMillis;
             const remaining = context.lastProgressAt + timeoutMillis - sliceStartedAt;
-            if (remaining > 0 && !context.blankReplyLooping.isOpen()) {
+            if (remaining > 0) {
               const slice = Math.min(remaining, ACP_PROMPT_INACTIVITY_SLICE_MILLIS);
-              yield* Effect.sleep(Duration.millis(slice)).pipe(
-                Effect.raceFirst(context.blankReplyLooping.await),
-              );
+              yield* Effect.sleep(Duration.millis(slice));
               // Host sleep is not agent silence. Timers either fire late on wake (macOS, Windows)
               // or pause while the wall clock jumps (Linux); both overrun a short slice.
               const now = yield* Clock.currentTimeMillis;
@@ -13008,7 +13047,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               nativePromptId: undefined,
               lastProgressAt: 0,
               blankReply: undefined,
-              blankReplyLooping: Latch.makeUnsafe(false),
               lastBackgroundProgressTokens: undefined,
               inactivityWatchdog: undefined,
               inactivityOutcomeCheck: undefined,
