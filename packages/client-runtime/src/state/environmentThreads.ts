@@ -2057,7 +2057,8 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
-  const activeStateKeys = new Set<string>();
+  // Counted: a thread can reopen while its previous sync is still saving on the way out.
+  const activeSyncs = new Map<string, number>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2090,7 +2091,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
         for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
-          if (activeStateKeys.has(key)) continue;
+          if (activeSyncs.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
@@ -2109,10 +2110,12 @@ const make = Effect.gen(function* () {
         resume.snapshot = undefined;
         resume.owner = undefined;
       }
-      activeStateKeys.add(key);
+      activeSyncs.set(key, (activeSyncs.get(key) ?? 0) + 1);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          activeStateKeys.delete(key);
+          const others = (activeSyncs.get(key) ?? 1) - 1;
+          if (others === 0) activeSyncs.delete(key);
+          else activeSyncs.set(key, others);
         }),
       );
       const state = yield* SubscriptionRef.make(
@@ -2190,7 +2193,7 @@ const make = Effect.gen(function* () {
       const unread = () => {
         const held = resume();
         return (
-          !activeStateKeys.has(key) &&
+          !activeSyncs.has(key) &&
           held?.deletedAt === undefined &&
           held?.snapshot?.state.status !== "deleted" &&
           SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId)
