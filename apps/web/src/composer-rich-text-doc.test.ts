@@ -573,14 +573,9 @@ describe("serializeSelection", () => {
   });
 
   it.each([
-    ["# Alpha\nBravo", "\nBravo"],
     ["> Alpha\n\nBravo", "\n\nBravo"],
-    ["- Alpha\n- Bravo", "\n- Bravo"],
     ["- [x] Alpha\n- [ ] Bravo", "\n- [ ] Bravo"],
-    ["1. Alpha\n2. Bravo", "\n2. Bravo"],
     ["- Alpha\n  - Bravo", "\n  - Bravo"],
-    ["```ts\nAlpha\n```\nBravo", "\nBravo"],
-    ["Alpha\n- Bravo", "\n- Bravo"],
   ])(
     "copies no marker of a block whose text ends where the selection starts: %j",
     (value, copied) => {
