@@ -30,9 +30,16 @@ const DpopPrivateJwkSchema = Schema.Struct({
   d: Schema.String,
 });
 
-const DpopPrivateJwkJson = Schema.fromJsonString(DpopPrivateJwkSchema);
-const decodeDpopPrivateJwkJson = Schema.decodeUnknownEffect(DpopPrivateJwkJson);
-const encodeDpopPrivateJwkJson = Schema.encodeEffect(DpopPrivateJwkJson);
+// `deviceOnly` records that the keychain item was written with DEVICE_ONLY_KEYCHAIN, which the
+// keychain does not report back. Keys saved by earlier versions lack it.
+const StoredDpopProofKeyJson = Schema.fromJsonString(
+  Schema.Struct({
+    ...DpopPrivateJwkSchema.fields,
+    deviceOnly: Schema.optionalKey(Schema.Literal(true)),
+  }),
+);
+const decodeStoredDpopProofKeyJson = Schema.decodeUnknownEffect(StoredDpopProofKeyJson);
+const encodeStoredDpopProofKeyJson = Schema.encodeEffect(StoredDpopProofKeyJson);
 
 function toExpoDigestAlgorithm(algorithm: Digest.Algorithm): ExpoCrypto.CryptoDigestAlgorithm {
   switch (algorithm.name) {
@@ -78,6 +85,25 @@ export interface DpopProofKeyPair {
 }
 
 const DPOP_PROOF_KEY_STORAGE_KEY = "t3code.cloud.dpop-proof-key";
+// Without a this-device-only class, iOS carries the item to a phone set up from this one, and two
+// phones holding one key are one client to every environment.
+const DEVICE_ONLY_KEYCHAIN = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+
+interface StoredDpopProofKeyPair extends DpopProofKeyPair {
+  readonly deviceOnly: boolean;
+}
+
+const storeDpopProofKeyPair = Effect.fn("dpop.storeDpopProofKeyPair")(function* (
+  privateJwk: DpopPrivateJwk,
+) {
+  const encoded = yield* encodeStoredDpopProofKeyJson({ ...privateJwk, deviceOnly: true }).pipe(
+    Effect.mapError(cloudDpopError(msg("Could not encode the DPoP proof key."))),
+  );
+  yield* Effect.tryPromise({
+    try: () => SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encoded, DEVICE_ONLY_KEYCHAIN),
+    catch: cloudDpopError(msg("Could not store the DPoP proof key.")),
+  });
+});
 
 interface NativeDpopKeys {
   /** A 32-byte private scalar followed by its 65-byte uncompressed public point. */
@@ -146,13 +172,13 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
 );
 
 const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
-  function* (): Effect.fn.Return<DpopProofKeyPair | null, CloudDpopError> {
+  function* (): Effect.fn.Return<StoredDpopProofKeyPair | null, CloudDpopError> {
     const stored = yield* Effect.tryPromise({
       try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
       catch: cloudDpopError(msg("Could not read the DPoP proof key.")),
     });
     if (!stored) return null;
-    const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
+    const { deviceOnly, ...storedPrivateJwk } = yield* decodeStoredDpopProofKeyJson(stored).pipe(
       Effect.mapError(cloudDpopError(msg("Stored DPoP proof key is invalid."))),
     );
     const { d, ...publicJwk } = storedPrivateJwk;
@@ -169,13 +195,14 @@ const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
         translatableMessage(msg("Stored DPoP proof key is invalid.")),
       );
     }
-    return { privateJwk: storedPrivateJwk, publicJwk };
+    return { privateJwk: storedPrivateJwk, publicJwk, deviceOnly: deviceOnly === true };
   },
 );
 
 // Every connection signs with this key, but the connect path first asks for it after its route
 // checks, and the read and check then queue behind the launch render (~2 s on a mid-range phone).
-let prewarmedKeyPair: Promise<Exit.Exit<DpopProofKeyPair | null, CloudDpopError>> | null = null;
+let prewarmedKeyPair: Promise<Exit.Exit<StoredDpopProofKeyPair | null, CloudDpopError>> | null =
+  null;
 
 /** Starts reading the stored key at launch. It only reads; a missing key is created on first use. */
 export function prewarmDpopProofKeyPair(): void {
@@ -193,15 +220,15 @@ export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProo
       launchRead !== null && Exit.isSuccess(launchRead)
         ? launchRead.value
         : yield* loadStoredDpopProofKeyPair();
-    if (stored !== null) return stored;
+    if (stored !== null) {
+      // Not awaited: connecting must not wait for this write. A failed one runs again next launch.
+      if (!stored.deviceOnly) {
+        yield* Effect.forkDetach(storeDpopProofKeyPair(stored.privateJwk).pipe(Effect.ignore));
+      }
+      return { privateJwk: stored.privateJwk, publicJwk: stored.publicJwk };
+    }
     const generated = yield* generateDpopProofKeyPair();
-    const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(
-      Effect.mapError(cloudDpopError(msg("Could not encode the DPoP proof key."))),
-    );
-    yield* Effect.tryPromise({
-      try: () => SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encodedPrivateJwk),
-      catch: cloudDpopError(msg("Could not store the DPoP proof key.")),
-    });
+    yield* storeDpopProofKeyPair(generated.privateJwk);
     return generated;
   },
 );

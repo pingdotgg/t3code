@@ -33,6 +33,7 @@ vi.mock("expo-crypto", () => ({
 
 const secureStore = new Map<string, string>();
 const secureStoreAccess = new Map<string, number | undefined>();
+let onSecureStoreWrite = () => {};
 vi.mock("expo-secure-store", () => ({
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
   WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: 3,
@@ -41,6 +42,7 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: (key: string, value: string, options?: { keychainAccessible?: number }) => {
     secureStore.set(key, value);
     secureStoreAccess.set(key, options?.keychainAccessible);
+    onSecureStoreWrite();
     return Promise.resolve();
   },
 }));
@@ -69,6 +71,32 @@ describe("mobile DPoP", () => {
       yield* loadOrCreateDpopProofKeyPair();
 
       expect([1, 3, 6]).toContain(secureStoreAccess.get("t3code.cloud.dpop-proof-key"));
+    }).pipe(Effect.provide(Dpop.layer)),
+  );
+
+  it.effect("keeps a key saved by an earlier version and moves it to this-device-only", () =>
+    Effect.gen(function* () {
+      secureStore.clear();
+      secureStoreAccess.clear();
+      const created = yield* loadOrCreateDpopProofKeyPair();
+      // As earlier versions wrote it: the bare key, with no keychain class.
+      secureStore.set("t3code.cloud.dpop-proof-key", JSON.stringify(created.privateJwk));
+      secureStoreAccess.clear();
+      const resaved = new Promise<void>((resolve) => {
+        onSecureStoreWrite = resolve;
+      });
+
+      const loaded = yield* loadOrCreateDpopProofKeyPair();
+      yield* Effect.promise(() => resaved);
+      expect(loaded.privateJwk).toEqual(created.privateJwk);
+      expect(secureStoreAccess.get("t3code.cloud.dpop-proof-key")).toBe(6);
+
+      // Once moved, later loads leave the stored key alone.
+      secureStoreAccess.clear();
+      const again = yield* loadOrCreateDpopProofKeyPair();
+      yield* Effect.promise(() => Promise.resolve());
+      expect(again.privateJwk).toEqual(created.privateJwk);
+      expect(secureStoreAccess.has("t3code.cloud.dpop-proof-key")).toBe(false);
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
