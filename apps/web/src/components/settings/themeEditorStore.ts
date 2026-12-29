@@ -27,22 +27,6 @@ type ThemeEditorStore = {
 
 let nextSessionId = 0;
 
-function captureThemeEditorOpener(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  const active = document.activeElement;
-  if (
-    !(active instanceof HTMLElement) ||
-    active === document.body ||
-    !active.isConnected ||
-    ("disabled" in active && active.disabled) ||
-    active.closest("[hidden]") ||
-    active.getClientRects().length === 0
-  ) {
-    return null;
-  }
-  return active;
-}
-
 export const useThemeEditorStore = create<ThemeEditorStore>((set) => ({
   session: null,
   openThemeEditor: (session) =>
@@ -50,7 +34,7 @@ export const useThemeEditorStore = create<ThemeEditorStore>((set) => ({
       session: {
         ...session,
         id: ++nextSessionId,
-        opener: captureThemeEditorOpener(),
+        opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
       },
     }),
   closeThemeEditor: () => set({ session: null }),

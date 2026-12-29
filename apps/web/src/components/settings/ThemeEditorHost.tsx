@@ -33,24 +33,13 @@ export function ThemeEditorHost() {
   const seedTheme = useThemeDefinition(session?.seedThemeId);
   const previousSession = useRef(session);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore focus after the host unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser drops focus to the body only once the panel has left the DOM
   useEffect(() => {
     const closedSession = previousSession.current;
     previousSession.current = session;
-    if (session || !closedSession) return;
-
-    const opener = closedSession.opener;
-    const active = document.activeElement;
-    if (
-      !opener?.isConnected ||
-      ("disabled" in opener && opener.disabled) ||
-      opener.closest("[hidden]") ||
-      opener.getClientRects().length === 0 ||
-      active !== document.body
-    ) {
-      return;
-    }
-    opener.focus({ preventScroll: true });
+    // Focus that is not on the body belongs to whatever else closed the editor.
+    if (session || document.activeElement !== document.body) return;
+    closedSession?.opener?.focus({ preventScroll: true });
   }, [session]);
 
   const handleSaved = (
