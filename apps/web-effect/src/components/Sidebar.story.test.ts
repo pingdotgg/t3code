@@ -750,6 +750,37 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("pinned threads reorder in the boring sidebar, and an active row there stays put, as apps/web (#68251)", () => {
+    const top = { ...first!, pinned: true, pinOrderKey: "a" };
+    const below = { ...second!, pinned: true, pinOrderKey: "b" };
+    const third = sidebarThreadOf(
+      thread("thread-3", "Wire keybindings", "2026-11-26T01:00:00.000Z"),
+    );
+    const s = story({ ...props, projectFolders: true, threads: [top, below, third] });
+    s.send(SidebarMessage.StartedThreadDrag({ thread: below.ref, section: "pinned" }))
+      .send(
+        SidebarMessage.DroppedOnThread({ thread: top.ref, dragged: below.ref, y: 5, height: 40 }),
+      )
+      .expectExact(RunSidebarOperations);
+    const args = s.current.pending[0]?.command.args;
+    const ops = isOperations(args) ? args.operations : [];
+    assert.includeMembers(
+      ops.map((op) => op._tag),
+      ["ReorderPinned"],
+    );
+    s.resolve(RunSidebarOperations, Component.noop);
+    // The folders below Pinned own their order: an active row dropped on another stays put.
+    s.props((current) => ({
+      ...current,
+      threads: [top, { ...below, pinned: false, pinOrderKey: undefined }, third],
+    }));
+    s.send(SidebarMessage.StartedThreadDrag({ thread: third.ref, section: "active" })).send(
+      SidebarMessage.DroppedOnThread({ thread: below.ref, dragged: third.ref, y: 5, height: 40 }),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+    assert.isNull(s.model.dragging);
+  });
+
   it("settles a row dropped among the settled ones, as apps/web", () => {
     const s = story()
       .props((current) => ({ ...current, threads: settled(current.threads, [first!]) }))

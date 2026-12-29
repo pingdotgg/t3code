@@ -2338,6 +2338,10 @@ function groupDrop(
 }
 
 /** apps/web: a drop on a group's heading joins the group, whichever member is open. */
+/** apps/web: folders own the order of the rows in them, so between folders only Pinned sorts. */
+const folderOrderHolds = (ctx: ReturnType<typeof ctxFor>, from: string | null, to: string | null) =>
+  ctx.derived.folders !== null && (from !== "pinned" || to !== "pinned");
+
 export const droppedOnGroupHeading = (
   groupId: string,
   section: SidebarSection,
@@ -2350,6 +2354,7 @@ export const droppedOnGroupHeading = (
     if (
       dragged === undefined ||
       heading === undefined ||
+      folderOrderHolds(ctx, sectionOfThread(ctx.derived, dragged.ref), section) ||
       dragged.group?.id === groupId ||
       !ctx.threadGroupEnvironments.includes(dragged.ref.environmentId)
     ) {
@@ -2438,6 +2443,7 @@ export const droppedGroup = (input: {
 }) =>
   SidebarDef.update(($) => {
     const ctx = ctxFor($);
+    if (folderOrderHolds(ctx, input.section, input.section)) return $.model;
     const move = groupMoveOf(ctx, input);
     if (move === null) return $.model;
     const { pinned, units, moving, rest, to } = move;
@@ -2594,7 +2600,9 @@ export const droppedOnThread = (input: {
     const fromSection = sectionOfThread(ctx.derived, dragged.ref);
     // apps/web's planSidebarThreadDrop: a Working row stays put, and a row dropped among the
     // settled ones settles.
-    if (fromSection === "working") return $.combine(endDrag);
+    if (fromSection === "working" || folderOrderHolds(ctx, fromSection, targetSection)) {
+      return $.combine(endDrag);
+    }
     if (targetSection === "settled") {
       return fromSection === "settled"
         ? $.combine(endDrag)
