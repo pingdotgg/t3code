@@ -85,7 +85,8 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
       if (!isTailscaleAddress && hostRunsTailscale) continue;
-      if (isTailscaleAddress && input.httpsOwnsPort) continue;
+      // Serve holds the port only on this host's own addresses, not on a WSL distro's.
+      if (input.httpsOwnsPort && tailnetIpv4Addresses.includes(address.address)) continue;
       seen.add(address.address);
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;
