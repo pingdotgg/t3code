@@ -754,6 +754,9 @@ export interface OrchestratorV2Shape {
     Effect.Success<ReturnType<ProjectionStoreV2["Service"]["getPullRequestSnapshot"]>>,
     OrchestratorV2Error
   >;
+  readonly hasOtherProjectFolderRun: (
+    input: Parameters<ProjectionStoreV2["Service"]["hasOtherProjectFolderRun"]>[0],
+  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   readonly getAgentAwarenessSnapshot: (
     threadId?: ThreadId,
     options?: Parameters<ProjectionStoreV2["Service"]["getAgentAwarenessSnapshot"]>[1],
@@ -10530,6 +10533,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !skipsInheritedHold &&
+          // Send now released this message; the other messages' hold is not its own.
+          promotedRun?.queueHeld !== false &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
@@ -15113,6 +15118,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       return { ...queuedRun, queueHeld: false };
     });
+    // The running turn can take a steer whose own provider could not start it, so that one only
+    // keeps its hold in case the steer misses the turn.
+    const releaseHoldIfStartable = releaseHold.pipe(Effect.orElseSucceed(() => queuedRun));
     // The ended turn's reaction already skipped this message, so nothing else would start it.
     const startsReleased =
       queuedRun.queueHeld === true && target !== undefined && !isLiveRun(target);
@@ -15261,7 +15269,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: queuedRootNode.id,
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, steerWhenReadyRunId: target.id },
+        payload: { ...(yield* releaseHoldIfStartable), steerWhenReadyRunId: target.id },
       });
       return;
     }
@@ -15273,7 +15281,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: {
-        ...queuedRun,
+        ...(yield* releaseHoldIfStartable),
         status: "cancelled",
         completedAt: now,
       },
@@ -22464,6 +22472,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getPullRequestSnapshot(options)
         .pipe(Effect.mapError(shellProjectionError));
     }),
+    hasOtherProjectFolderRun: Effect.fn("OrchestratorV2.hasOtherProjectFolderRun")(
+      function (input) {
+        return projectionStore
+          .hasOtherProjectFolderRun(input)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     getAgentAwarenessSnapshot: Effect.fn("OrchestratorV2.getAgentAwarenessSnapshot")(
       function (threadId, options) {
         return projectionStore
