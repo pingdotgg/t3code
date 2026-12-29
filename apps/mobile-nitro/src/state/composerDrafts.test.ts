@@ -10,18 +10,30 @@ import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
-const { disk, writeDocumentFile, removeCacheFiles, environmentClears, unreadableDraft } =
-  vi.hoisted(() => ({
-    disk: { failing: false },
-    unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
-    removeCacheFiles: vi.fn(async (_path: string) => {}),
-    writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
-    environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
-  }));
+const {
+  disk,
+  writeDocumentFile,
+  removeCacheFiles,
+  environmentClears,
+  unreadableDraft,
+  savedEditInput,
+  setComposerModelSelection,
+  selectThreadModel,
+} = vi.hoisted(() => ({
+  disk: { failing: false },
+  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
+  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+  savedEditInput: { current: undefined as unknown },
+  setComposerModelSelection: vi.fn(),
+  selectThreadModel: vi.fn(),
+}));
 
 vi.mock("../connection/environmentOwnedData.ts", () => ({
   clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
@@ -274,6 +286,7 @@ vi.mock("./composerAttachments.ts", () => ({
   draftImportsPendingAtom: () => noImports,
   moveDraftImports: vi.fn(),
   readDraftAttachments: () => [],
+  uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
@@ -281,7 +294,17 @@ vi.mock("./threads.ts", () => ({
     quietThreadShellAtom: ({ threadId }: typeof ref) =>
       threadId === between.threadId ? betweenShell : shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  setComposerModelSelection,
+  selectThreadModel,
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    editQueuedRun: {
+      run: (_: unknown, { input }: { input: unknown }) =>
+        Effect.sync(() => {
+          savedEditInput.current = input;
+        }),
+    },
+  },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
@@ -306,8 +329,13 @@ const last = { environmentId: EnvironmentId.make("destination"), threadId: Threa
 const betweenShell = Atom.make({ handoff: { state: "departed", ...last } });
 
 // Loading these inside a test would count their whole module graph against its timeout.
-const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
-  await import("./threadRun.ts");
+const {
+  beginQueuedRunEdit,
+  composerDraftKey,
+  installMovedThreadDrafts,
+  saveQueuedRunEdit,
+  selectComposerModel,
+} = await import("./threadRun.ts");
 const {
   addReviewComment,
   pendingReviewCommentsAtom,
@@ -390,4 +418,41 @@ it("leaves no copy behind when a draft moves on through a second machine", async
   } finally {
     stop();
   }
+});
+
+const threadModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+const pickedModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+const beginModelEdit = (threadId: string) => {
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  const target = { environmentId: ref.environmentId, threadId: ThreadId.make(threadId) };
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: threadModel,
+    followsThreadSelection: true,
+  });
+  return target;
+};
+
+it("saves a model picked in a queued edit on the message, not the thread", async () => {
+  const target = beginModelEdit("model-save");
+  expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
+  expect(savedEditInput.current).not.toHaveProperty("modelSelection");
+
+  beginModelEdit("model-save");
+  selectComposerModel(target, pickedModel);
+  expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
+  expect(savedEditInput.current).toMatchObject({ modelSelection: pickedModel });
+  expect(selectThreadModel).not.toHaveBeenCalled();
+});
+
+it("returns the picked model with the edit's text when the run starts", () => {
+  const target = beginModelEdit("model-recovery");
+  selectComposerModel(target, pickedModel);
+  setComposerDraftText(composerDraftKey(target), "changed");
+
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+  expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
 });
