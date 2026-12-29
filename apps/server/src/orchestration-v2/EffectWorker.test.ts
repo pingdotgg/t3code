@@ -197,6 +197,147 @@ it.effect(
     ),
 );
 
+it.effect("a usage limit holds starts only when its reset is within five minutes", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const slot = { capacity: 4, release: Effect.void };
+    const hitLimit = Effect.fnUntraced(function* (
+      instance: ProviderInstanceId,
+      minutes: number,
+      model?: string,
+    ) {
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes }));
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("limit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "You've hit your usage limit.",
+            retryable: null,
+            resetAt,
+          },
+        },
+        model ? { timedRetries: new Map(), modelCooldown: { model, resetAt } } : undefined,
+      );
+    });
+    // Each release schedules the next one, so the clock moves in small steps.
+    const pass = (seconds: number) =>
+      Effect.repeat(TestClock.adjust("1 second"), { times: seconds - 1 });
+    const started: string[] = [];
+    const start = (
+      instance: ProviderInstanceId,
+      name: string,
+      { refusedMinutes, model }: { refusedMinutes?: number; model?: string } = {},
+    ) =>
+      Effect.gen(function* () {
+        const attempt = RunAttemptId.make(name);
+        const { valid } = yield* launches.acquire(instance, threadId, attempt, slot, model);
+        assert.isTrue(yield* valid);
+        started.push(name);
+        if (refusedMinutes !== undefined) yield* hitLimit(instance, refusedMinutes);
+        yield* launches.finish(attempt, refusedMinutes === undefined);
+      }).pipe(Effect.scoped, Effect.forkScoped);
+
+    // Each start reaches the provider, which refuses it again.
+    const far = ProviderInstanceId.make("far");
+    yield* hitLimit(far, 3 * 24 * 60);
+    for (const name of ["a", "b", "c", "d"])
+      yield* start(far, name, { refusedMinutes: 3 * 24 * 60 });
+    yield* pass(20);
+    assert.sameMembers(started.splice(0), ["a", "b", "c", "d"]);
+
+    // A limit on one model follows the same rule.
+    const scoped = ProviderInstanceId.make("scoped");
+    yield* hitLimit(scoped, 3 * 24 * 60, "weekly-model");
+    yield* hitLimit(scoped, 4, "soon-model");
+    yield* start(scoped, "weekly", { model: "weekly-model" });
+    const held = yield* start(scoped, "held", { model: "soon-model" });
+    yield* pass(20);
+    assert.deepEqual(started.splice(0), ["weekly"]);
+    yield* Fiber.interrupt(held);
+
+    // A start already waiting goes ahead once the reset moves out of reach.
+    const near = ProviderInstanceId.make("near");
+    yield* hitLimit(near, 4);
+    yield* start(near, "waiting");
+    yield* pass(180);
+    assert.deepEqual(started, []);
+    yield* hitLimit(near, 180);
+    yield* pass(20);
+    assert.deepEqual(started.splice(0), ["waiting"]);
+
+    const soon = ProviderInstanceId.make("soon");
+    yield* hitLimit(soon, 4);
+    yield* start(soon, "after reset");
+    yield* pass(239);
+    assert.deepEqual(started, []);
+    yield* pass(10);
+    assert.deepEqual(started.splice(0), ["after reset"]);
+
+    // An idle account still remembers a limit whose reset comes within reach.
+    const idle = ProviderInstanceId.make("idle");
+    yield* hitLimit(idle, 12);
+    yield* pass(540);
+    yield* start(idle, "after idle");
+    yield* pass(170);
+    assert.deepEqual(started, []);
+    yield* pass(20);
+    assert.deepEqual(started.splice(0), ["after idle"]);
+
+    // A start that gets through clears the old limit, so a new, nearer one counts.
+    const early = ProviderInstanceId.make("early");
+    yield* hitLimit(early, 3 * 24 * 60);
+    yield* pass(5);
+    yield* start(early, "quota back");
+    yield* pass(20);
+    assert.deepEqual(started.splice(0), ["quota back"]);
+    yield* hitLimit(early, 4);
+    yield* start(early, "held again");
+    yield* pass(200);
+    assert.deepEqual(started, []);
+    yield* pass(60);
+    assert.deepEqual(started.splice(0), ["held again"]);
+
+    // OpenCode reports a limit as a running retry with the whole wait as its delay.
+    for (const [name, minutes] of [
+      ["long-retry", 3 * 24 * 60],
+      ["short-retry", 4],
+    ] as const) {
+      const instance = ProviderInstanceId.make(name);
+      const now = yield* DateTime.now;
+      yield* launches.observe(instance, {
+        id: TurnItemId.make(name),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "running",
+        retry: { attempt: 1, maxAttempts: null, retryDelayMs: minutes * 60_000 },
+        failure: {
+          class: "usage_limit",
+          code: "account_rate_limit",
+          message: "Usage limit reached.",
+          retryable: true,
+          resetAt: null,
+        },
+      });
+      yield* start(instance, name);
+    }
+    yield* pass(20);
+    assert.deepEqual(started, ["long-retry"]);
+    yield* pass(240);
+    assert.deepEqual(started, ["long-retry", "short-retry"]);
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

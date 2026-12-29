@@ -30,6 +30,10 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+// Waiting only helps when the reset is near. Further out, the start goes ahead:
+// the provider refuses it, which tells the parent, or accepts it because the
+// quota came back early.
+const MAX_HOLD_MS = 5 * 60_000;
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -89,7 +93,9 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   if (item.retry?.retryDelayMs != null) {
     if (item.status === "running") {
       timedRetries?.set(key, item.retry.attempt);
-      return { at, reset, until: at + item.retry.retryDelayMs };
+      // OpenCode reports a usage limit as one long retry instead of a failure.
+      const { retryDelayMs } = item.retry;
+      return { at, reset, until: at + (retryDelayMs <= MAX_HOLD_MS ? retryDelayMs : BACKOFF_MS) };
     }
     if (timedRetries?.get(key) === item.retry.attempt) return { at, reset, until: at };
   }
@@ -166,8 +172,11 @@ interface QuotaHold {
   readonly reset: number;
 }
 
-function quotaDeadline(hold: QuotaHold | undefined) {
-  return Math.max(hold?.probeUntil ?? 0, hold?.reset ?? 0);
+const holdsStarts = (reset: number, now: number) => reset > now && reset - now <= MAX_HOLD_MS;
+
+function quotaDeadline(hold: QuotaHold | undefined, now: number) {
+  const reset = hold?.reset ?? 0;
+  return Math.max(hold?.probeUntil ?? 0, holdsStarts(reset, now) ? reset : 0);
 }
 
 function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["auth"]) {
@@ -310,28 +319,34 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
+function succeed(account: Account, now: number, launchedAt: number) {
+  // A start that got through after the limit was reported means quota came back early.
+  if (account.quota?.reset && launchedAt > account.quota.at) delete account.quota;
+  account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
+}
+
+function modelBlocked({ modelResets }: Account, model: string | undefined, now: number) {
   return (
     model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    modelResets
+      .entries()
+      .some(
+        ([id, { model: window, reset }]) =>
+          holdsStarts(reset, now) &&
+          (id === model ||
+            (typeof window === "object" &&
+              (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))),
+      )
   );
 }
 
-function nextJob(account: Account, waiting: ReadonlySet<string>) {
+function nextJob(account: Account, waiting: ReadonlySet<string>, now: number) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelBlocked(account, job.model, now)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -663,7 +678,7 @@ const make = Effect.gen(function* () {
           starting.set(account, (starting.get(account) ?? 0) + 1);
         } else if (until <= now) {
           account.launches.delete(id);
-          account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
+          succeed(account, now, launchedAt);
         }
       }
     }
@@ -676,12 +691,12 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
-      const blockedUntil = quotaDeadline(account.quota);
+      const blockedUntil = quotaDeadline(account.quota, now);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
         continue;
       }
-      if (account.quota?.reset) {
+      if (account.quota?.reset && account.quota.reset <= now) {
         delete account.quota;
         account.pressure = transition(account.pressure, now, { type: "quota-opened" });
       }
@@ -692,8 +707,11 @@ const make = Effect.gen(function* () {
           if (idleAt > now) deadline = Math.min(deadline, idleAt);
           else {
             account.pressure = { phase: "healthy" };
-            if (account.quota?.candidateUntil && account.quota.candidateUntil > now)
-              deadline = Math.min(deadline, account.quota.candidateUntil);
+            const quotaUntil = Math.max(
+              account.quota?.candidateUntil ?? 0,
+              account.quota?.reset ?? 0,
+            );
+            if (quotaUntil > now) deadline = Math.min(deadline, quotaUntil);
             else if (!launches.size) accounts.delete(key);
           }
         }
@@ -713,7 +731,7 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const job = nextJob(account, waiting);
+      const job = nextJob(account, waiting, now);
       if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
@@ -750,7 +768,7 @@ const make = Effect.gen(function* () {
         const { key } = yield* accountKey(instanceId);
         const account = accounts.get(key);
         if (driverKind !== "opencode") {
-          if (quotaDeadline(account?.quota) > now) {
+          if (quotaDeadline(account?.quota, now) > now) {
             blocked.push([instanceId, null]);
             continue;
           }
@@ -760,7 +778,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && (quotaDeadline(pool.quota, now) > now || modelBlocked(pool, model, now)))
               blocked.push([instanceId, model]);
           }
       }
@@ -826,15 +844,15 @@ const make = Effect.gen(function* () {
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
           const launch = account.launches.get(attemptId);
+          const now = yield* Clock.currentTimeMillis;
           if (
             !launch ||
             launch.phase === "stale" ||
-            account.quota?.reset ||
-            modelBlocked(account, model)
+            holdsStarts(account.quota?.reset ?? 0, now) ||
+            modelBlocked(account, model, now)
           )
             return false;
           if (launch.phase === "starting") return true;
-          const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
             pressure.phase !== "healthy" &&
@@ -959,10 +977,7 @@ const make = Effect.gen(function* () {
         if (!launch) continue;
         account.launches.delete(attemptId);
         if (succeeded && launch.phase !== "stale")
-          account.pressure = transition(account.pressure, yield* Clock.currentTimeMillis, {
-            type: "success",
-            launchedAt: launch.launchedAt,
-          });
+          succeed(account, yield* Clock.currentTimeMillis, launch.launchedAt);
         yield* signal;
         return;
       }
