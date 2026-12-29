@@ -12,6 +12,7 @@ import {
   hasNotificationSound,
   playNotificationSound,
 } from "~/threadNotifications";
+import { useThreadPopoutStore } from "~/threadPopoutStore";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";
@@ -21,9 +22,32 @@ import type { MessageResolver } from "~/i18n/messages";
 const RUN_POLL_MS = 5_000;
 const UNSEEN_RUN_MS = 60_000;
 
+function isFocusedDocument(doc: Document): boolean {
+  return doc.visibilityState === "visible" && doc.hasFocus();
+}
+
+function focusedAppDocument(): Document | null {
+  if (isFocusedDocument(document)) return document;
+  for (const popout of useThreadPopoutStore.getState().popouts) {
+    if (popout.window.closed) continue;
+    try {
+      const popoutDocument = popout.window.document;
+      if (isFocusedDocument(popoutDocument)) return popoutDocument;
+    } catch {
+      // A closing pop-out window cannot be inspected.
+    }
+  }
+  return null;
+}
+
 // The detail panel marks the guide tab it has on screen.
-function isGuideShown(runKey: string): boolean {
-  return document.querySelector(`[data-guide-shown="${CSS.escape(runKey)}"]`) !== null;
+function isGuideShown(doc: Document, runKey: string): boolean {
+  return doc.querySelector(`[data-guide-shown="${CSS.escape(runKey)}"]`) !== null;
+}
+
+function revealMainWindow(): void {
+  window.focus();
+  void window.desktopBridge?.revealWindow().catch(() => undefined);
 }
 
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
@@ -91,8 +115,8 @@ function watchGuideRun(
     }
     const store = useGuideRunStore.getState();
     store.settle(runKey);
-    const looking = document.visibilityState === "visible" && document.hasFocus();
-    if (looking && isGuideShown(runKey)) return;
+    const focusedDocument = focusedAppDocument();
+    if (focusedDocument !== null && isGuideShown(focusedDocument, runKey)) return;
 
     const title = failure === null ? m(msg("Review guide ready")) : m(msg("Review guide failed"));
     const body =
@@ -119,7 +143,7 @@ function watchGuideRun(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
-    if (looking) {
+    if (focusedDocument !== null) {
       const toastId = toastManager.add({
         type: failure === null ? "success" : "error",
         title,
@@ -137,6 +161,7 @@ function watchGuideRun(
           children: m(msg("Open guide")),
           onClick: () => {
             toastManager.close(toastId);
+            if (!document.hasFocus()) revealMainWindow();
             open();
           },
         },
@@ -153,8 +178,7 @@ function watchGuideRun(
       const notification = new Notification(title, { body, tag: `guide:${runKey}`, silent: true });
       notification.addEventListener("click", () => {
         notification.close();
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        revealMainWindow();
         open();
       });
     } catch {
