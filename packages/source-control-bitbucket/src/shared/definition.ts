@@ -125,7 +125,8 @@ export type BitbucketSettings = typeof settings.Type;
 export const definition = defineSourceControl({
   kind: KIND,
   label: "Bitbucket",
-  pickerLabel: "Bitbucket",
+  pickerLabel: "Bitbucket Cloud",
+  edition: "Cloud",
   icon,
   changeRequest: {
     shortLabel: "PR",
