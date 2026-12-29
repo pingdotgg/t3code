@@ -9218,15 +9218,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
-   * Whether the cut run's result needs no new run: a restart continuation gave it or was stopped,
-   * or a live run still owes it, which an answer then joins. A continuation that is only pending
-   * does not count, as the answer's run supersedes it. Nor does `declinedBy`, the run whose turn
-   * ended without reading the answer.
+   * Whether the cut run's result needs no new run: a restart continuation or an earlier answer's
+   * run gave it or is live and still owes it, or the continuation was stopped. A continuation that
+   * is only pending does not count, as the answer's run supersedes it.
    */
   const cutRunIsCarriedOn = Effect.fn("Orchestrator.cutRunIsCarriedOn")(function* (
     recentRuns: ReadonlyArray<OrchestrationV2Run>,
     cut: OrchestrationV2Run,
-    declinedBy: RunId | undefined,
   ) {
     const { runs, turnItems } = yield* projectionStore.getThreadRecords(
       cut.threadId,
@@ -9239,10 +9237,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemStatuses: ["completed"],
       },
     );
-    const isLive = (run: OrchestrationV2Run) =>
-      run.id !== declinedBy && (run.status === "queued" || isActiveRun(run));
+    // A `waiting` run has ended and only waits for its checkpoint, so no answer can join it.
+    const carriesOn = (run: OrchestrationV2Run) =>
+      run.output !== undefined ||
+      run.status === "queued" ||
+      (run.status !== "waiting" && isActiveRun(run));
     const continuations = runs.filter((run) => run.id !== cut.id);
-    if (continuations.some((run) => run.output !== undefined || isLive(run))) return true;
+    if (continuations.some(carriesOn)) return true;
     const lastContinuation = continuations.at(-1);
     if (
       lastContinuation !== undefined &&
@@ -9256,7 +9257,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     return recentRuns.some((run) => {
       if (run.outputSchema === undefined || !answerIds.has(run.userMessageId)) return false;
-      return isLive(latestRestartContinuation(recentRuns, run));
+      return carriesOn(run) || carriesOn(latestRestartContinuation(recentRuns, run));
     });
   });
 
@@ -9900,9 +9901,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const answeredRunId =
-      command.steerFollowUpOfRunId === undefined
-        ? options?.answeredRunId
-        : yield* runAnsweredBy(command.threadId, command.messageId).pipe(mapDispatchError(command));
+      command.steerFollowUpOfRunId !== undefined && projection.runs.some(wasCutOwingOutput)
+        ? yield* runAnsweredBy(command.threadId, command.messageId).pipe(mapDispatchError(command))
+        : options?.answeredRunId;
     const answeredRun =
       answeredRunId === undefined
         ? undefined
@@ -9911,9 +9912,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       answeredRun !== undefined &&
       wasCutOwingOutput(answeredRun) &&
       !(yield* stopReachedRun(command, command.threadId, answeredRun.id)) &&
-      !(yield* cutRunIsCarriedOn(projection.runs, answeredRun, command.steerFollowUpOfRunId).pipe(
-        mapDispatchError(command),
-      ));
+      !(yield* cutRunIsCarriedOn(projection.runs, answeredRun).pipe(mapDispatchError(command)));
     const continuedRunId =
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId ??

@@ -728,7 +728,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect("[#68572] an answer that missed the turn owing the result still owes it", () => {
+  it.effect.each([
+    { ended: "without the result still owes it", output: undefined },
+    { ended: "with the result owes nothing", output: { color: "Teal" } },
+  ])("[#68572] an answer that missed a turn that ended $ended", ({ output }) => {
     const thread = Thread.ref("missed-answer");
     const outputSchema = { type: "object" };
     return noContinueStory(
@@ -741,16 +744,73 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.reconcile("startup"),
       Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
       Story.turnStarts(thread, /Teal/),
+      ...(output === undefined ? [] : [Story.when(Thread.submitOutput(thread, output))]),
       Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
       Story.call(Provider.steerTurn, { threadId: thread }),
       Story.emit(Provider.turnCompleted(thread)),
       Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
       Story.turnStarts(thread, /Large/),
       Story.projection(thread, (p) => {
+        assert.deepEqual(
+          p.runs.at(-1)?.outputSchema,
+          output === undefined ? outputSchema : undefined,
+        );
+      }),
+    );
+  });
+
+  it.effect("[#68572] an answer given while the turn owing the result is captured owes it", () => {
+    const thread = Thread.ref("answer-at-capture");
+    const outputSchema = { type: "object" };
+    return noContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
+      Story.reconcile("startup"),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      // The capture waits behind the steer on the thread's lane.
+      Story.when(Thread.steer(thread, "hurry")),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /hurry/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
         assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
       }),
     );
   });
+
+  it.effect(
+    "[#68572] an answer declined by the live turn that then gives the result owes none",
+    () => {
+      const thread = Thread.ref("declined-answer");
+      return autoContinueStory(
+        Story.runningTurn(thread, "get ready"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "ask for a color", { outputSchema: { type: "object" } })),
+        Story.turnStarts(thread, /ask for a color/),
+        askQuestion(thread, "color"),
+        Story.reconcile("startup"),
+        Story.turnStarts(thread, /./),
+        Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+        Story.call(Provider.steerTurn, { threadId: thread }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.when(Thread.submitOutput(thread, { color: "Teal" })),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, /Teal/),
+        Story.projection(thread, (p) => {
+          assert.isUndefined(p.runs.at(-1)?.outputSchema);
+        }),
+      );
+    },
+  );
 
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");

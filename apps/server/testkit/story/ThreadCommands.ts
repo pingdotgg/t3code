@@ -29,6 +29,7 @@ import type {
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import { clip } from "./Match.ts";
@@ -329,6 +330,25 @@ export const Thread = {
         threadId: tid,
         runId,
         ...(options.holdQueue === undefined ? {} : { holdQueue: options.holdQueue }),
+      };
+    }),
+  }),
+
+  submitOutput: (threadId: ThreadId, value: Schema.Json): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "run.output.submit",
+    threadId,
+    build: Effect.fn("Story.Thread.submitOutput")(function* (ctx, tid) {
+      const runId = yield* orFail(
+        activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
+        `Thread.submitOutput: ${tid} has no run to submit for`,
+      );
+      return {
+        type: "run.output.submit" as const,
+        commandId: ctx.nextCommandId("submit-output"),
+        threadId: tid,
+        runId,
+        value,
       };
     }),
   }),

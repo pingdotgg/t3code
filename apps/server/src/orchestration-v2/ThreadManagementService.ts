@@ -1579,7 +1579,9 @@ const make = Effect.gen(function* () {
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
       let questionPending = false;
+      let followsCutRun = false;
       while (input.runId !== undefined) {
+        followsCutRun ||= wasCutOwingOutput(latest);
         const next = follows(latest)
           ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
           : undefined;
@@ -1589,12 +1591,8 @@ const make = Effect.gen(function* () {
           continue;
         }
         // A continuation that ended without the cut run's result leaves it to the answer too.
-        const continuationOwesOutput =
-          followed.size > 1 &&
-          isTerminalRunStatus(latest.status) &&
-          latest.outputSchema !== undefined &&
-          latest.output === undefined;
-        if (!wasCutOwingOutput(latest) && !continuationOwesOutput) break;
+        if (!followsCutRun || !isTerminalRunStatus(latest.status) || latest.output !== undefined)
+          break;
         // The answer to its open question starts the run that gives the result. Checked before
         // looking for that run, so an answer committed in between is still found.
         followsAnswers = true;
