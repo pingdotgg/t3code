@@ -13,14 +13,14 @@ import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { ProjectIconGlyphView } from "../../components/ProjectFavicon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
-import { Menu } from "../../components/ui/Menu";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useControlTheme } from "../../components/ui/useControlTheme";
@@ -71,6 +71,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
   const [parentOptions] = useState(() => threadGroupParentChoices(group.id));
+  const [parentPickerOpen, setParentPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
   const parentLabel = draft.parentGroup
@@ -129,36 +130,88 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
         />
       </View>
       {parentOptions.length > 0 || draft.parentGroup !== null ? (
-        <Menu
-          accessibilityLabel={gt`Parent group: ${{ parent: parentLabel }}`}
-          actions={[
-            {
-              id: ":none",
-              title: gt`None (top-level)`,
-              state: draft.parentGroup === null ? "on" : "off",
-            },
-            ...parentOptions.map((option) => ({
-              id: option.id,
-              title: option.breadcrumb,
-              state: draft.parentGroup?.id === option.id ? ("on" as const) : ("off" as const),
-            })),
-          ]}
-          onPressAction={({ nativeEvent }) => {
-            if (nativeEvent.event === ":none") {
-              setDraft({ ...draft, parentGroup: null });
-              return;
-            }
-            const chosen = parentOptions.find((option) => option.id === nativeEvent.event);
-            if (chosen) setDraft({ ...draft, parentGroup: chosen.group });
-          }}
-        >
-          <View className="min-h-12 flex-row items-center justify-between rounded-xl bg-subtle px-4">
+        <View className="gap-1.5">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Parent group: ${{ parent: parentLabel }}`}
+            accessibilityState={{ expanded: parentPickerOpen }}
+            className="min-h-12 flex-row items-center justify-between rounded-xl bg-subtle px-4"
+            onPress={() => setParentPickerOpen((open) => !open)}
+          >
             <AppText className="text-sm text-foreground-muted">{gt`Parent group`}</AppText>
-            <AppText className="ml-3 flex-1 text-right text-sm text-foreground" numberOfLines={1}>
-              {parentLabel}
-            </AppText>
-          </View>
-        </Menu>
+            <View className="ml-3 flex-1 flex-row items-center justify-end gap-1.5">
+              <AppText className="flex-shrink text-right text-sm text-foreground" numberOfLines={1}>
+                {parentLabel}
+              </AppText>
+              <SymbolView
+                name={parentPickerOpen ? "chevron.up" : "chevron.down"}
+                size={14}
+                tintColorClassName="accent-icon"
+              />
+            </View>
+          </Pressable>
+          {parentPickerOpen ? (
+            <ScrollView
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              className="max-h-52 rounded-xl bg-subtle p-1"
+            >
+              <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel={gt`None (top-level)`}
+                accessibilityState={{ checked: draft.parentGroup === null }}
+                className="min-h-11 flex-row items-center justify-between rounded-lg px-3"
+                onPress={() => {
+                  setDraft({ ...draft, parentGroup: null });
+                  setParentPickerOpen(false);
+                }}
+              >
+                <AppText className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                  {gt`None (top-level)`}
+                </AppText>
+                {draft.parentGroup === null ? (
+                  <SymbolView
+                    name="checkmark"
+                    size={16}
+                    tintColorClassName="accent-icon"
+                    weight="semibold"
+                  />
+                ) : null}
+              </Pressable>
+              {parentOptions.map((option) => {
+                const selected = draft.parentGroup?.id === option.id;
+                return (
+                  <Pressable
+                    key={option.id}
+                    accessibilityRole="radio"
+                    accessibilityLabel={option.breadcrumb}
+                    accessibilityState={{ checked: selected }}
+                    className="min-h-11 flex-row items-center gap-2 rounded-lg px-3"
+                    onPress={() => {
+                      setDraft({ ...draft, parentGroup: option.group });
+                      setParentPickerOpen(false);
+                    }}
+                  >
+                    {option.group.icon ? (
+                      <ThreadGroupIcon icon={option.group.icon} size={16} />
+                    ) : null}
+                    <AppText className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                      {option.breadcrumb}
+                    </AppText>
+                    {selected ? (
+                      <SymbolView
+                        name="checkmark"
+                        size={16}
+                        tintColorClassName="accent-icon"
+                        weight="semibold"
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+        </View>
       ) : null}
       <SegmentedControl
         options={modes}

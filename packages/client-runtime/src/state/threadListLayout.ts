@@ -6,7 +6,6 @@ import {
   adjacentGroupMembers,
   canonicalThreadGroupForest,
   placePinnedGroups,
-  threadGroupAllMembers,
   threadGroupIcons,
   threadGroupCollapsed,
   threadGroupPullRequestCount,
@@ -659,6 +658,27 @@ export function threadGroupHeadingPermissions(input: {
  * What a group heading's menu item does to the current threads under it, as the web sidebar's
  * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections.
  */
+function canonicalMembersByGroup(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  forest: ReadonlyMap<
+    string,
+    { readonly id: string; readonly parents: ReadonlyArray<{ readonly id: string }> }
+  >,
+) {
+  const membersByGroup = new Map<string, EnvironmentThreadShell[]>();
+  for (const thread of threads) {
+    if (!thread.group) continue;
+    const node = forest.get(thread.group.id);
+    const ids = node ? [...node.parents.map((parent) => parent.id), node.id] : [thread.group.id];
+    for (const id of ids) {
+      const list = membersByGroup.get(id);
+      if (list) list.push(thread);
+      else membersByGroup.set(id, [thread]);
+    }
+  }
+  return membersByGroup;
+}
+
 export function resolveThreadGroupHeadingAction(input: {
   readonly heading: Pick<ThreadListGroupHeading, "section" | "group" | "threadKeys">;
   readonly action: ThreadGroupHeadingAction;
@@ -670,11 +690,20 @@ export function resolveThreadGroupHeadingAction(input: {
   const byKey = new Map<string, EnvironmentThreadShell>(
     input.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]),
   );
+  const forest = canonicalThreadGroupForest(
+    input.threads.filter((thread) => thread.archivedAt === null),
+  );
   // In the heading's order, so pinning keeps the group's order. The keys date from the last
   // render, so a thread that has since left the group is dropped.
   const members = heading.threadKeys.flatMap((key) => {
     const thread = byKey.get(key);
-    return thread && threadGroupContainsId(thread.group, heading.group.id) ? [thread] : [];
+    if (!thread?.group) return [];
+    const node = forest.get(thread.group.id);
+    const inGroup = node
+      ? node.id === heading.group.id ||
+        node.parents.some((parent) => parent.id === heading.group.id)
+      : threadGroupContainsId(thread.group, heading.group.id);
+    return inGroup ? [thread] : [];
   });
   switch (action) {
     case "pin":
@@ -745,13 +774,16 @@ function layoutThreadGroupSection(input: {
   if (forest.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedThreads =
     input.loaded === undefined || input.loaded === threads ? null : input.loaded;
+  const loadedMembersByGroup =
+    loadedThreads === null
+      ? null
+      : canonicalMembersByGroup(loadedThreads, canonicalThreadGroupForest(loadedThreads));
   const outlines = threadGroupRows(threads, input.groupIcons);
-  const membersByGroup = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
+  const membersByGroup = canonicalMembersByGroup(threads, forest);
   const collapsedByGroup = new Map<string, boolean>();
   const activeByGroup = new Map<string, boolean>();
   for (const [groupId] of forest) {
-    const members = threadGroupAllMembers(threads, groupId);
-    membersByGroup.set(groupId, members);
+    const members = membersByGroup.get(groupId) ?? [];
     collapsedByGroup.set(groupId, threadGroupCollapsed(section, groupId, input.toggledGroupKeys));
     const hasSelected = members.some(
       (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
@@ -789,9 +821,9 @@ function layoutThreadGroupSection(input: {
       const icon = input.groupIcons.get(groupId);
       const group = icon ? { ...node.group, icon } : node.group;
       const loadedCount =
-        loadedThreads === null
+        loadedMembersByGroup === null
           ? members.length
-          : threadGroupAllMembers(loadedThreads, groupId).length;
+          : (loadedMembersByGroup.get(groupId)?.length ?? 0);
       headings.push({
         index: input.startIndex + shown.length,
         heading: {

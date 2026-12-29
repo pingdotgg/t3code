@@ -180,15 +180,19 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
 export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThreadShell[]) {
   const next = editedThreadGroup(draft);
   if (!next) return [];
+  const keepName = next.name === draft.originalName;
+  const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
   const nextParentId = draft.parentGroup?.id ?? null;
   if (nextParentId !== draft.originalParentId) {
+    const liveNode = canonicalThreadGroupForest(
+      threads.filter((thread) => thread.archivedAt === null),
+    ).get(draft.id);
     return buildThreadGroupEditChanges(threads, draft.id, {
-      name: next.name,
-      icon: next.icon,
+      name: keepName ? (liveNode?.name ?? next.name) : next.name,
+      icon: keepIcon ? (liveNode ? liveNode.icon : next.icon) : next.icon,
       parentGroup: draft.parentGroup,
     });
   }
-  const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
   return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
     const live = thread.group!;
     if (live.id === draft.id) {

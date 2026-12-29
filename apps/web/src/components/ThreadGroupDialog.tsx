@@ -29,7 +29,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
@@ -305,6 +305,7 @@ export function ThreadGroupDialog({
       ? initialParentGroupFor(request.group, shells ?? readThreadShells())
       : null,
   );
+  const [renameParentChanged, setRenameParentChanged] = useState(false);
   const [addParentGroupId, setAddParentGroupId] = useState<string | null>(null);
   const [selectedThreadKeys, setSelectedThreadKeys] = useState<readonly string[]>([]);
   const [createdSubgroup, setCreatedSubgroup] = useState<ThreadGroup | null>(null);
@@ -505,9 +506,13 @@ export function ThreadGroupDialog({
       ? gt`Save`
       : creatingSubgroup
         ? selectedSubgroupThreads.length > 0
-          ? selectedSubgroupThreads.length === 1
-            ? gt`Move 1 thread`
-            : gt`Move ${{ count: selectedSubgroupThreads.length }} threads`
+          ? gt`${plural(
+              { count: selectedSubgroupThreads.length },
+              {
+                one: part`Move ${{ count: selectedSubgroupThreads.length }} thread`,
+                other: part`Move ${{ count: selectedSubgroupThreads.length }} threads`,
+              },
+            )}`
           : request.onStartNewThreadInSubgroup
             ? gt`Create & start thread`
             : gt`Create subgroup`
@@ -518,18 +523,44 @@ export function ThreadGroupDialog({
   const submit = () => {
     if (!canSubmit) return;
     if (removing) {
-      void applyChanges(buildThreadGroupDissolveChanges(currentShells(), request.group.id));
+      void applyChanges(
+        buildThreadGroupDissolveChanges(currentShells(), request.group.id, {
+          includeArchived: true,
+        }),
+      );
       return;
     }
     if (groupName === null) return;
     if (request.kind === "rename") {
       if (icon === null) return;
+      const allShells = currentShells();
+      if (renameParentChanged && resolvedRenameParent !== null) {
+        const liveForest = canonicalThreadGroupForest(
+          allShells.filter((thread) => thread.archivedAt === null),
+        );
+        if (
+          !liveForest.has(resolvedRenameParent.id) ||
+          !canReparentThreadGroup(liveForest, request.group.id, resolvedRenameParent.id)
+        ) {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not move group`,
+            description: gt`The selected parent group is no longer valid.`,
+          });
+          return;
+        }
+      }
       void applyChanges(
-        buildThreadGroupEditChanges(currentShells(), request.group.id, {
-          name: groupName,
-          icon,
-          parentGroup: resolvedRenameParent,
-        }),
+        buildThreadGroupEditChanges(
+          allShells,
+          request.group.id,
+          {
+            name: groupName,
+            icon,
+            ...(renameParentChanged ? { parentGroup: resolvedRenameParent } : {}),
+          },
+          { includeArchived: true },
+        ),
       );
       return;
     }
@@ -610,7 +641,10 @@ export function ThreadGroupDialog({
                   count={memberCount}
                   parentGroup={resolvedRenameParent}
                   parentOptions={renameParentOptions}
-                  onParentGroupChange={setRenameParentGroup}
+                  onParentGroupChange={(nextParent) => {
+                    setRenameParentChanged(true);
+                    setRenameParentGroup(nextParent);
+                  }}
                 />
               </Suspense>
             ) : removing ? null : (

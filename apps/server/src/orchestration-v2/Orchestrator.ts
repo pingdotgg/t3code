@@ -6023,9 +6023,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
         });
       }
-      // Older clients drop icons, so optimistic concurrency checks ids, names, and parent ids/names.
+      // Older clients drop icons and parents; allow legacy flat expectations when id and name match
+      // while preserving ancestry conflict detection for ancestry-aware clients.
+      const legacyExpectedMatches =
+        command.expectedGroup !== null &&
+        command.expectedGroup !== undefined &&
+        command.expectedGroup.parents === undefined &&
+        thread.group !== null &&
+        thread.group !== undefined &&
+        command.expectedGroup.id === thread.group.id &&
+        command.expectedGroup.name === thread.group.name;
       if (
         command.expectedGroup !== undefined &&
+        !legacyExpectedMatches &&
         !sameThreadGroupIdentity(command.expectedGroup, thread.group)
       ) {
         return yield* new OrchestratorDispatchError({
@@ -6048,7 +6058,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Group monograms must contain at most two characters.",
         });
       }
-      if (sameThreadGroup(command.group, thread.group)) return;
+      const preserveParents =
+        command.group !== null &&
+        command.group.parents === undefined &&
+        thread.group !== null &&
+        thread.group !== undefined &&
+        command.group.id === thread.group.id &&
+        (thread.group.parents?.length ?? 0) > 0 &&
+        (command.expectedGroup === undefined ||
+          (command.expectedGroup !== null && command.expectedGroup.parents === undefined));
+      const effectiveGroup =
+        command.group === null
+          ? null
+          : normalizeThreadGroup(
+              preserveParents
+                ? { ...command.group, parents: thread.group!.parents }
+                : command.group,
+            );
+      if (sameThreadGroup(effectiveGroup, thread.group)) return;
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -6797,7 +6824,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.group.set": {
-          const group = command.group === null ? null : normalizeThreadGroup(command.group);
+          const preserveParents =
+            command.group !== null &&
+            command.group.parents === undefined &&
+            thread.group !== null &&
+            thread.group !== undefined &&
+            command.group.id === thread.group.id &&
+            (thread.group.parents?.length ?? 0) > 0 &&
+            (command.expectedGroup === undefined ||
+              (command.expectedGroup !== null && command.expectedGroup.parents === undefined));
+          const group =
+            command.group === null
+              ? null
+              : normalizeThreadGroup(
+                  preserveParents
+                    ? { ...command.group, parents: thread.group!.parents }
+                    : command.group,
+                );
           return groupSnoozedUntil === null
             ? { ...thread, group }
             : {

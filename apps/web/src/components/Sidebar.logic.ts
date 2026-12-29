@@ -573,6 +573,19 @@ export function resolveSidebarDropTarget(
         ? firstThreadInSubtree(at + block.length, after.kind === "marker" ? group : after.group!)
         : null
     : lead(at + block.length, 1);
+  const beforeBound = (() => {
+    if (joins && before?.kind === "thread") {
+      if (before.group === group) return before.key;
+      const beforePath = itemGroupPath(before);
+      const groupIdx = beforePath.indexOf(group);
+      const childUnit = groupIdx >= 0 ? beforePath[groupIdx + 1] : undefined;
+      if (childUnit !== undefined) {
+        return firstThreadInSubtree(at - 1, childUnit) ?? lead(at - 1, -1);
+      }
+      return before.key;
+    }
+    return lead(joins ? beforeHeadingIndex : at - 1, -1);
+  })();
   return {
     ...(heir === undefined ? {} : { heir }),
     ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
@@ -588,10 +601,7 @@ export function resolveSidebarDropTarget(
     ...(listsGroup && section !== "settled"
       ? {
           bounds: {
-            before:
-              joins && before?.kind === "thread"
-                ? before.key
-                : lead(joins ? beforeHeadingIndex : at - 1, -1),
+            before: beforeBound,
             after: afterBound,
           },
         }

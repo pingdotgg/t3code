@@ -225,25 +225,28 @@ export function buildThreadGroupEditChanges<T extends Archivable>(
     readonly icon: ThreadGroup["icon"] | undefined;
     readonly parentGroup?: ThreadGroup | null | undefined;
   },
+  options?: {
+    readonly includeArchived?: boolean;
+  },
 ): Array<{ readonly thread: T; readonly group: ThreadGroup }> {
   const liveThreads = threads.filter((thread) => thread.archivedAt === null);
   let nextParents: readonly ThreadGroupRef[] | undefined;
   if (next.parentGroup !== undefined) {
-    const forest = canonicalThreadGroupForest(liveThreads);
-    const resolvedParent =
-      next.parentGroup === null
-        ? null
-        : (forest.get(next.parentGroup.id)?.group ?? next.parentGroup);
-    if (
-      resolvedParent !== null &&
-      (threadGroupHasCycle(resolvedParent) || threadGroupContainsId(resolvedParent, groupId))
-    ) {
-      return [];
+    if (next.parentGroup === null) {
+      nextParents = [];
+    } else {
+      const forest = canonicalThreadGroupForest(liveThreads);
+      const resolvedParent = forest.get(next.parentGroup.id)?.group;
+      if (
+        !resolvedParent ||
+        threadGroupHasCycle(resolvedParent) ||
+        threadGroupContainsId(resolvedParent, groupId) ||
+        !canReparentThreadGroup(forest, groupId, resolvedParent.id)
+      ) {
+        return [];
+      }
+      nextParents = threadGroupPath(resolvedParent);
     }
-    if (!canReparentThreadGroup(forest, groupId, resolvedParent?.id ?? null)) {
-      return [];
-    }
-    nextParents = resolvedParent ? threadGroupPath(resolvedParent) : [];
   }
 
   const updatedRef = threadGroupRefOf({
@@ -252,8 +255,9 @@ export function buildThreadGroupEditChanges<T extends Archivable>(
     ...(next.icon !== undefined ? { icon: next.icon } : {}),
   });
 
+  const targetThreads = options?.includeArchived ? threads : liveThreads;
   const changes: Array<{ readonly thread: T; readonly group: ThreadGroup }> = [];
-  for (const thread of liveThreads) {
+  for (const thread of targetThreads) {
     const live = thread.group;
     if (!live || !threadGroupContainsId(live, groupId)) continue;
     let nextGroup: ThreadGroup;
@@ -285,11 +289,14 @@ export function buildThreadGroupEditChanges<T extends Archivable>(
 export function buildThreadGroupDissolveChanges<T extends Archivable>(
   threads: readonly T[],
   groupId: string,
+  options?: {
+    readonly includeArchived?: boolean;
+  },
 ): Array<{ readonly thread: T; readonly group: ThreadGroup | null }> {
   const changes: Array<{ readonly thread: T; readonly group: ThreadGroup | null }> = [];
   for (const thread of threads) {
     if (
-      thread.archivedAt !== null ||
+      (!options?.includeArchived && thread.archivedAt !== null) ||
       !thread.group ||
       !threadGroupContainsId(thread.group, groupId)
     ) {
@@ -865,8 +872,12 @@ export function threadGroupDestinations(input: {
  * The canonical group a new thread joins under the group's current name, icon, and ancestor chain
  * from the forest, else `group` normalized as stored.
  */
-export function currentThreadGroup(group: ThreadGroup, threads: readonly Grouped[]): ThreadGroup {
-  return canonicalThreadGroupForest(threads).get(group.id)?.group ?? normalizeThreadGroup(group);
+export function currentThreadGroup(
+  group: ThreadGroup,
+  threads: readonly Archivable[],
+): ThreadGroup {
+  const live = threads.filter((thread) => thread.archivedAt === null);
+  return canonicalThreadGroupForest(live).get(group.id)?.group ?? normalizeThreadGroup(group);
 }
 
 const NO_DESTINATIONS: readonly ThreadGroupDestination[] = [];

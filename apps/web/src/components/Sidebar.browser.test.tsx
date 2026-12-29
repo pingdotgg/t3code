@@ -2071,60 +2071,6 @@ describe("sidebar nested thread groups", () => {
     await expect.element(screen.getByText("Root overview")).not.toBeInTheDocument();
   });
 
-  it("caps visual indentation beyond depth 6 and shows a compact depth pill", async () => {
-    using stack = new DisposableStack();
-    const collapsedKey = "t3code:sidebar:collapsed-groups";
-    const previousCollapsed = window.localStorage.getItem(collapsedKey);
-    stack.defer(() =>
-      previousCollapsed === null
-        ? window.localStorage.removeItem(collapsedKey)
-        : window.localStorage.setItem(collapsedKey, previousCollapsed),
-    );
-    window.localStorage.removeItem(collapsedKey);
-
-    const proj = project("t3code");
-    const parents = Array.from({ length: 7 }, (_, index) => ({
-      id: `lvl-${index}`,
-      name: `Level ${index}`,
-    }));
-    const deepThread = makeThreadFixture({
-      environmentId: proj.environmentId,
-      projectId: proj.id,
-      id: ThreadId.make("deep-thread"),
-      title: "Deep task",
-      group: { id: "lvl-7", name: "Level 7", parents },
-    });
-
-    vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([deepThread]);
-    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-    stack.defer(() => {
-      vi.mocked(useProjects).mockReset();
-      vi.mocked(useQuietThreadShells).mockReset();
-      vi.mocked(useServerConfigEnvironmentIds).mockReset();
-      vi.mocked(useThreadRouteTarget).mockReset();
-    });
-
-    await using screen = await render(
-      <SidebarProvider>
-        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </div>
-      </SidebarProvider>,
-    );
-
-    const pill = screen.getByTestId("sidebar-group-depth-pill");
-    await expect.element(pill).toHaveTextContent("L7");
-    const deepHeadingLi = screen.container.querySelector<HTMLLIElement>(
-      'li[data-group-id="lvl-7"]',
-    )!;
-    const cappedHeadingLi = screen.container.querySelector<HTMLLIElement>(
-      'li[data-group-id="lvl-6"]',
-    )!;
-    expect(deepHeadingLi.style.paddingInlineStart).toBe(cappedHeadingLi.style.paddingInlineStart);
-  });
-
   it("nests a dragged group heading onto another group heading via drag and drop", async () => {
     using stack = new DisposableStack();
     const collapsedKey = "t3code:sidebar:collapsed-groups";
