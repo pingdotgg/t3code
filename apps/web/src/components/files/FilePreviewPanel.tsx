@@ -759,6 +759,8 @@ const REVEAL_MAX_ATTEMPTS = 30;
 /** Hold the reveal target against late focus/restoration scroll resets. */
 const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
+/** A restore that takes longer than this finishes in view, so the file never stays blank. */
+const RESTORE_MAX_HIDDEN_MS = 500;
 
 interface ReadingPosition {
   /** The first line in view; null when its rows had not rendered yet. */
@@ -884,8 +886,19 @@ function useFileLineReveal(
         let frameId = 0;
         let scrollsLeft = REVEAL_MAX_ATTEMPTS;
         const readerInput = new AbortController();
+        // Measuring rows takes a few frames, which would show the file stepping down from its top.
+        // Opacity, unlike visibility, lets the editor take focus meanwhile.
+        const show = () => {
+          scrollContainer.style.opacity = "";
+        };
+        scrollContainer.style.opacity = "0";
+        const showTimer = setTimeout(show, RESTORE_MAX_HIDDEN_MS);
         const finishRestore = () => {
+          // A late call must not show a view that a newer restore has hidden.
+          if (readerInput.signal.aborted) return;
           readerInput.abort();
+          clearTimeout(showTimer);
+          show();
           if (state.cancelRestore === cancelRestore) state.cancelRestore = null;
         };
         const scrollToSavedLine = (savedLine: number) => {
@@ -903,8 +916,9 @@ function useFileLineReveal(
             const row = (fileContainer.shadowRoot ?? fileContainer).querySelector(
               `[data-line="${line}"]`,
             );
-            const distance = row
-              ? row.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top
+            const rowRect = row?.getBoundingClientRect();
+            const distance = rowRect
+              ? rowRect.top - scrollContainer.getBoundingClientRect().top
               : Infinity;
             // Rows measured on arrival can make the file taller than the height that clamped the scroll.
             if (line !== null && distance > scrollContainer.clientHeight && scrollsLeft > 0) {
@@ -913,7 +927,9 @@ function useFileLineReveal(
               scrollToSavedLine(line);
               return;
             }
-            if (row) scrollContainer.scrollTop += distance + offset;
+            // A wider panel or wrapping turned off makes the row shorter than the saved offset.
+            if (rowRect)
+              scrollContainer.scrollTop += distance + Math.min(offset, rowRect.height - 1);
             finishRestore();
           });
         };
