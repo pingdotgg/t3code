@@ -36,11 +36,9 @@ export function useScopedSettingsTargets() {
     projectSelected,
     access,
     availability,
-    /** Saves `patch` to `to`, or wherever it can change, and resolves whether all of those have it. */
-    write: async (
-      patch: ServerSettingsPatch,
-      to = availability(Object.keys(patch)).targets,
-    ): Promise<boolean> => {
+    /** Saves `patch` to `among`, or wherever it can change, and resolves whether all of those have it. */
+    write: async (patch: ServerSettingsPatch, among?: typeof targets): Promise<boolean> => {
+      const to = among ?? availability(Object.keys(patch)).targets;
       const failure = await saveSettingsWrites(to, (current) =>
         planMobileScopedSettingsPatch(current, projectSelected, patch),
       );
