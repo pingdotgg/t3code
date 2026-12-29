@@ -128,9 +128,11 @@ export function codexRateLimitsToLimits(input: {
   const windows = [...codexRateLimitsToWindows(snapshot)];
   // A workspace can reject turns for depleted credits while both plan windows have room.
   // Only fresh account reads carry this, so it marks the account without holding continuations.
+  // A full plan window already does, and unlike this marker it knows when it reopens.
   if (
-    snapshot.rateLimitReachedType === "workspace_owner_credits_depleted" ||
-    snapshot.rateLimitReachedType === "workspace_member_credits_depleted"
+    (snapshot.rateLimitReachedType === "workspace_owner_credits_depleted" ||
+      snapshot.rateLimitReachedType === "workspace_member_credits_depleted") &&
+    planUsageWindows("codex", windows).every((window) => (window.usedPercent ?? 0) < 100)
   ) {
     windows.push({
       id: "workspace_credits",

@@ -10,6 +10,7 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
+  ProjectId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -40,6 +41,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
@@ -280,6 +282,7 @@ it.effect("switches a user send to another provider only on a user-created threa
       },
     });
     const captured: OrchestrationV2ServerCommand[] = [];
+    const launched: string[] = [];
     const selection = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-opus-5-5",
@@ -314,6 +317,37 @@ it.effect("switches a user send to another provider only on a user-created threa
           creationSource: "web",
         }).pipe(Effect.result);
       }
+      for (const text of ["go", "/logout"]) {
+        yield* ThreadMessageIntake.launchThread({
+          commandId: CommandId.make(`launch-limited-${text}`),
+          projectId: ProjectId.make("project-limited"),
+          title: "Limited",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: { text, attachments: [] },
+          createdBy: "user",
+          creationSource: "web",
+        }).pipe(
+          Effect.provideService(
+            ThreadLaunch.ThreadLaunchService,
+            ThreadLaunch.ThreadLaunchService.of({
+              launch: (input) => {
+                launched.push(input.modelSelection.instanceId);
+                return Effect.die("Stop after intake");
+              },
+              checkWorktreeBase: () => Effect.void,
+              isNonGitProject: () => Effect.succeed(false),
+              childWorktreeRepositories: () => Effect.undefined,
+              resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+              retryPreparation: () => Effect.die("unused"),
+              prepareRun: () => Effect.void,
+            }),
+          ),
+          Effect.exit,
+        );
+      }
     }).pipe(
       Effect.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
         ...registry,
@@ -331,6 +365,8 @@ it.effect("switches a user send to another provider only on a user-created threa
       modelSelection: { instanceId: "codex", model: selection.model },
     });
     expect(captured[1]).not.toHaveProperty("modelSelection");
+    // A sign-out stays on the account it names.
+    expect(launched).toEqual(["codex", "claudeAgent"]);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

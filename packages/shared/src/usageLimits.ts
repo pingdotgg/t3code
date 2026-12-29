@@ -280,7 +280,13 @@ export function availableAccountSelection(
               }
             : { instanceId: entry.instanceId, model: model.slug };
           if (!isUsableSelection(candidate, input)) return [];
-          const left = Math.min(
+          // Cursor's Auto runs on whichever pool has room.
+          const eitherPool =
+            entry.driver === "cursor" &&
+            ["apiPercentUsed", "autoPercentUsed"].every((id) =>
+              windows.some((window) => window.id === id),
+            );
+          const left = (eitherPool ? Math.max : Math.min)(
             ...windows.map((window) => {
               const resetsAt = resetMillis(window);
               return resetsAt !== null && resetsAt <= now ? 100 : remainingPercent(window);

@@ -169,11 +169,11 @@ describe("new thread model fallback", () => {
         models: [model("gpt-6.1-luna", true), model(selection.model)],
         usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent }] },
       });
-    const cursor = (id: string, api: number, auto: number) =>
+    const cursor = (id: string, api: number, auto: number, slug = "gpt-5.5") =>
       provider({
         instanceId: ProviderInstanceId.make(id),
         driver: ProviderDriverKind.make("cursor"),
-        models: [model("gpt-5.5", true)],
+        models: [model(slug, true)],
         usageLimits: {
           checkedAt: limited.checkedAt,
           windows: [
@@ -268,6 +268,11 @@ describe("new thread model fallback", () => {
         "the most API headroom for a third-party Cursor model regardless of Auto usage",
         [cursor("cursor_a", 10, 100), cursor("cursor_b", 85, 10)],
         { instanceId: ProviderInstanceId.make("cursor_a"), model: "gpt-5.5" },
+      ],
+      [
+        "the roomiest pool for Cursor Auto, which can use either one",
+        [cursor("cursor_a", 10, 100, "auto"), cursor("cursor_b", 95, 95, "auto")],
+        { instanceId: ProviderInstanceId.make("cursor_a"), model: "auto" },
       ],
       ["nothing while the setting is off", [codexAccount("codex_a", 0), claude], selection, false],
     ] as const)("switches to %s", (_name, providers, expected, enabled: boolean = true) => {

@@ -59,6 +59,17 @@ describe("codexRateLimitsToLimits", () => {
     ).toBeUndefined();
   });
 
+  it("leaves depleted workspace credits to a full plan window that resets on its own", () => {
+    const { windows } = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        rateLimitReachedType: "workspace_member_credits_depleted",
+        primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1_784_372_400 },
+      },
+    });
+    expect(windows.map(({ id }) => id)).toEqual(["primary"]);
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
