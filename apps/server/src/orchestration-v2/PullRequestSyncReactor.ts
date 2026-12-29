@@ -94,6 +94,11 @@ const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
+// Reads of the signed-in account that cannot print a URL on a line of its own: just the login, or
+// the unfiltered response where it opens the script. Later on, a capture or group around it could
+// pass it to a filter that prints the profile's website.
+const ACCOUNT_LOOKUP =
+  /\bgh[ \t]+api[ \t]+\/?user(?:[ \t]+(?:-q|--jq)(?:[ \t]+|=)(["']?)\.login\1(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=$|[\n;&|)])|(?<=^\s*gh[ \t]+api[ \t]+\/?user)(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=\n|;|&&|\|\|))/gu;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
 /** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
@@ -291,7 +296,8 @@ export function changeRequestsCreatedBy(input: string, output: string) {
   const code = shellCode(script);
   const creates = createCommandCount(code);
   if (creates === 0) return [];
-  const otherCommands = code
+  // Lookups go before quoted text does, which would hide what they filter by.
+  const otherCommands = shellCode(script.replace(ACCOUNT_LOOKUP, ""))
     .split(COMMAND_SEPARATOR)
     .filter((part) => createCommandCount(part) === 0)
     .join("\n");

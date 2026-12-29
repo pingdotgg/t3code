@@ -134,9 +134,14 @@ export function foldLatinLowercase(text: string): string {
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
 
-/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+/**
+ * `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ, and
+ * smart punctuation types a curly apostrophe where a name has a straight one.
+ */
 export function foldSearchText(text: string): string {
-  return foldLatinLowercase(text).replace(/ς/g, "σ");
+  return foldLatinLowercase(text)
+    .replace(/ς/g, "σ")
+    .replace(/[\u2018\u2019]/g, "'");
 }
 
 export function newProjectFolderName(name: string): string {
