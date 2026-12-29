@@ -300,7 +300,10 @@ interface ThreadState {
   readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
-  context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
+  /** Keeps its report time, so a turn that republishes it does not pass it off as new. */
+  context:
+    | { readonly usedTokens: number; readonly maxTokens: number; readonly updatedAt: string }
+    | undefined;
 }
 
 const protocolError = (
@@ -776,9 +779,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             status,
             startedAt: turn.startedAt,
             completedAt: settled ? now : null,
-            ...(state.context === undefined
-              ? {}
-              : { tokenUsage: { ...state.context, updatedAt: DateTime.formatIso(now) } }),
+            ...(state.context === undefined ? {} : { tokenUsage: state.context }),
             ...(!settled || usage === undefined
               ? {}
               : {
@@ -1788,6 +1789,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.context = {
             usedTokens: event.data.currentTokens,
             maxTokens: event.data.tokenLimit,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
           };
         }
         if (state.discarding) {

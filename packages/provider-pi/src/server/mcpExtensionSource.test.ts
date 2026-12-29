@@ -209,15 +209,15 @@ describe("Pi MCP tool results", () => {
     });
   });
 
-  it.each([true])("preserves image-only results and error status, isError=%s", async (isError) => {
+  it("keeps an image and reports an error for an image-only error result", async () => {
     const image = { type: "image", data: "AAAA", mimeType: "image/png" };
-    const result = { content: [image], isError };
+    const result = { content: [image], isError: true };
     const bridge = await loadMcpBridge({ result });
     const output = await bridge.tools[0]!.execute("image", {});
     assert.deepEqual(output.content[0], image);
-    assert.equal(output.content.length, isError ? 2 : 1);
-    if (isError) assert.include(output.content[1]?.text ?? "", "returned an error");
-    assert.equal(output.isError, isError ? true : undefined);
+    assert.equal(output.content.length, 2);
+    assert.include(output.content[1]?.text ?? "", "returned an error");
+    assert.equal(output.isError, true);
     assert.deepEqual(output.structuredContent, result);
   });
 

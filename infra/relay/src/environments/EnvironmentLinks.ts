@@ -117,12 +117,15 @@ const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
+    /** False when the link it `renews` is gone, so nothing was saved. */
     readonly upsert: (input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
-    }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
+      /** The `linkedAt` of the only link this may change. Without it, any link is replaced. */
+      readonly renews?: string | undefined;
+    }) => Effect.Effect<boolean, EnvironmentLinkUpsertPersistenceError>;
     /** What each of these environments may deliver to the user, by environment id; unlinked ones are absent. */
     readonly listDeliveryPreferences: (input: {
       readonly userId: string;
@@ -182,9 +185,11 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly liveActivitiesEnabled: boolean;
     }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    /** False when that link is gone, even if the machine was linked again since. */
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly linkedAt: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
@@ -260,49 +265,55 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
-      yield* db.$client
+      return yield* db.$client
         .withTransaction(
           Effect.gen(function* () {
             // Serialize account switches for the same proven environment identity.
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
-            yield* db
-              .insert(relayEnvironmentLinks)
-              .values({
-                userId: input.userId,
-                environmentId,
-                holdWebhooksWhileOffline: inheritedHoldWebhooks,
-                environmentLabel: proof.descriptor.label,
-                environmentPublicKey: proof.environmentPublicKey,
-                endpointHttpBaseUrl: endpoint.httpBaseUrl,
-                endpointWsBaseUrl: endpoint.wsBaseUrl,
-                endpointProviderKind: endpoint.providerKind,
-                notificationsEnabled: request.notificationsEnabled,
-                liveActivitiesEnabled: request.liveActivitiesEnabled,
-                managedTunnelsEnabled: request.managedTunnelsEnabled,
-                createdByDeviceId: request.deviceId ?? null,
-                revokedAt: null,
-                createdAt: now,
-                updatedAt: now,
-              })
-              .onConflictDoUpdate({
-                target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
-                set: {
-                  environmentPublicKey: proof.environmentPublicKey,
-                  environmentLabel: proof.descriptor.label,
-                  endpointHttpBaseUrl: endpoint.httpBaseUrl,
-                  endpointWsBaseUrl: endpoint.wsBaseUrl,
-                  endpointProviderKind: endpoint.providerKind,
-                  notificationsEnabled: request.notificationsEnabled,
-                  liveActivitiesEnabled: request.liveActivitiesEnabled,
-                  managedTunnelsEnabled: request.managedTunnelsEnabled,
-                  createdByDeviceId: request.deviceId ?? null,
-                  revokedAt: null,
-                  updatedAt: now,
-                  holdWebhooksWhileOffline: inheritedHoldWebhooks,
-                },
-              });
+            const changes = {
+              environmentPublicKey: proof.environmentPublicKey,
+              environmentLabel: proof.descriptor.label,
+              endpointHttpBaseUrl: endpoint.httpBaseUrl,
+              endpointWsBaseUrl: endpoint.wsBaseUrl,
+              endpointProviderKind: endpoint.providerKind,
+              notificationsEnabled: request.notificationsEnabled,
+              liveActivitiesEnabled: request.liveActivitiesEnabled,
+              managedTunnelsEnabled: request.managedTunnelsEnabled,
+              createdByDeviceId: request.deviceId ?? null,
+              updatedAt: now,
+              holdWebhooksWhileOffline: inheritedHoldWebhooks,
+            };
+            if (input.renews === undefined) {
+              yield* db
+                .insert(relayEnvironmentLinks)
+                .values({ ...changes, userId: input.userId, environmentId, createdAt: now })
+                .onConflictDoUpdate({
+                  target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+                  set: {
+                    ...changes,
+                    // A machine linked again gets a new `linkedAt`, so a removal confirmed for the
+                    // old link cannot take the new one.
+                    createdAt: sql`CASE WHEN ${relayEnvironmentLinks.revokedAt} IS NULL THEN ${relayEnvironmentLinks.createdAt} ELSE ${now} END`,
+                    revokedAt: null,
+                  },
+                });
+            } else {
+              const renewed = yield* db
+                .update(relayEnvironmentLinks)
+                .set(changes)
+                .where(
+                  and(
+                    eq(relayEnvironmentLinks.userId, input.userId),
+                    eq(relayEnvironmentLinks.environmentId, environmentId),
+                    eq(relayEnvironmentLinks.createdAt, input.renews),
+                    isNull(relayEnvironmentLinks.revokedAt),
+                  ),
+                )
+                .returning({ environmentId: relayEnvironmentLinks.environmentId });
+              if (renewed.length === 0) return false;
+            }
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now })
@@ -314,6 +325,7 @@ const make = Effect.gen(function* () {
                   isNull(relayEnvironmentLinks.revokedAt),
                 ),
               );
+            return true;
           }),
         )
         .pipe(
@@ -605,6 +617,7 @@ const make = Effect.gen(function* () {
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.createdAt, input.linkedAt),
             isNull(relayEnvironmentLinks.revokedAt),
           ),
         )
