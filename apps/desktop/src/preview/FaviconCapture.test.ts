@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon } from "./FaviconCapture.ts";
+import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon, sourceDimensions } from "./FaviconCapture.ts";
 
 const PNG = "data:image/png;base64,cG5n";
-const SOURCE_PNG = Buffer.alloc(24);
-Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(SOURCE_PNG);
-SOURCE_PNG.writeUInt32BE(1, 16);
-SOURCE_PNG.writeUInt32BE(1, 20);
+
+function sourcePng(
+  width: number,
+  height: number,
+  options?: { readonly chunkLength?: number; readonly chunkType?: string },
+): Buffer {
+  const buffer = Buffer.alloc(24);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(buffer);
+  buffer.writeUInt32BE(options?.chunkLength ?? 13, 8);
+  buffer.write(options?.chunkType ?? "IHDR", 12, "ascii");
+  buffer.writeUInt32BE(width, 16);
+  buffer.writeUInt32BE(height, 20);
+  return buffer;
+}
+
+const SOURCE_PNG = sourcePng(1, 1);
 const SOURCE_PNG_URL = `data:image/png;base64,${SOURCE_PNG.toString("base64")}`;
 
 function sourceGif(
@@ -105,21 +117,66 @@ function sourceJpegExifSegment(
   return sourceJpegApp1Segment(exif);
 }
 
-function sourceIco(embedded: Buffer): Buffer {
-  const buffer = Buffer.alloc(22 + embedded.byteLength);
+function sourceDibInfo(
+  width: number,
+  height: number,
+  headerSize = 40,
+  byteLength = headerSize,
+): Buffer {
+  const buffer = Buffer.alloc(byteLength);
+  buffer.writeUInt32LE(headerSize, 0);
+  buffer.writeInt32LE(width, 4);
+  buffer.writeInt32LE(height, 8);
+  return buffer;
+}
+
+function sourceDibCore(width: number, height: number): Buffer {
+  const buffer = Buffer.alloc(12);
+  buffer.writeUInt32LE(12, 0);
+  buffer.writeUInt16LE(width, 4);
+  buffer.writeUInt16LE(height, 6);
+  return buffer;
+}
+
+function sourceWebpLossless(width: number, height: number, byteLength = 26): Buffer {
+  const buffer = Buffer.alloc(byteLength);
+  buffer.write("RIFF", 0, "ascii");
+  buffer.writeUInt32LE(byteLength - 8, 4);
+  buffer.write("WEBP", 8, "ascii");
+  buffer.write("VP8L", 12, "ascii");
+  buffer.writeUInt32LE(byteLength - 20, 16);
+  buffer[20] = 0x2f;
+  const packed = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14);
+  buffer.writeUInt32LE(packed >>> 0, 21);
+  return buffer;
+}
+
+function sourceIco(
+  embedded:
+    | Buffer
+    | ReadonlyArray<{ readonly data: Buffer; readonly width?: number; readonly height?: number }>,
+): Buffer {
+  const entries = Buffer.isBuffer(embedded) ? [{ data: embedded }] : embedded;
+  const headerSize = 6 + entries.length * 16;
+  const totalLength = headerSize + entries.reduce((sum, entry) => sum + entry.data.byteLength, 0);
+  const buffer = Buffer.alloc(totalLength);
   buffer.writeUInt16LE(1, 2);
-  buffer.writeUInt16LE(1, 4);
-  buffer.writeUInt32LE(embedded.byteLength, 14);
-  buffer.writeUInt32LE(22, 18);
-  embedded.copy(buffer, 22);
+  buffer.writeUInt16LE(entries.length, 4);
+  let dataOffset = headerSize;
+  entries.forEach((entry, index) => {
+    const dirOffset = 6 + index * 16;
+    buffer[dirOffset] = entry.width ?? 0;
+    buffer[dirOffset + 1] = entry.height ?? 0;
+    buffer.writeUInt32LE(entry.data.byteLength, dirOffset + 8);
+    buffer.writeUInt32LE(dataOffset, dirOffset + 12);
+    entry.data.copy(buffer, dataOffset);
+    dataOffset += entry.data.byteLength;
+  });
   return buffer;
 }
 
 function makeUnsafePng(): Buffer {
-  const buffer = Buffer.from(SOURCE_PNG);
-  buffer.writeUInt32BE(4096, 16);
-  buffer.writeUInt32BE(4096, 20);
-  return buffer;
+  return sourcePng(4096, 4096);
 }
 
 function makeWebContents(options?: {
@@ -259,6 +316,9 @@ describe("captureFavicon", () => {
     ["GIF", "image/gif", sourceGif(4096, 4096)],
     ["JPEG", "image/jpeg", sourceJpeg(4096, 4096)],
     ["ICO with PNG", "image/x-icon", sourceIco(makeUnsafePng())],
+    ["ICO with truncated DIB header", "image/x-icon", sourceIco(sourceDibInfo(16, 32, 40, 12))],
+    ["PNG with non-IHDR chunk", "image/png", sourcePng(16, 16, { chunkType: "IDAT" })],
+    ["PNG with wrong IHDR length", "image/png", sourcePng(16, 16, { chunkLength: 12 })],
     ["SVG", "image/svg+xml", Buffer.from('<svg width="1" height="1"/>')],
   ])("rejects unsafe or unsupported %s before rasterization", async (_label, mime, buffer) => {
     const { webContents, executeJavaScriptInIsolatedWorld } = makeWebContents();
@@ -272,5 +332,100 @@ describe("captureFavicon", () => {
       }),
     ).toEqual({ kind: "none" });
     expect(executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  });
+
+  it("halves ICO-embedded DIB height and rejects truncated or INT32_MIN DIB headers", async () => {
+    const maxIcoDib = sourceIco(sourceDibInfo(1024, 2048));
+    expect(sourceDimensions(maxIcoDib)).toEqual({ width: 1024, height: 1024 });
+    expect(sourceDimensions(sourceIco(sourceDibInfo(32, -32)))).toEqual({
+      width: 32,
+      height: 16,
+    });
+    expect(sourceDimensions(sourceIco(sourceDibCore(32, 32)))).toEqual({
+      width: 32,
+      height: 16,
+    });
+    expect(sourceDimensions(sourceIco(sourceDibInfo(1024, 2050)))).toBeNull();
+    expect(sourceDimensions(sourceIco(sourceDibInfo(16, 3)))).toBeNull();
+    expect(sourceDimensions(sourceIco(sourceDibInfo(16, 32, 108, 40)))).toBeNull();
+    expect(
+      sourceDimensions(sourceIco(sourceDibInfo(1, -2_147_483_648)), Number.MAX_SAFE_INTEGER),
+    ).toBeNull();
+    expect(
+      sourceDimensions(sourceIco(sourceDibInfo(-2_147_483_648, 2)), Number.MAX_SAFE_INTEGER),
+    ).toBeNull();
+
+    let rasterCode = "";
+    const { webContents } = makeWebContents({
+      rasterize: async (code) => {
+        rasterCode = code;
+        return PNG;
+      },
+    });
+    expect(
+      await captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [`data:image/x-icon;base64,${maxIcoDib.toString("base64")}`],
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "captured", dataUrl: PNG });
+    expect(rasterCode).toContain('"width":1024,"height":1024');
+  });
+
+  it("uses real PNG dimensions for PNG-in-ICO entries larger than 256px", async () => {
+    const largePngIco = sourceIco([
+      { data: sourceDibInfo(16, 32), width: 16, height: 16 },
+      { data: sourcePng(512, 256), width: 0, height: 0 },
+    ]);
+    expect(sourceDimensions(largePngIco)).toEqual({ width: 512, height: 256 });
+
+    let rasterCode = "";
+    const { webContents } = makeWebContents({
+      rasterize: async (code) => {
+        rasterCode = code;
+        return PNG;
+      },
+    });
+    expect(
+      await captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [`data:image/x-icon;base64,${largePngIco.toString("base64")}`],
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "captured", dataUrl: PNG });
+    expect(rasterCode).toContain('"width":512,"height":256');
+  });
+
+  it("accepts 25-29 byte lossless VP8L WebP headers while keeping 30-byte checks for VP8/VP8X", async () => {
+    const shortVp8l = sourceWebpLossless(32, 16, 26);
+    expect(sourceDimensions(shortVp8l)).toEqual({ width: 32, height: 16 });
+    expect(sourceDimensions(sourceWebpLossless(1, 1, 25))).toEqual({ width: 1, height: 1 });
+    expect(sourceDimensions(shortVp8l.subarray(0, 24))).toBeNull();
+
+    const truncatedVp8 = Buffer.alloc(29);
+    truncatedVp8.write("RIFF", 0, "ascii");
+    truncatedVp8.write("WEBP", 8, "ascii");
+    truncatedVp8.write("VP8 ", 12, "ascii");
+    Buffer.from([0x9d, 0x01, 0x2a]).copy(truncatedVp8, 23);
+    expect(sourceDimensions(truncatedVp8)).toBeNull();
+
+    let rasterCode = "";
+    const { webContents } = makeWebContents({
+      rasterize: async (code) => {
+        rasterCode = code;
+        return PNG;
+      },
+    });
+    expect(
+      await captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [`data:image/webp;base64,${shortVp8l.toString("base64")}`],
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "captured", dataUrl: PNG });
+    expect(rasterCode).toContain('"width":32,"height":16');
   });
 });

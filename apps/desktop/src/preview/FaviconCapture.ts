@@ -13,6 +13,12 @@ const FAVICON_CAPTURE_TIMEOUT_MS = 5_000;
 const FAVICON_RASTER_WORLD_ID = 1001;
 const FAVICON_RASTER_TIMEOUT_MS = 1_000;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const PNG_IHDR_CHUNK_LENGTH = 13;
+const PNG_IHDR_CHUNK_TYPE = Buffer.from("IHDR", "ascii");
+const VP8_SYNC_CODE = Buffer.from([0x9d, 0x01, 0x2a]);
+const BITMAP_CORE_HEADER_SIZE = 12;
+const BITMAP_INFO_HEADER_MIN_SIZE = 40;
+const INT32_MIN = -0x80000000;
 
 interface RasterizationGate {
   generation: number;
@@ -280,7 +286,12 @@ function safeDimensions(
 }
 
 function pngDimensions(buffer: Buffer): ImageDimensions | null {
-  if (!buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) || buffer.byteLength < 24) {
+  if (
+    buffer.byteLength < 24 ||
+    !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+    buffer.readUInt32BE(8) !== PNG_IHDR_CHUNK_LENGTH ||
+    !buffer.subarray(12, 16).equals(PNG_IHDR_CHUNK_TYPE)
+  ) {
     return null;
   }
   return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
@@ -469,48 +480,61 @@ function jpegDimensions(buffer: Buffer): ImageDimensions | null {
 
 function webpDimensions(buffer: Buffer): ImageDimensions | null {
   if (
-    buffer.byteLength < 30 ||
+    buffer.byteLength < 25 ||
     buffer.subarray(0, 4).toString("ascii") !== "RIFF" ||
     buffer.subarray(8, 12).toString("ascii") !== "WEBP"
   ) {
     return null;
   }
   const kind = buffer.subarray(12, 16).toString("ascii");
+  if (kind === "VP8L") {
+    if (buffer[20] !== 0x2f) return null;
+    return {
+      width: 1 + buffer[21]! + ((buffer[22]! & 0x3f) << 8),
+      height: 1 + (buffer[22]! >> 6) + (buffer[23]! << 2) + ((buffer[24]! & 0x0f) << 10),
+    };
+  }
+  if (buffer.byteLength < 30) return null;
   if (kind === "VP8X") {
     return {
       width: 1 + buffer.readUIntLE(24, 3),
       height: 1 + buffer.readUIntLE(27, 3),
     };
   }
-  if (kind === "VP8 " && buffer.subarray(23, 26).equals(Buffer.from([0x9d, 0x01, 0x2a]))) {
+  if (kind === "VP8 " && buffer.subarray(23, 26).equals(VP8_SYNC_CODE)) {
     return {
       width: buffer.readUInt16LE(26) & 0x3fff,
       height: buffer.readUInt16LE(28) & 0x3fff,
-    };
-  }
-  if (kind === "VP8L" && buffer[20] === 0x2f) {
-    return {
-      width: 1 + buffer[21]! + ((buffer[22]! & 0x3f) << 8),
-      height: 1 + (buffer[22]! >> 6) + (buffer[23]! << 2) + ((buffer[24]! & 0x0f) << 10),
     };
   }
   return null;
 }
 
 function dibDimensions(buffer: Buffer): ImageDimensions | null {
-  if (buffer.byteLength < 12) return null;
+  if (buffer.byteLength < BITMAP_CORE_HEADER_SIZE) return null;
   const headerSize = buffer.readUInt32LE(0);
-  if (headerSize === 12) {
-    return {
-      width: buffer.readUInt16LE(4),
-      height: buffer.readUInt16LE(6),
-    };
+  if (buffer.byteLength < headerSize) return null;
+
+  let width: number;
+  let rawHeight: number;
+  if (headerSize === BITMAP_CORE_HEADER_SIZE) {
+    width = buffer.readUInt16LE(4);
+    rawHeight = buffer.readUInt16LE(6);
+  } else if (headerSize >= BITMAP_INFO_HEADER_MIN_SIZE) {
+    const signedWidth = buffer.readInt32LE(4);
+    const signedHeight = buffer.readInt32LE(8);
+    if (signedWidth <= 0 || signedHeight === 0 || signedHeight === INT32_MIN) {
+      return null;
+    }
+    width = signedWidth;
+    rawHeight = Math.abs(signedHeight);
+  } else {
+    return null;
   }
-  if (headerSize < 40 || buffer.byteLength < 12) return null;
-  return {
-    width: Math.abs(buffer.readInt32LE(4)),
-    height: Math.abs(buffer.readInt32LE(8)),
-  };
+
+  // ICO DIB headers double height to cover both the XOR color bitmap and AND mask.
+  if (width <= 0 || rawHeight < 2 || rawHeight % 2 !== 0) return null;
+  return { width, height: rawHeight / 2 };
 }
 
 function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | null {
@@ -527,9 +551,6 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
   let height = 0;
   for (let index = 0; index < count; index += 1) {
     const offset = 6 + index * 16;
-    width = Math.max(width, buffer[offset] === 0 ? 256 : buffer[offset]!);
-    height = Math.max(height, buffer[offset + 1] === 0 ? 256 : buffer[offset + 1]!);
-    if (!safeDimensions({ width, height }, maxPixels)) return null;
     const byteLength = buffer.readUInt32LE(offset + 8);
     const imageOffset = buffer.readUInt32LE(offset + 12);
     if (
@@ -537,11 +558,15 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
       imageOffset < 6 + count * 16 ||
       imageOffset > buffer.byteLength ||
       byteLength > buffer.byteLength - imageOffset
-    )
+    ) {
       return null;
+    }
     const embedded = buffer.subarray(imageOffset, imageOffset + byteLength);
     const embeddedDimensions = pngDimensions(embedded) ?? dibDimensions(embedded);
     if (!safeDimensions(embeddedDimensions, maxPixels)) return null;
+    width = Math.max(width, embeddedDimensions.width);
+    height = Math.max(height, embeddedDimensions.height);
+    if (!safeDimensions({ width, height }, maxPixels)) return null;
   }
   return { width, height };
 }
