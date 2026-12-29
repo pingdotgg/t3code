@@ -40,11 +40,11 @@ import {
   readSystemColorPalettes,
   type MaterialYouPalettes,
 } from "../../ui/materialYou.ts";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
-import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
+import { ChoiceMenuRow, Note, ToggleRow } from "./controls.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
   { id: "auto", label: msg({ context: "appearance follows the system" })`System` },
@@ -474,7 +474,7 @@ function FontMenuRow<Id extends string>(props: {
       <Text fontSize={15} color={theme.muted}>
         {selected === undefined ? "" : m(selected.label)}
       </Text>
-      <Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />
+      <MenuChevron />
       <MenuOverlay
         accessibilityTitle={props.label}
         items={props.choices.map((choice) => ({
@@ -500,7 +500,7 @@ function TextPreview(props: { readonly fontSize: number }) {
   const typography = useAppearanceTypography();
   const m = useMessages();
   return (
-    <View layout={{ padding: 16, gap: 6 }} style={{ background: theme.screen }}>
+    <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 8 }}>
       <Text
         fontSize={Math.max(12, Math.round(props.fontSize * 1.12))}
         fontWeight="bold"
@@ -634,15 +634,16 @@ export function AppearanceScreen() {
       {belowFoldReady ? (
         <>
           <View key="tool-calls" layout={{ gap: 8 }}>
-            <GroupedSection title={m(msg("Tool calls in chat"))}>
-              {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
-                <ChoiceRow
-                  key={option.value}
-                  title={m(option.label)}
-                  selected={preferences.toolCallVisibility === option.value}
-                  onPress={() => void savePreferences({ toolCallVisibility: option.value })}
-                />
-              ))}
+            <GroupedSection>
+              <ChoiceMenuRow
+                label={m(msg("Tool calls in chat"))}
+                options={TOOL_CALL_VISIBILITY_OPTIONS.map(({ value, label }) => ({
+                  id: value,
+                  title: label,
+                }))}
+                selected={preferences.toolCallVisibility}
+                onSelect={(toolCallVisibility) => void savePreferences({ toolCallVisibility })}
+              />
             </GroupedSection>
             <Note>
               {m(
