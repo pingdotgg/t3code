@@ -1,4 +1,3 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -14,6 +13,7 @@ import {
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
@@ -33,7 +33,6 @@ export function latestNativeContextUsage(
   const runs = new Map(projection.runs.map((run) => [run.id, run]));
   let latest:
     | {
-        runId: RunId;
         usage: ThreadTokenUsageSnapshot;
         modelSelection: ModelSelection;
         reportedAt: string;
@@ -61,7 +60,6 @@ export function latestNativeContextUsage(
     )
       continue;
     latest = {
-      runId: run.id,
       usage: {
         usedTokens: turn.tokenUsage.usedTokens,
         ...(turn.tokenUsage.maxTokens != null && turn.tokenUsage.maxTokens > 0
@@ -75,20 +73,15 @@ export function latestNativeContextUsage(
   return latest;
 }
 
-/**
- * When the last completed turn on a provider thread was a bare `/compact` that did not report fresh
- * token usage, stored occupancy still reflects the pre-compaction context. Clear `usedTokens` until
- * the next turn reports fresh telemetry while preserving the window size for handoff budgeting.
- */
-export function contextUsageAfterCompaction<U extends ThreadTokenUsageSnapshot | null | undefined>(
-  usage: U,
+/** The `/compact` run that rewrote the native context after `reportedAt`, making that usage stale. */
+export function compactionSinceUsage<
+  Run extends Pick<
+    OrchestrationV2Run,
+    "providerThreadId" | "status" | "startedAt" | "userMessageId"
+  >,
+>(
   projection: {
-    readonly runs: ReadonlyArray<
-      Pick<
-        OrchestrationV2Run,
-        "id" | "providerThreadId" | "status" | "startedAt" | "ordinal" | "userMessageId"
-      >
-    >;
+    readonly runs: ReadonlyArray<Run>;
     readonly messages: ReadonlyArray<
       Pick<
         OrchestrationV2ThreadProjection["messages"][number],
@@ -97,30 +90,21 @@ export function contextUsageAfterCompaction<U extends ThreadTokenUsageSnapshot |
     >;
   },
   providerThreadId: OrchestrationV2ProviderThread["id"],
-  measuredRunId?: RunId | undefined,
-): U {
-  if (usage == null) return usage;
-  let last:
-    | Pick<
-        OrchestrationV2Run,
-        "id" | "providerThreadId" | "status" | "startedAt" | "ordinal" | "userMessageId"
-      >
-    | undefined;
-  for (const run of projection.runs) {
-    if (
-      run.providerThreadId === providerThreadId &&
-      run.status === "completed" &&
-      run.startedAt !== null &&
-      (last === undefined || run.ordinal > last.ordinal)
-    ) {
-      last = run;
-    }
-  }
-  if (last === undefined || last.id === measuredRunId) return usage;
-  const compacted = projection.messages.some(
-    (message) => message.id === last.userMessageId && isCompactionCommandMessage(message),
+  reportedAt: string,
+) {
+  const compactions = new Set(
+    projection.messages.filter(isCompactionCommandMessage).map((message) => message.id),
   );
-  return compacted ? ({ ...usage, usedTokens: 0 } as U) : usage;
+  if (compactions.size === 0) return undefined;
+  const reported = Date.parse(reportedAt);
+  return projection.runs.findLast(
+    (run) =>
+      run.status === "completed" &&
+      run.providerThreadId === providerThreadId &&
+      compactions.has(run.userMessageId) &&
+      run.startedAt !== null &&
+      DateTime.toEpochMillis(run.startedAt) > reported,
+  );
 }
 
 /** Native occupancy survives selection changes; the previous model window and compaction threshold do not. */

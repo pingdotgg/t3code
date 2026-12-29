@@ -20,7 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
-  contextUsageAfterCompaction,
+  compactionSinceUsage,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffBudget,
@@ -1200,102 +1200,22 @@ describe("handoff delivery", () => {
     }),
   );
 
-  it("clears stale pre-compaction occupancy after a bare /compact without fresh telemetry", () => {
-    const preCompactRunId = RunId.make("run:pre-compact");
-    const compactRunId = RunId.make("run:compact");
-    const followUpRunId = RunId.make("run:follow-up");
-    const preCompactMsgId = MessageId.make("msg:pre-compact");
-    const compactMsgId = MessageId.make("msg:compact");
-    const followUpMsgId = MessageId.make("msg:follow-up");
-    const baseRun = (id: RunId, ordinal: number, userMessageId: MessageId) => ({
-      id,
-      threadId,
-      ordinal,
-      userMessageId,
+  it("treats only usage reported before the latest /compact as stale", () => {
+    const messageId = MessageId.make("msg:compact");
+    const compaction = {
       providerThreadId: providerThread.id,
       status: "completed" as const,
-      startedAt: now,
-    });
-    const baseMsg = (
-      id: MessageId,
-      text: string,
-      attachments: ReadonlyArray<ChatAttachment> = [],
-    ) => ({
-      id,
-      role: "user" as const,
-      text,
-      attachments,
-    });
-    const fullUsage = { usedTokens: 195_000, maxTokens: 200_000 };
-
-    // Bare /compact with no fresh telemetry clears usedTokens while keeping maxTokens.
-    const cleared = contextUsageAfterCompaction(
-      fullUsage,
-      {
-        runs: [
-          baseRun(preCompactRunId, 1, preCompactMsgId),
-          baseRun(compactRunId, 2, compactMsgId),
-        ],
-        messages: [
-          baseMsg(preCompactMsgId, "Long debugging session"),
-          baseMsg(compactMsgId, "/compact"),
-        ],
-      },
-      providerThread.id,
-      preCompactRunId,
-    );
-    assert.deepEqual(cleared, { usedTokens: 0, maxTokens: 200_000 });
-    const clearedBudget = handoffBudget({
-      tokenCap: 16_000,
-      userText: "Continue",
-      attachments: [],
-      providerThread: { ...providerThread, contextUsage: cleared },
-      nativeContextEstimate: 0,
-      modelContextWindow: 200_000,
-    });
-    assert.isAbove(clearedBudget, 0);
-
-    // If the /compact turn itself reported post-compaction usage, keep it.
-    const measured = { usedTokens: 24_000, maxTokens: 200_000 };
-    assert.deepEqual(
-      contextUsageAfterCompaction(
-        measured,
-        {
-          runs: [
-            baseRun(preCompactRunId, 1, preCompactMsgId),
-            baseRun(compactRunId, 2, compactMsgId),
-          ],
-          messages: [
-            baseMsg(preCompactMsgId, "Long debugging session"),
-            baseMsg(compactMsgId, "/compact"),
-          ],
-        },
-        providerThread.id,
-        compactRunId,
-      ),
-      measured,
-    );
-
-    // A later normal turn keeps its usage untouched.
-    assert.deepEqual(
-      contextUsageAfterCompaction(
-        fullUsage,
-        {
-          runs: [
-            baseRun(preCompactRunId, 1, preCompactMsgId),
-            baseRun(compactRunId, 2, compactMsgId),
-            baseRun(followUpRunId, 3, followUpMsgId),
-          ],
-          messages: [
-            baseMsg(preCompactMsgId, "Long debugging session"),
-            baseMsg(compactMsgId, "/compact"),
-            baseMsg(followUpMsgId, "Follow-up work"),
-          ],
-        },
-        providerThread.id,
-        preCompactRunId,
-      ),
-      fullUsage,
-    );
+      startedAt: DateTime.makeUnsafe("2026-01-01T00:01:00.000Z"),
+      userMessageId: messageId,
+    };
+    const projection = {
+      runs: [compaction],
+      messages: [{ id: messageId, role: "user" as const, text: "/compact", attachments: [] }],
+    };
+    const since = (reportedAt: string) =>
+      compactionSinceUsage(projection, providerThread.id, reportedAt);
+    assert.strictEqual(since("2026-01-01T00:00:59.000Z"), compaction);
+    // The compaction's own report, or one from a later run that never completed.
+    assert.isUndefined(since("2026-01-01T00:01:01.000Z"));
   });
 });

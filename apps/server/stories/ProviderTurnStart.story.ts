@@ -676,11 +676,12 @@ describe("Regressions: Provider turn startup", () => {
       const thread = Thread.ref("compact-handoff-budget");
       return Story.make({ name: "compact-handoff-budget" })(
         Story.runningTurn(thread, "Fill the context window"),
-        Story.emit(Provider.contextUsage(thread, { usedTokens: 195_000, maxTokens: 200_000 })),
+        Story.emit(Provider.turnRunning(thread, 195_000)),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "Interrupted work before compact")),
         Story.turnStarts(thread, "Interrupted work before compact"),
         Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.advance("1 second"),
         Story.when(Thread.send(thread, "/compact")),
         Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
         Story.succeed(Provider.compactThread),

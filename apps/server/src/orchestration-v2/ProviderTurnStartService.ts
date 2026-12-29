@@ -32,6 +32,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -91,7 +92,7 @@ import {
   handoffWindow,
   attachmentTokenAllowance,
   estimateTextTokens,
-  contextUsageAfterCompaction,
+  compactionSinceUsage,
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
@@ -2269,12 +2270,13 @@ export const layer: Layer.Layer<
           loadedProviderThread.nativeThreadRef?.nativeId ===
           providerThread.nativeThreadRef?.nativeId;
         const threadUsage = loadedProviderThread.contextUsage ?? providerThread.contextUsage;
-        const previousUsage = contextUsageAfterCompaction(
-          measuredContext ? { ...threadUsage, ...measuredContext.usage } : threadUsage,
-          projection,
-          providerThread.id,
-          measuredContext?.runId,
-        );
+        const previousUsage = measuredContext
+          ? { ...threadUsage, ...measuredContext.usage }
+          : threadUsage;
+        // Adapters that report usage on the provider thread reset it there when they compact.
+        const compactedBy =
+          measuredContext &&
+          compactionSinceUsage(projection, providerThread.id, measuredContext.reportedAt);
         const reuseTelemetry =
           sameSelection ||
           (previousSelection !== undefined &&
@@ -2283,13 +2285,14 @@ export const layer: Layer.Layer<
           run.modelSelection,
           resolvedRuntimePolicy.cwd,
         );
-        const handoffUsage = contextUsageForHandoff({
+        const carriedUsage = contextUsageForHandoff({
           sameNativeThread,
           sameSelection,
           reuseTelemetry,
           previousUsage,
           knownModelWindow,
         });
+        const handoffUsage = compactedBy === undefined ? carriedUsage : null;
         const settledHandoffs = projection.contextHandoffs.filter(
           (handoff) =>
             handoff.toProviderThreadId === providerThread.id &&
@@ -2321,16 +2324,34 @@ export const layer: Layer.Layer<
           (source) =>
             source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
         );
-        // Without telemetry a handoff's budget includes every accepted native input.
+        // Without telemetry a handoff's budget includes every native input accepted since /compact.
         const nativeContextEstimate = Effect.gen(function* () {
           if (!sameNativeThread) return 0;
           const records = yield* fullTurnRecords;
           const delivered = new Set(
             records.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
           );
-          const accepted = records.attempts.filter(
-            (source) => source.providerThreadId === providerThread.id && delivered.has(source.id),
+          const compactedRunIds = new Set(
+            compactedBy === undefined
+              ? []
+              : records.runs
+                  .filter((source) => !runRanAfter(source, compactedBy))
+                  .map((source) => source.id),
           );
+          const accepted = records.attempts.filter(
+            (source) =>
+              source.providerThreadId === providerThread.id &&
+              delivered.has(source.id) &&
+              !compactedRunIds.has(source.runId),
+          );
+          const nativeHandoffItemIds =
+            compactedBy === undefined
+              ? deliveredItemIds
+              : new Set(
+                  settledHandoffs
+                    .filter((handoff) => !compactedRunIds.has(handoff.targetRunId))
+                    .flatMap((handoff) => handoff.delivery?.itemIds ?? []),
+                );
           const nativeInputRunIds = new Set(
             accepted
               .filter(
@@ -2376,7 +2397,10 @@ export const layer: Layer.Layer<
                     !isCovered(item) &&
                     !legacyRecoveredRunIds.has(item.runId) &&
                     !rolledBackRunIds.has(item.runId)));
-              if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
+              if (
+                item.runId === run.id ||
+                (!acceptedNatively && !nativeHandoffItemIds.has(item.id))
+              )
                 return 0;
               const historical = historicalMessage(item);
               const nativeAttachments =
@@ -2392,7 +2416,7 @@ export const layer: Layer.Layer<
         });
         const modelContextWindow =
           knownModelWindow ??
-          (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
+          (carriedUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
         const budgetProviderThread = {
           ...loadedProviderThread,
           contextUsage: handoffUsage,
