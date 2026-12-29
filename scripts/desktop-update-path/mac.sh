@@ -175,6 +175,14 @@ screenshot() {
   else
     say "WARN: screencapture failed"
   fi
+  # A locked runner screen shows only the login window, so also capture the page itself.
+  osascript -e "quit app \"$APP\"" || true
+  local deadline=$((SECONDS + 60))
+  while ((SECONDS < deadline)) && [[ -n $(app_pids) ]]; do sleep 2; done
+  open -a "$APP" --args "--remote-debugging-port=$CDP_PORT"
+  node "$here/capture-page.mjs" "$CDP_PORT" "$out/screenshot-page.png" 2>&1 | tee -a "$report" ||
+    say "WARN: page screenshot failed"
+  say "macOS draws the traffic lights at x=16 over the page (trafficLightPosition); they are not in screenshot-page.png"
 }
 
 collect() {
