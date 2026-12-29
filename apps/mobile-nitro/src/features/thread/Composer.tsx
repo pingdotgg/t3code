@@ -26,12 +26,12 @@ import {
   FORK_UNAVAILABLE,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
-import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -41,7 +41,6 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -50,7 +49,7 @@ import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
   collectAssistantCitations,
@@ -162,18 +161,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { randomUUID } from "../../platform/native.ts";
 import {
-  editQueuedExistingMessage,
-  endOfflineMessageEdit,
   enqueueExistingThreadMessage,
   hasQueuedExistingMessages,
-  isOfflineEditSaving,
-  isThreadOutboxStarted,
-  offlineEditForThreadAtom,
-  offlineEditSavingForThreadAtom,
-  readOfflineEdit,
-  setOfflineEditSaving,
   startThreadOutbox,
 } from "../../state/threadOutbox.ts";
 import {
@@ -740,14 +732,9 @@ export const Composer = memo(function Composer(props: {
   const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
-  const offlineEdit = useAtomValue(offlineEditForThreadAtom(composerKey));
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
   const draftKey =
-    offlineEdit !== null
-      ? queuedEditDraftKey(composerKey, offlineEdit.messageId)
-      : queuedEdit === null
-        ? composerKey
-        : queuedEditDraftKey(composerKey, queuedEdit.runId);
+    queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
   // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
@@ -784,8 +771,6 @@ export const Composer = memo(function Composer(props: {
     inlineWidth: 0,
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
-  const savingOfflineEdit = useAtomValue(offlineEditSavingForThreadAtom(composerKey));
-  const savingAnyEdit = savingEdit || savingOfflineEdit;
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
@@ -1078,7 +1063,7 @@ export const Composer = memo(function Composer(props: {
   const summary = useModelSummary(picks.current, picks.selection);
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
-  const canEdit = !uploading && !savingAnyEdit && !handingOff;
+  const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -1247,10 +1232,8 @@ export const Composer = memo(function Composer(props: {
     draft.trim() !== "" ||
     attachments.length > 0 ||
     keptAttachments.length > 0 ||
-    offlineEdit !== null ||
     (queuedEdit === null && reviewCommentCount > 0);
-  const workspaceBlocked =
-    props.workspaceMissing === true && queuedEdit === null && offlineEdit === null;
+  const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
     workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
   const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
@@ -1272,7 +1255,7 @@ export const Composer = memo(function Composer(props: {
   });
   const presentation = resolveComposerSendPresentation(
     {
-      editingQueuedMessage: queuedEdit !== null || offlineEdit !== null,
+      editingQueuedMessage: queuedEdit !== null,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
@@ -1282,22 +1265,15 @@ export const Composer = memo(function Composer(props: {
   );
   const empty = !hasContent;
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
-  const showStop =
-    empty && onStop !== null && queuedEdit === null && offlineEdit === null && !dictating;
+  const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
-    empty &&
-    !showStop &&
-    !workspaceBlocked &&
-    queuedEdit === null &&
-    offlineEdit === null &&
-    controls?.canResume === true;
+    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
       props.onSend === undefined &&
       connected &&
       queuedEdit === null &&
-      offlineEdit === null &&
       !showResume &&
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
@@ -1316,62 +1292,6 @@ export const Composer = memo(function Composer(props: {
   ) => {
     setError(null);
     const approvals = props.run?.approvals ?? [];
-    if (offlineEdit !== null) {
-      if (isOfflineEditSaving(composerKey)) return;
-      if (parseSideChatCommand(text)) {
-        void showAlert(
-          "Queued message not updated",
-          "A queued message can't move to a side chat. Remove /side or /btw to save it.",
-        );
-        return;
-      }
-      if (sending.length > 0 || records.length > 0) {
-        void showAlert(
-          "Queued message not updated",
-          m(msg("Attachments and context can't be added when editing an offline queued message.")),
-        );
-        return;
-      }
-      const targetMessageId = offlineEdit.messageId;
-      setOfflineEditSaving(composerKey, true);
-      let editResult: Awaited<ReturnType<typeof editQueuedExistingMessage>>;
-      try {
-        editResult = await editQueuedExistingMessage(targetMessageId, { text });
-      } finally {
-        setOfflineEditSaving(composerKey, false);
-      }
-      if (editResult === "empty") {
-        setError(m(msg("A queued message cannot be left empty.")));
-        return;
-      }
-      if (editResult === "storage_error") {
-        setError(m(msg("The message could not be saved to the outbox.")));
-        return;
-      }
-      if (editResult === "saved") {
-        if (readOfflineEdit(composerKey)?.messageId === targetMessageId) {
-          endOfflineMessageEdit(composerKey);
-        }
-        editor.current?.blur();
-        void flushComposerDrafts();
-        return;
-      }
-      // Conflict (`sending` or `removed`): preserve the edited text in the main thread draft.
-      const existingDraft = readComposerDraft(composerKey).text;
-      const mergedDraft =
-        existingDraft.trim().length === 0 ? typed : `${existingDraft}\n\n${typed}`;
-      setComposerDraftText(composerKey, mergedDraft);
-      if (readOfflineEdit(composerKey)?.messageId === targetMessageId) {
-        endOfflineMessageEdit(composerKey);
-      }
-      void showAlert(
-        editResult === "sending"
-          ? m(msg("Message is already sending."))
-          : m(msg("Queued message was removed")),
-        m(msg("Your edited text was kept in the composer.")),
-      );
-      return;
-    }
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
       props.run !== undefined &&
@@ -1464,138 +1384,80 @@ export const Composer = memo(function Composer(props: {
       if (failure !== null) setError(failure);
       return;
     }
-    // Cold-start FIFO gate: ensure persisted outbox entries are restored before deciding online vs outbox.
-    if (
-      props.onSend === undefined &&
-      !sideChat &&
-      approvals.length === 0 &&
-      !isThreadOutboxStarted()
-    ) {
-      const startedOk = await startThreadOutbox();
-      if (!startedOk) {
-        setError(m(msg("Could not queue message.")));
-        return;
-      }
-    }
-    const threadDetail =
-      props.onSend === undefined
-        ? appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))
-        : null;
-    const offlineModelSelection =
-      picks.selection ?? threadDetail?.projection.thread.modelSelection ?? null;
-    // Re-read latest composer/thread permission mode at each capture point so permission changes
-    // made during attachment uploads are respected; never invent "full-access" when unknown.
-    const readResolvedRuntimeMode = () => {
-      if (props.onSend !== undefined) return undefined;
-      const latestSettings = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
-      const latestDetail = appAtomRegistry.get(
-        environmentThreadDetails.threadAtom(props.threadRef),
-      );
-      const latestShell = appAtomRegistry.get(
-        environmentThreadShells.threadShellAtom(props.threadRef),
-      );
-      return (
-        latestSettings.runtimeMode ??
-        latestDetail?.projection.thread.runtimeMode ??
-        latestShell?.runtimeMode
-      );
+    const eligibleForOffline = props.onSend === undefined && !sideChat && approvals.length === 0;
+    if (eligibleForOffline) await startThreadOutbox().catch(() => false);
+    const readOutboxMeta = () => {
+      const detail = appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef));
+      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
+      const settings = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
+      const modelSelection = picks.selection ?? detail?.projection.thread.modelSelection ?? null;
+      const runtimeMode =
+        settings.runtimeMode ?? detail?.projection.thread.runtimeMode ?? shell?.runtimeMode;
+      const interactionMode = detail?.projection.thread.interactionMode;
+      const running = controls?.busy === true;
+      return { modelSelection, runtimeMode, interactionMode, running };
     };
-    const isThreadRunning = () => {
-      const latestDetail = appAtomRegistry.get(
-        environmentThreadDetails.threadAtom(props.threadRef),
-      );
-      return (
-        controls?.busy === true ||
-        (latestDetail?.projection.runs.some(
-          (run) =>
-            run.status === "preparing" ||
-            run.status === "queued" ||
-            run.status === "starting" ||
-            run.status === "running" ||
-            run.status === "waiting",
-        ) ??
-          false)
-      );
-    };
-    const resolveOutboxDispatchMode = (
-      compactFirstFlag: boolean,
-    ): "queue" | "steer" | "restart" => {
-      if (compactFirstFlag) return "queue";
-      if (followUp === "steer" || followUp === "restart" || followUp === "queue") {
-        return followUp;
-      }
-      if (!isThreadRunning()) return "queue";
+    const outboxDispatchMode = (compactFlag: boolean, running: boolean) => {
+      if (compactFlag) return "queue" as const;
+      if (followUp === "steer" || followUp === "restart" || followUp === "queue") return followUp;
+      if (!running) return "queue" as const;
       const resolved = resolveComposerDispatchMode({
         running: true,
         alternateModifier: false,
         activeTurnDefault: followUpBehavior,
         ...(controls ? { canSteer: controls.canSteer } : {}),
       });
-      return resolved === "auto" ? "queue" : resolved;
+      return resolved === "auto" ? ("queue" as const) : resolved;
     };
-    if (
-      props.onSend === undefined &&
-      !sideChat &&
-      approvals.length === 0 &&
-      offlineModelSelection !== null &&
-      (!connected || hasQueuedExistingMessages(props.threadRef))
-    ) {
-      const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
-      const reviewComments = takeReviewComments(
-        props.threadRef,
-        text,
-        sendingReviewCommentIds,
-        records.length,
-      );
-      const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
-      if (reviewComments.text.length === 0 && sending.length === 0) {
+    if (eligibleForOffline && (!connected || hasQueuedExistingMessages(props.threadRef))) {
+      const meta = readOutboxMeta();
+      if (meta.modelSelection !== null) {
+        const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
+        const reviewComments = takeReviewComments(
+          props.threadRef,
+          text,
+          sendingReviewCommentIds,
+          records.length,
+        );
+        const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+        const freshContext = freshSession && local.offersFreshSession;
+        const keptFullHistory = compaction.readKeepFullHistory();
+        const compactBeforeSend =
+          !freshContext &&
+          followUp === undefined &&
+          compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+        const queued = await enqueueExistingThreadMessage({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          messageId: MessageId.make(randomUUID()),
+          commandId: CommandId.make(randomUUID()),
+          text: reviewComments.text,
+          attachments: sending,
+          ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+          modelSelection: meta.modelSelection,
+          ...(meta.runtimeMode !== undefined ? { runtimeMode: meta.runtimeMode } : {}),
+          ...(meta.interactionMode ? { interactionMode: meta.interactionMode } : {}),
+          dispatchMode: outboxDispatchMode(compactBeforeSend, meta.running),
+          ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
+          createdAt: new Date().toISOString(),
+        });
         releaseAttachments();
+        if (!queued) {
+          restoreDraftAttachments(draftKey, environmentId, sending);
+          reviewComments.restore();
+          setError(m(msg("Could not queue message.")));
+          return;
+        }
+        setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
+        if (freshContext) setFreshSessionPending(composerKey, false);
         reviewComments.commit();
+        if (keptFullHistory) setKeepFullHistory(composerKey, false);
         if (readComposerDraft(draftKey).text === typed) clearDraft();
+        editor.current?.blur();
         void flushComposerDrafts();
         return;
       }
-      const freshContext = freshSession && local.offersFreshSession;
-      const keptFullHistory = compaction.readKeepFullHistory();
-      const compactBeforeSend =
-        !freshContext &&
-        followUp === undefined &&
-        compaction.compactsOnSend(reviewComments.text, keptFullHistory);
-      const threadInteractionMode = threadDetail?.projection.thread.interactionMode;
-      const resolvedDispatchMode = resolveOutboxDispatchMode(compactBeforeSend);
-      const enqueueRuntimeMode = readResolvedRuntimeMode();
-      const queued = await enqueueExistingThreadMessage({
-        environmentId,
-        threadId: props.threadRef.threadId,
-        messageId: MessageId.make(randomUUID()),
-        commandId: CommandId.make(randomUUID()),
-        text: reviewComments.text,
-        attachments: sending,
-        ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-        modelSelection: offlineModelSelection,
-        ...(enqueueRuntimeMode !== undefined ? { runtimeMode: enqueueRuntimeMode } : {}),
-        ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
-        dispatchMode: resolvedDispatchMode,
-        ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
-        ...(freshContext ? { freshContext: true } : {}),
-        createdAt: new Date().toISOString(),
-      });
-      if (!queued) {
-        releaseAttachments();
-        restoreDraftAttachments(draftKey, environmentId, sending);
-        reviewComments.restore();
-        setError(m(msg("Could not queue message.")));
-        return;
-      }
-      releaseAttachments();
-      setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
-      if (freshContext) setFreshSessionPending(composerKey, false);
-      reviewComments.commit();
-      if (keptFullHistory) setKeepFullHistory(composerKey, false);
-      if (readComposerDraft(draftKey).text === typed) clearDraft();
-      editor.current?.blur();
-      void flushComposerDrafts();
-      return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
@@ -1603,64 +1465,6 @@ export const Composer = memo(function Composer(props: {
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
       if (uploaded._tag === "Failed") {
-        // Upload failed due to transient disconnect on an eligible thread -> capture into outbox.
-        if (
-          !sideChat &&
-          approvals.length === 0 &&
-          offlineModelSelection !== null &&
-          (uploaded.temporary || !connected)
-        ) {
-          const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
-          const reviewComments = takeReviewComments(
-            props.threadRef,
-            text,
-            sendingReviewCommentIds,
-            records.length,
-          );
-          const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
-          const freshContext = freshSession && local.offersFreshSession;
-          const keptFullHistory = compaction.readKeepFullHistory();
-          const compactBeforeSend =
-            !freshContext &&
-            followUp === undefined &&
-            compaction.compactsOnSend(reviewComments.text, keptFullHistory);
-          const threadInteractionMode = threadDetail?.projection.thread.interactionMode;
-          const uploadFallbackRuntimeMode = readResolvedRuntimeMode();
-          const queued = await enqueueExistingThreadMessage({
-            environmentId,
-            threadId: props.threadRef.threadId,
-            messageId: MessageId.make(randomUUID()),
-            commandId: CommandId.make(randomUUID()),
-            text: reviewComments.text,
-            attachments: sending,
-            ...(mergedRecords.length > 0
-              ? { context: { version: 1, records: mergedRecords } }
-              : {}),
-            modelSelection: offlineModelSelection,
-            ...(uploadFallbackRuntimeMode !== undefined
-              ? { runtimeMode: uploadFallbackRuntimeMode }
-              : {}),
-            ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
-            dispatchMode: resolveOutboxDispatchMode(compactBeforeSend),
-            ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
-            ...(freshContext ? { freshContext: true } : {}),
-            createdAt: new Date().toISOString(),
-          });
-          if (queued) {
-            releaseAttachments();
-            setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
-            if (freshContext) setFreshSessionPending(composerKey, false);
-            reviewComments.commit();
-            if (keptFullHistory) setKeepFullHistory(composerKey, false);
-            if (readComposerDraft(draftKey).text === typed) clearDraft();
-            editor.current?.blur();
-            void flushComposerDrafts();
-            return;
-          }
-          releaseAttachments();
-          restoreDraftAttachments(draftKey, environmentId, sending);
-          reviewComments.restore();
-        }
         setError(uploaded.message);
         return;
       }
@@ -1808,9 +1612,7 @@ export const Composer = memo(function Composer(props: {
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     const sendCommandId = CommandId.make(randomUUID());
     const sendMessageId = MessageId.make(randomUUID());
-    const sendCompactCommandId = compactFirst ? CommandId.make(randomUUID()) : undefined;
-    const sendCompactMessageId = compactFirst ? MessageId.make(randomUUID()) : undefined;
-    const sendRuntimeMode = readResolvedRuntimeMode();
+    const sendMeta = eligibleForOffline ? readOutboxMeta() : null;
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1823,55 +1625,43 @@ export const Composer = memo(function Composer(props: {
       ...(compactFirst ? { compactFirst: true } : {}),
       commandId: sendCommandId,
       messageId: sendMessageId,
-      ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
-      ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
       modelSelection: picks.selection,
-      ...(sendRuntimeMode !== undefined ? { runtimeMode: sendRuntimeMode } : {}),
-      ...(approvals.length === 0 ? { resendAfterSocketLoss: false } : {}),
+      ...(sendMeta?.runtimeMode !== undefined ? { runtimeMode: sendMeta.runtimeMode } : {}),
+      ...(eligibleForOffline ? { resendAfterSocketLoss: false } : {}),
       onSent: messageSent,
     });
-    // Mid-flight transport loss: capture into the durable outbox reusing the exact pre-allocated
-    // commandId and compactCommandId so the message is never lost or duplicated on reconnect.
     if (
       result?._tag === "Failure" &&
-      approvals.length === 0 &&
-      offlineModelSelection !== null &&
+      eligibleForOffline &&
       (Cause.hasInterrupts(result.cause) ||
         shouldRetryThreadOutboxDelivery(Cause.squash(result.cause)))
     ) {
-      const threadInteractionMode = threadDetail?.projection.thread.interactionMode;
-      const captureDispatchMode = resolveOutboxDispatchMode(compactFirst);
-      const captureRuntimeMode = readResolvedRuntimeMode() ?? sendRuntimeMode;
-      const captured = await enqueueExistingThreadMessage({
-        environmentId,
-        threadId: props.threadRef.threadId,
-        messageId: sendMessageId,
-        commandId: sendCommandId,
-        text: reviewComments.text,
-        attachments: sending,
-        ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-        modelSelection: offlineModelSelection,
-        ...(captureRuntimeMode !== undefined ? { runtimeMode: captureRuntimeMode } : {}),
-        ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
-        dispatchMode: captureDispatchMode,
-        dispatchAttempted: true,
-        ...(compactFirst
-          ? {
-              compactBeforeSend: true,
-              ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
-              ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
-            }
-          : {}),
-        ...(freshContext ? { freshContext: true } : {}),
-        createdAt: new Date().toISOString(),
-      });
-      if (captured) {
-        release();
-        reviewComments.commit();
-        if (freshContext) setFreshSessionPending(composerKey, false);
-        if (keptFullHistory) setKeepFullHistory(composerKey, false);
-        void flushComposerDrafts();
-        return;
+      const meta = readOutboxMeta();
+      if (meta.modelSelection !== null) {
+        const captured = await enqueueExistingThreadMessage({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          messageId: sendMessageId,
+          commandId: sendCommandId,
+          text: reviewComments.text,
+          attachments: sending,
+          ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+          modelSelection: meta.modelSelection,
+          ...(meta.runtimeMode !== undefined ? { runtimeMode: meta.runtimeMode } : {}),
+          ...(meta.interactionMode ? { interactionMode: meta.interactionMode } : {}),
+          dispatchMode: outboxDispatchMode(compactFirst, meta.running),
+          ...(compactFirst ? { compactBeforeSend: true } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
+          createdAt: new Date().toISOString(),
+        });
+        if (captured) {
+          release();
+          reviewComments.commit();
+          if (freshContext) setFreshSessionPending(composerKey, false);
+          if (keptFullHistory) setKeepFullHistory(composerKey, false);
+          void flushComposerDrafts();
+          return;
+        }
       }
     }
     const failure =
@@ -1915,7 +1705,6 @@ export const Composer = memo(function Composer(props: {
       text.length === 0 &&
       sending.length === 0 &&
       keptAttachments.length === 0 &&
-      offlineEdit === null &&
       (props.run === undefined || queuedEdit !== null || sendingReviewCommentIds.size === 0)
     ) {
       return;
@@ -2341,7 +2130,7 @@ export const Composer = memo(function Composer(props: {
           composerShowsStop={showStop}
         />
       ) : null}
-      {queuedEdit === null && offlineEdit === null ? null : (
+      {queuedEdit === null ? null : (
         <View
           layout={{
             flexDirection: "row",
@@ -2363,17 +2152,16 @@ export const Composer = memo(function Composer(props: {
           </Text>
           <Pressable
             onPress={() => {
-              if (savingAnyEdit) return;
+              if (savingEdit) return;
               dictation.cancel();
-              if (offlineEdit !== null) endOfflineMessageEdit(composerKey);
-              else endQueuedRunEdit(props.threadRef);
+              endQueuedRunEdit(props.threadRef);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >
             <Text
               fontSize={15}
               fontWeight="medium"
-              color={savingAnyEdit ? theme.muted : theme.primaryText}
+              color={savingEdit ? theme.muted : theme.primaryText}
             >
               {m(msg("Cancel"))}
             </Text>
@@ -2399,11 +2187,7 @@ export const Composer = memo(function Composer(props: {
           </Text>
         </Pressable>
       ) : null}
-      {freshSession &&
-      local.offersFreshSession &&
-      queuedEdit === null &&
-      offlineEdit === null &&
-      !redirectsApproval ? (
+      {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
         <ComposerNotice
           icon="arrow.clockwise"
           text={m(

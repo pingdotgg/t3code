@@ -1750,7 +1750,6 @@ export function resolveComposerDraftKey(
 }
 
 const QUEUED_RUN_EDIT_DRAFT_PREFIX = "queued-edit:";
-const OFFLINE_OUTBOX_EDIT_DRAFT_PREFIX = "offline-edit:";
 
 // Thread and run ids both contain colons, so the run id is encoded to keep the thread key parseable.
 export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string): DraftId {
@@ -1759,20 +1758,9 @@ export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string):
   );
 }
 
-export function offlineOutboxEditDraftId(threadRef: ScopedThreadRef, messageId: string): DraftId {
-  return DraftId.make(
-    `${OFFLINE_OUTBOX_EDIT_DRAFT_PREFIX}${scopedThreadKey(threadRef)}:${encodeURIComponent(messageId)}`,
-  );
-}
-
 function queuedRunEditThreadRef(draftId: string): ScopedThreadRef | null {
-  const prefix = draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)
-    ? QUEUED_RUN_EDIT_DRAFT_PREFIX
-    : draftId.startsWith(OFFLINE_OUTBOX_EDIT_DRAFT_PREFIX)
-      ? OFFLINE_OUTBOX_EDIT_DRAFT_PREFIX
-      : null;
-  if (prefix === null) return null;
-  const rest = draftId.slice(prefix.length);
+  if (!draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)) return null;
+  const rest = draftId.slice(QUEUED_RUN_EDIT_DRAFT_PREFIX.length);
   return parseScopedThreadKey(rest.slice(0, rest.lastIndexOf(":")));
 }
 

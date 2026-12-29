@@ -7,7 +7,6 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -15,15 +14,25 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import { scopedThreadKey } from "../environment/scoped.ts";
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
+import {
+  type AtomCommand,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "./runtime.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
-const CLOCK_SKEW_TOLERANCE_MS = 5_000;
 
 export function threadOutboxRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
@@ -150,7 +159,7 @@ const EMPTY_GROUPED_OUTBOX: Readonly<Record<string, ReadonlyArray<never>>> = Obj
  * Groups outbox messages by scoped thread key in deterministic FIFO order while preserving
  * array references from `previous` for threads whose messages did not change.
  */
-export function groupOutboxMessagesByThread<T extends OrderedOutboxMessage>(
+function groupOutboxMessagesByThread<T extends OrderedOutboxMessage>(
   messages: ReadonlyArray<T>,
   previous?: Readonly<Record<string, ReadonlyArray<T>>>,
   isSameMessage: (left: T, right: T) => boolean = Object.is,
@@ -213,42 +222,565 @@ export function rebindOutboxContextAttachments(
   return changed ? { ...context, records } : context;
 }
 
-/** True when a persisted claim timestamp lies suspiciously in the future (clock stepped backwards). */
-export function isOutboxClaimClockSkewed(claimedAt: number | undefined, now: number): boolean {
-  return claimedAt !== undefined && claimedAt > now + CLOCK_SKEW_TOLERANCE_MS;
+/** Runs async work over `items` with bounded concurrency while preserving output order. */
+export async function runWithConcurrency<T, R>(
+  items: ReadonlyArray<T>,
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<Array<R>> {
+  if (items.length === 0) return [];
+  const results = Array.from<R>({ length: items.length });
+  let cursor = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      while (cursor < items.length) {
+        const index = cursor;
+        cursor += 1;
+        results[index] = await worker(items[index]!, index);
+      }
+    }),
+  );
+  return results;
 }
 
-/** Returns ms remaining before a durable sending lease expires, or 0 if reclaimable now. */
-export function computeOutboxLeaseRemainingMs(
-  claimedAt: number | undefined,
-  now: number,
-  leaseMs: number,
-): number {
-  if (claimedAt === undefined) return 0;
-  // Clock stepped backwards: callers should clamp claimedAt to now once so the wait ends after one lease window.
-  if (isOutboxClaimClockSkewed(claimedAt, now)) return leaseMs;
-  const elapsed = now - claimedAt;
-  if (elapsed >= leaseMs) return 0;
-  return Math.max(100, leaseMs - elapsed);
+/** Runs an atom command inside outbox delivery, normalizing interrupts to transient retry errors. */
+export async function runOutboxAtomCommand<W, A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  command: AtomCommand<W, A, E>,
+  input: W,
+  signal: AbortSignal,
+): Promise<void> {
+  const result = await runAtomCommand(registry, command, input, { reportFailure: false, signal });
+  if (result._tag === "Failure") {
+    if (isAtomCommandInterrupted(result)) {
+      throw new ConnectionTransientError({ reason: "transport", detail: "Interrupted" });
+    }
+    throw squashAtomCommandFailure(result);
+  }
 }
 
-/** True only when the server explicitly confirmed the command was rejected before commit. */
-export function isConfirmedOutboxRejection(error: unknown): boolean {
-  if (error === null || typeof error !== "object" || !("_tag" in error)) return false;
-  if (error._tag !== "OrchestrationV2DispatchCommandError") return false;
-  const rejected = "rejected" in error && error.rejected === true;
-  const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
-  return rejected || code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
+export interface OutboxEntryBase extends OrderedOutboxMessage {
+  readonly commandId: CommandId;
+  readonly failure?: string | undefined;
 }
 
-/** Only rows that have not been ambiguously dispatched may be edited in place. */
-export function canEditOutboxMessage(
-  status: "queued" | "sending" | "failed",
-  dispatchAttempted: boolean | undefined,
-): boolean {
-  if (status === "sending") return false;
-  if (dispatchAttempted === true) return false;
-  return true;
+export type OutboxAtomReader = <A>(atom: Atom.Atom<A>) => A;
+
+export interface ThreadOutboxControllerHost<T extends OutboxEntryBase> {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly labelPrefix: string;
+  readonly randomUUID: () => string;
+  readonly isSameMessage: (left: T, right: T) => boolean;
+  readonly isEnvironmentConnected: (get: OutboxAtomReader, environmentId: EnvironmentId) => boolean;
+  readonly canOperateEnvironment: (get: OutboxAtomReader, environmentId: EnvironmentId) => boolean;
+  readonly readShellStatus: (
+    get: OutboxAtomReader,
+    environmentId: EnvironmentId,
+  ) => EnvironmentShellStatus;
+  readonly readThreadExists: (
+    get: OutboxAtomReader,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => boolean;
+  readonly removalSignal: (environmentId: EnvironmentId) => AbortSignal;
+  readonly persistUpsert: (entry: T, allNext: ReadonlyArray<T>) => Promise<T>;
+  readonly persistRemove: (entry: T, allNext: ReadonlyArray<T>) => Promise<void>;
+  readonly persistClearEnvironment: (
+    environmentId: EnvironmentId,
+    removed: ReadonlyArray<T>,
+    allNext: ReadonlyArray<T>,
+  ) => Promise<void>;
+  readonly checkMissingThread?: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    signal: AbortSignal,
+  ) => Promise<"deleted" | "archived" | "retry">;
+  readonly withThreadLock?: <R>(threadKey: string, fn: () => Promise<R>) => Promise<R | null>;
+  readonly beforeDeliver?: (threadKey: string) => Promise<void>;
+  readonly prepareRetry?: (entry: T) => T;
+  readonly dispatch: (
+    entry: T,
+    signal: AbortSignal,
+    patchEntry: (updater: (current: T) => T) => Promise<void>,
+  ) => Promise<void>;
+  readonly onDelivered?: (entry: T) => void;
+  readonly onRemoved?: (entry: T) => void;
+  readonly formatFailure: (error: unknown) => string | Promise<string>;
+  readonly archivedFailure: () => string | Promise<string>;
+}
+
+/** Shared reactive FIFO outbox controller used by both web and mobile-nitro. */
+export function createThreadOutboxController<T extends OutboxEntryBase>(
+  host: ThreadOutboxControllerHost<T>,
+) {
+  const { registry, labelPrefix } = host;
+  const EMPTY: ReadonlyArray<T> = Object.freeze([]);
+  type IdSet = Readonly<Partial<Record<MessageId, true>>>;
+
+  const messagesAtom = Atom.make<ReadonlyArray<T>>(EMPTY).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`${labelPrefix}:outbox:messages`),
+  );
+
+  let prevGrouped: Readonly<Record<string, ReadonlyArray<T>>> = Object.freeze({});
+  const byThreadKeyAtom = Atom.make((get) => {
+    prevGrouped = groupOutboxMessagesByThread(get(messagesAtom), prevGrouped, host.isSameMessage);
+    return prevGrouped;
+  }).pipe(Atom.keepAlive, Atom.withLabel(`${labelPrefix}:outbox:by-thread`));
+
+  const messagesForThreadAtom = Atom.family((threadKey: string) =>
+    Atom.make((get): ReadonlyArray<T> => get(byThreadKeyAtom)[threadKey] ?? EMPTY).pipe(
+      Atom.withLabel(`${labelPrefix}:outbox:thread:${threadKey}`),
+    ),
+  );
+  const countForThreadAtom = Atom.family((threadKey: string) =>
+    Atom.make((get): number => get(messagesForThreadAtom(threadKey)).length).pipe(
+      Atom.withLabel(`${labelPrefix}:outbox:count:${threadKey}`),
+    ),
+  );
+  const pendingCountForEnvAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): number => {
+      let n = 0;
+      for (const m of get(messagesAtom)) {
+        if (m.environmentId === environmentId && m.failure === undefined) n += 1;
+      }
+      return n;
+    }),
+  );
+  const failedCountForEnvAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): number => {
+      let n = 0;
+      for (const m of get(messagesAtom)) {
+        if (m.environmentId === environmentId && m.failure !== undefined) n += 1;
+      }
+      return n;
+    }),
+  );
+
+  const retryingAtom = Atom.make<IdSet>({}).pipe(Atom.keepAlive);
+  const heldAtom = Atom.make<IdSet>({}).pipe(Atom.keepAlive);
+  const inFlightIdsAtom = Atom.make<IdSet>({}).pipe(Atom.keepAlive);
+  const isInFlightAtom = Atom.family((messageId: MessageId) =>
+    Atom.make((get): boolean => get(inFlightIdsAtom)[messageId] === true),
+  );
+
+  const toggle = (atom: typeof retryingAtom, id: MessageId, on: boolean) => {
+    const cur = registry.get(atom);
+    if (on) {
+      if (cur[id] === true) return;
+      registry.set(atom, { ...cur, [id]: true });
+    } else if (id in cur) {
+      const { [id]: _removed, ...rest } = cur;
+      registry.set(atom, rest);
+    }
+  };
+
+  const sendableAtom = Atom.make((get) => {
+    const held = get(heldAtom);
+    const out: Array<T> = [];
+    for (const q of Object.values(get(byThreadKeyAtom))) {
+      const head = q[0];
+      if (head && head.failure === undefined && held[head.messageId] !== true) out.push(head);
+    }
+    return out;
+  });
+
+  const connectedEnvsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
+    const connected = new Set<EnvironmentId>();
+    const checked = new Set<EnvironmentId>();
+    for (const q of Object.values(get(byThreadKeyAtom))) {
+      const head = q[0];
+      if (!head || head.failure !== undefined || checked.has(head.environmentId)) continue;
+      checked.add(head.environmentId);
+      if (host.isEnvironmentConnected(get, head.environmentId)) connected.add(head.environmentId);
+    }
+    return connected;
+  });
+
+  let prevReady: ReadonlyArray<T> = EMPTY;
+  const readyHeadsAtom = Atom.make((get): ReadonlyArray<T> => {
+    const retrying = get(retryingAtom);
+    const held = get(heldAtom);
+    const heads: Array<T> = [];
+    for (const q of Object.values(get(byThreadKeyAtom))) {
+      const head = q[0];
+      if (!head || head.failure !== undefined) continue;
+      if (held[head.messageId] === true || retrying[head.messageId] === true) continue;
+      const shellStatus = host.readShellStatus(get, head.environmentId);
+      const threadExists = host.readThreadExists(get, head.environmentId, head.threadId);
+      if (
+        !host.isEnvironmentConnected(get, head.environmentId) ||
+        !host.canOperateEnvironment(get, head.environmentId)
+      ) {
+        continue;
+      }
+      if (shellStatus !== "live" && !threadExists) continue;
+      heads.push(head);
+    }
+    if (
+      heads.length === prevReady.length &&
+      heads.every((h, i) => host.isSameMessage(h, prevReady[i]!))
+    ) {
+      return prevReady;
+    }
+    prevReady = heads.length === 0 ? EMPTY : heads;
+    return prevReady;
+  }).pipe(Atom.withLabel(`${labelPrefix}:outbox:ready`));
+
+  const attempts = new Map<MessageId, number>();
+  const retryFibers = new Map<MessageId, Fiber.Fiber<void>>();
+  const inFlightThreads = new Set<string>();
+  const acceptedPendingCleanup = new Set<MessageId>();
+  const pendingEnqueues = new Map<string, number>();
+  let mutationQueue: Promise<void> = Promise.resolve();
+  let nextOrder = 0;
+
+  const serialize = <R>(fn: () => Promise<R>): Promise<R> => {
+    const next = mutationQueue.then(fn, fn);
+    mutationQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+  const readMessages = () => registry.get(messagesAtom);
+  const clearRetryTimer = (id: MessageId) => {
+    const fiber = retryFibers.get(id);
+    if (fiber !== undefined) {
+      retryFibers.delete(id);
+      Effect.runFork(Fiber.interrupt(fiber));
+    }
+    toggle(retryingAtom, id, false);
+  };
+  const scheduleRetry = (id: MessageId, delayOverrideMs?: number) => {
+    const prev = retryFibers.get(id);
+    if (prev !== undefined) Effect.runFork(Fiber.interrupt(prev));
+    const attempt = (attempts.get(id) ?? 0) + 1;
+    attempts.set(id, attempt);
+    toggle(retryingAtom, id, true);
+    const delayMs = delayOverrideMs ?? threadOutboxRetryDelayMs(attempt);
+    const fiber = Effect.runFork(
+      Effect.sleep(delayMs).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            retryFibers.delete(id);
+            toggle(retryingAtom, id, false);
+          }),
+        ),
+      ),
+    );
+    retryFibers.set(id, fiber);
+  };
+
+  const replaceMessages = (next: ReadonlyArray<T>) => {
+    const cur = readMessages();
+    if (cur.length === next.length && next.every((m, i) => host.isSameMessage(m, cur[i]!))) return;
+    registry.set(messagesAtom, next);
+  };
+
+  const hydrate = (loaded: ReadonlyArray<T>) => {
+    const maxByThread = new Map<string, number>();
+    let maxOrd = 0;
+    for (const m of loaded) {
+      const ord = m.order ?? 0;
+      if (ord > maxOrd) maxOrd = ord;
+      const key = scopedThreadKey({ environmentId: m.environmentId, threadId: m.threadId });
+      if (ord > (maxByThread.get(key) ?? -1)) maxByThread.set(key, ord);
+    }
+    const existing = readMessages();
+    const existingIds = new Set(existing.map((m) => m.messageId));
+    let cursor = Math.max(nextOrder, maxOrd);
+    const rebased = existing.map((m) => {
+      const key = scopedThreadKey({ environmentId: m.environmentId, threadId: m.threadId });
+      const maxRestored = maxByThread.get(key);
+      if (maxRestored === undefined || (m.order !== undefined && m.order > maxRestored)) return m;
+      cursor += 1;
+      return { ...m, order: cursor };
+    });
+    nextOrder = cursor;
+    replaceMessages([...loaded.filter((m) => !existingIds.has(m.messageId)), ...rebased]);
+  };
+
+  const patchMessage = (messageId: MessageId, updater: (current: T) => T): Promise<void> =>
+    serialize(async () => {
+      const cur = readMessages();
+      const target = cur.find((m) => m.messageId === messageId);
+      if (!target) return;
+      const updated = updater(target);
+      const next = cur.map((m) => (m.messageId === messageId ? updated : m));
+      const persisted = await host.persistUpsert(updated, next);
+      replaceMessages(cur.map((m) => (m.messageId === messageId ? persisted : m)));
+    });
+
+  const deliverHead = async (initialHead: T): Promise<void> => {
+    const threadKey = scopedThreadKey({
+      environmentId: initialHead.environmentId,
+      threadId: initialHead.threadId,
+    });
+    if (inFlightThreads.has(threadKey)) return;
+    inFlightThreads.add(threadKey);
+    toggle(inFlightIdsAtom, initialHead.messageId, true);
+    let shouldRedrain = false;
+    let activeId = initialHead.messageId;
+    try {
+      const run = async () => {
+        if (host.beforeDeliver) await host.beforeDeliver(threadKey);
+        const head = registry.get(byThreadKeyAtom)[threadKey]?.[0];
+        if (!head || head.failure !== undefined || registry.get(heldAtom)[head.messageId] === true)
+          return;
+        if (head.messageId !== activeId) {
+          toggle(inFlightIdsAtom, activeId, false);
+          activeId = head.messageId;
+          toggle(inFlightIdsAtom, activeId, true);
+        }
+        const signal = host.removalSignal(head.environmentId);
+        if (signal.aborted) return;
+        const removeHead = async () => {
+          await serialize(async () => {
+            const cur = readMessages();
+            const target = cur.find((m) => m.messageId === head.messageId);
+            if (!target) return;
+            const next = cur.filter((m) => m.messageId !== head.messageId);
+            await host.persistRemove(target, next);
+            replaceMessages(next);
+          });
+        };
+        if (acceptedPendingCleanup.has(head.messageId)) {
+          try {
+            await removeHead();
+            acceptedPendingCleanup.delete(head.messageId);
+            attempts.delete(head.messageId);
+            clearRetryTimer(head.messageId);
+            shouldRedrain = true;
+          } catch {
+            scheduleRetry(head.messageId);
+          }
+          return;
+        }
+        const get = <A>(a: Atom.Atom<A>) => registry.get(a);
+        const action = resolveThreadOutboxDeliveryAction({
+          isCreation: false,
+          threadExists: host.readThreadExists(get, head.environmentId, head.threadId),
+          shellStatus: host.readShellStatus(get, head.environmentId),
+          environmentConnected: host.isEnvironmentConnected(get, head.environmentId),
+        });
+        if (action === "wait") return;
+        if (action === "remove") {
+          const check = host.checkMissingThread
+            ? await host.checkMissingThread(head.environmentId, head.threadId, signal)
+            : "deleted";
+          if (signal.aborted) return;
+          if (check === "retry") {
+            scheduleRetry(head.messageId);
+            return;
+          }
+          if (check === "archived") {
+            const archivedReason = await host.archivedFailure();
+            await patchMessage(head.messageId, (m) => ({ ...m, failure: archivedReason })).catch(
+              () => undefined,
+            );
+            attempts.delete(head.messageId);
+            clearRetryTimer(head.messageId);
+            return;
+          }
+          await removeHead().catch(() => undefined);
+          attempts.delete(head.messageId);
+          clearRetryTimer(head.messageId);
+          shouldRedrain = true;
+          return;
+        }
+        try {
+          await host.dispatch(head, signal, (updater) => patchMessage(head.messageId, updater));
+        } catch (error) {
+          if (signal.aborted) return;
+          if (shouldRetryThreadOutboxDelivery(error)) {
+            scheduleRetry(head.messageId);
+            return;
+          }
+          const reason = await host.formatFailure(error);
+          await patchMessage(head.messageId, (m) => ({ ...m, failure: reason })).catch(
+            () => undefined,
+          );
+          attempts.delete(head.messageId);
+          clearRetryTimer(head.messageId);
+          return;
+        }
+        if (signal.aborted) return;
+        host.onDelivered?.(head);
+        attempts.delete(head.messageId);
+        clearRetryTimer(head.messageId);
+        try {
+          await removeHead();
+          acceptedPendingCleanup.delete(head.messageId);
+          shouldRedrain = true;
+        } catch {
+          acceptedPendingCleanup.add(head.messageId);
+          scheduleRetry(head.messageId);
+        }
+      };
+      const ran = host.withThreadLock ? await host.withThreadLock(threadKey, run) : await run();
+      if (ran === null) scheduleRetry(activeId, 5_000);
+    } finally {
+      toggle(inFlightIdsAtom, activeId, false);
+      inFlightThreads.delete(threadKey);
+      if (shouldRedrain) {
+        const nextHead = registry.get(byThreadKeyAtom)[threadKey]?.[0];
+        if (
+          nextHead &&
+          registry.get(readyHeadsAtom).some((c) => c.messageId === nextHead.messageId)
+        ) {
+          void deliverHead(nextHead);
+        }
+      }
+    }
+  };
+
+  const enqueue = async (entry: T): Promise<T | null> => {
+    const threadKey = scopedThreadKey({
+      environmentId: entry.environmentId,
+      threadId: entry.threadId,
+    });
+    const signal = host.removalSignal(entry.environmentId);
+    pendingEnqueues.set(threadKey, (pendingEnqueues.get(threadKey) ?? 0) + 1);
+    try {
+      return await serialize(async () => {
+        if (signal.aborted) return null;
+        nextOrder += 1;
+        const withOrder: T = entry.order === undefined ? { ...entry, order: nextOrder } : entry;
+        const cur = readMessages();
+        const next = [...cur.filter((m) => m.messageId !== withOrder.messageId), withOrder];
+        const persisted = await host.persistUpsert(withOrder, next);
+        if (signal.aborted) return null;
+        replaceMessages([...cur.filter((m) => m.messageId !== persisted.messageId), persisted]);
+        return persisted;
+      });
+    } finally {
+      const rem = (pendingEnqueues.get(threadKey) ?? 1) - 1;
+      if (rem <= 0) pendingEnqueues.delete(threadKey);
+      else pendingEnqueues.set(threadKey, rem);
+    }
+  };
+
+  const retry = (messageId: MessageId): Promise<boolean> =>
+    serialize(async () => {
+      if (
+        registry.get(inFlightIdsAtom)[messageId] === true ||
+        acceptedPendingCleanup.has(messageId)
+      )
+        return false;
+      const cur = readMessages();
+      const target = cur.find((m) => m.messageId === messageId);
+      if (!target || target.failure === undefined) return false;
+      const updated: T = host.prepareRetry
+        ? host.prepareRetry(target)
+        : ({ ...target, commandId: CommandId.make(host.randomUUID()), failure: undefined } as T);
+      const next = cur.map((m) => (m.messageId === messageId ? updated : m));
+      const persisted = await host.persistUpsert(updated, next);
+      attempts.delete(messageId);
+      clearRetryTimer(messageId);
+      replaceMessages(cur.map((m) => (m.messageId === messageId ? persisted : m)));
+      return true;
+    });
+
+  const remove = async (messageId: MessageId): Promise<T | null> => {
+    if (registry.get(inFlightIdsAtom)[messageId] === true || acceptedPendingCleanup.has(messageId))
+      return null;
+    toggle(heldAtom, messageId, true);
+    try {
+      return await serialize(async () => {
+        if (registry.get(inFlightIdsAtom)[messageId] === true) return null;
+        const cur = readMessages();
+        const target = cur.find((m) => m.messageId === messageId);
+        if (!target) return null;
+        const next = cur.filter((m) => m.messageId !== messageId);
+        await host.persistRemove(target, next);
+        attempts.delete(messageId);
+        clearRetryTimer(messageId);
+        replaceMessages(next);
+        host.onRemoved?.(target);
+        return target;
+      });
+    } finally {
+      toggle(heldAtom, messageId, false);
+    }
+  };
+
+  const clearEnvironment = (environmentId: EnvironmentId): Promise<void> =>
+    serialize(async () => {
+      const cur = readMessages();
+      const removed: Array<T> = [];
+      const next = cur.filter((m) => {
+        if (m.environmentId !== environmentId) return true;
+        attempts.delete(m.messageId);
+        clearRetryTimer(m.messageId);
+        removed.push(m);
+        return false;
+      });
+      replaceMessages(next);
+      await host.persistClearEnvironment(environmentId, removed, next);
+    });
+
+  const hasBacklog = (ref: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) => {
+    const key = scopedThreadKey(ref);
+    return (
+      (pendingEnqueues.get(key) ?? 0) > 0 || (registry.get(byThreadKeyAtom)[key]?.length ?? 0) > 0
+    );
+  };
+
+  const start = () => {
+    let prevConnected = registry.get(connectedEnvsAtom);
+    const unsubConn = registry.subscribe(connectedEnvsAtom, (connected) => {
+      for (const envId of connected) {
+        if (prevConnected.has(envId)) continue;
+        for (const q of Object.values(registry.get(byThreadKeyAtom))) {
+          const head = q[0];
+          if (head && head.environmentId === envId && retryFibers.has(head.messageId)) {
+            attempts.delete(head.messageId);
+            clearRetryTimer(head.messageId);
+          }
+        }
+      }
+      prevConnected = connected;
+    });
+    const unsubReady = registry.subscribe(
+      readyHeadsAtom,
+      (heads) => {
+        for (const head of heads) void deliverHead(head);
+      },
+      { immediate: true },
+    );
+    return () => {
+      unsubConn();
+      unsubReady();
+      for (const fiber of retryFibers.values()) Effect.runFork(Fiber.interrupt(fiber));
+      retryFibers.clear();
+      attempts.clear();
+    };
+  };
+
+  return {
+    messagesAtom,
+    byThreadKeyAtom,
+    messagesForThreadAtom,
+    countForThreadAtom,
+    pendingCountForEnvAtom,
+    failedCountForEnvAtom,
+    isInFlightAtom,
+    sendableAtom,
+    readyHeadsAtom,
+    hydrate,
+    replaceMessages,
+    enqueue,
+    retry,
+    remove,
+    clearEnvironment,
+    hasBacklog,
+    start,
+  };
 }
 
 /** A queued thread creation, as much of it as the list needs to show it before the server has it. */

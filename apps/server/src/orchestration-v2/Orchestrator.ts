@@ -355,8 +355,6 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   {
     commandId: CommandId,
     commandType: Schema.String,
-    /** True only when the orchestrator recorded a pre-commit rejected receipt for this command. */
-    rejected: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -20865,14 +20863,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return yield* new OrchestratorCommandRejectedError({
               commandId: cause.commandId,
               commandType: cause.commandType,
-              cause: cause.cause,
-            });
-          }
-          if (receipt.status === "rejected" && cause._tag === "OrchestratorDispatchError") {
-            return yield* new OrchestratorDispatchError({
-              commandId: cause.commandId,
-              commandType: cause.commandType,
-              rejected: true,
               cause: cause.cause,
             });
           }

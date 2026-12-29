@@ -382,7 +382,6 @@ import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
-  readEnvironmentScopeDenied,
   readPreparedConnection,
   useEnvironmentScope,
   useEnvironmentScopeDenied,
@@ -575,8 +574,6 @@ export interface ChatComposerProps {
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
   canQueueOffline?: boolean;
-  isEditingOfflineMessage?: boolean;
-  offlineEditAttachmentCount?: number;
 
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
@@ -794,8 +791,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canSteer,
     environmentUnavailable,
     canQueueOffline = false,
-    isEditingOfflineMessage = false,
-    offlineEditAttachmentCount = 0,
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
     onHeldRequestIdsChange,
@@ -898,8 +893,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
-  const isEditingQueuedMessage =
-    editingQueuedAttachments !== null || isEditingOfflineMessage === true;
+  const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const operateScopeDenied = useEnvironmentScopeDenied(
     environmentId,
     AuthOrchestrationOperateScope,
@@ -1575,7 +1569,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSendState = deriveComposerSendState({
     prompt,
     imageCount: composerImages.length + composerFiles.length,
-    existingAttachmentCount: (editingQueuedAttachments?.length ?? 0) + offlineEditAttachmentCount,
+    existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
     terminalContexts: composerTerminalContexts,
     elementContextCount:
       composerPreviewAnnotations.length +
@@ -2557,13 +2551,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const canSubmitWhileUnavailable =
     environmentUnavailable !== null &&
     !operateScopeDenied &&
-    (isEditingOfflineMessage === true ||
-      (canQueueOffline &&
-        !activePendingProgress &&
-        activePendingApproval === null &&
-        multipleModelSelections === null &&
-        !noProviderAvailable &&
-        !projectSelectionRequired));
+    canQueueOffline &&
+    !activePendingProgress &&
+    activePendingApproval === null &&
+    multipleModelSelections === null &&
+    !noProviderAvailable &&
+    !projectSelectionRequired;
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
     noProviderAvailable,
@@ -3153,9 +3146,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
       submissionBlocked ||
-      (canSubmitWhileUnavailable
-        ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
-        : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       event?.preventDefault();
       return false;
@@ -5544,7 +5535,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     <ComposerPrimaryActions
                       compact
-                      canOperateThread={canOperateThread}
+                      canOperateThread={
+                        canSubmitWhileUnavailable ? !operateScopeDenied : canOperateThread
+                      }
                       pendingAction={pendingPrimaryAction}
                       isRunning={false}
                       canInterrupt={false}
@@ -5645,14 +5638,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
                     canQueueOffline={
-                      isEditingOfflineMessage === true ||
-                      (canQueueOffline &&
-                        !activePendingProgress &&
-                        activePendingApproval === null &&
-                        !draftRunsLocally &&
-                        multipleModelSelections === null &&
-                        !noProviderAvailable &&
-                        !projectSelectionRequired)
+                      canQueueOffline &&
+                      !activePendingProgress &&
+                      activePendingApproval === null &&
+                      !draftRunsLocally &&
+                      multipleModelSelections === null &&
+                      !noProviderAvailable &&
+                      !projectSelectionRequired
                     }
                     isPreparingWorktree={isPreparingWorktree}
                     hasSendableContent={hasMessageToSend || voiceInputActive}

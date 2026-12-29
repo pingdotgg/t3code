@@ -1,25 +1,24 @@
-import { setBackgroundUse } from "@t3tools/client-runtime/connection";
+import { ConnectionTransientError, setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   awaitAtomResult,
-  isAtomCommandInterrupted,
   provideAtomRuntime,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  createThreadOutboxController,
   outboxStageCommandId,
   pendingThreadCreationShell,
   rebindOutboxContextAttachments,
   resolveThreadOutboxDeliveryAction,
+  runOutboxAtomCommand,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
-import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -43,29 +42,21 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { OutboxPairings } from "../connection/storage.ts";
-import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
-import { clearComposerDraft, queuedEditDraftKey, setComposerDraftText } from "./composerDrafts.ts";
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
-import { alert } from "../ui/uikit.ts";
 import { orchestrationEnvironment } from "./orchestration.ts";
+import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
 import {
-  createExistingThreadOutboxController,
-  isQueuedExistingMessage,
-  QueuedExistingMessage,
-} from "./threadOutboxExisting.ts";
-import {
   environmentThreadShells,
   releaseSavedModelPick,
   threadEnvironment,
-  threadFamilies,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
@@ -112,12 +103,36 @@ const QueuedNewChat = Schema.Struct({
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
+export const QueuedExistingMessage = Schema.Struct({
+  environmentId: EnvironmentId,
+  pairingId: Schema.optional(Schema.String),
+  threadId: ThreadId,
+  messageId: MessageId,
+  commandId: CommandId,
+  order: Schema.optional(Schema.Number),
+  text: Schema.String,
+  attachments: Schema.Array(SavedDraftAttachment),
+  context: Schema.optional(OrchestrationMessageContext),
+  modelSelection: ModelSelection,
+  runtimeMode: Schema.optional(RuntimeMode),
+  interactionMode: Schema.optional(ProviderInteractionMode),
+  dispatchMode: Schema.Literals(["auto", "queue", "steer", "restart"]),
+  compactBeforeSend: Schema.optional(Schema.Boolean),
+  compactCommandId: Schema.optional(CommandId),
+  compactMessageId: Schema.optional(MessageId),
+  freshContext: Schema.optional(Schema.Boolean),
+  createdAt: Schema.String,
+  failure: Schema.optional(Schema.String),
+});
+export type QueuedExistingMessage = typeof QueuedExistingMessage.Type;
+
 const OutboxFile = Schema.Struct({
   chats: Schema.Array(Schema.Unknown),
   messages: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(OutboxFile));
 const isQueuedNewChat = Schema.is(QueuedNewChat);
+const isQueuedExistingMessage = Schema.is(QueuedExistingMessage);
 const encodeFile = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -263,25 +278,15 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
 
 async function writeOutbox(
   chats: ReadonlyArray<QueuedNewChat>,
-  messages: ReadonlyArray<QueuedExistingMessage> = existingOutbox.readMessages(),
-  discardAfterWrite?: ReadonlyArray<QueuedExistingMessage["attachments"][number]>,
+  messages: ReadonlyArray<QueuedExistingMessage> = appAtomRegistry.get(existingOutbox.messagesAtom),
 ): Promise<void> {
   await t3Platform().writeDocumentFile(
     OUTBOX_FILE,
-    encodeFile(messages.length > 0 ? { chats, messages } : { chats }),
+    encodeFile({ chats, ...(messages.length > 0 ? { messages } : {}) }),
   );
-  const toDiscard = [...(pendingDiskCleanup ?? []), ...(discardAfterWrite ?? [])];
-  pendingDiskCleanup = undefined;
-  if (toDiscard.length > 0) {
-    const referencedPaths = new Set<string>();
-    for (const chat of chats) {
-      for (const att of chat.attachments) referencedPaths.add(att.path);
-    }
-    for (const message of messages) {
-      for (const att of message.attachments) referencedPaths.add(att.path);
-    }
-    const safeToDiscard = toDiscard.filter((att) => !referencedPaths.has(att.path));
-    if (safeToDiscard.length > 0) discardAttachmentFiles(safeToDiscard);
+  if (pendingDiskCleanup) {
+    discardAttachmentFiles(pendingDiskCleanup);
+    pendingDiskCleanup = undefined;
   }
 }
 
@@ -546,81 +551,51 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-let started: Promise<boolean> | undefined;
-let outboxLoaded = false;
-
-export const isThreadOutboxStarted = () => outboxLoaded;
-
-function readPairings() {
-  return OutboxPairings.pipe(
-    Effect.flatten,
-    provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
-    Effect.runPromise,
-  ).catch(() => null);
-}
-
-const existingOutbox = createExistingThreadOutboxController({
+const existingOutbox = createThreadOutboxController<QueuedExistingMessage>({
   registry: appAtomRegistry,
+  labelPrefix: "nitro",
   randomUUID,
-  runSerialized,
-  async persistAll(messages, options) {
-    if (options?.discardIrrevocable && options.discardIrrevocable.length > 0) {
-      (pendingDiskCleanup ??= []).push(...options.discardIrrevocable);
-    }
-    await writeOutbox(readOutbox(), messages, options?.discardAfterWrite);
-  },
-  isEnvironmentConnected: (get, environmentId) =>
+  isSameMessage: (a, b) =>
+    a === b ||
+    (a.messageId === b.messageId &&
+      a.commandId === b.commandId &&
+      a.order === b.order &&
+      a.text === b.text &&
+      a.failure === b.failure &&
+      a.compactBeforeSend === b.compactBeforeSend &&
+      a.attachments.length === b.attachments.length),
+  isEnvironmentConnected: (get, envId) =>
     get(workspaceConnections.environmentsAtom).some(
-      (environment) =>
-        environment.environmentId === environmentId && environment.connectionState === "connected",
+      (env) => env.environmentId === envId && env.connectionState === "connected",
     ),
-  canOperateEnvironment: (get, environmentId) =>
-    sessionHasScope(
-      get(environmentSession.sessionStateAtom(environmentId)),
-      AuthOrchestrationOperateScope,
-    ),
-  readShellStatus: (get, environmentId) => get(environmentShell.statusAtom(environmentId)),
-  readThreadExists: (get, environmentId, threadId) =>
-    get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !== null,
-  readShellStatusNow: (environmentId) =>
-    appAtomRegistry.get(environmentShell.statusAtom(environmentId)),
-  readThreadExistsNow: (environmentId, threadId) =>
-    appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })) !==
-    null,
-  isEnvironmentConnectedNow: (environmentId) =>
-    appAtomRegistry
-      .get(workspaceConnections.environmentsAtom)
-      .some(
-        (environment) =>
-          environment.environmentId === environmentId &&
-          environment.connectionState === "connected",
-      ),
+  canOperateEnvironment: (get, envId) =>
+    sessionHasScope(get(environmentSession.sessionStateAtom(envId)), AuthOrchestrationOperateScope),
+  readShellStatus: (get, envId) => get(environmentShell.statusAtom(envId)),
+  readThreadExists: (get, envId, threadId) =>
+    get(environmentThreadShells.threadShellAtom({ environmentId: envId, threadId })) !== null,
   removalSignal,
-  mountThreadFamily: (environmentId, threadId, onUpdate) => {
-    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-    if (config === null) return null;
-    if (config.shellThreadFamilies !== true) {
-      return { read: () => undefined, refresh: () => undefined, release: () => undefined };
-    }
-    const releaseMount = threadFamilies.mount(appAtomRegistry, environmentId, threadId);
-    const familyAtom = threadFamilies.familyAtom(environmentId, threadId);
-    const unsub = appAtomRegistry.subscribe(familyAtom, onUpdate);
-    return {
-      read: () => threadFamilyRead(appAtomRegistry.get(familyAtom)),
-      refresh: () => threadFamilies.refresh(appAtomRegistry, environmentId, threadId),
-      release: () => {
-        unsub();
-        releaseMount();
-      },
-    };
-  },
+  persistUpsert: (entry, allNext) =>
+    runSerialized(async () => {
+      await writeOutbox(readOutbox(), allNext);
+      return entry;
+    }),
+  persistRemove: (entry, allNext) =>
+    runSerialized(async () => {
+      await writeOutbox(readOutbox(), allNext);
+      discardAttachmentFiles(entry.attachments);
+    }),
+  persistClearEnvironment: (_envId, removed, allNext) =>
+    runSerialized(async () => {
+      await writeOutbox(readOutbox(), allNext).catch(() => undefined);
+      for (const m of removed) discardAttachmentFiles(m.attachments);
+    }),
   async checkMissingThread(environmentId, threadId, signal) {
     if (signal.aborted) return "retry";
     const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
     if (config === null) return "retry";
-    if (config.threadLinkMetadata !== true) return "unavailable";
+    if (config.threadLinkMetadata !== true) return "archived";
     try {
-      const metadata = await Effect.runPromise(
+      const meta = await Effect.runPromise(
         awaitAtomResult(
           appAtomRegistry,
           orchestrationEnvironment.threadLinkMetadata({
@@ -631,12 +606,23 @@ const existingOutbox = createExistingThreadOutboxController({
         ),
         { signal },
       );
-      return metadata[threadId] !== undefined ? "archived" : "deleted";
+      return meta[threadId] !== undefined ? "archived" : "deleted";
     } catch {
       return "retry";
     }
   },
-  async dispatchMessage(message, signal, onCompacted, onBeforeDispatch) {
+  prepareRetry: (entry) => ({
+    ...entry,
+    commandId: CommandId.make(randomUUID()),
+    ...(entry.compactBeforeSend
+      ? {
+          compactCommandId: CommandId.make(randomUUID()),
+          compactMessageId: MessageId.make(randomUUID()),
+        }
+      : {}),
+    failure: undefined,
+  }),
+  async dispatch(message, signal, patchEntry) {
     const uploaded = await uploadAttachmentsForSend(
       message.environmentId,
       message.attachments,
@@ -650,25 +636,21 @@ const existingOutbox = createExistingThreadOutboxController({
       throw new Error(uploaded.message);
     }
     const idMap = new Map<string, string>();
-    message.attachments.forEach((attachment, index) => {
-      const ref = uploaded.references[index];
-      if (ref) idMap.set(attachment.id, ref.id);
+    message.attachments.forEach((att, idx) => {
+      const ref = uploaded.references[idx];
+      if (ref) idMap.set(att.id, ref.id);
     });
     const reboundContext = rebindOutboxContextAttachments(message.context, idMap);
-    const threadShell = appAtomRegistry.get(
+    const shell = appAtomRegistry.get(
       environmentThreadShells.threadShellAtom({
         environmentId: message.environmentId,
         threadId: message.threadId,
       }),
     );
-    const effectiveRuntimeMode = message.runtimeMode ?? threadShell?.runtimeMode ?? "full-access";
-    const interactionMode = message.interactionMode ?? threadShell?.interactionMode ?? "default";
-    if (
-      message.runtimeMode !== undefined &&
-      threadShell &&
-      message.runtimeMode !== threadShell.runtimeMode
-    ) {
-      const runtimeResult = await runAtomCommand(
+    const effectiveRuntimeMode = message.runtimeMode ?? shell?.runtimeMode ?? "full-access";
+    const interactionMode = message.interactionMode ?? shell?.interactionMode ?? "default";
+    if (message.runtimeMode !== undefined && shell && message.runtimeMode !== shell.runtimeMode) {
+      await runOutboxAtomCommand(
         appAtomRegistry,
         threadEnvironment.setRuntimeMode,
         {
@@ -680,22 +662,16 @@ const existingOutbox = createExistingThreadOutboxController({
             createdAt: message.createdAt,
           },
         },
-        { reportFailure: false, signal },
+        signal,
       );
       if (signal.aborted) return;
-      if (runtimeResult._tag === "Failure") {
-        if (isAtomCommandInterrupted(runtimeResult)) {
-          throw new ConnectionTransientError({ reason: "transport", detail: "Interrupted" });
-        }
-        throw Cause.squash(runtimeResult.cause);
-      }
     }
     if (
       message.interactionMode !== undefined &&
-      threadShell &&
-      interactionMode !== threadShell.interactionMode
+      shell &&
+      interactionMode !== shell.interactionMode
     ) {
-      const interactionResult = await runAtomCommand(
+      await runOutboxAtomCommand(
         appAtomRegistry,
         threadEnvironment.setInteractionMode,
         {
@@ -707,18 +683,12 @@ const existingOutbox = createExistingThreadOutboxController({
             createdAt: message.createdAt,
           },
         },
-        { reportFailure: false, signal },
+        signal,
       );
       if (signal.aborted) return;
-      if (interactionResult._tag === "Failure") {
-        if (isAtomCommandInterrupted(interactionResult)) {
-          throw new ConnectionTransientError({ reason: "transport", detail: "Interrupted" });
-        }
-        throw Cause.squash(interactionResult.cause);
-      }
     }
     if (message.compactBeforeSend) {
-      const compactResult = await runAtomCommand(
+      await runOutboxAtomCommand(
         appAtomRegistry,
         threadEnvironment.startTurn,
         {
@@ -742,20 +712,12 @@ const existingOutbox = createExistingThreadOutboxController({
             resendAfterSocketLoss: false,
           },
         },
-        { reportFailure: false, signal },
+        signal,
       );
       if (signal.aborted) return;
-      if (compactResult._tag === "Failure") {
-        if (isAtomCommandInterrupted(compactResult)) {
-          throw new ConnectionTransientError({ reason: "transport", detail: "Interrupted" });
-        }
-        throw Cause.squash(compactResult.cause);
-      }
-      await onCompacted();
+      await patchEntry((cur) => ({ ...cur, compactBeforeSend: false })).catch(() => undefined);
     }
-    await onBeforeDispatch();
-    if (signal.aborted) return;
-    const result = await runAtomCommand(
+    await runOutboxAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
       {
@@ -783,152 +745,71 @@ const existingOutbox = createExistingThreadOutboxController({
           resendAfterSocketLoss: false,
         },
       },
-      { reportFailure: false, signal },
+      signal,
     );
-    if (signal.aborted) return;
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) {
-        throw new ConnectionTransientError({ reason: "transport", detail: "Interrupted" });
-      }
-      throw Cause.squash(result.cause);
-    }
   },
-  onDelivered: (message) => {
+  onDelivered: (m) =>
     releaseSavedModelPick(
-      { environmentId: message.environmentId, threadId: message.threadId },
-      message.modelSelection,
-    );
-  },
-  onRemoved: (message) => {
+      { environmentId: m.environmentId, threadId: m.threadId },
+      m.modelSelection,
+    ),
+  onRemoved: (m) =>
     releaseSavedModelPick(
-      { environmentId: message.environmentId, threadId: message.threadId },
-      message.modelSelection,
-    );
-  },
+      { environmentId: m.environmentId, threadId: m.threadId },
+      m.modelSelection,
+    ),
   formatFailure: (error) =>
     error instanceof Error
       ? (errorDisplayMessage(error, mNow) ?? error.message)
       : mNow(msg("Failed to send queued message.")),
-  archivedThreadFailure: () =>
+  archivedFailure: () =>
     mNow(msg("Archived threads can't receive messages. Unarchive the thread, then retry.")),
-  unavailableThreadFailure: () =>
-    mNow(msg("This thread could not be verified on the server. Retry or remove this message.")),
-  persistFailureAlert: () => {
-    alert(
-      mNow(msg("Could not queue message")),
-      mNow(msg("The message could not be saved to the outbox.")),
-    );
-  },
 });
-
-export interface NitroOfflineEditSession {
-  readonly messageId: MessageId;
-  readonly threadKey: string;
-  readonly originalText: string;
-}
-
-const offlineEditsAtom = Atom.make<Readonly<Partial<Record<string, NitroOfflineEditSession>>>>(
-  {},
-).pipe(Atom.keepAlive, Atom.withLabel("nitro:thread-outbox:offline-edits"));
-const offlineEditSavingAtom = Atom.make<Readonly<Partial<Record<string, true>>>>({}).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:thread-outbox:offline-edit-saving"),
-);
-const offlineEditHolds = new Map<string, () => void>();
-
-export const offlineEditForThreadAtom = Atom.family((threadKey: string) =>
-  Atom.make((get): NitroOfflineEditSession | null => get(offlineEditsAtom)[threadKey] ?? null),
-);
-
-export const offlineEditSavingForThreadAtom = Atom.family((threadKey: string) =>
-  Atom.make((get): boolean => get(offlineEditSavingAtom)[threadKey] === true),
-);
-
-export function readOfflineEdit(threadKey: string): NitroOfflineEditSession | null {
-  return appAtomRegistry.get(offlineEditsAtom)[threadKey] ?? null;
-}
-
-export function isOfflineEditSaving(threadKey: string): boolean {
-  return appAtomRegistry.get(offlineEditSavingAtom)[threadKey] === true;
-}
-
-export function setOfflineEditSaving(threadKey: string, saving: boolean): void {
-  const current = appAtomRegistry.get(offlineEditSavingAtom);
-  if (saving) {
-    if (current[threadKey] === true) return;
-    appAtomRegistry.set(offlineEditSavingAtom, { ...current, [threadKey]: true });
-    return;
-  }
-  if (!(threadKey in current)) return;
-  const { [threadKey]: _removed, ...rest } = current;
-  appAtomRegistry.set(offlineEditSavingAtom, rest);
-}
-
-export function beginOfflineMessageEdit(
-  threadKey: string,
-  entry: Pick<QueuedExistingMessage, "messageId" | "text">,
-): void {
-  const prevSession = appAtomRegistry.get(offlineEditsAtom)[threadKey];
-  if (prevSession?.messageId === entry.messageId) return;
-  globalVoiceSession.cancel(threadKey);
-  const prevHold = offlineEditHolds.get(threadKey);
-  // Acquire the new hold before releasing the previous hold so synchronous subscribers never slip through.
-  const nextHold = existingOutbox.holdMessage(entry.messageId);
-  offlineEditHolds.set(threadKey, nextHold);
-  setComposerDraftText(queuedEditDraftKey(threadKey, entry.messageId), entry.text);
-  appAtomRegistry.set(offlineEditsAtom, {
-    ...appAtomRegistry.get(offlineEditsAtom),
-    [threadKey]: {
-      messageId: entry.messageId,
-      threadKey,
-      originalText: entry.text,
-    },
-  });
-  if (prevSession) {
-    clearComposerDraft(queuedEditDraftKey(threadKey, prevSession.messageId));
-  }
-  prevHold?.();
-}
-
-export function endOfflineMessageEdit(threadKey: string): void {
-  setOfflineEditSaving(threadKey, false);
-  const prev = offlineEditHolds.get(threadKey);
-  if (prev) {
-    offlineEditHolds.delete(threadKey);
-    prev();
-  }
-  const current = appAtomRegistry.get(offlineEditsAtom);
-  const existing = current[threadKey];
-  if (!existing) return;
-  clearComposerDraft(queuedEditDraftKey(threadKey, existing.messageId));
-  const { [threadKey]: _removed, ...rest } = current;
-  appAtomRegistry.set(offlineEditsAtom, rest);
-}
 
 export const existingMessagesForThreadAtom = existingOutbox.messagesForThreadAtom;
 export const existingCountForThreadAtom = existingOutbox.countForThreadAtom;
 export const isExistingMessageInFlightAtom = existingOutbox.isInFlightAtom;
-export const hasQueuedExistingMessages = existingOutbox.hasQueuedMessages;
-export const retryQueuedExistingMessage = existingOutbox.retryMessage;
-export const editQueuedExistingMessage = existingOutbox.editMessage;
-export const removeQueuedExistingMessage = existingOutbox.removeMessage;
-export type { QueuedExistingMessage };
+export const hasQueuedExistingMessages = existingOutbox.hasBacklog;
+export const retryQueuedExistingMessage = existingOutbox.retry;
+export const removeQueuedExistingMessage = existingOutbox.remove;
 
 export async function enqueueExistingThreadMessage(
   message: Omit<QueuedExistingMessage, "order" | "failure">,
 ): Promise<boolean> {
   if (!(await startThreadOutbox())) return false;
-  return existingOutbox.enqueue(message, async () => {
-    const pairings = await readPairings();
-    if (pairings === null) return undefined;
-    return pairings.get(message.environmentId);
-  });
+  const pairings = await readPairings();
+  if (pairings === null) return false;
+  const pairingId = pairings.get(message.environmentId);
+  if (pairingId === undefined) return false;
+  const saved = await existingOutbox
+    .enqueue({
+      ...message,
+      ...(pairingId !== null ? { pairingId } : {}),
+      ...(message.compactBeforeSend
+        ? {
+            compactCommandId: message.compactCommandId ?? CommandId.make(randomUUID()),
+            compactMessageId: message.compactMessageId ?? MessageId.make(randomUUID()),
+          }
+        : {}),
+    })
+    .catch(() => null);
+  return saved !== null;
 }
 
-const sendableEntriesAtom = Atom.make((get) => [
+const allSendableAtom = Atom.make((get) => [
   ...get(sendableChatsAtom),
   ...get(existingOutbox.sendableAtom),
 ]);
+
+let started: Promise<boolean> | undefined;
+
+function readPairings() {
+  return OutboxPairings.pipe(
+    Effect.flatten,
+    provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    Effect.runPromise,
+  ).catch(() => null);
+}
 
 /**
  * Reads the saved outbox and sends whatever can go. Call once at app start. A failed read
@@ -951,11 +832,11 @@ export function startThreadOutbox(): Promise<boolean> {
         }
         const outbox = readOutbox();
         const ids = new Set(outbox.map((chat) => chat.messageId));
-        const restoredChats = [...outbox];
+        const restored = [...outbox];
         for (const chat of chats) {
           if (pairings.get(chat.environmentId) !== (chat.pairingId ?? null)) {
             (pendingDiskCleanup ??= []).push(...chat.attachments);
-          } else if (!ids.has(chat.messageId)) restoredChats.push(chat);
+          } else if (!ids.has(chat.messageId)) restored.push(chat);
         }
         const restoredMessages: Array<QueuedExistingMessage> = [];
         for (const message of messages) {
@@ -965,15 +846,12 @@ export function startThreadOutbox(): Promise<boolean> {
             restoredMessages.push(message);
           }
         }
-        if (restoredMessages.length > 0) existingOutbox.restoreLoadedMessages(restoredMessages);
-        if (pendingDiskCleanup) {
-          await writeOutbox(restoredChats, existingOutbox.readMessages()).catch(() => undefined);
-        }
-        if (restoredChats.length > outbox.length) publishOutbox(restoredChats);
+        if (restoredMessages.length > 0) existingOutbox.hydrate(restoredMessages);
+        if (pendingDiskCleanup) await writeOutbox(restored).catch(() => undefined);
+        if (restored.length > outbox.length) publishOutbox(restored);
       }
-      outboxLoaded = true;
       appAtomRegistry.subscribe(
-        sendableEntriesAtom,
+        allSendableAtom,
         (entries) => {
           appAtomRegistry.set(unsentAttachmentsAtom, entries);
           setBackgroundUse(
@@ -1076,34 +954,12 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   return true;
 }
 
-// A removed environment's chats and queued messages are never sent, even if paired again.
+// A removed environment's chats are never sent, even if that machine is paired again.
 clearWhenEnvironmentRemoved(async (environmentId) => {
   removalControllers.get(environmentId)?.abort();
   removalControllers.delete(environmentId);
   // An outbox that could not be read is never written, so its file is not overwritten unread.
   if (!(await startThreadOutbox())) return;
-  for (const [key, session] of Object.entries(appAtomRegistry.get(offlineEditsAtom))) {
-    if (session && key.startsWith(`${environmentId}:`)) endOfflineMessageEdit(key);
-  }
-  await runSerialized(async () => {
-    const currentChats = readOutbox();
-    const {
-      next: nextMessages,
-      discarded: discardedMsgAttachments,
-      changed: existingChanged,
-    } = existingOutbox.clearEnvironmentInMemory(environmentId);
-    const hasMatchingChats = currentChats.some((chat) => chat.environmentId === environmentId);
-    if (!pendingDiskCleanup && !hasMatchingChats && !existingChanged) return;
-    const nextChats = currentChats.flatMap((chat) => {
-      if (chat.environmentId !== environmentId) return [chat];
-      attempts.delete(chat.messageId);
-      (pendingDiskCleanup ??= []).push(...chat.attachments);
-      return [];
-    });
-    if (discardedMsgAttachments.length > 0) {
-      (pendingDiskCleanup ??= []).push(...discardedMsgAttachments);
-    }
-    if (hasMatchingChats) publishOutbox(nextChats);
-    await writeOutbox(nextChats, nextMessages).catch(() => undefined);
-  });
+  await existingOutbox.clearEnvironment(environmentId);
+  await settleChats((chat) => chat.environmentId === environmentId);
 });

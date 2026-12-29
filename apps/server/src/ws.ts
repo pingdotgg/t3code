@@ -3343,19 +3343,12 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
                     const code = dispatchErrorCode(detail);
-                    // Only mark `rejected: true` when the orchestrator receipt proved rejection,
-                    // never on preflight reads that precede command-receipt lookup.
-                    const rejected =
-                      cause._tag === "OrchestratorCommandPreviouslyRejectedError" ||
-                      cause._tag === "OrchestratorCommandRejectedError" ||
-                      (cause._tag === "OrchestratorDispatchError" && cause.rejected === true);
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       ...(code === undefined ? {} : { code }),
-                      ...(rejected ? { rejected: true } : {}),
                       cause,
                     });
                   }),

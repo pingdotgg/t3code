@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { canEditOutboxMessage } from "@t3tools/client-runtime/state/thread-outbox";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -43,7 +42,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
-  endQueuedRunEdit,
+  composerDraftKey,
   isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
@@ -52,14 +51,11 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
 import {
-  beginOfflineMessageEdit,
-  endOfflineMessageEdit,
   existingCountForThreadAtom,
   existingMessagesForThreadAtom,
   isExistingMessageInFlightAtom,
-  offlineEditForThreadAtom,
-  offlineEditSavingForThreadAtom,
   removeQueuedExistingMessage,
   retryQueuedExistingMessage,
   type QueuedExistingMessage,
@@ -124,29 +120,17 @@ function QueueContent() {
 function OfflineQueuedRow(props: {
   readonly entry: QueuedExistingMessage;
   readonly busy: boolean;
-  readonly isEditing: boolean;
-  readonly canEdit: boolean;
-  readonly onEdit: (entry: QueuedExistingMessage) => void;
-  readonly onRetry: (messageId: MessageId) => void;
-  readonly onRemove: (messageId: MessageId) => void;
+  readonly onEditToComposer: (entry: QueuedExistingMessage) => void;
+  readonly onRetry: (id: MessageId) => void;
+  readonly onRemove: (id: MessageId) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const inFlight = useAtomValue(isExistingMessageInFlightAtom(props.entry.messageId));
-  const displayText = queuedDisplayText(props.entry.text);
-  const attachmentSuffix =
-    props.entry.attachments.length > 0
-      ? ` (${props.entry.attachments.map((attachment) => attachment.name).join(", ")})`
-      : "";
-  const title =
-    `${displayText}${attachmentSuffix}`.trim() ||
-    (props.entry.attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
   const failed = props.entry.failure !== undefined;
-  const editable =
-    props.canEdit &&
-    !props.isEditing &&
-    !inFlight &&
-    canEditOutboxMessage(failed ? "failed" : "queued", props.entry.dispatchAttempted);
+  const title =
+    queuedDisplayText(props.entry.text) ||
+    (props.entry.attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
   return (
     <View>
       <View
@@ -165,12 +149,7 @@ function OfflineQueuedRow(props: {
           color={failed ? theme.danger : theme.muted}
         />
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text
-            fontSize={14}
-            color={props.isEditing ? theme.muted : theme.foreground}
-            numberOfLines={2}
-            iosRenderer="label"
-          >
+          <Text fontSize={14} color={theme.foreground} numberOfLines={2} iosRenderer="label">
             {title}
           </Text>
           <Text
@@ -186,17 +165,10 @@ function OfflineQueuedRow(props: {
                 : m(msg("Queued offline"))}
           </Text>
         </View>
-        {props.isEditing ? (
-          <Text fontSize={11} color={theme.primaryText}>
-            {m(
-              msg({ context: "status badge on the queued message being edited" })`Editing`,
-            ).toUpperCase()}
-          </Text>
-        ) : null}
-        {editable ? (
+        {props.entry.attachments.length === 0 ? (
           <Pressable
             onPress={() => {
-              if (!props.busy && !inFlight) props.onEdit(props.entry);
+              if (!props.busy && !inFlight) props.onEditToComposer(props.entry);
             }}
             layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}
           >
@@ -246,11 +218,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const savingEdit = useQueuedRunEditSaving(target);
-  const offlineEditing = useAtomValue(offlineEditForThreadAtom(threadKey));
-  const savingOfflineEdit = useAtomValue(offlineEditSavingForThreadAtom(threadKey));
-  const anySavingEdit = savingEdit || savingOfflineEdit;
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
-  const [busyOfflineId, setBusyOfflineId] = useState<MessageId | null>(null);
+  const [busyOffline, setBusyOffline] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
@@ -274,42 +243,31 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [totalQueued]);
 
-  const editOffline = (entry: QueuedExistingMessage) => {
-    if (
-      editBlockedReason !== null ||
-      anySavingEdit ||
-      isQueuedRunEditSaving(target) ||
-      offlineEditing?.messageId === entry.messageId
-    ) {
-      return;
-    }
-    if (editing !== null) endQueuedRunEdit(target);
-    beginOfflineMessageEdit(threadKey, {
-      messageId: entry.messageId,
-      text: stripAttachmentOnlyBootstrapPrompt(entry.text),
-    });
+  const editOfflineToComposer = async (entry: QueuedExistingMessage) => {
+    if (busyOffline) return;
+    setBusyOffline(true);
+    const removed = await removeQueuedExistingMessage(entry.messageId).catch(() => null);
+    setBusyOffline(false);
+    if (!removed) return;
+    const key = composerDraftKey(target);
+    const text = stripAttachmentOnlyBootstrapPrompt(removed.text);
+    const cur = readComposerDraft(key).text;
+    setComposerDraftText(key, cur.trim().length > 0 ? `${text}\n\n${cur}` : text);
     uikit().dismissSheet();
   };
 
-  const retryOffline = async (messageId: MessageId) => {
-    if (busyOfflineId !== null) return;
-    setBusyOfflineId(messageId);
-    setFailure(null);
-    await retryQueuedExistingMessage(messageId);
-    setBusyOfflineId(null);
+  const retryOffline = async (id: MessageId) => {
+    if (busyOffline) return;
+    setBusyOffline(true);
+    await retryQueuedExistingMessage(id).catch(() => false);
+    setBusyOffline(false);
   };
 
-  const removeOffline = async (messageId: MessageId) => {
-    if (busyOfflineId !== null) return;
-    setBusyOfflineId(messageId);
-    setFailure(null);
-    const result = await removeQueuedExistingMessage(messageId);
-    setBusyOfflineId(null);
-    if (result === "sending") {
-      setFailure({ reason: mNow(msg("Message is already sending.")) });
-    } else if (result === "storage_error") {
-      setFailure({ reason: mNow(msg("Could not remove queued message.")) });
-    }
+  const removeOffline = async (id: MessageId) => {
+    if (busyOffline) return;
+    setBusyOffline(true);
+    await removeQueuedExistingMessage(id).catch(() => null);
+    setBusyOffline(false);
   };
 
   const act = async (runId: RunId, action: QueueAction) => {
@@ -318,8 +276,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null || anySavingEdit || isQueuedRunEditSaving(target)) return;
-      if (offlineEditing !== null) endOfflineMessageEdit(threadKey);
+      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -430,7 +387,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy &&
-          !anySavingEdit &&
+          !savingEdit &&
           !isEditing &&
           context?.guest === undefined &&
           editBlockedReason === null;
@@ -569,10 +526,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         <OfflineQueuedRow
           key={`offline:${entry.messageId}`}
           entry={entry}
-          busy={busyOfflineId !== null}
-          isEditing={offlineEditing?.messageId === entry.messageId}
-          canEdit={editBlockedReason === null && !anySavingEdit}
-          onEdit={(targetEntry) => editOffline(targetEntry)}
+          busy={busyOffline}
+          onEditToComposer={(e) => void editOfflineToComposer(e)}
           onRetry={(id) => void retryOffline(id)}
           onRemove={(id) => void removeOffline(id)}
         />

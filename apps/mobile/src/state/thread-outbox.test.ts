@@ -703,4 +703,95 @@ describe("thread outbox", () => {
       ),
     ).toBe(true);
   });
+
+  it("shared controller drains FIFO on reconnect, preserves unrelated thread identity, and caps upload concurrency", async () => {
+    const { createThreadOutboxController, runWithConcurrency } =
+      await import("@t3tools/client-runtime/state/thread-outbox");
+    const Atom = await import("effect/reactivity/Atom");
+    const AtomRegistry = await import("effect/reactivity/AtomRegistry");
+    const { scopedThreadKey } = await import("@t3tools/client-runtime/environment");
+
+    const registry = AtomRegistry.make();
+    const connected = Atom.make(false).pipe(Atom.keepAlive);
+    const envId = EnvironmentId.make("env-1");
+    const tA = ThreadId.make("t-a");
+    const tB = ThreadId.make("t-b");
+    const delivered: Array<string> = [];
+    const ctrl = createThreadOutboxController<{
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly commandId: CommandId;
+      readonly order?: number;
+      readonly createdAt: string;
+      readonly failure?: string;
+    }>({
+      registry,
+      labelPrefix: "test",
+      randomUUID: () => "u-1",
+      isSameMessage: (a, b) => a.messageId === b.messageId && a.failure === b.failure,
+      isEnvironmentConnected: (get) => get(connected),
+      canOperateEnvironment: () => true,
+      readShellStatus: () => "live",
+      readThreadExists: () => true,
+      removalSignal: () => new AbortController().signal,
+      persistUpsert: async (e) => e,
+      persistRemove: async () => undefined,
+      persistClearEnvironment: async () => undefined,
+      dispatch: async (e) => {
+        delivered.push(e.messageId);
+      },
+      formatFailure: () => "failed",
+      archivedFailure: () => "archived",
+    });
+    const stop = ctrl.start();
+    try {
+      await ctrl.enqueue({
+        environmentId: envId,
+        threadId: tA,
+        messageId: MessageId.make("m1"),
+        commandId: CommandId.make("c1"),
+        createdAt: "2026-12-29T10:00:00.000Z",
+      });
+      await ctrl.enqueue({
+        environmentId: envId,
+        threadId: tB,
+        messageId: MessageId.make("b1"),
+        commandId: CommandId.make("cb1"),
+        createdAt: "2026-12-29T10:00:00.000Z",
+      });
+      const refB = registry.get(
+        ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
+      );
+      await ctrl.enqueue({
+        environmentId: envId,
+        threadId: tA,
+        messageId: MessageId.make("m2"),
+        commandId: CommandId.make("c2"),
+        createdAt: "2026-12-29T10:00:00.000Z",
+      });
+      expect(
+        registry.get(
+          ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
+        ),
+      ).toBe(refB);
+      registry.set(connected, true);
+      await vi.waitFor(() => {
+        expect(delivered.filter((id) => id.startsWith("m"))).toEqual(["m1", "m2"]);
+      });
+      let active = 0;
+      let peak = 0;
+      const out = await runWithConcurrency([1, 2, 3, 4, 5, 6], 3, async (n) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await Promise.resolve();
+        active -= 1;
+        return n * 2;
+      });
+      expect(peak).toBeLessThanOrEqual(3);
+      expect(out).toEqual([2, 4, 6, 8, 10, 12]);
+    } finally {
+      stop();
+    }
+  });
 });

@@ -22,12 +22,9 @@ import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newThreadId } from "~/lib/utils";
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { ComposerSubmissionIntent } from "../../composer-logic";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
-  type ComposerThreadDraftState,
   type ComposerThreadTarget,
   terminalContextDedupKey,
   useComposerDraftStore,
@@ -72,34 +69,17 @@ import { formatInlineContextReference } from "@t3tools/client-runtime/composer-e
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
-export interface DeferredComposerSend {
-  readonly prompt: string;
-  readonly draft: ComposerThreadDraftState | null;
-  readonly dispatchMode: ComposerDispatchMode;
-  readonly submissionIntent: ComposerSubmissionIntent;
-  readonly composerDraftTarget: ComposerThreadTarget;
-}
-
 const draftSendStateByRouteKey = new Map<
   string,
   {
     readonly sendInFlight: { current: boolean };
-    readonly enqueueInFlight: { current: boolean };
-    readonly deferredSend: { current: DeferredComposerSend | null };
-    readonly deferredRunner: { current: (() => void) | null };
     readonly uncertainSubmissions: { current: Map<string, ThreadId> };
   }
 >();
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = {
-      sendInFlight: { current: false },
-      enqueueInFlight: { current: false },
-      deferredSend: { current: null },
-      deferredRunner: { current: null },
-      uncertainSubmissions: { current: new Map() },
-    };
+    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;
