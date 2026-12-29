@@ -1,7 +1,6 @@
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   INITIAL_TERMINAL_REPLAY_STATE,
-  MAX_TERMINAL_MODE_BYTES,
   retainTerminalSnapshotHistory,
   skipTerminalSnapshotContinuation,
   TERMINAL_SEQUENCE_GROUND,
@@ -488,29 +487,30 @@ export function withoutTerminalQueries(output: TerminalOutputState): TerminalOut
 }
 
 function replayOutput(output: TerminalOutputState) {
-  const text = output.chunks.map((chunk) => chunk.data).join("");
-  const { replayState } = output;
-  const modes = terminalModeSequence(replayState);
-  if (
-    replayState.sequenceState === TERMINAL_SEQUENCE_GROUND &&
-    modes.length + output.retainedBytes <= DEFAULT_MAX_TERMINAL_BUFFER_BYTES
-  ) {
-    return {
-      data: modes + text,
-      sequenceState: TERMINAL_SEQUENCE_GROUND,
-    };
-  }
-  // Native buffers also cap reset writes. A second cut can activate additional modes.
-  const budget =
-    output.retainedBytes + MAX_TERMINAL_MODE_BYTES > DEFAULT_MAX_TERMINAL_BUFFER_BYTES
-      ? DEFAULT_MAX_TERMINAL_BUFFER_BYTES - MAX_TERMINAL_MODE_BYTES
-      : DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
-  const retained = retainTerminalSnapshotHistory(text, budget, replayState);
-  return {
-    data: terminalModeSequence(terminalSnapshotState(retained)) + retained.history,
-    sequenceState: retained.historySequenceState ?? TERMINAL_SEQUENCE_GROUND,
-    modePrefix: retained.historyModePrefix,
+  let text = output.chunks.map((chunk) => chunk.data).join("");
+  let { replayState: state, retainedBytes: byteLength } = output;
+  const drop = (length: number, bytes: number) => {
+    state = terminalReplayStateAfter(state, text, 0, length);
+    text = text.slice(length);
+    byteLength -= bytes;
   };
+  for (;;) {
+    // A fresh emulator never entered the sequence that the cut went through.
+    const clipped = terminalSequenceEnd(state.sequenceState, text);
+    if (clipped > 0) drop(clipped, utf8ByteLengthFast(text.slice(0, clipped)));
+    const modes = terminalModeSequence(state);
+    // Native buffers cap a reset too, so the modes displace the oldest output they do not fit beside.
+    const overflow = modes.length + byteLength - DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
+    if (overflow <= 0 || text.length === 0) {
+      return {
+        data: modes + text,
+        sequenceState: state.sequenceState,
+        modePrefix: state.modePrefix,
+      };
+    }
+    const kept = trimOutputChunkStart({ startOffset: 0, data: text, byteLength }, overflow);
+    drop(kept.startOffset, byteLength - kept.byteLength);
+  }
 }
 
 /** Everything a fresh emulator replays, including input modes set before retained output. */

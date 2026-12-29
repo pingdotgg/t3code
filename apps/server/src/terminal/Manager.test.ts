@@ -8,11 +8,13 @@ import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
+  INITIAL_TERMINAL_REPLAY_STATE,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
   retainedTerminalHistory,
+  terminalReplayStateAfter,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
   type TerminalWriteInput,
@@ -385,6 +387,9 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
     "🚀",
     "\u001b[31m",
     "\u001b[0m",
+    "\u001b[?2004h",
+    "\u001b[?2004l",
+    "\u001b[?1002h",
     "\u001b]8;;url\u0007",
     "\u001b]0;",
     "\u001bP",
@@ -420,6 +425,13 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
         full += chunk;
         expected = retainedHistory(full, maxLines, maxBytes);
         expect(history.value()).toBe(expected);
+        // An attach restores the modes set by everything before its window.
+        const tail = history.tail(4);
+        const before = terminalReplayStateAfter(
+          INITIAL_TERMINAL_REPLAY_STATE,
+          full.slice(0, full.length - tail.history.length),
+        );
+        expect(tail.prefixState.modes).toEqual(before.modes);
       }
     }
   }

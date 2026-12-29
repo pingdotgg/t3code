@@ -1211,7 +1211,8 @@ interface TerminalHistoryChunk {
   data: string;
   byteLength: number;
   lineBreaks: number;
-  prefixState: TerminalReplayState;
+  /** The terminal's state before this chunk, once an attach has needed it. */
+  prefixState?: TerminalReplayState;
 }
 
 interface TerminalHistoryPersistenceCursor {
@@ -1237,9 +1238,8 @@ export class BoundedTerminalHistory {
   private lineBreaks = 0;
   // Reading the old string's tail on each append can force chunk concatenation.
   private lastCodeUnit: number | undefined;
-  // Each chunk starts with the preceding output's state, so an attach need only scan
-  // the discarded part of the first chunk in its window.
-  private endState = INITIAL_TERMINAL_REPLAY_STATE;
+  // The terminal's state at the first retained code unit, which is where a replay starts.
+  private startState = INITIAL_TERMINAL_REPLAY_STATE;
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
@@ -1257,7 +1257,7 @@ export class BoundedTerminalHistory {
     if (this.maxBytes <= 0 || this.maxLines <= 0) {
       const keepNewline = this.maxBytes > 0 && text.endsWith("\n");
       const end = keepNewline ? text.length - 1 : text.length;
-      this.clear(terminalReplayStateAfter(this.endState, text, 0, end));
+      this.clear(terminalReplayStateAfter(this.stateBefore(this.chunks.length), text, 0, end));
       if (keepNewline) this.appendChunk("\n");
       return;
     }
@@ -1280,7 +1280,6 @@ export class BoundedTerminalHistory {
       previous.data += text[0];
       previous.byteLength += 1;
       this.byteLength += 1;
-      this.endState = terminalReplayStateAfter(this.endState, text, 0, 1);
       this.lastCodeUnit = firstCode;
       offset = 1;
       this.trim();
@@ -1314,14 +1313,8 @@ export class BoundedTerminalHistory {
       previous.byteLength += byteLength;
       previous.lineBreaks += lineBreaks;
     } else {
-      this.chunks.push({
-        data,
-        byteLength,
-        lineBreaks,
-        prefixState: this.endState,
-      });
+      this.chunks.push({ data, byteLength, lineBreaks });
     }
-    this.endState = terminalReplayStateAfter(this.endState, data);
     this.byteLength += byteLength;
     this.lineBreaks += lineBreaks;
     this.lastCodeUnit = data.charCodeAt(data.length - 1);
@@ -1330,6 +1323,7 @@ export class BoundedTerminalHistory {
 
   private discardChunk(): void {
     const first = this.chunks[this.start]!;
+    this.startState = this.stateBefore(this.start + 1);
     this.byteLength -= first.byteLength;
     this.lineBreaks -= first.lineBreaks;
     this.chunks[this.start++] = undefined;
@@ -1341,7 +1335,7 @@ export class BoundedTerminalHistory {
       this.discardChunk();
       return;
     }
-    first.prefixState = terminalReplayStateAfter(first.prefixState, first.data, 0, offset);
+    this.startState = terminalReplayStateAfter(this.startState, first.data, 0, offset);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
     first.lineBreaks -= lineBreaks;
@@ -1390,10 +1384,12 @@ export class BoundedTerminalHistory {
       this.trimChunk(offset, bytes, lineBreaks);
     }
     // A cut inside a control sequence would replay the rest of it as text.
-    while (this.start < this.chunks.length) {
+    while (
+      this.startState.sequenceState !== TERMINAL_SEQUENCE_GROUND &&
+      this.start < this.chunks.length
+    ) {
       const first = this.chunks[this.start]!;
-      const { sequenceState } = first.prefixState;
-      if (sequenceState === TERMINAL_SEQUENCE_GROUND) break;
+      const { sequenceState } = this.startState;
       const dropped = first.data.slice(0, terminalSequenceEnd(sequenceState, first.data));
       this.trimChunk(dropped.length, Buffer.byteLength(dropped), countLineBreaks(dropped));
     }
@@ -1415,7 +1411,7 @@ export class BoundedTerminalHistory {
     this.byteLength = 0;
     this.lineBreaks = 0;
     this.lastCodeUnit = undefined;
-    this.endState = state;
+    this.startState = state;
     this.cachedValue = "";
   }
 
@@ -1464,8 +1460,21 @@ export class BoundedTerminalHistory {
     }
     return {
       history: firstKept === this.start ? this.value() : this.joinFrom(firstKept),
-      prefixState: this.chunks[firstKept]?.prefixState ?? this.endState,
+      prefixState: this.stateBefore(firstKept),
     };
+  }
+
+  /** Scans only what follows the nearest known state, so streaming output never waits for it. */
+  private stateBefore(end: number): TerminalReplayState {
+    let index = end;
+    while (index > this.start && this.chunks[index]?.prefixState === undefined) index -= 1;
+    let state = index > this.start ? this.chunks[index]!.prefixState! : this.startState;
+    for (; index < end; index += 1) {
+      state = terminalReplayStateAfter(state, this.chunks[index]!.data);
+      const next = this.chunks[index + 1];
+      if (next) next.prefixState = state;
+    }
+    return state;
   }
 
   value(): string {

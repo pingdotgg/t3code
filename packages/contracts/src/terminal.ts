@@ -59,7 +59,7 @@ function modeCommand(modes: TerminalModes, action: ModeAction): string {
 }
 
 // A fresh replay can set, save and reset bits, then select the active modes and reset groups.
-export const MAX_TERMINAL_MODE_BYTES = 5 * modeCommand(REPLAY_MODES, "h").length;
+const MAX_TERMINAL_MODE_BYTES = 5 * modeCommand(REPLAY_MODES, "h").length;
 
 function setModeBit(bits: TerminalModes, mode: TerminalMode, enabled: boolean) {
   if (bits.includes(mode) === enabled) return bits;
@@ -230,14 +230,9 @@ function nextTerminalSequenceState(
   return mode;
 }
 
-/** The final byte of the CSI at `escape` when only digits and separators precede it, or -1. */
-function plainCsiEnd(text: string, escape: number): number {
-  if (text.charCodeAt(escape + 1) !== 0x5b) return -1;
-  let index = escape + 2;
-  let unit = text.charCodeAt(index);
-  while (unit >= 0x30 && unit <= 0x3b) unit = text.charCodeAt(++index);
-  return unit >= 0x40 && unit <= 0x7e ? index : -1;
-}
+// The starts that can change a mode. A terminal ignores most C0 controls between these bytes.
+const MODE_SEQUENCE_START =
+  /\x1b[\0-\x17\x19\x1c-\x1f\x7f]*(?:[=>c]|\[[\0-\x17\x19\x1c-\x1f\x7f]*[?!])/g;
 
 /** Carry only the state needed before the next character, never discarded terminal text. */
 export function terminalReplayStateAfter(
@@ -250,14 +245,12 @@ export function terminalReplayStateAfter(
   if (end < text.length) text = text.slice(0, end);
   for (let index = start; index < end; index += 1) {
     if (sequenceState === TERMINAL_SEQUENCE_GROUND) {
-      index = text.indexOf("\u001b", index);
-      if (index < 0) break;
-      // Colors and cursor moves dominate live output and cannot change a mode.
-      const plainEnd = plainCsiEnd(text, index);
-      if (plainEnd >= 0) {
-        index = plainEnd;
-        continue;
-      }
+      // ESC restarts the parser from every state, so between mode changes only the last
+      // one matters, for a sequence that `text` leaves unfinished.
+      MODE_SEQUENCE_START.lastIndex = index;
+      const next = MODE_SEQUENCE_START.exec(text)?.index ?? text.lastIndexOf("\u001b");
+      if (next < index) break;
+      index = next;
     }
     const unit = text.charCodeAt(index);
     const previous = sequenceState;

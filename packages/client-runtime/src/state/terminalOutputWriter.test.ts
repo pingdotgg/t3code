@@ -60,3 +60,27 @@ it("restores evicted input modes for a remounted view and a rebuilt native termi
   expect(data.length).toBeLessThanOrEqual(DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
   expect(writer.replay()).toBe(data);
 });
+
+it("replays the first retained row after a cut through a color sequence", async () => {
+  const chunk = 16 * 1024;
+  const row = "JOB1234";
+  const bytes = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
+  for (const setModes of ["", "\u001b[?1049h\u001b[?1002h\u001b[?2004h"]) {
+    // The cut leaves the color's final byte, then resets the restored modes can displace.
+    const resets = setModes === "" ? "" : "\u001b[0m".repeat(16);
+    const retained = `m${resets}${row}`.padEnd(bytes, "x");
+    const output = `${setModes}\u001b[31${retained}`;
+    let state = EMPTY_TERMINAL_BUFFER_STATE;
+    for (let start = 0; start < output.length; start += chunk) {
+      state = append(state, output.slice(start, start + chunk));
+    }
+    expect(state.output.retainedBytes).toBe(bytes);
+
+    const write = vi.fn(async (_data: string, _reset: boolean) => {});
+    await createTerminalOutputWriter(write).write(state.output);
+    const [data] = write.mock.calls[0]!;
+    expect(data.length).toBeLessThanOrEqual(bytes);
+    expect(data.endsWith(retained.slice(retained.indexOf(row)))).toBe(true);
+    if (setModes === "") expect(data).toBe(retained.slice(1));
+  }
+});
