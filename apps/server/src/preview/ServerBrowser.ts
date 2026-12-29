@@ -3805,7 +3805,10 @@ const make = Effect.gen(function* () {
         }
         const command = editingCommand(key, modifiers);
         const copying =
-          !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
+          !tab.desktop &&
+          (command?.commands[0] === "copy" ||
+            command?.commands[0] === "cut" ||
+            (key === "Delete" && modifiers === 8));
 
         // Copy keys get disjoint millisecond windows so each frame's copy belongs to one key.
         if (copying)
