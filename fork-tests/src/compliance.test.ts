@@ -26,6 +26,7 @@ let root: CloudUser;
 let owner: CloudUser;
 let outsider: CloudUser;
 let environmentId: string;
+let teamId: string;
 let siem: WebhookReceiver;
 beforeAll(async () => {
   [instance, siem] = await Promise.all([
@@ -35,6 +36,8 @@ beforeAll(async () => {
   root = instance.root;
   owner = await instance.cloud.signUp("Olive");
   outsider = await instance.cloud.signUp("Oscar");
+  const team = owner.api("POST", `/v1/admin/orgs/${owner.orgId}/teams`, { name: "Web" });
+  teamId = (await done(team)).json.id;
   const machine = makeMachine(undefined, "http://127.0.0.1:8080");
   environmentId = machine.environmentId;
   await instance.cloud.link(owner, machine);
@@ -77,7 +80,7 @@ HttpApi.reflect(CabriCodeAdminApi, {
   },
 });
 const pathFor = (path: string, orgId: string) =>
-  `${path.replace(":orgId", orgId).replaceAll(/:\w+/gu, environmentId)}${path.endsWith("/export") ? "?format=csv" : ""}`;
+  `${path.replace(":orgId", orgId).replace(":teamId", teamId).replaceAll(/:\w+/gu, environmentId)}${path.endsWith("/export") ? "?format=csv" : ""}`;
 
 describe("a compliance token", () => {
   it("reads what its scopes say, and nothing else in the whole admin API", async () => {
@@ -115,7 +118,7 @@ describe("a compliance token", () => {
         );
       }
     }
-    expect(read).toBe(6);
+    expect(read).toBe(8);
     expect(
       await instance.rows(
         `select count(*) from cabricode_audit_logs where action not like 'session%'`,
@@ -135,6 +138,8 @@ describe("a compliance token", () => {
       `environments?orgId=${outsider.orgId}`,
       `orgs/${outsider.orgId}/members`,
       `orgs/${outsider.orgId}/policy`,
+      `orgs/${outsider.orgId}/teams`,
+      `orgs/${outsider.orgId}/teams/${teamId}/members`,
     ]) {
       expect(await mine.status(path), path).toBe(404);
     }

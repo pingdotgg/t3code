@@ -1,0 +1,459 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "77f78266-ca22-488e-aadc-d12471503ea5",
+  "prevIds": ["c9617c2a-ba65-4724-ae49-8c0a7d4e9651"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_team_members"],
+      "writes": [
+        "s|tbl|public.cabricode_team_members",
+        "n|tbl|public.cabricode_team_members",
+        "e|tbl|public.cabricode_team_members",
+        "n|rel|public.cabricode_team_members",
+        "n|type|public.cabricode_team_members",
+        "n|rel|public.cabricode_team_members_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_teams"],
+      "writes": [
+        "s|tbl|public.cabricode_teams",
+        "n|tbl|public.cabricode_teams",
+        "e|tbl|public.cabricode_teams",
+        "n|rel|public.cabricode_teams",
+        "n|type|public.cabricode_teams",
+        "n|rel|public.cabricode_teams_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_team_members",
+        "cabricode_team_members_user"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_team_members_user",
+        "n|idx|public.cabricode_team_members_user",
+        "e|idx|public.cabricode_team_members_user",
+        "n|rel|public.cabricode_team_members_user"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_team_members",
+        "n|sch|public",
+        "n|col|public.cabricode_team_members.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "cabricode_teams", "cabricode_teams_org_slug_uidx"],
+      "writes": [
+        "s|idx|public.cabricode_teams_org_slug_uidx",
+        "n|idx|public.cabricode_teams_org_slug_uidx",
+        "e|idx|public.cabricode_teams_org_slug_uidx",
+        "n|rel|public.cabricode_teams_org_slug_uidx"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_teams",
+        "n|sch|public",
+        "n|col|public.cabricode_teams.org_id",
+        "n|col|public.cabricode_teams.slug"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_team_members"],
+      "writes": [
+        "s|fk|public.cabricode_team_members.cabricode_team_members_team_id_cabricode_teams_id_fkey",
+        "n|fk|public.cabricode_team_members.cabricode_team_members_team_id_cabricode_teams_id_fkey",
+        "e|fk|public.cabricode_team_members.cabricode_team_members_team_id_cabricode_teams_id_fkey",
+        "n|con|public.cabricode_team_members.cabricode_team_members_team_id_cabricode_teams_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_team_members",
+        "n|sch|public",
+        "n|tbl|public.cabricode_teams",
+        "n|sch|public",
+        "n|col|public.cabricode_team_members.team_id",
+        "n|col|public.cabricode_teams.id",
+        "e|uniqueness|public.cabricode_teams.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_team_members"],
+      "writes": [
+        "s|fk|public.cabricode_team_members.cabricode_team_members_user_id_user_id_fkey",
+        "n|fk|public.cabricode_team_members.cabricode_team_members_user_id_user_id_fkey",
+        "e|fk|public.cabricode_team_members.cabricode_team_members_user_id_user_id_fkey",
+        "n|con|public.cabricode_team_members.cabricode_team_members_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_team_members",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_team_members.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_teams"],
+      "writes": [
+        "s|fk|public.cabricode_teams.cabricode_teams_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_teams.cabricode_teams_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_teams.cabricode_teams_org_id_organization_id_fkey",
+        "n|con|public.cabricode_teams.cabricode_teams_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_teams",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_teams.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_team_members",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_teams",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "team_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "role",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'member'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "slug",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "description",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "cabricode_team_members_user",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "cabricode_teams_org_slug_uidx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "slug",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "cabricode_team_members_team_id_cabricode_teams_id_fkey",
+        "nameExplicit": false,
+        "columns": ["team_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_teams",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "cabricode_team_members_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "cabricode_teams_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "cabricode_team_members_pkey",
+        "columns": ["team_id", "user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_teams",
+        "name": "cabricode_teams_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_team_members",
+        "name": "cabricode_team_members_role",
+        "value": "\"role\" in ('lead', 'member')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

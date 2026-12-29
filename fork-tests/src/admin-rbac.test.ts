@@ -118,6 +118,7 @@ afterAll(() => Promise.all([cloud.stop(), idp.stop()]));
 interface Target {
   readonly orgId: string;
   readonly memberId: string;
+  readonly teamId: string;
   readonly invitationId: string;
   readonly environmentId: string;
   readonly grantId: string;
@@ -167,6 +168,17 @@ const ISSUE_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates/:templateId": undefined,
 };
 const POLICY = { schemaVersion: 1, organization: "Mine", limits: { webhookTasks: false } };
+/** `:userId` is in the org and not in the team, and in the end nobody and nothing is left of it. */
+const TEAM_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/teams": undefined,
+  "POST /v1/admin/orgs/:orgId/teams": { name: "Mine" },
+  "PATCH /v1/admin/orgs/:orgId/teams/:teamId": { name: "Also mine" },
+  "GET /v1/admin/orgs/:orgId/teams/:teamId/members": undefined,
+  "POST /v1/admin/orgs/:orgId/teams/:teamId/members": { userId: ":userId" },
+  "PATCH /v1/admin/orgs/:orgId/teams/:teamId/members/:userId": { role: "lead" },
+  "DELETE /v1/admin/orgs/:orgId/teams/:teamId/members/:userId": undefined,
+  "DELETE /v1/admin/orgs/:orgId/teams/:teamId": undefined,
+};
 /** `:keyId` is retiring, and publishing comes before what needs a policy. */
 const POLICY_ROUTES: Record<string, object | undefined> = {
   "GET /v1/admin/orgs/:orgId/policy": undefined,
@@ -217,6 +229,7 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/orgs/:orgId/environments/:environmentId/grants/:grantId": undefined,
   "DELETE /v1/admin/environments/:environmentId": undefined,
   "DELETE /v1/admin/shared-threads/:snapshotId": undefined,
+  ...TEAM_ROUTES,
   ...ISSUE_ROUTES,
   ...POLICY_ROUTES,
   ...INTEGRATION_ROUTES,
@@ -269,7 +282,13 @@ const statusesOf = async (
     const path = template
       .replace("scim-tokens/:tokenId", "scim-tokens/:scimTokenId")
       .replace(/:(\w+)/gu, (_, name) => target[name as keyof Target]);
-    const sent = body && JSON.parse(JSON.stringify(body).replaceAll(":orgId", () => target.orgId));
+    const sent =
+      body &&
+      JSON.parse(
+        JSON.stringify(body).replaceAll(/":(\w+)"/gu, (_, name) =>
+          JSON.stringify(target[name as keyof Target]),
+        ),
+      );
     statuses[route] = (await by(method, path, sent)).status;
   }
   return statuses;
@@ -291,6 +310,10 @@ const newScope = async (by: CloudUser, orgId: string) => {
   );
   return { scopeKey, labelId: label.json.id, templateId: template.json.id };
 };
+let teams = 0;
+const newTeam = async (by: CloudUser, orgId: string): Promise<string> =>
+  (await done(by.api("POST", `/v1/admin/orgs/${orgId}/teams`, { name: `Team ${++teams}` }))).json
+    .id;
 let providers = 0;
 const newProvider = async () => {
   const providerId = `acme-${++providers}`;
@@ -351,6 +374,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     orgId,
     snapshotId: shared.json.snapshot.id,
     memberId: await memberId(orgId, someone),
+    teamId: await newTeam(by, orgId),
     invitationId: invited.json.invitation.id,
     environmentId: machine.environmentId,
     grantId: granted.json.id,
@@ -365,6 +389,8 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
 const stateOf = async ({ orgId, userId }: Target) => ({
   settings: await rows(`select * from cabricode_org_settings where org_id = '${orgId}'`),
   members: await rows(`select * from member where organization_id = '${orgId}' order by id`),
+  teams: await rows(`select * from cabricode_teams where org_id = '${orgId}' order by id`),
+  teamMembers: await rows("select * from cabricode_team_members order by team_id, user_id"),
   invitations: await rows(
     `select * from invitation where organization_id = '${orgId}' order by id`,
   ),
@@ -499,6 +525,7 @@ describe("the admin API", () => {
         ]);
       }
       expect((await read(`${org}/members`)).members).toHaveLength(4);
+      expect((await read(`${org}/teams`)).teams).toMatchObject([{ id: ours.teamId }]);
       expect((await read(`${org}/invitations`)).invitations).toMatchObject([
         { id: ours.invitationId },
       ]);
@@ -515,9 +542,9 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
-        /:orgId\/.*:(memberId|invitationId|environmentId|scopeKey|keyId)/u.test(route),
+        /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId)/u.test(route),
       );
-      expect(byChildId).toHaveLength(16);
+      expect(byChildId).toHaveLength(22);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
       );
@@ -532,7 +559,7 @@ describe("the admin API", () => {
     expect(await stateOf(ours)).toEqual(ourState);
   });
 
-  it("lets an org's managers set up its issues, policy and integrations, and a superadmin run the instance", async () => {
+  it("lets an org's managers set up its teams, issues, policy and integrations, and a superadmin run the instance", async () => {
     const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
       Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
         ([, status]) => status >= 300,
@@ -540,18 +567,27 @@ describe("the admin API", () => {
     for (const who of [owner, admin, root]) {
       const target = {
         ...ours,
+        teamId: await newTeam(who, ours.orgId),
         ...(await newScope(who, ours.orgId)),
         keyId: await newRetiringKey(who, ours.orgId),
         ...(await newIntegrations(who, ours.orgId)),
       };
-      const routes = { ...ISSUE_ROUTES, ...POLICY_ROUTES, ...INTEGRATION_ROUTES };
+      const routes = {
+        ...TEAM_ROUTES,
+        ...ISSUE_ROUTES,
+        ...POLICY_ROUTES,
+        ...INTEGRATION_ROUTES,
+      };
       // Past the role check: this cloud has no https address, which managed-policy.test.ts gives it.
       expect(await refusals(who, routes, target), who.email).toEqual([
         ["GET /v1/admin/orgs/:orgId/policy/bootstrap", 409],
       ]);
       const own = `where org_id = '${ours.orgId}' and key`;
       expect(await rows(`select name from cabricode_issue_scopes ${own} = 'MINE'`)).toHaveLength(1);
-      // The next one makes it again.
+      // The next one makes them again.
+      await cloud.db.execute(
+        `delete from cabricode_teams where org_id = '${ours.orgId}' and slug = 'mine'`,
+      );
       await cloud.db.execute(
         `delete from cabricode_issue_scopes ${own} in ('MINE', '${target.scopeKey}')`,
       );
@@ -918,7 +954,10 @@ describe("a grant", () => {
     expect((await give(owner, "user", outsider.id)).status).toBe(404);
     expect((await give(owner, "user", NOBODY)).status).toBe(404);
     expect((await give(owner, "role", "stranger")).status).toBe(400);
-    expect((await give(owner, "team", "everyone")).status).toBe(400);
+    expect((await give(owner, "group", "everyone")).status).toBe(400);
+    for (const id of ["everyone", NOBODY]) {
+      expect((await give(owner, "team", id)).status).toBe(404);
+    }
     expect(await activeGrants(outsider.id)).toEqual([]);
 
     // The outsider is an owner of their own org, not of this one.

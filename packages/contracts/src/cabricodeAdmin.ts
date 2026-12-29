@@ -288,6 +288,65 @@ export const CabriCodeAdminInvitationCreated = Schema.Struct({
 });
 export type CabriCodeAdminInvitationCreated = typeof CabriCodeAdminInvitationCreated.Type;
 
+// Teams
+
+/** Says who to ask. Neither role lets anyone manage the team or reach more than the other. */
+export const CabriCodeTeamRole = Schema.Literals(["lead", "member"]);
+export type CabriCodeTeamRole = typeof CabriCodeTeamRole.Type;
+
+const TeamDescription = Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(500)));
+
+export const CabriCodeAdminTeam = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+  name: Schema.String,
+  /** Unique in the org. */
+  slug: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  memberCount: NonNegativeInt,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminTeam = typeof CabriCodeAdminTeam.Type;
+
+export const CabriCodeAdminTeamCreateInput = Schema.Struct({
+  name: ShortName,
+  /** Stored in kebab case: `Web Platform` becomes `web-platform`. Absent, the name makes it. */
+  slug: Schema.optional(ShortName),
+  description: Schema.optional(TeamDescription),
+});
+export type CabriCodeAdminTeamCreateInput = typeof CabriCodeAdminTeamCreateInput.Type;
+
+/** What is left out stays as it is, so another name keeps the slug. */
+export const CabriCodeAdminTeamUpdateInput = Schema.Struct({
+  name: Schema.optional(ShortName),
+  slug: Schema.optional(ShortName),
+  description: Schema.optional(TeamDescription),
+});
+export type CabriCodeAdminTeamUpdateInput = typeof CabriCodeAdminTeamUpdateInput.Type;
+
+export const CabriCodeAdminTeamMember = Schema.Struct({
+  userId: TrimmedNonEmptyString,
+  email: Schema.String,
+  name: Schema.String,
+  banned: Schema.Boolean,
+  orgRole: CabriCodeOrgRole,
+  role: CabriCodeTeamRole,
+  addedAt: IsoDateTime,
+});
+export type CabriCodeAdminTeamMember = typeof CabriCodeAdminTeamMember.Type;
+
+/** Only someone who is in the org already. */
+export const CabriCodeAdminTeamMemberAddInput = Schema.Struct({
+  userId: TrimmedNonEmptyString,
+  /** `member` when absent. */
+  role: Schema.optional(CabriCodeTeamRole),
+});
+export type CabriCodeAdminTeamMemberAddInput = typeof CabriCodeAdminTeamMemberAddInput.Type;
+
+export const CabriCodeAdminTeamMemberUpdateInput = Schema.Struct({ role: CabriCodeTeamRole });
+export type CabriCodeAdminTeamMemberUpdateInput = typeof CabriCodeAdminTeamMemberUpdateInput.Type;
+
 // Users
 
 export const CabriCodeAdminUser = Schema.Struct({
@@ -674,10 +733,13 @@ export type CabriCodeAdminEnvironmentQuery = typeof CabriCodeAdminEnvironmentQue
 const UserSubject = { subjectType: Schema.Literal("user"), subjectId: TrimmedNonEmptyString };
 /** Everyone who holds exactly this role in the org. */
 const RoleSubject = { subjectType: Schema.Literal("role"), subjectId: CabriCodeOrgRole };
+/** Everyone who is in this team at the time. */
+const TeamSubject = { subjectType: Schema.Literal("team"), subjectId: TrimmedNonEmptyString };
 
 export const CabriCodeGrantSubject = Schema.Union([
   Schema.Struct(UserSubject),
   Schema.Struct(RoleSubject),
+  Schema.Struct(TeamSubject),
 ]);
 export type CabriCodeGrantSubject = typeof CabriCodeGrantSubject.Type;
 
@@ -696,6 +758,8 @@ const GrantFields = {
 export const CabriCodeEnvironmentGrant = Schema.Union([
   Schema.Struct({ ...GrantFields, ...UserSubject }),
   Schema.Struct({ ...GrantFields, ...RoleSubject }),
+  /** With the team's name, which whoever only linked the machine cannot look up. */
+  Schema.Struct({ ...GrantFields, ...TeamSubject, subjectLabel: Schema.String }),
 ]);
 export type CabriCodeEnvironmentGrant = typeof CabriCodeEnvironmentGrant.Type;
 
@@ -709,6 +773,7 @@ const GrantTerms = {
 export const CabriCodeEnvironmentGrantCreateInput = Schema.Union([
   Schema.Struct({ ...UserSubject, ...GrantTerms }),
   Schema.Struct({ ...RoleSubject, ...GrantTerms }),
+  Schema.Struct({ ...TeamSubject, ...GrantTerms }),
 ]);
 export type CabriCodeEnvironmentGrantCreateInput = typeof CabriCodeEnvironmentGrantCreateInput.Type;
 
@@ -894,6 +959,8 @@ export type CabriCodeScimTokenCreateInput = typeof CabriCodeScimTokenCreateInput
 
 const OrgParams = { orgId: CabriCodeOrgId };
 const MemberParams = { ...OrgParams, memberId: TrimmedNonEmptyString };
+const TeamParams = { ...OrgParams, teamId: TrimmedNonEmptyString };
+const TeamMemberParams = { ...TeamParams, userId: TrimmedNonEmptyString };
 const InvitationParams = { ...OrgParams, invitationId: TrimmedNonEmptyString };
 const UserParams = { userId: TrimmedNonEmptyString };
 const GrantsParams = { ...OrgParams, environmentId: EnvironmentId };
@@ -992,6 +1059,63 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
     HttpApiEndpoint.get("listMembers", "/v1/admin/orgs/:orgId/members", {
       params: OrgParams,
       success: Schema.Struct({ members: Schema.Array(CabriCodeAdminMember) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "members:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
+const TeamsGroup = HttpApiGroup.make("teams")
+  .add(
+    // Conflicts are a suspended org, a slug that is taken, or someone who is in the team already.
+    HttpApiEndpoint.post("create", "/v1/admin/orgs/:orgId/teams", {
+      params: OrgParams,
+      payload: CabriCodeAdminTeamCreateInput,
+      success: CabriCodeAdminTeam,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("update", "/v1/admin/orgs/:orgId/teams/:teamId", {
+      params: TeamParams,
+      payload: CabriCodeAdminTeamUpdateInput,
+      success: CabriCodeAdminTeam,
+      error: GuardedErrors,
+    }),
+    // Also revokes the grants to the team.
+    HttpApiEndpoint.delete("delete", "/v1/admin/orgs/:orgId/teams/:teamId", {
+      params: TeamParams,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.post("addMember", "/v1/admin/orgs/:orgId/teams/:teamId/members", {
+      params: TeamParams,
+      payload: CabriCodeAdminTeamMemberAddInput,
+      success: CabriCodeAdminTeamMember,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("setMemberRole", "/v1/admin/orgs/:orgId/teams/:teamId/members/:userId", {
+      params: TeamMemberParams,
+      payload: CabriCodeAdminTeamMemberUpdateInput,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("removeMember", "/v1/admin/orgs/:orgId/teams/:teamId/members/:userId", {
+      params: TeamMemberParams,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/orgs/:orgId/teams", {
+      params: OrgParams,
+      success: Schema.Struct({ teams: Schema.Array(CabriCodeAdminTeam) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "members:read")
+      .middleware(CabriCodeAdminReadAuth),
+    HttpApiEndpoint.get("listMembers", "/v1/admin/orgs/:orgId/teams/:teamId/members", {
+      params: TeamParams,
+      success: Schema.Struct({ members: Schema.Array(CabriCodeAdminTeamMember) }),
       error: Errors,
     })
       .annotate(CabriCodeAdminTokenAccess, "members:read")
@@ -1374,6 +1498,7 @@ const OrgPolicyGroup = HttpApiGroup.make("orgPolicy")
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
+  TeamsGroup,
   UsersGroup,
   EnvironmentsGroup,
   GrantsGroup,

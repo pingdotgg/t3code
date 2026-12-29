@@ -12,6 +12,7 @@ import * as IssueAdminService from "../admin/IssueAdminService.ts";
 import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
 import * as ScimAdminService from "../admin/ScimAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
+import * as TeamAdminService from "../admin/TeamAdminService.ts";
 import * as WebhookService from "../admin/WebhookService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
@@ -91,6 +92,41 @@ const layerOrganizations = HttpApiBuilder.group(
       )
       .handle("cancelInvitation", ({ params }) =>
         asAdmin((caller) => admin.cancelInvitation(caller, params)),
+      );
+  }),
+);
+
+const layerTeams = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "teams",
+  Effect.fnUntraced(function* (handlers) {
+    const teams = yield* TeamAdminService.TeamAdminService;
+    return handlers
+      .handle("list", ({ params }) =>
+        asAdmin((caller) =>
+          teams.list(caller, params.orgId).pipe(Effect.map((found) => ({ teams: found }))),
+        ),
+      )
+      .handle("create", ({ params, payload }) =>
+        asAdmin((caller) => teams.create(caller, params.orgId, payload)),
+      )
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => teams.update(caller, params, payload)),
+      )
+      .handle("delete", ({ params }) => asAdmin((caller) => teams.delete(caller, params)))
+      .handle("listMembers", ({ params }) =>
+        asAdmin((caller) =>
+          teams.listMembers(caller, params).pipe(Effect.map((members) => ({ members }))),
+        ),
+      )
+      .handle("addMember", ({ params, payload }) =>
+        asAdmin((caller) => teams.addMember(caller, params, payload)),
+      )
+      .handle("setMemberRole", ({ params, payload }) =>
+        asAdmin((caller) => teams.setMemberRole(caller, params, payload.role)),
+      )
+      .handle("removeMember", ({ params }) =>
+        asAdmin((caller) => teams.removeMember(caller, params)),
       );
   }),
 );
@@ -333,6 +369,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
     layerOrganizations,
+    layerTeams,
     layerUsers,
     layerEnvironments,
     layerGrants,

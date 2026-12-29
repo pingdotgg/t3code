@@ -8,7 +8,13 @@ import { type CloudDatabase, utcNow } from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import { invitation, member, user } from "../persistence/auth-schema.ts";
-import { environmentGrants, scimGroupMembers, scimGroups } from "../persistence/schema.ts";
+import {
+  environmentGrants,
+  scimGroupMembers,
+  scimGroups,
+  teamMembers,
+  teams,
+} from "../persistence/schema.ts";
 import { type AuditHeaders, recordAudit } from "./audit.ts";
 import { deleteCredentials } from "./credentials.ts";
 import { highestOrgRole, holdsRole, isActiveUser, resetActiveOrg } from "./organizations.ts";
@@ -199,6 +205,17 @@ export const endMembership = async (
         inArray(
           scimGroupMembers.groupId,
           tx.select({ id: scimGroups.id }).from(scimGroups).where(eq(scimGroups.orgId, orgId)),
+        ),
+      ),
+    );
+  await tx
+    .delete(teamMembers)
+    .where(
+      and(
+        eq(teamMembers.userId, userId),
+        inArray(
+          teamMembers.teamId,
+          tx.select({ id: teams.id }).from(teams).where(eq(teams.orgId, orgId)),
         ),
       ),
     );
