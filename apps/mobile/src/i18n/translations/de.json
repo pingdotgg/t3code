@@ -8455,5 +8455,7 @@
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
   "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
   "4d7bc9ca9dd38e28": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, „In Arbeit“, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
-  "8ede16c9decdd640": "Zeigt sie im Abschnitt „In Arbeit“."
+  "8ede16c9decdd640": "Zeigt sie im Abschnitt „In Arbeit“.",
+  "a0d9305f48cb10ab": "Arbeitszähler nach den Threads",
+  "c3c9f072968408b3": "Zeigt nach den Threads eines geöffneten Ordners statt unter seinem Namen, wie viele davon arbeiten."
 }

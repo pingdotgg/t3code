@@ -8315,5 +8315,7 @@
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
   "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
   "4d7bc9ca9dd38e28": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils en cours, reportés et clos restent sous les dossiers.",
-  "8ede16c9decdd640": "Les affiche dans la section En cours."
+  "8ede16c9decdd640": "Les affiche dans la section En cours.",
+  "a0d9305f48cb10ab": "Compteur en cours après les fils",
+  "c3c9f072968408b3": "Affiche le nombre de fils en cours d’un dossier ouvert après ses fils plutôt que sous son nom."
 }

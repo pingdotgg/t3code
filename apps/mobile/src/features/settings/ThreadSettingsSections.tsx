@@ -73,6 +73,17 @@ export function SettingsLabsRouteScreen() {
                 void savePreferences({ boringSidebarEnabled: value });
               }}
             />
+            {boringSidebarEnabled ? (
+              <SettingsSwitchRow
+                icon="circle.dashed"
+                label={gt`Working count after threads`}
+                subtitle={gt`Show how many of an open folder's threads are working after its threads instead of under its name.`}
+                value={preferences.value.boringSidebarWorkingAtEnd === true}
+                onValueChange={(value) =>
+                  void savePreferences({ boringSidebarWorkingAtEnd: value })
+                }
+              />
+            ) : null}
             <SettingsSwitchRow
               icon="paintbrush"
               label={gt`Group color background`}

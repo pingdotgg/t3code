@@ -919,6 +919,7 @@ function ChatsContent() {
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
+  const workingAtFolderEnd = preferences.boringSidebarWorkingAtEnd;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
   const { projectFolders, folderScopeByKey } = useMemo(() => {
@@ -1109,6 +1110,7 @@ function ChatsContent() {
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
+        workingAtFolderEnd,
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -1127,6 +1129,7 @@ function ChatsContent() {
     [
       layout,
       pendingTasks,
+      workingAtFolderEnd,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,

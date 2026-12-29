@@ -994,6 +994,7 @@ function spliceProjectFolderListItems<Item>(
   activeEnd: number,
   folders: ReadonlyArray<ThreadListProjectFolder>,
   shelfDisabled: boolean,
+  workingAtFolderEnd: boolean,
 ): Array<Item | ThreadListProjectFolderRowItem> {
   const out: Array<Item | ThreadListProjectFolderRowItem> = threadItems.slice(
     0,
@@ -1010,15 +1011,20 @@ function spliceProjectFolderListItems<Item>(
       workingCount: folder.workingCount,
       disabled: shelfDisabled,
     });
-    if (!folder.collapsed && folder.workingCount > 0) {
-      out.push({
-        type: "list-project-folder-working",
-        key: `list-project-folder-working:${folder.key}`,
-        folderKey: folder.key,
-        count: folder.workingCount,
-      });
-    }
+    const workingRows: ReadonlyArray<ThreadListProjectFolderWorkingListItem> =
+      !folder.collapsed && folder.workingCount > 0
+        ? [
+            {
+              type: "list-project-folder-working",
+              key: `list-project-folder-working:${folder.key}`,
+              folderKey: folder.key,
+              count: folder.workingCount,
+            },
+          ]
+        : [];
+    if (!workingAtFolderEnd) out.push(...workingRows);
     out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
+    if (workingAtFolderEnd) out.push(...workingRows);
     if ((!folder.collapsed && folder.hiddenCount > 0) || folder.canShowLess) {
       out.push({
         type: "list-project-folder-more",
@@ -1240,6 +1246,8 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<P>;
   readonly projectFolders?: ThreadListLayout["projectFolders"];
+  /** Puts an open folder's Working count after its threads instead of under its name. */
+  readonly workingAtFolderEnd?: boolean;
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
@@ -1337,9 +1345,13 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
     ...(folders != null
       ? [
           ...section(0, pinnedEnd, ["pinned"]),
-          ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
-            pinnedEnd,
-          ),
+          ...spliceProjectFolderListItems(
+            threadItems,
+            activeEnd,
+            folders,
+            shelfDisabled,
+            input.workingAtFolderEnd === true,
+          ).slice(pinnedEnd),
         ]
       : section(0, activeEnd, ["pinned", "active"])),
   ];

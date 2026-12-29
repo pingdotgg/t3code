@@ -8935,5 +8935,7 @@
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
   "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
   "4d7bc9ca9dd38e28": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Działające, Uśpione i Dokończone pod folderami.",
-  "8ede16c9decdd640": "Pokazuje je w sekcji Działające."
+  "8ede16c9decdd640": "Pokazuje je w sekcji Działające.",
+  "a0d9305f48cb10ab": "Liczba pracujących pod wątkami",
+  "c3c9f072968408b3": "Pokazuje, ile wątków otwartego folderu pracuje, pod jego wątkami zamiast pod jego nazwą."
 }

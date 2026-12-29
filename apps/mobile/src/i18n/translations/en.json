@@ -7803,5 +7803,7 @@
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
   "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
   "4d7bc9ca9dd38e28": "Group sidebar threads into project folders. Pinned threads stay on top, and Working, Snoozed and Settled stay below the folders.",
-  "8ede16c9decdd640": "Shows them in the Working section."
+  "8ede16c9decdd640": "Shows them in the Working section.",
+  "a0d9305f48cb10ab": "Working count after threads",
+  "c3c9f072968408b3": "Show how many of an open folder's threads are working after its threads instead of under its name."
 }
