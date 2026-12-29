@@ -151,10 +151,10 @@ it.each([
     },
   ],
   [
-    "symlink",
+    "dangling symlink",
     async () => {
       await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.symlink(bundle, installedPath());
+      await NodeFSP.symlink(NodePath.join(dataHome, "missing-bundle"), installedPath());
     },
   ],
 ] as const)("refuses non-directory extension targets (%s)", async (_label, prepare) => {
@@ -170,6 +170,49 @@ it.each([
   await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(state.message);
   setup.close();
 });
+
+it.each([
+  [
+    "symlinked directory",
+    async () => {
+      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
+      await NodeFSP.symlink(bundle, installedPath());
+    },
+    true,
+  ],
+  [
+    "directory with symlinked files",
+    async () => {
+      await NodeFSP.mkdir(installedPath(), { recursive: true });
+      for (const file of GNOME_CAPTURE_FILES) {
+        await NodeFSP.symlink(NodePath.join(bundle, file), NodePath.join(installedPath(), file));
+      }
+    },
+    false,
+  ],
+] as const)(
+  "follows valid symlinks when checking and enabling (%s)",
+  async (_label, prepare, refusesInstall) => {
+    await prepare();
+    const enabledFixture = fixture({ state: 1, version: 3 });
+    expect((await enabledFixture.setup.state()).status).toBe("enabled");
+    enabledFixture.setup.close();
+
+    const disabledFixture = fixture({ state: 2, version: 3 });
+    expect((await disabledFixture.setup.state()).status).toBe("disabled");
+    await disabledFixture.setup.perform("enable-extension");
+    expect(disabledFixture.call).toHaveBeenCalledWith(
+      expect.objectContaining({ member: "EnableExtension" }),
+    );
+    disabledFixture.setup.close();
+
+    if (refusesInstall) {
+      await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
+        "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
+      );
+    }
+  },
+);
 
 it("keeps the downgrade guard when a newer extension version is installed", async () => {
   await NodeFSP.mkdir(installedPath(), { recursive: true });

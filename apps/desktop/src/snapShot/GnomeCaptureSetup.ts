@@ -48,35 +48,47 @@ function ignoreEnoent(error: NodeJS.ErrnoException): undefined {
   return undefined;
 }
 
+function ignoreMissingOrLoop(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== "ENOENT" && error.code !== "ELOOP") throw error;
+  return undefined;
+}
+
 function gnomeCaptureTarget(dataHome: string) {
   return NodePath.join(dataHome, "gnome-shell", "extensions", GNOME_CAPTURE_UUID);
 }
 
-async function inspectInstalledBundle(target: string): Promise<InstalledBundle> {
-  const existing = await NodeFSP.lstat(target).catch(ignoreEnoent);
-  if (!existing) return { kind: "missing" };
-  if (!existing.isDirectory() || existing.isSymbolicLink()) return { kind: "non-directory" };
-
+async function readInstalledMetadata(target: string): Promise<GnomeExtensionMetadata | undefined> {
   const metadataPath = NodePath.join(target, "metadata.json");
-  const metadataStat = await NodeFSP.lstat(metadataPath).catch(ignoreEnoent);
-  if (!metadataStat?.isFile() || metadataStat.isSymbolicLink()) return { kind: "damaged" };
+  const metadataStat = await NodeFSP.stat(metadataPath).catch(ignoreMissingOrLoop);
+  if (!metadataStat?.isFile()) return undefined;
 
-  const rawMetadata = await NodeFSP.readFile(metadataPath, "utf8").catch(ignoreEnoent);
-  if (rawMetadata === undefined) return { kind: "damaged" };
+  const rawMetadata = await NodeFSP.readFile(metadataPath, "utf8").catch(ignoreMissingOrLoop);
+  if (rawMetadata === undefined) return undefined;
 
-  let metadata: GnomeExtensionMetadata;
   try {
-    metadata = decodeMetadata(rawMetadata);
+    return decodeMetadata(rawMetadata);
   } catch {
-    return { kind: "damaged" };
+    return undefined;
   }
+}
+
+async function inspectInstalledBundle(target: string): Promise<InstalledBundle> {
+  const existing = await NodeFSP.stat(target).catch(ignoreMissingOrLoop);
+  if (!existing) {
+    const entry = await NodeFSP.lstat(target).catch(ignoreEnoent);
+    return entry ? { kind: "non-directory" } : { kind: "missing" };
+  }
+  if (!existing.isDirectory()) return { kind: "non-directory" };
+
+  const metadata = await readInstalledMetadata(target);
+  if (!metadata) return { kind: "damaged" };
 
   const payloadStats = await Promise.all(
     GNOME_CAPTURE_FILES.filter((name) => name !== "metadata.json").map((name) =>
-      NodeFSP.lstat(NodePath.join(target, name)).catch(ignoreEnoent),
+      NodeFSP.stat(NodePath.join(target, name)).catch(ignoreMissingOrLoop),
     ),
   );
-  if (payloadStats.some((stat) => !stat?.isFile() || stat.isSymbolicLink())) {
+  if (payloadStats.some((stat) => !stat?.isFile())) {
     return { kind: "damaged", metadata };
   }
 
@@ -90,14 +102,13 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
   const parent = NodePath.join(dataHome, "gnome-shell", "extensions");
   const target = gnomeCaptureTarget(dataHome);
   await NodeFSP.mkdir(parent, { recursive: true });
-  const existing = await inspectInstalledBundle(target);
-  if (existing.kind === "non-directory") throw new Error(NON_DIRECTORY_MESSAGE);
-  if (
-    (existing.kind === "valid" || existing.kind === "damaged") &&
-    existing.metadata &&
-    existing.metadata.version > metadata.version
-  ) {
-    throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
+  const existing = await NodeFSP.lstat(target).catch(ignoreEnoent);
+  if (existing && (!existing.isDirectory() || existing.isSymbolicLink()))
+    throw new Error(NON_DIRECTORY_MESSAGE);
+  if (existing) {
+    const installed = await readInstalledMetadata(target);
+    if (installed && installed.version > metadata.version)
+      throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
   }
   const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
   let backup: string | undefined;
@@ -107,7 +118,7 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
       await NodeFSP.chmod(NodePath.join(staged, name), 0o644);
     }
     await NodeFSP.chmod(staged, 0o755);
-    if (existing.kind !== "missing") {
+    if (existing) {
       const backupParent = NodePath.join(dataHome, "t3code", "extension-backups");
       await NodeFSP.mkdir(backupParent, { recursive: true });
       const backupTarget = NodePath.join(
