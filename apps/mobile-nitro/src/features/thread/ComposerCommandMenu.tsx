@@ -120,6 +120,7 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { useComposerLocalCommands } from "./composerLocalCommands.ts";
 
 // apps/mobile's useComposerPathSearch.
@@ -1007,7 +1008,10 @@ function MenuPopover(props: {
         : pullRequestSearch.pending
           ? m(msg("Loading…"))
           : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
-  if (items.length === 0 && pullRequestNotice === null) return null;
+  const hidden = items.length === 0 && pullRequestNotice === null;
+  // The list is drawn in the app's own window, so the chord would copy the thread under it.
+  useHardwareKeyboardCommand(hidden ? [] : "copyThreadReference", () => true);
+  if (hidden) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {

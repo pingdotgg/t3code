@@ -11,10 +11,7 @@ import type {
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
-import {
-  useHardwareKeyboardCommand,
-  type HardwareKeyboardCommand,
-} from "../../features/keyboard/hardwareKeyboardCommands";
+import { CopyThreadReferenceShortcutBlock } from "../../features/keyboard/hardwareKeyboardCommands";
 import { useHardwareBack } from "../../lib/backHandler";
 import {
   deriveMenuHorizontalPlacement,
@@ -27,9 +24,6 @@ import { MenuPopup } from "./MenuPopup";
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
-const COPY_COMMAND: readonly HardwareKeyboardCommand[] = ["copyThreadReference"];
-const NO_COMMANDS: readonly HardwareKeyboardCommand[] = [];
-const swallowCommand = () => true;
 
 // Freeze both snapshots at opening so keyboard and screen reflows cannot flip menu direction.
 type AnchorSnapshot = {
@@ -197,7 +191,6 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   // Only the in-window (keyboard) presentation needs these; the native popup
   // has its own window, which handles back and keeps the activity's shortcuts away.
   const inWindowMenuOpen = anchor?.keyboardWasVisible === true;
-  useHardwareKeyboardCommand(inWindowMenuOpen ? COPY_COMMAND : NO_COMMANDS, swallowCommand);
   useHardwareBack(inWindowMenuOpen, () => {
     if (path.length > 0) {
       setPath((current) => current.slice(0, -1));
@@ -325,6 +318,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           {nativePopup}
         </Pressable>
       )}
+      {inWindowMenuOpen ? <CopyThreadReferenceShortcutBlock /> : null}
       {anchor === null ? null : (
         <OverlayPortal>
           <View

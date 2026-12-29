@@ -84,6 +84,8 @@ public final class T3HardwareKeyboardManager {
     {
       return false
     }
+    // A sheet covers the thread, so the chord must not copy the thread's link under it.
+    if id == "copyThreadReference", HybridT3UIKit.hasOpenSheet { return false }
     return true
   }
 

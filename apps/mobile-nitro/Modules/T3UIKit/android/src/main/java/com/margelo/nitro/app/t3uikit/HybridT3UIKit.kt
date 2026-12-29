@@ -149,7 +149,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       val dialog = object : BottomSheetDialog(activity) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-          if (handleHardwareKeyEvent(event)) return true
+          if (handleHardwareKeyEvent(event, overSheet = true)) return true
           return super.dispatchKeyEvent(event)
         }
       }
@@ -1652,13 +1652,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
     private var jumpModifierReported = false
 
-    fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+    fun handleHardwareKeyEvent(event: KeyEvent, overSheet: Boolean = false): Boolean {
       trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      // A sheet covers the thread, so the chord must not copy the thread's link under it.
+      if (overSheet && command == "copyThreadReference") return false
       callback.callAndForget(command)
       return true
     }

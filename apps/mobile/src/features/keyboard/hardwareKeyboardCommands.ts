@@ -68,6 +68,14 @@ export function useHardwareKeyboardCommand(
   }, [command, handler, tabActive]);
 }
 
+const swallowCommand = () => true;
+
+/** Mounted while a menu drawn in the app's own window is open, so the chord does not copy the thread under it. */
+export function CopyThreadReferenceShortcutBlock() {
+  useHardwareKeyboardCommand("copyThreadReference", swallowCommand);
+  return null;
+}
+
 /** A snapshot that changes identity on every registration change, for `useSyncExternalStore`. */
 export function getRegisteredHardwareKeyboardCommands(): ReadonlySet<HardwareKeyboardCommand> {
   return registeredCommands;

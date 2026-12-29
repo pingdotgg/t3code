@@ -10,6 +10,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   /// Every sheet that is up, bottom first. Only this keeps a controller alive: UIKit holds its
   /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
   @MainActor private static var sheets: [SheetController] = []
+  @MainActor static var hasOpenSheet: Bool { !sheets.isEmpty }
 
   func dismiss() throws {
     DispatchQueue.main.async {

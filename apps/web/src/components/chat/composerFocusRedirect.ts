@@ -43,11 +43,12 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 ].join(",");
 
 /**
- * Layers that keep the copy link shortcut from running. The narrow right panel sheet, the
- * mobile sidebar and the thread details popover are parts of the app, not popups over it, and
- * a menu that lists the shortcut opts out with `data-copy-reference-menu`.
+ * Layers that keep the copy link shortcut from running, the composer's command menu among
+ * them. The narrow right panel sheet, the mobile sidebar and the thread details popover are
+ * parts of the app, not popups over it, and a menu that lists the shortcut opts out with
+ * `data-copy-reference-menu`.
  */
-export const COPY_REFERENCE_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"],[data-slot="sidebar"],[data-slot="popover-popup"][data-workspace-area="details"],[data-copy-reference-menu])`;
+export const COPY_REFERENCE_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-command-drawer="true"]):not([data-slot="sheet-popup"],[data-slot="sidebar"],[data-slot="popover-popup"][data-workspace-area="details"],[data-copy-reference-menu])`;
 
 /** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
 export const threadFindTakesEscape = (context: {
