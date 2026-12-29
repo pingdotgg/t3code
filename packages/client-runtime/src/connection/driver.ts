@@ -14,6 +14,7 @@ import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import type {
   ConnectionAttemptError,
   ConnectionAttemptStage,
+  ConnectionTarget,
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
@@ -37,6 +38,7 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 export type ConnectionDriverProgress =
   | {
       readonly stage: "preparing";
+      readonly target?: ConnectionTarget;
     }
   | {
       readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
@@ -85,6 +87,8 @@ const NEARBY_ROUTE_GRACE_MS = 100;
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
+  /** SSH routes whose preparation used up the last setup go last, even after cooled-down routes. */
+  readonly stalledSshRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
   /** Remembered route that keeps its own head start ahead of same-kind peers. */
@@ -105,12 +109,10 @@ export class ConnectionDriver extends Context.Service<
       entry: ConnectionCatalogEntry,
       route: ConnectionRoute,
     ) => Effect.Effect<RoutePreflight>;
-    /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
-    readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
-    /** Asks a lost session's host whether it is back. Any other environment's answer is silence. */
-    readonly checkHostReturn: (
+    /** Checks the prepared origin, including while waiting for a lost host to return. */
+    readonly checkHost: (
       prepared: PreparedConnection,
-    ) => Effect.Effect<"answered" | "silent" | "rate-limited">;
+    ) => Effect.Effect<RouteCheck | "rate-limited">;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
@@ -314,21 +316,18 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     return undefined;
   });
 
-  const cooledIds = options?.cooledDownRouteIds;
-  const tiers: ReadonlyArray<ReadonlyArray<ConnectionRoute>> =
-    cooledIds === undefined || cooledIds.size === 0 || allRoutes.length <= 1
-      ? [allRoutes]
-      : (() => {
-          const ready = allRoutes.filter(
-            (route) => !cooledIds.has(connectionRouteId(route.target)),
-          );
-          const cooled = allRoutes.filter((route) =>
-            cooledIds.has(connectionRouteId(route.target)),
-          );
-          return ready.length === 0 || cooled.length === 0 ? [allRoutes] : [ready, cooled];
-        })();
+  const ready: Array<ConnectionRoute> = [];
+  const cooled: Array<ConnectionRoute> = [];
+  const stalled: Array<ConnectionRoute> = [];
+  for (const route of allRoutes) {
+    const id = connectionRouteId(route.target);
+    if (options?.stalledSshRouteIds?.has(id)) stalled.push(route);
+    else if (options?.cooledDownRouteIds?.has(id)) cooled.push(route);
+    else ready.push(route);
+  }
 
-  for (const tier of tiers) {
+  for (const tier of [ready, cooled, stalled]) {
+    if (tier.length === 0) continue;
     const connected = yield* tryTier(tier);
     if (connected !== undefined) return connected;
   }
@@ -376,7 +375,7 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const readDescriptor = (httpBaseUrl: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
@@ -389,24 +388,24 @@ export const make = Effect.gen(function* () {
       Effect.tap((descriptor) =>
         remote.rememberCheckedDescriptor(httpBaseUrl, Result.getSuccess(descriptor), keepsItsHost),
       ),
+      Effect.map((descriptor): "answered" | "silent" | "rate-limited" => {
+        if (Result.isSuccess(descriptor)) {
+          return descriptor.success.environmentId === environmentId ? "answered" : "silent";
+        }
+        return "status" in descriptor.failure && descriptor.failure.status === 429
+          ? "rate-limited"
+          : "silent";
+      }),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
-
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
-    readDescriptor(httpBaseUrl, keepsItsHost).pipe(
-      Effect.map((descriptor): RouteCheck =>
-        Result.isSuccess(descriptor) && descriptor.success.environmentId === environmentId
-          ? "answered"
-          : "silent",
-      ),
     );
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
     return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+      Effect.map((answer): RouteCheck => (answer === "rate-limited" ? "silent" : answer)),
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
@@ -422,22 +421,6 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
       }),
-    );
-
-  const checkHostReturn = (prepared: PreparedConnection) =>
-    readDescriptor(prepared.httpBaseUrl, prepared.httpBaseUrl.startsWith("https:")).pipe(
-      Effect.map((descriptor) => {
-        if (Result.isSuccess(descriptor)) {
-          return descriptor.success.environmentId === prepared.environmentId
-            ? "answered"
-            : "silent";
-        }
-        return "status" in descriptor.failure && descriptor.failure.status === 429
-          ? "rate-limited"
-          : "silent";
-      }),
-      // The supervisor repeats this for minutes while a host is away.
-      Effect.withTracerEnabled(false),
     );
 
   const probeDirectBearerHandshakeFailure = (
@@ -488,8 +471,11 @@ export const make = Effect.gen(function* () {
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        yield* reportProgress({ stage: "preparing", target: route.target });
+        // A failed route must not be blamed for time the next route's check spends.
+        const prepared = yield* resolver
+          .prepare(routeEntry(entry, route))
+          .pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
@@ -544,7 +530,7 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost, checkHostReturn });
+  return ConnectionDriver.of({ connect, preflight, checkHost });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

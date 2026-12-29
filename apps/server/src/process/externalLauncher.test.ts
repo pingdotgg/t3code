@@ -556,6 +556,43 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("a Linux editor opened from the systemd service starts in its own scope", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    for (const name of ["code", "systemd-run", "systemctl"]) {
+      yield* fileSystem.writeFileString(path.join(binDir, name), "#!/bin/sh\n");
+      yield* fileSystem.chmod(path.join(binDir, name), 0o755);
+    }
+    const env = {
+      PATH: binDir,
+      DISPLAY: ":0",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+      T3_BOOT_SERVICE_UNIT: "t3code.service",
+    };
+
+    const spawned: string[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({ editor: "vscode", cwd: "/workspace" });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env,
+          onSpawn: (command) => spawned.push([command.command, ...command.args].join(" ")),
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, env),
+    );
+
+    // Stopping the service SIGKILLs everything left in its cgroup; only a scope leaves it.
+    const launch = spawned.find((command) => command.includes("/workspace"));
+    assert.match(launch ?? "", /systemd-run .*--scope .*code .*\/workspace/);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("launches an installed editor with platform-safe arguments", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
