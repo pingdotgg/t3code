@@ -14,6 +14,7 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   makeAntigravitySubagentTranscriptBatch,
+  readAntigravityBackgroundCommandProgress,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
@@ -2291,6 +2292,104 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toEqual([]);
         yield* write(sibling, "messages/1.json", JSON.stringify({ sender: "peer" }));
         expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "readAntigravityBackgroundCommandProgress tracks growing task logs and stops on termination or symlinks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-cmd-prog-" });
+        const acp = path.join(profile, "antigravity-acp");
+        const tasksDir = path.join(acp, "brain", ROOT, ".system_generated", "tasks");
+        yield* fs.makeDirectory(path.join(acp, "conversations"), { recursive: true });
+        yield* fs.makeDirectory(tasksDir, { recursive: true });
+        const dbPath = path.join(acp, "conversations", `${ROOT}.db`);
+        const NodeSqlite = yield* Effect.promise(() => import("node:sqlite"));
+
+        const field = (n: number, body: Uint8Array) => {
+          const varint = (v: number) => {
+            const bytes: number[] = [];
+            let rem = v;
+            do {
+              let b = rem & 0x7f;
+              rem >>>= 7;
+              if (rem > 0) b |= 0x80;
+              bytes.push(b);
+            } while (rem > 0);
+            return Uint8Array.from(bytes);
+          };
+          const tag = varint((n << 3) | 2);
+          const len = varint(body.length);
+          const out = new Uint8Array(tag.length + len.length + body.length);
+          out.set(tag, 0);
+          out.set(len, tag.length);
+          out.set(body, tag.length + len.length);
+          return out;
+        };
+        const encode = (text: string) => new TextEncoder().encode(text);
+        const cmdPayload = (id: string) => field(5, field(4, field(1, encode(id))));
+
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+          );
+          const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
+          insert.run(10, 132, 6, 0, cmdPayload("call_live"));
+          insert.run(11, 132, 3, 0, cmdPayload("call_done"));
+          insert.run(12, 132, 6, 0, cmdPayload("call_canceled"));
+          insert.run(
+            13,
+            101,
+            3,
+            0,
+            encode(
+              `[Message] timestamp=2026-12-29T22:00:00Z sender=${ROOT}/task-12 priority=MESSAGE_PRIORITY_LOW content=Task id "${ROOT}/task-12" was canceled with result:`,
+            ),
+          );
+          insert.run(14, 132, 6, 0, cmdPayload("call_symlink"));
+        } finally {
+          db.close();
+        }
+
+        const readProgress = (toolCallId: string) =>
+          readAntigravityBackgroundCommandProgress({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            toolCallId,
+          });
+
+        // Missing or empty task log fails closed to undefined.
+        expect(yield* readProgress("call_live")).toBeUndefined();
+        yield* fs.writeFileString(path.join(tasksDir, "task-10.log"), "");
+        expect(yield* readProgress("call_live")).toBeUndefined();
+
+        // Growing task log yields distinct progress tokens.
+        yield* fs.writeFileString(path.join(tasksDir, "task-10.log"), "first output\n");
+        const first = yield* readProgress("call_live");
+        expect(first).toBeDefined();
+        yield* fs.writeFileString(
+          path.join(tasksDir, "task-10.log"),
+          "first output\nsecond output\n",
+        );
+        const second = yield* readProgress("call_live");
+        expect(second).toBeDefined();
+        expect(second).not.toBe(first);
+
+        // DONE step status or terminal SYSTEM_MESSAGE returns undefined even with a log file.
+        yield* fs.writeFileString(path.join(tasksDir, "task-11.log"), "done\n");
+        expect(yield* readProgress("call_done")).toBeUndefined();
+        yield* fs.writeFileString(path.join(tasksDir, "task-12.log"), "canceled\n");
+        expect(yield* readProgress("call_canceled")).toBeUndefined();
+
+        // Symlinked task log is rejected.
+        const outside = path.join(profile, "outside.log");
+        yield* fs.writeFileString(outside, "secret\n");
+        yield* fs.symlink(outside, path.join(tasksDir, "task-14.log"));
+        expect(yield* readProgress("call_symlink")).toBeUndefined();
       }),
   );
 });

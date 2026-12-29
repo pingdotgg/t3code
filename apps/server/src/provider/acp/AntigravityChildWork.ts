@@ -1115,9 +1115,110 @@ async function resolveAntigravityInvokeRecord(
 }
 
 const BACKGROUND_TASK_ID = /^(?:([A-Za-z0-9-]{1,64})\/)?task-(\d{1,9})$/;
+const PLANNER_RESPONSE_STEP_TYPE = 15;
+const SYSTEM_MESSAGE_STEP_TYPE = 101;
+const DONE_STEP_STATUS = 3;
+const ERROR_STEP_STATUS = 7;
+const MAX_TOOL_CALL_ID_BYTES = 256;
+const MAX_COMMAND_STEP_CANDIDATES = 8;
+const SYSTEM_NOTICE_HEADER_BYTES = 2_048;
+const textEncoder = new TextEncoder();
 const stepToolCallId = safely((payload) =>
   text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 1),
 );
+
+function findCommandStep(
+  database: NodeSqlite.DatabaseSync,
+  toolCallId: string,
+):
+  | { readonly idx: number; readonly status: number | null; readonly hasFormat: boolean }
+  | undefined {
+  const columns = new Set(
+    database
+      .prepare("SELECT name FROM pragma_table_info('steps')")
+      .all()
+      .flatMap((column) =>
+        column !== null &&
+        typeof column === "object" &&
+        "name" in column &&
+        typeof column.name === "string"
+          ? [column.name]
+          : [],
+      ),
+  );
+  if (!columns.has("idx") || !columns.has("step_type") || !columns.has("step_payload")) {
+    return undefined;
+  }
+  const hasStatus = columns.has("status");
+  const hasFormat = columns.has("step_format");
+  const formatFilter = hasFormat ? "AND step_format = 0" : "";
+  const needle = textEncoder.encode(toolCallId);
+  const rows = database
+    .prepare(
+      `SELECT idx, ${hasStatus ? "status" : "NULL"} AS status,
+         CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
+       FROM steps
+       WHERE step_type NOT IN (?, ?) ${formatFilter} AND instr(step_payload, ?) > 0
+       ORDER BY idx DESC
+       LIMIT ?`,
+    )
+    .all(
+      MAX_STEP_BYTES,
+      PLANNER_RESPONSE_STEP_TYPE,
+      SYSTEM_MESSAGE_STEP_TYPE,
+      needle,
+      MAX_COMMAND_STEP_CANDIDATES,
+    );
+  for (const row of rows) {
+    if (row === null || typeof row !== "object") continue;
+    const idx = "idx" in row && typeof row.idx === "number" ? row.idx : undefined;
+    const payload = payloadOf(row);
+    if (idx === undefined || payload === undefined) continue;
+    if (stepToolCallId(payload) !== toolCallId) continue;
+    const status = "status" in row && typeof row.status === "number" ? row.status : null;
+    return { idx, status, hasFormat };
+  }
+  return undefined;
+}
+
+function hasTerminalBackgroundTaskNotice(
+  database: NodeSqlite.DatabaseSync,
+  sessionId: string,
+  stepIdx: number,
+  hasFormat: boolean,
+): boolean {
+  const taskId = `${sessionId}/task-${stepIdx}`;
+  const sender = textEncoder.encode(`sender=${taskId} `);
+  const finished = textEncoder.encode(`content=Task id "${taskId}" finished with result:`);
+  const canceled = textEncoder.encode(`content=Task id "${taskId}" was canceled with result:`);
+  const failed = textEncoder.encode(`content=Task id "${taskId}" failed with result:`);
+  const formatFilter = hasFormat ? "AND step_format = 0" : "";
+  const row = database
+    .prepare(
+      `SELECT 1 FROM steps
+       WHERE idx > ? AND step_type = ? ${formatFilter}
+         AND instr(substr(step_payload, 1, ?), ?) > 0
+         AND (
+           instr(substr(step_payload, 1, ?), ?) > 0
+           OR instr(substr(step_payload, 1, ?), ?) > 0
+           OR instr(substr(step_payload, 1, ?), ?) > 0
+         )
+       LIMIT 1`,
+    )
+    .get(
+      stepIdx,
+      SYSTEM_MESSAGE_STEP_TYPE,
+      SYSTEM_NOTICE_HEADER_BYTES,
+      sender,
+      SYSTEM_NOTICE_HEADER_BYTES,
+      finished,
+      SYSTEM_NOTICE_HEADER_BYTES,
+      canceled,
+      SYSTEM_NOTICE_HEADER_BYTES,
+      failed,
+    );
+  return row !== undefined;
+}
 
 /** agy names a background task after the session step that started it; that step has the call id. */
 export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
@@ -1152,6 +1253,71 @@ export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
     } finally {
       database.close();
     }
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+/**
+ * Progress token for a backgrounded `run_command` whose stdout/stderr streams only to agy's task
+ * log file (`task-<stepIdx>.log`) and not over ACP. Returns `undefined` when the command already
+ * terminated or has no non-empty log, so silent/hung commands still expire on schedule.
+ */
+export const readAntigravityBackgroundCommandProgress = Effect.fn(
+  "readAntigravityBackgroundCommandProgress",
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly toolCallId: string;
+}) {
+  if (
+    !NATIVE_ID.test(input.sessionId) ||
+    input.toolCallId.length === 0 ||
+    input.toolCallId.length > MAX_TOOL_CALL_ID_BYTES
+  ) {
+    return undefined;
+  }
+  const read = async () => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return undefined;
+    const file = await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${input.sessionId}.db`],
+      "file",
+    );
+    if (file === undefined) return undefined;
+    let stepIdx: number | undefined;
+    const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+    try {
+      database.exec("PRAGMA busy_timeout = 100");
+      const step = findCommandStep(database, input.toolCallId);
+      if (step === undefined) return undefined;
+      if (step.status === DONE_STEP_STATUS || step.status === ERROR_STEP_STATUS) {
+        return undefined;
+      }
+      if (hasTerminalBackgroundTaskNotice(database, input.sessionId, step.idx, step.hasFormat)) {
+        return undefined;
+      }
+      stepIdx = step.idx;
+    } finally {
+      database.close();
+    }
+    const taskLog = await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        input.sessionId,
+        ".system_generated",
+        "tasks",
+        `task-${stepIdx}.log`,
+      ],
+      "file",
+    );
+    if (taskLog === undefined || taskLog.info.size <= 0) return undefined;
+    return `${stepIdx}:${taskLog.info.size}:${Math.trunc(taskLog.info.mtimeMs)}`;
   };
   return yield* Effect.tryPromise({
     try: read,
