@@ -6,7 +6,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import {
   useEffect,
   useImperativeHandle,
@@ -27,6 +27,7 @@ import {
   contextChipPresentation,
   contextRecordFileName,
 } from "../lib/composerChipPresentation";
+import * as Dialog from "../components/ui/Dialog";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
@@ -64,6 +65,7 @@ type NativePasteImagesEvent = NativeSyntheticEvent<{
 
 type NativePasteImagesPendingEvent = NativeSyntheticEvent<{
   readonly delta: number;
+  readonly unreadable?: boolean;
   readonly resetGeneration?: number;
 }>;
 
@@ -422,6 +424,11 @@ export function ComposerEditor({
         const delta = Math.max(-pendingProviders.current, nativeEvent.delta);
         pendingProviders.current += delta;
         if (delta) onPasteImagesPending?.(delta);
+        if (nativeEvent.unreadable)
+          Dialog.alert(
+            messages(msg("Could not paste images")),
+            messages(msg("Could not read a pasted image.")),
+          );
       }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
       onComposerPasteContext={(event) => {

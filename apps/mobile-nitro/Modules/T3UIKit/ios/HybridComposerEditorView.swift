@@ -396,18 +396,21 @@ final class ComposerTextView: UITextView {
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
     var files = [String?](repeating: nil, count: providers.count)
-    // A provider whose bytes never arrive, such as a file still in the cloud, is given up on
-    // after a minute. Each provider settles once: what it loads after that is dropped.
-    var settled = [Bool](repeating: false, count: providers.count)
+    // An image whose bytes never arrive, such as a photo still in the cloud, is given up on at
+    // the deadline. An image settles once, so what it loads after that is dropped. Documents are
+    // waited for as long as their provider needs.
+    var loadingImages = Set<Int>()
     let settle = { (index: Int) -> Bool in
       lock.lock()
       defer { lock.unlock() }
-      if settled[index] { return false }
-      settled[index] = true
-      return true
+      return loadingImages.remove(index) != nil
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-      for index in providers.indices where settle(index) { group.leave() }
+    let deadline = DispatchWorkItem {
+      lock.lock()
+      let stalled = loadingImages.count
+      loadingImages.removeAll()
+      lock.unlock()
+      for _ in 0..<stalled { group.leave() }
     }
     for (index, provider) in providers.enumerated() {
       group.enter()
@@ -419,12 +422,6 @@ final class ComposerTextView: UITextView {
           _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
             // The provider deletes its file when this handler returns.
             let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
-            guard settle(index) else {
-              if let late = file.flatMap(URL.init(string:)) {
-                try? FileManager.default.removeItem(at: late)
-              }
-              return
-            }
             lock.lock()
             files[index] = file
             lock.unlock()
@@ -441,6 +438,9 @@ final class ComposerTextView: UITextView {
         }
         continue
       }
+      lock.lock()
+      loadingImages.insert(index)
+      lock.unlock()
       let store = { (image: (data: Data, fileExtension: String)?) in
         guard settle(index) else { return }
         lock.lock()
@@ -464,7 +464,14 @@ final class ComposerTextView: UITextView {
         loadPNG()
       }
     }
+    lock.lock()
+    let waitsForImages = !loadingImages.isEmpty
+    lock.unlock()
+    if waitsForImages {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: deadline)
+    }
     group.notify(queue: .main) { [weak self] in
+      deadline.cancel()
       guard let self else { return }
       self.pendingImageLoads -= 1
       // The editor may have locked for a queued send since it accepted this paste.

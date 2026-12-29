@@ -22,8 +22,10 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedImages,
+  beginPastedImages,
   addPastedTextAttachment,
   clearDraftAttachments,
+  draftPastePending,
   draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
@@ -203,6 +205,24 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
     "pasted-text-2.txt",
   ]);
+});
+
+it("drops a paste the editor was still copying when its draft was discarded", async () => {
+  const { environmentId } = environment("loading-paste", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "loading-paste-edit";
+  const onFailure = vi.fn();
+  const finish = beginPastedImages({ key, environmentId, existingCount: 0, onFailure });
+  expect(draftPastePending(key)).toBe(true);
+
+  clearDraftAttachments(key, environmentId);
+  importAttachmentFiles.mockClear();
+  await finish({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false });
+
+  expect(importAttachmentFiles).not.toHaveBeenCalled();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(readDraftAttachments(key)).toEqual([]);
 });
 
 it("keeps a pasted picture ahead of a text pasted while the picture was copied", async () => {

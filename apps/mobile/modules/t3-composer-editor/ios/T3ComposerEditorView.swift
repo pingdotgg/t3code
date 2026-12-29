@@ -123,9 +123,12 @@ private final class ComposerTextView: UITextView {
 
   var onPasteImages: (([String]) -> Void)?
   /// Change in how many pasted images are still loading: +n when a paste is accepted, -n once it settles.
-  var onPasteImagesPending: ((Int) -> Void)?
+  /// The change in providers still loading, and whether the ones that settled left images out.
+  var onPasteImagesPending: ((Int, Bool) -> Void)?
   var imagePasteGeneration = 0
-  var pasteLoadDeadline: TimeInterval = 60
+  var schedulePasteDeadline: (DispatchWorkItem) -> Void = {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: $0)
+  }
   var onPasteContext: (([String: String]) -> Void)?
   var onPasteText: ((String, NSRange) -> Void)?
   var clipboardFragment = ""
@@ -356,23 +359,26 @@ private final class ComposerTextView: UITextView {
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let generation = imagePasteGeneration
-    onPasteImagesPending?(providers.count)
+    onPasteImagesPending?(providers.count, false)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
     var files = [String?](repeating: nil, count: providers.count)
-    // A provider whose bytes never arrive, such as a file still in the cloud, is given up on
-    // after `pasteLoadDeadline`. Each provider settles once: what it loads after that is dropped.
-    var settled = [Bool](repeating: false, count: providers.count)
+    // An image whose bytes never arrive, such as a photo still in the cloud, is given up on at
+    // the deadline. An image settles once, so what it loads after that is dropped. Documents are
+    // waited for as long as their provider needs.
+    var loadingImages = Set<Int>()
     let settle = { (index: Int) -> Bool in
       lock.lock()
       defer { lock.unlock() }
-      if settled[index] { return false }
-      settled[index] = true
-      return true
+      return loadingImages.remove(index) != nil
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + pasteLoadDeadline) {
-      for index in providers.indices where settle(index) { group.leave() }
+    let deadline = DispatchWorkItem {
+      lock.lock()
+      let stalled = loadingImages.count
+      loadingImages.removeAll()
+      lock.unlock()
+      for _ in 0..<stalled { group.leave() }
     }
 
     for (index, provider) in providers.enumerated() {
@@ -382,10 +388,6 @@ private final class ComposerTextView: UITextView {
           _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
             // The provider deletes its file when this handler returns.
             let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
-            guard settle(index) else {
-              if let late = file.flatMap(URL.init(string:)) { try? FileManager.default.removeItem(at: late) }
-              return
-            }
             lock.lock()
             files[index] = file
             lock.unlock()
@@ -400,6 +402,9 @@ private final class ComposerTextView: UITextView {
         }
         continue
       }
+      lock.lock()
+      loadingImages.insert(index)
+      lock.unlock()
       let store = { (image: (data: Data, fileExtension: String)?) in
         guard settle(index) else { return }
         lock.lock()
@@ -422,8 +427,13 @@ private final class ComposerTextView: UITextView {
         loadPNG()
       }
     }
+    lock.lock()
+    let waitsForImages = !loadingImages.isEmpty
+    lock.unlock()
+    if waitsForImages { schedulePasteDeadline(deadline) }
 
     group.notify(queue: .main) { [weak self] in
+      deadline.cancel()
       let discardFiles = {
         files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
       }
@@ -431,7 +441,8 @@ private final class ComposerTextView: UITextView {
         discardFiles()
         return
       }
-      defer { self.onPasteImagesPending?(-providers.count) }
+      var unreadable = false
+      defer { self.onPasteImagesPending?(-providers.count, unreadable) }
       guard !self.isReadOnly else {
         discardFiles()
         return
@@ -439,6 +450,7 @@ private final class ComposerTextView: UITextView {
       let urls = zip(images, files).compactMap { image, file in
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
+      unreadable = urls.count != providers.count
       if !urls.isEmpty {
         self.onPasteImages?(urls)
       }
@@ -732,9 +744,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       guard let self else { return }
       self.onComposerPasteImages(["uris": urls, "resetGeneration": self.resetGeneration])
     }
-    textView.onPasteImagesPending = { [weak self] delta in
+    textView.onPasteImagesPending = { [weak self] delta, unreadable in
       guard let self else { return }
-      self.onComposerPasteImagesPending(["delta": delta, "resetGeneration": self.resetGeneration])
+      self.onComposerPasteImagesPending([
+        "delta": delta, "unreadable": unreadable, "resetGeneration": self.resetGeneration,
+      ])
     }
     textView.onPasteContext = { [weak self] context in
       guard let self else { return }

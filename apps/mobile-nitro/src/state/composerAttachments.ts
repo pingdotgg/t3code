@@ -776,16 +776,53 @@ function pastedFileName(stagedName: string): string | null {
  */
 export const addPastedImages = trackImport("paste", importPastedImages);
 
-async function importPastedImages(
-  input: {
-    readonly key: string;
-    readonly environmentId: EnvironmentId;
-    readonly existingCount: number;
-    readonly fileURLs: ReadonlyArray<string>;
-    readonly providerFailed: boolean;
-    readonly onFailure: () => void;
+interface PastedImages {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly existingCount: number;
+  readonly fileURLs: ReadonlyArray<string>;
+  readonly providerFailed: boolean;
+  readonly onFailure: () => void;
+}
+type LoadedPaste = Pick<PastedImages, "fileURLs" | "providerFailed">;
+
+/**
+ * The editor reports a paste before it has copied the files. Reserving the import then keeps the
+ * result with the draft it was pasted into: a canceled edit drops it and a send takes it along.
+ * Call the result with what was copied, or `null` when the paste brings nothing in.
+ */
+export function beginPastedImages(
+  input: Omit<PastedImages, keyof LoadedPaste>,
+): (loaded: LoadedPaste | null) => Promise<void> {
+  let settle!: (loaded: LoadedPaste | null) => void;
+  const loaded = new Promise<LoadedPaste | null>((resolve) => {
+    settle = resolve;
+  });
+  const imported = importLoadingPaste({ ...input, loaded });
+  return (result) => {
+    settle(result);
+    return imported;
+  };
+}
+
+const importLoadingPaste = trackImport(
+  "paste",
+  async (
+    input: Omit<PastedImages, keyof LoadedPaste> & {
+      readonly loaded: Promise<LoadedPaste | null>;
+    },
+    readTarget,
+    addition,
+  ) => {
+    const loaded = await input.loaded;
+    if (loaded === null || readTarget() === null) return;
+    await importPastedImages({ ...input, ...loaded }, readTarget, addition);
   },
-  readTarget: () => ImportTarget<typeof input> | null,
+);
+
+async function importPastedImages(
+  input: PastedImages,
+  readTarget: () => ImportTarget<Pick<PastedImages, "environmentId">> | null,
   addition: AttachmentAddition,
 ): Promise<void> {
   const pastesFiles = input.fileURLs.some(

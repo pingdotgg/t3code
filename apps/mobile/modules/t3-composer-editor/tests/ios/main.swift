@@ -331,33 +331,46 @@ gifEditor.onPasteImages = { urls in
   check(contents.first == gifBytes, "A pasted animated GIF must keep its original bytes")
   check(contents.count == 2 && contents[1] == image.pngData(), "The still image beside a GIF must still attach as PNG")
   print("Composer GIF-paste checks passed")
-  stalledEditor.paste(itemProviders: [stalledProvider, ImmediateImageProvider(image: image)])
+  stalledEditor.paste(itemProviders: [stalledProvider])
+  check(stalledProvider.finish != nil, "The stalled provider must have been asked for its image")
+  guard let pasteDeadline else { return check(false, "A paste waiting for an image must schedule its deadline") }
+  pasteDeadline.perform()
 }
 
 // A provider whose bytes never arrive, like a photo its cloud provider has not downloaded.
-private var finishStalledLoad: ((Data?, Error?) -> Void)?
-private let stalledProvider = NSItemProvider()
-stalledProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
-  finishStalledLoad = completion
-  return nil
+private final class StalledImageProvider: NSItemProvider {
+  var finish: ((Data?, Error?) -> Void)?
+
+  override init() {
+    super.init()
+    registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { _ in nil }
+  }
+
+  override func loadDataRepresentation(
+    forTypeIdentifier typeIdentifier: String,
+    completionHandler: @escaping @Sendable (Data?, Error?) -> Void
+  ) -> Progress {
+    finish = completionHandler
+    return Progress(totalUnitCount: 1)
+  }
 }
-private var stalledDeltas: [Int] = []
-private var stalledBatches: [[String]] = []
+private let stalledProvider = StalledImageProvider()
+private var pasteDeadline: DispatchWorkItem?
+private var stalledEvents: [String] = []
 private let stalledEditor = ComposerTextView()
-stalledEditor.pasteLoadDeadline = 0.05
-stalledEditor.onPasteImagesPending = { stalledDeltas.append($0) }
-stalledEditor.onPasteImages = { urls in
-  urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
-  stalledBatches.append(urls)
+stalledEditor.schedulePasteDeadline = { pasteDeadline = $0 }
+stalledEditor.onPasteImages = { urls in stalledEvents.append("images \(urls.count)") }
+stalledEditor.onPasteImagesPending = { delta, unreadable in
+  stalledEvents.append("\(delta) \(unreadable)")
+  guard delta < 0 else { return }
+  let settled = ["1 false", "-1 true"]
+  check(stalledEvents == settled, "A stalled image must be reported and stop holding the paste: \(stalledEvents)")
+  // The handler runs inline, so a late load has been turned away by the time it returns.
+  stalledProvider.finish?(image.pngData(), nil)
   DispatchQueue.main.async {
-    check(stalledBatches.count == 1 && urls.count == 1, "A stalled provider must be left out and the loaded image attached: \(stalledBatches)")
-    check(stalledDeltas == [2, -2], "A stalled provider must stop holding the paste: \(stalledDeltas)")
-    finishStalledLoad?(image.pngData(), nil)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-      check(stalledBatches.count == 1 && stalledDeltas == [2, -2], "A load that finishes after the deadline must be ignored")
-      print("Composer stalled-paste checks passed")
-      exit(0)
-    }
+    check(stalledEvents == settled, "A load that finishes after the deadline must be ignored: \(stalledEvents)")
+    print("Composer stalled-paste checks passed")
+    exit(0)
   }
 }
 
@@ -370,7 +383,7 @@ deferredProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identi
 }
 private var pendingDeltas: [Int] = []
 private let deferredEditor = ComposerTextView()
-deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
+deferredEditor.onPasteImagesPending = { delta, _ in pendingDeltas.append(delta) }
 
 // Inline provider completion places the attachment callback before this main-queue check.
 DispatchQueue.main.async {

@@ -103,6 +103,7 @@ import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
+  beginPastedImages,
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
@@ -946,6 +947,7 @@ export const Composer = memo(function Composer(props: {
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
+  const loadingPastes = useRef<Array<ReturnType<typeof beginPastedImages>>>([]);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
@@ -2184,19 +2186,26 @@ export const Composer = memo(function Composer(props: {
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
-                  if (
-                    (editable || dictation.sendQueued) &&
-                    (fileURLs.length > 0 || providerFailed)
-                  ) {
-                    void addPastedImages({
-                      key: draftKey,
-                      environmentId,
-                      existingCount: keptAttachments.length,
-                      fileURLs,
-                      providerFailed,
-                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
-                    });
+                  const paste = {
+                    key: draftKey,
+                    environmentId,
+                    existingCount: keptAttachments.length,
+                    onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                  };
+                  if (fileURLs.length === 0 && loading && !providerFailed) {
+                    // The editor is still copying: the result belongs to the draft pasted into.
+                    loadingPastes.current.push(beginPastedImages(paste));
+                  } else {
+                    const loaded =
+                      (editable || dictation.sendQueued) && (fileURLs.length > 0 || providerFailed)
+                        ? { fileURLs, providerFailed }
+                        : null;
+                    const finish = loadingPastes.current.shift();
+                    if (finish) void finish(loaded);
+                    else if (loaded) void addPastedImages({ ...paste, ...loaded });
                   }
+                  if (!loading)
+                    for (const finish of loadingPastes.current.splice(0)) void finish(null);
                   loadingPasteRef.current = loading;
                   setLoadingPaste(loading);
                 }}
