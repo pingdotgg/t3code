@@ -1049,6 +1049,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
     val bar = AndroidNavigationChrome.bottomBar?.get()?.takeIf { it.isShown } ?: return
     snackbar.anchorView = bar
+    // The sidebar's bar moves with the keyboard while the snackbar shows.
+    snackbar.isAnchorViewLayoutListenerEnabled = true
     snackbar.animationMode = Snackbar.ANIMATION_MODE_SLIDE
     val inColumn = bar.width < root.width
     val inset = (8 * density).toInt()

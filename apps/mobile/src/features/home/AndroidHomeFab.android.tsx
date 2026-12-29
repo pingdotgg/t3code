@@ -82,9 +82,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
   const showFab =
-    fabActive &&
-    (!keyboardVisible || (Boolean(props.visibleWithKeyboard) && floatingTabsEnabled)) &&
-    floatingWidth !== null;
+    fabActive && (!keyboardVisible || props.visibleWithKeyboard) && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size

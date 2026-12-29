@@ -882,16 +882,13 @@ function AdaptiveWorkspaceLayoutContent(
   // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
   // animated edge, so the header actions slide with it rather than jumping or being covered.
   const listPaneGap = layout.listPaneGap ?? 0;
-  // The composer sticks to the IME on its own. This column does not, so the list kept
-  // running under the keyboard and the tab pill stayed at the screen bottom.
+  // Android draws the window under the keyboard. The composer rides it by itself; the list and
+  // rail end above it, keeping the bottom inset they already pad.
   const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
-  const insetAndroidKeyboard = Platform.OS === "android";
   const keyboardSafeBottom = safeAreaInsets.bottom;
-  const androidKeyboardOverlap = useDerivedValue(() => {
-    if (!insetAndroidKeyboard) return 0;
-    const keyboardHeight = Math.max(0, -keyboardTranslation.value);
-    return Math.max(0, keyboardHeight - Math.max(0, keyboardSafeBottom));
-  });
+  const androidKeyboardOverlap = useDerivedValue(() =>
+    Platform.OS === "android" ? Math.max(0, -keyboardTranslation.value - keyboardSafeBottom) : 0,
+  );
   const androidListKeyboardStyle = useAnimatedStyle(() => ({
     // Margin, not padding: the floating tabs are absolute and padding would leave them behind.
     marginBottom: androidKeyboardOverlap.value,
@@ -1205,9 +1202,8 @@ function AdaptiveWorkspaceLayoutContent(
       {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
         // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
         <Animated.View
-          className="absolute left-0 overflow-hidden"
+          className="absolute top-0 left-0 overflow-hidden"
           style={[
-            { top: 0 },
             railOverlay
               ? { right: 0 }
               : { right: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth },

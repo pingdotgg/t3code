@@ -98,8 +98,7 @@ export function ThreadUndoNotice(props: {
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
       : floatingTabsEnabled && (keyboardHeight === 0 || usesSplitView)
-        ? // Split view keeps the One UI pill mounted and lifts it with the list pane, so
-          // notices must clear the pill's top with the keyboard open too.
+        ? // A split keeps its tab pill above the keyboard; a phone hides it.
           Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
