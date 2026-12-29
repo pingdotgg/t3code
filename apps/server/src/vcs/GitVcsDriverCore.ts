@@ -971,7 +971,7 @@ function contactsRemote(args: ReadonlyArray<string>) {
   }
   const command = args[index] ?? "";
   return (
-    ["push", "fetch", "pull", "ls-remote", "clone"].includes(command) ||
+    ["push", "fetch", "pull", "ls-remote", "clone", "submodule"].includes(command) ||
     (command === "remote" && args.includes("--auto"))
   );
 }

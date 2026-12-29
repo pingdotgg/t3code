@@ -146,6 +146,8 @@ email = t@t.test
 defaultBranch = main
 [credential "https://github.com"]
 helper = !gh auth git-credential
+[protocol "local"]
+allow = always
 `,
       );
       yield* Effect.gen(function* () {
@@ -164,6 +166,7 @@ helper = !gh auth git-credential
         });
         const web = yield* repository("acme/web.git", "work-token");
         const lib = yield* repository("other/lib.git", "personal-token");
+        const tools = yield* repository("acme/tools.git", "work-token");
         yield* repository("other/web.git", "personal-token");
 
         const checkout = path.join(root, "checkout");
@@ -176,7 +179,13 @@ helper = !gh auth git-credential
         yield* fileSystem.makeDirectory(child, { recursive: true });
         yield* write(
           "checkout/.gitmodules",
-          '[submodule "lib"]\npath = lib\nurl = https://github.com/other/lib.git\n',
+          `[submodule "lib"]
+path = lib
+url = local::https://github.com/other/lib.git
+[submodule "tools"]
+path = tools
+url = local::https://github.com/acme/tools.git
+`,
         );
         for (const [cwd, url] of [
           [checkout, "https://github.com/acme/web.git"],
@@ -186,7 +195,9 @@ helper = !gh auth git-credential
           yield* run(cwd, "remote", "add", "origin", url);
           yield* run(cwd, "config", "remote.origin.vcs", "local");
         }
+        const toolsHead = yield* commitTo(tools, child);
         yield* commitTo(lib, child);
+        yield* run(checkout, "update-index", "--add", "--cacheinfo", `160000,${toolsHead},tools`);
         yield* run(checkout, "config", "fetch.recurseSubmodules", "true");
         yield* run(checkout, "add", ".gitmodules", "lib");
         yield* commitTo(web, checkout);
@@ -211,6 +222,24 @@ helper = !gh auth git-credential
         assert.strictEqual(yield* run(child, "rev-parse", "origin/main"), advanced);
         assert.deepStrictEqual(yield* signedIn, [
           "acme/web.git work-token none",
+          "other/lib.git personal-token none",
+        ]);
+
+        yield* fileSystem.remove(path.join(root, "signed-in"));
+        const worktree = path.join(root, "worktree");
+        yield* git.createWorktree({
+          cwd: checkout,
+          refName: "main",
+          newRefName: "feature",
+          path: worktree,
+        });
+        assert.strictEqual(
+          yield* run(path.join(worktree, "tools"), "rev-parse", "HEAD"),
+          toolsHead,
+        );
+        assert.strictEqual(yield* run(path.join(worktree, "lib"), "rev-parse", "HEAD"), childHead);
+        assert.sameMembers(yield* signedIn, [
+          "acme/tools.git work-token none",
           "other/lib.git personal-token none",
         ]);
 
