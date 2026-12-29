@@ -143,36 +143,35 @@ export function describeMcpElicitation(
     metadata?.connector_name ??
     metadata?.connectorName ??
     payload.serverName;
-  const persistenceOptions = new Map<McpElicitationPersistenceDecision, Set<string>>();
+  const persistenceOptions = new Set<McpElicitationPersistenceDecision>();
   const persist = metadata?.persist;
   for (const value of typeof persist === "string" ? [persist] : (persist ?? [])) {
     const decision = mcpElicitationPersistenceDecision(value);
-    if (decision) persistenceOptions.set(decision, new Set());
+    if (decision) persistenceOptions.add(decision);
   }
   if (metadata?.allowPersistentApproval) {
-    persistenceOptions.set("acceptAlways", new Set());
+    persistenceOptions.add("acceptAlways");
   }
 
-  // One button can grant several fields together. Show each distinct label once.
-  const addGrant = (
-    decision: McpElicitationPersistenceDecision,
-    label: string | null | undefined,
-  ) => {
-    const labels = persistenceOptions.get(decision) ?? new Set<string>();
-    labels.add(label?.trim() || defaultPersistenceLabels[decision]);
-    persistenceOptions.set(decision, labels);
+  const grants: Record<McpElicitationPersistenceDecision, GrantLabel[]> = {
+    acceptForSession: [],
+    acceptAlways: [],
   };
-  const defaultTitles = { acceptForSession: new Set<string>(), acceptAlways: new Set<string>() };
   const form = mcpElicitationFormFields(payload);
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     const choices = mcpElicitationFieldOptions(field);
     for (const { decision, label } of choices) {
       if (decision === "acceptForSession" || decision === "acceptAlways") {
-        addGrant(decision, label);
+        persistenceOptions.add(decision);
+        grants[decision].push({ key, label: label?.trim() || defaultPersistenceLabels[decision] });
       }
     }
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
-      addGrant("acceptAlways", field.title);
+      persistenceOptions.add("acceptAlways");
+      grants.acceptAlways.push({
+        key,
+        label: field.title?.trim() || defaultPersistenceLabels.acceptAlways,
+      });
       continue;
     }
     // A default can be sent with a scope offered by metadata or a later field.
@@ -181,7 +180,13 @@ export function describeMcpElicitation(
       const grant = defaultGrant(key, field);
       if (!grant) continue;
       const title = field.title?.trim();
-      if (title && !isRefusingChoice(field.default)) defaultTitles[grant.scope].add(title);
+      if (!isRefusingChoice(field.default)) {
+        grants[grant.scope].push({
+          key,
+          label: title || defaultPersistenceLabels[grant.scope],
+          needsScope: !!title && choiceDecision(title) !== grant.scope,
+        });
+      }
       if (
         grant.offer &&
         field.type === "string" &&
@@ -190,7 +195,7 @@ export function describeMcpElicitation(
         persist == null &&
         (grant.scope !== "acceptAlways" || metadata?.allowPersistentApproval !== false)
       ) {
-        addGrant(grant.scope, undefined);
+        persistenceOptions.add(grant.scope);
       }
     }
   }
@@ -200,31 +205,38 @@ export function describeMcpElicitation(
     { decision: "decline", label: "Decline" },
   ];
   for (const decision of ["acceptForSession", "acceptAlways"] as const) {
-    const labels = persistenceOptions.get(decision);
-    if (labels && toMcpElicitationResponse(payload, decision).action === "accept") {
-      const titles: string[] = [];
-      for (const title of defaultTitles[decision]) {
-        if (choiceDecision(title) === decision) {
-          labels.add(title);
-        } else {
-          labels.delete(title);
-          titles.push(title);
-        }
-      }
-      if (defaultTitles[decision].size > 0) labels.delete(defaultPersistenceLabels[decision]);
-      if (titles.length > 0) {
-        labels.add(`${defaultPersistenceLabels[decision]}: ${titles.join(" + ")}`);
-      }
-      options.push({
-        decision,
-        label: [...labels].join(" + ") || defaultPersistenceLabels[decision],
-      });
+    if (
+      persistenceOptions.has(decision) &&
+      toMcpElicitationResponse(payload, decision).action === "accept"
+    ) {
+      options.push({ decision, label: grantButtonLabel(decision, grants[decision]) });
     }
   }
   if (toMcpElicitationResponse(payload, "accept").action === "accept") {
     options.push({ decision: "accept", label: "Approve" });
   }
   return { appName, options };
+}
+
+type GrantLabel = { key: string; label: string; needsScope?: boolean };
+
+function grantButtonLabel(decision: McpElicitationPersistenceDecision, grants: GrantLabel[]) {
+  const fallback = defaultPersistenceLabels[decision];
+  const labels: string[] = [];
+  const titles: string[] = [];
+  // One button submits every matching field. A shared label alone hides which ones.
+  for (const [label, fields] of Map.groupBy(grants, (grant) => grant.label)) {
+    const keys = fields.map((field) => field.key).join(", ");
+    if (label === fallback && grants.length > 1) {
+      titles.push(keys);
+    } else if (fields.some((field) => field.needsScope)) {
+      titles.push(fields.length > 1 ? `${label} (${keys})` : label);
+    } else {
+      labels.push(fields.length > 1 ? `${label}: ${keys}` : label);
+    }
+  }
+  if (titles.length > 0) labels.push(`${fallback}: ${titles.join(" + ")}`);
+  return labels.join(" + ") || fallback;
 }
 
 export function persistableCodexMcpTool(

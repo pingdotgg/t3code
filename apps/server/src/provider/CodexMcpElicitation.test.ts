@@ -126,7 +126,7 @@ describe("Codex MCP elicitation approvals", () => {
       content: { choice: "always_allow_dont_ask_again" },
     });
     NodeAssert.deepStrictEqual(always({ read: ["once", "always"], write: ["once", "always"] }), {
-      label: "always",
+      label: "always: read, write",
       content: { read: "always", write: "always" },
     });
     NodeAssert.deepStrictEqual(
