@@ -1,4 +1,11 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -8,12 +15,14 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
+const CLOCK_SKEW_TOLERANCE_MS = 5_000;
 
 export function threadOutboxRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
@@ -58,6 +67,10 @@ function errorMessage(error: unknown): string | null {
   return typeof error === "string" ? error : null;
 }
 
+function isTransientUploadHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
 /** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
 export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
   if (typeof error === "object" && error !== null && "_tag" in error) {
@@ -70,14 +83,162 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
       case "EnvironmentRpcUnavailableError":
       case "EnvironmentNotRegisteredError":
         return true;
-      // A shared upload's failure decides by what made the upload fail.
+      // A shared upload's failure decides by HTTP status or what made the upload fail.
       case "AttachmentUploadError":
-        return "cause" in error && shouldRetryThreadOutboxDelivery(error.cause);
+      case "OutboxAttachmentTransferError": {
+        if ("status" in error && typeof error.status === "number") {
+          return isTransientUploadHttpStatus(error.status);
+        }
+        if ("cause" in error && error.cause !== undefined) {
+          return shouldRetryThreadOutboxDelivery(error.cause);
+        }
+        return false;
+      }
       default:
         break;
     }
   }
+  if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) {
+    return true;
+  }
   return isTransportConnectionErrorMessage(errorMessage(error));
+}
+
+export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";
+export type ThreadOutboxFailureAction = "retry" | "restore";
+
+export function resolveThreadOutboxFailureAction(input: {
+  readonly stage: ThreadOutboxCommandStage;
+  readonly error: unknown;
+  readonly interrupted: boolean;
+}): ThreadOutboxFailureAction {
+  // A rejected command ID is answered from its stored receipt, so only transport failures can heal.
+  return input.interrupted || shouldRetryThreadOutboxDelivery(input.error) ? "retry" : "restore";
+}
+
+export type ThreadOutboxStage = "compact" | "runtime-mode" | "interaction-mode" | "branch";
+
+/** Derives a stable per-stage command ID so retries stay idempotent and explicit retry rotates all stages. */
+export function outboxStageCommandId(commandId: CommandId, stage: ThreadOutboxStage): CommandId {
+  return CommandId.make(`${commandId}:${stage}`);
+}
+
+export interface OrderedOutboxMessage {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly order?: number | undefined;
+  readonly createdAt: string;
+}
+
+function compareOutboxMessageOrder(
+  left: Pick<OrderedOutboxMessage, "order" | "createdAt" | "messageId">,
+  right: Pick<OrderedOutboxMessage, "order" | "createdAt" | "messageId">,
+): number {
+  const leftOrder = left.order ?? Number.MAX_SAFE_INTEGER;
+  const rightOrder = right.order ?? Number.MAX_SAFE_INTEGER;
+  if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+  const createdComparison = left.createdAt.localeCompare(right.createdAt);
+  if (createdComparison !== 0) return createdComparison;
+  return left.messageId.localeCompare(right.messageId);
+}
+
+const EMPTY_GROUPED_OUTBOX: Readonly<Record<string, ReadonlyArray<never>>> = Object.freeze({});
+
+/**
+ * Groups outbox messages by scoped thread key in deterministic FIFO order while preserving
+ * array references from `previous` for threads whose messages did not change.
+ */
+export function groupOutboxMessagesByThread<T extends OrderedOutboxMessage>(
+  messages: ReadonlyArray<T>,
+  previous?: Readonly<Record<string, ReadonlyArray<T>>>,
+  isSameMessage: (left: T, right: T) => boolean = Object.is,
+): Readonly<Record<string, ReadonlyArray<T>>> {
+  if (messages.length === 0) {
+    return previous && Object.keys(previous).length === 0
+      ? previous
+      : (EMPTY_GROUPED_OUTBOX as Readonly<Record<string, ReadonlyArray<T>>>);
+  }
+  const byId = new Map<MessageId, T>();
+  for (const message of messages) {
+    byId.set(message.messageId, message);
+  }
+  const nextMutable: Record<string, Array<T>> = {};
+  for (const message of byId.values()) {
+    const key = scopedThreadKey({
+      environmentId: message.environmentId,
+      threadId: message.threadId,
+    });
+    (nextMutable[key] ??= []).push(message);
+  }
+  const nextKeys = Object.keys(nextMutable);
+  let allUnchanged = previous !== undefined && Object.keys(previous).length === nextKeys.length;
+  const result: Record<string, ReadonlyArray<T>> = {};
+  for (const key of nextKeys) {
+    const list = nextMutable[key]!;
+    if (list.length > 1) list.sort(compareOutboxMessageOrder);
+    const prevList = previous?.[key];
+    if (
+      prevList !== undefined &&
+      prevList.length === list.length &&
+      list.every((entry, index) => isSameMessage(entry, prevList[index]!))
+    ) {
+      result[key] = prevList;
+    } else {
+      result[key] = list;
+      allUnchanged = false;
+    }
+  }
+  return allUnchanged && previous !== undefined ? previous : result;
+}
+
+/** Rebinds draft attachment IDs inside composer context records to their uploaded server IDs. */
+export function rebindOutboxContextAttachments(
+  context: OrchestrationMessageContext | undefined,
+  idMap: ReadonlyMap<string, string>,
+): OrchestrationMessageContext | undefined {
+  if (!context || idMap.size === 0) return context;
+  let changed = false;
+  const records = context.records.map((record) => {
+    if ((record.kind === "image" || record.kind === "file") && "attachmentId" in record) {
+      const bound = idMap.get(record.attachmentId);
+      if (bound !== undefined && bound !== record.attachmentId) {
+        changed = true;
+        return { ...record, attachmentId: bound };
+      }
+    }
+    return record;
+  });
+  return changed ? { ...context, records } : context;
+}
+
+/** True when a persisted claim timestamp lies suspiciously in the future (clock stepped backwards). */
+export function isOutboxClaimClockSkewed(claimedAt: number | undefined, now: number): boolean {
+  return claimedAt !== undefined && claimedAt > now + CLOCK_SKEW_TOLERANCE_MS;
+}
+
+/** Returns ms remaining before a durable sending lease expires, or 0 if reclaimable now. */
+export function computeOutboxLeaseRemainingMs(
+  claimedAt: number | undefined,
+  now: number,
+  leaseMs: number,
+): number {
+  if (claimedAt === undefined) return 0;
+  // Clock stepped backwards: callers should clamp claimedAt to now once so the wait ends after one lease window.
+  if (isOutboxClaimClockSkewed(claimedAt, now)) return leaseMs;
+  const elapsed = now - claimedAt;
+  if (elapsed >= leaseMs) return 0;
+  return Math.max(100, leaseMs - elapsed);
+}
+
+/** Only rows that have not been dispatched yet (or failed terminally) may be edited in place. */
+export function canEditOutboxMessage(
+  status: "queued" | "sending" | "failed",
+  dispatchAttempted: boolean | undefined,
+): boolean {
+  if (status === "sending") return false;
+  if (status === "queued" && dispatchAttempted === true) return false;
+  return true;
 }
 
 /** A queued thread creation, as much of it as the list needs to show it before the server has it. */

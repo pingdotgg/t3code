@@ -704,3 +704,28 @@ export function releaseDraftAttachments(
     releaseDraftAttachment(attachment);
   }
 }
+
+/**
+ * Releases composer-owned upload state after the durable outbox has adopted ready server upload IDs,
+ * preserving those server uploads while still cancelling/cleaning any unadopted ones.
+ */
+export function adoptDraftAttachments(
+  attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
+  adoptedAttachmentIds: ReadonlySet<string>,
+): void {
+  for (const attachment of attachments) {
+    if (attachment.type === "file") forgetVoiceRecording(attachment.name);
+    const upload = readAttachmentUpload(attachment.id);
+    const readyId = upload?.status === "ready" ? upload.attachmentId : undefined;
+    const persistedId = attachment.type === "file" ? attachment.uploadedAttachmentId : undefined;
+    if (
+      (readyId !== undefined && adoptedAttachmentIds.has(readyId)) ||
+      (persistedId !== undefined && adoptedAttachmentIds.has(persistedId))
+    ) {
+      cancelAttachmentUpload(attachment.id);
+      clearUploadState(attachment.id);
+      continue;
+    }
+    releaseDraftAttachment(attachment);
+  }
+}

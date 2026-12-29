@@ -209,6 +209,7 @@ import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
   runAtomCommand,
+  settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -274,7 +275,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/key
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import { isInSideChatPane, type SideChatParentPanel } from "~/lib/sideChatPane";
@@ -319,16 +320,34 @@ import {
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
   composerTargetKey,
+  offlineOutboxEditDraftId,
   useComposerDraftStore,
   DraftId,
 } from "../composerDraftStore";
 import { type TerminalContextDraft } from "../lib/terminalContext";
-import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { isResponseContextRecord, responseContextReference } from "../lib/composerContextRecords";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
+import {
+  EMPTY_WEB_OUTBOX_ATOM,
+  readWebOfflineEdit,
+  saveEditedWebOutboxMessage,
+  setWebOfflineEditSaving,
+  setWebOfflineEditSession,
+  webOfflineEditForThreadAtom,
+  webOfflineEditSavingForThreadAtom,
+  webOutboxForThreadAtom,
+  type WebQueuedThreadMessage,
+} from "../state/threadOutbox";
+import { triggerWebThreadOutboxDrain } from "../state/threadOutboxDelivery";
 import {
   primaryServerKeybindingsAtom,
   providersIgnoringCheckedAtAtom,
@@ -643,6 +662,10 @@ export default function ChatView(props: ChatViewProps) {
     selectShellWorktreePath,
   );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const operateScopeDenied = useEnvironmentScopeDenied(
+    environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -746,7 +769,138 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
   });
-  const composerDraftTarget = queuedRunEdit.draftTarget;
+  const offlineEditSession = useAtomValue(webOfflineEditForThreadAtom(routeThreadKey));
+  const isSavingOfflineEdit = useAtomValue(webOfflineEditSavingForThreadAtom(routeThreadKey));
+  const isEditingOfflineMessage = offlineEditSession !== null;
+  const composerDraftTarget =
+    offlineEditSession !== null ? offlineEditSession.editDraftId : queuedRunEdit.draftTarget;
+  const beginOfflineMessageEdit = useStableCallback((message: WebQueuedThreadMessage) => {
+    if (isSavingOfflineEdit) return;
+    if (queuedRunEdit.isEditing) queuedRunEdit.cancelEdit();
+    const editDraftId = offlineOutboxEditDraftId(routeThreadRef, message.messageId);
+    const initialPrompt = stripAttachmentOnlyBootstrapPrompt(message.draftText || message.text);
+    const store = useComposerDraftStore.getState();
+    store.clearComposerContent(editDraftId);
+    store.clearDraftThread(editDraftId);
+    store.setPrompt(editDraftId, initialPrompt);
+    setWebOfflineEditSession(routeThreadKey, {
+      messageId: message.messageId,
+      threadKey: routeThreadKey,
+      editDraftId,
+      expectedRevision: message.revision ?? 0,
+    });
+    window.requestAnimationFrame(() => {
+      if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+    });
+  });
+  const cancelOfflineMessageEdit = useStableCallback(() => {
+    const session = readWebOfflineEdit(routeThreadKey);
+    if (!session || isSavingOfflineEdit) return;
+    const store = useComposerDraftStore.getState();
+    store.clearComposerContent(session.editDraftId);
+    store.clearDraftThread(session.editDraftId);
+    setWebOfflineEditSession(routeThreadKey, null);
+    window.requestAnimationFrame(() => {
+      if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+    });
+  });
+  const saveOfflineMessageEdit = useStableCallback(
+    async (formattedText: string, submittedRawPrompt: string) => {
+      const session = readWebOfflineEdit(routeThreadKey);
+      if (!session || isSavingOfflineEdit) return;
+      const store = useComposerDraftStore.getState();
+      // Preserve any existing reply reference from the queued message so editing never strips it.
+      const existingEntry = appAtomRegistry
+        .get(webOutboxForThreadAtom(routeThreadKey))
+        .find((entry) => entry.messageId === session.messageId);
+      const replyRecord = existingEntry?.context?.records.find(isResponseContextRecord) ?? null;
+      const finalText =
+        replyRecord && !collectInlineContextIds(formattedText).includes(replyRecord.contextId)
+          ? `${formatInlineContextReference(responseContextReference(replyRecord))} ${formattedText}`
+          : formattedText;
+      setWebOfflineEditSaving(routeThreadKey, true);
+      const saveAttempt = await settlePromise(() =>
+        saveEditedWebOutboxMessage(session.messageId, {
+          text: finalText,
+          draftText: submittedRawPrompt,
+          expectedRevision: session.expectedRevision,
+        }),
+      );
+      setWebOfflineEditSaving(routeThreadKey, false);
+      if (saveAttempt._tag === "Failure") {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: messages(msg("Queued message not updated")),
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(saveAttempt), messages) ??
+              messages(msg("Could not save changes to offline storage.")),
+          }),
+        );
+        return;
+      }
+      const result = saveAttempt.value;
+      if (result._tag === "empty") {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: messages(msg("Message cannot be empty.")),
+          }),
+        );
+        return;
+      }
+      const latestSession = readWebOfflineEdit(routeThreadKey);
+      if (result._tag === "saved") {
+        const currentEditPrompt =
+          store.getComposerDraft(session.editDraftId)?.prompt ?? submittedRawPrompt;
+        if (
+          latestSession?.messageId === session.messageId &&
+          currentEditPrompt !== submittedRawPrompt
+        ) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "info",
+              title: messages(
+                msg("The earlier edit was saved. Review your newer changes and save again."),
+              ),
+            }),
+          );
+          return;
+        }
+        store.clearComposerContent(session.editDraftId);
+        store.clearDraftThread(session.editDraftId);
+        if (latestSession?.messageId === session.messageId) {
+          setWebOfflineEditSession(routeThreadKey, null);
+        }
+        triggerWebThreadOutboxDrain(routeThreadKey);
+        return;
+      }
+      // Conflict (`sending`, `conflict`, or `removed`): preserve BOTH existing thread draft and edited text.
+      const existingDraft = store.getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+      const nextPrompt =
+        existingDraft.trim().length === 0
+          ? submittedRawPrompt
+          : `${existingDraft}\n\n${submittedRawPrompt}`;
+      store.setPrompt(baseComposerDraftTarget, nextPrompt);
+      store.clearComposerContent(session.editDraftId);
+      store.clearDraftThread(session.editDraftId);
+      if (latestSession?.messageId === session.messageId) {
+        setWebOfflineEditSession(routeThreadKey, null);
+      }
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title:
+            result._tag === "sending"
+              ? messages(msg("Queued message is already sending"))
+              : result._tag === "conflict"
+                ? messages(msg("Queued message was modified elsewhere"))
+                : messages(msg("Queued message was removed")),
+          description: messages(msg("Your edited text was kept in the composer.")),
+        }),
+      );
+    },
+  );
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
     : null;
@@ -1651,11 +1805,19 @@ export default function ChatView(props: ChatViewProps) {
         return environment ? [environment] : [];
       })
     : EMPTY_AUTO_UPDATE_ENVIRONMENTS;
+  const canQueueOfflineBanner =
+    isServerThread &&
+    !operateScopeDenied &&
+    !queuedRunEdit.isEditing &&
+    !isEditingOfflineMessage &&
+    (serverPendingRequests?.approvals.length ?? 0) === 0 &&
+    (serverPendingRequests?.userInputs.length ?? 0) === 0;
   const systemComposerBannerItems = useSystemComposerBanners({
     activeEnvironment,
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
+    canQueueOffline: canQueueOfflineBanner,
     serverConfig,
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
@@ -3713,6 +3875,8 @@ export default function ChatView(props: ChatViewProps) {
     composerTerminalContextsRef,
     feedbackUploadsInFlightRef,
     queuedRunEdit,
+    isEditingOfflineMessage,
+    onSaveOfflineMessageEdit: saveOfflineMessageEdit,
     isRevertingCheckpoint,
     threadDetailLoading,
     activeEnvironmentUnavailable,
@@ -3906,7 +4070,9 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
+          editingOfflineMessageId={offlineEditSession?.messageId ?? null}
           isSavingEdit={queuedRunEdit.isSaving}
+          isSavingOfflineEdit={isSavingOfflineEdit}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
             { openQuestionCount: pendingUserInputs.length },
@@ -3914,6 +4080,8 @@ export default function ChatView(props: ChatViewProps) {
           )}
           onEditQueuedRun={queuedRunEdit.beginEdit}
           onCancelEdit={queuedRunEdit.cancelEdit}
+          onEditOfflineMessage={beginOfflineMessageEdit}
+          onCancelOfflineEdit={cancelOfflineMessageEdit}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
           onImageExpand={onExpandDraftImage}
@@ -3968,15 +4136,28 @@ export default function ChatView(props: ChatViewProps) {
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const offlineQueuedMessages = useAtomValue(
+    activeThreadKey !== null ? webOutboxForThreadAtom(activeThreadKey) : EMPTY_WEB_OUTBOX_ATOM,
+  );
+  const committedMessageIds =
+    offlineQueuedMessages.length > 0 || optimisticUserMessages.length > 0
+      ? new Set((serverProjection?.messages ?? []).map((committed) => committed.id))
+      : null;
+  const offlineQueuedCount =
+    committedMessageIds === null
+      ? 0
+      : offlineQueuedMessages.reduce(
+          (count, message) => (committedMessageIds.has(message.messageId) ? count : count + 1),
+          0,
+        );
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  const totalQueuedCount = queuedRunCount + offlineQueuedCount;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =
-    queuedRunCount > 0 ||
+    totalQueuedCount > 0 ||
     optimisticUserMessages.some(
-      (message) =>
-        message.inputIntent === "queued_turn" &&
-        !serverProjection?.messages.some((committed) => committed.id === message.id),
+      (message) => message.inputIntent === "queued_turn" && !committedMessageIds?.has(message.id),
     );
   const threadOwesWorkStable = useStableCallback(
     () => hasQueuedTurns || backgroundWorkHoldsCompletion(pendingBackgroundTasks),
@@ -3984,13 +4165,13 @@ export default function ChatView(props: ChatViewProps) {
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
-      queuedRunCount === 0
+      totalQueuedCount === 0
         ? null
         : gt`${plural(
-            { count: queuedRunCount },
+            { count: totalQueuedCount },
             {
-              one: gtPart`${{ count: queuedRunCount }} queued`,
-              other: gtPart`${{ count: queuedRunCount }} queued`,
+              one: gtPart`${{ count: totalQueuedCount }} queued`,
+              other: gtPart`${{ count: totalQueuedCount }} queued`,
             },
           )}`,
     ]
@@ -4524,8 +4705,8 @@ export default function ChatView(props: ChatViewProps) {
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
-                          inert={queuedRunEdit.isSaving}
-                          aria-busy={queuedRunEdit.isSaving}
+                          inert={queuedRunEdit.isSaving || isSavingOfflineEdit}
+                          aria-busy={queuedRunEdit.isSaving || isSavingOfflineEdit}
                         >
                           <div className="relative z-10">
                             {showProviderSubagentBar ? (
@@ -4595,14 +4776,27 @@ export default function ChatView(props: ChatViewProps) {
                                   (setupQueueSendThreadKey !== null &&
                                     setupQueueSendThreadKey === activeThreadKey) ||
                                   queuedRunEdit.isSaving ||
+                                  isSavingOfflineEdit ||
                                   isResuming
                                 }
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  (
+                                    activeEnvironmentUnavailable &&
+                                    (isEditingOfflineMessage ||
+                                      (isServerThread &&
+                                        missingWorkspace === null &&
+                                        activePendingApproval === null &&
+                                        pendingUserInputs.length === 0 &&
+                                        !queuedRunEdit.isEditing))
+                                      ? operateScopeDenied
+                                      : !canOperateThread
+                                  )
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
+                                    : ((missingWorkspace &&
+                                      !queuedRunEdit.isEditing &&
+                                      !isEditingOfflineMessage
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
@@ -4612,9 +4806,10 @@ export default function ChatView(props: ChatViewProps) {
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
                                             ? gt`Sending feedback`
-                                            : threadLoadError !== null
+                                            : !activeEnvironmentUnavailable &&
+                                                threadLoadError !== null
                                               ? gt`Could not load conversation`
-                                              : threadDetailLoading
+                                              : !activeEnvironmentUnavailable && threadDetailLoading
                                                 ? gt`Messages loading`
                                                 : worktreeSetupBlocksSend
                                                   ? gt`Preparing worktree`
@@ -4642,6 +4837,16 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 environmentUnavailable={activeEnvironmentUnavailableState}
+                                canQueueOffline={
+                                  isServerThread &&
+                                  !operateScopeDenied &&
+                                  missingWorkspace === null &&
+                                  !queuedRunEdit.isEditing &&
+                                  !isEditingOfflineMessage &&
+                                  activePendingApproval === null &&
+                                  pendingUserInputs.length === 0
+                                }
+                                isEditingOfflineMessage={isEditingOfflineMessage}
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}

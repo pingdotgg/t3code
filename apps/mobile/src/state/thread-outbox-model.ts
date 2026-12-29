@@ -26,18 +26,18 @@ import {
   type RuntimeMode as RuntimeModeType,
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
-import {
-  shouldRetryThreadOutboxDelivery,
-  type ThreadOutboxDeliveryAction,
-} from "@t3tools/client-runtime/state/thread-outbox";
+import type { ThreadOutboxDeliveryAction } from "@t3tools/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";
 import { normalizeQueuedCodexEffort } from "@t3tools/shared/model";
 
 export {
   resolveThreadOutboxDeliveryAction,
+  resolveThreadOutboxFailureAction,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
+  type ThreadOutboxCommandStage,
   type ThreadOutboxDeliveryAction,
+  type ThreadOutboxFailureAction,
 } from "@t3tools/client-runtime/state/thread-outbox";
 
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
@@ -270,18 +270,6 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
     Boolean(message.creation.branch) ||
     message.creation.startsFromRepositoryDefaults === true
   );
-}
-
-export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";
-export type ThreadOutboxFailureAction = "retry" | "restore";
-
-export function resolveThreadOutboxFailureAction(input: {
-  readonly stage: ThreadOutboxCommandStage;
-  readonly error: unknown;
-  readonly interrupted: boolean;
-}): ThreadOutboxFailureAction {
-  // A rejected command ID is answered from its stored receipt, so only transport failures can heal.
-  return input.interrupted || shouldRetryThreadOutboxDelivery(input.error) ? "retry" : "restore";
 }
 
 export type AcknowledgedThreadMessage = QueuedThreadMessage & {

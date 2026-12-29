@@ -27,7 +27,12 @@ import {
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  MessageId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
   ResponseContextRecord,
@@ -75,7 +80,14 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
+import {
+  enqueueWebOutboxMessage,
+  ensureWebOutboxSynced,
+  hasWebOutboxBacklog,
+} from "../../state/threadOutbox";
+import { triggerWebThreadOutboxDrain } from "../../state/threadOutboxDelivery";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -133,6 +145,7 @@ import {
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
+  adoptDraftAttachments,
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
   readAttachmentUpload,
@@ -152,7 +165,11 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  readPreparedConnection,
+} from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -223,6 +240,37 @@ function withReplyReference(prompt: string, replyTo: ResponseContextRecord | nul
     : prompt;
 }
 
+function mapAttachmentsForOutbox(
+  attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
+  environmentId: EnvironmentId,
+) {
+  const adoptedIds = new Set<string>();
+  const outboxAttachments = attachments.map((attachment) => {
+    const upload = readAttachmentUpload(attachment.id);
+    const uploadedAttachmentId =
+      upload?.status === "ready" && upload.environmentId === environmentId
+        ? upload.attachmentId
+        : attachment.type === "file" && attachment.uploadEnvironmentId === environmentId
+          ? attachment.uploadedAttachmentId
+          : undefined;
+    if (uploadedAttachmentId !== undefined) adoptedIds.add(uploadedAttachmentId);
+    return {
+      id: attachment.id,
+      type: attachment.type,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+      ...(attachment.file ? { blob: attachment.file } : {}),
+      ...(uploadedAttachmentId ? { uploadedAttachmentId } : {}),
+      ...(attachment.type === "image" && attachment.source
+        ? { imageSource: attachment.source }
+        : {}),
+      ...(attachment.type === "file" && attachment.source ? { fileSource: attachment.source } : {}),
+    };
+  });
+  return { outboxAttachments, adoptedIds };
+}
+
 function draftHasNonPromptContent(target: ComposerThreadTarget) {
   const draft = useComposerDraftStore.getState().getComposerDraft(target);
   return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
@@ -273,6 +321,8 @@ interface ComposerSendInput {
   readonly composerTerminalContextsRef: { current: TerminalContextDraft[] };
   readonly feedbackUploadsInFlightRef: { readonly current: Set<string> };
   readonly queuedRunEdit: ReturnType<typeof useQueuedRunEdit>;
+  readonly isEditingOfflineMessage?: boolean;
+  readonly onSaveOfflineMessageEdit?: (formattedText: string, rawPrompt: string) => Promise<void>;
   readonly isRevertingCheckpoint: boolean;
   readonly threadDetailLoading: boolean;
   readonly activeEnvironmentUnavailable: boolean;
@@ -375,6 +425,8 @@ export function useComposerSend(input: ComposerSendInput) {
     composerTerminalContextsRef,
     feedbackUploadsInFlightRef,
     queuedRunEdit,
+    isEditingOfflineMessage = false,
+    onSaveOfflineMessageEdit,
     isRevertingCheckpoint,
     threadDetailLoading,
     activeEnvironmentUnavailable,
@@ -451,9 +503,30 @@ export function useComposerSend(input: ComposerSendInput) {
     resetLocalDispatch,
     setThreadError,
   });
-  const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const {
+    sendInFlight: sendInFlightRef,
+    enqueueInFlight: enqueueInFlightRef,
+    deferredSend: deferredSendRef,
+    deferredRunner: deferredDispatchRunnerRef,
+  } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
+  const deferredSendToastId = `chat-send-deferred:${routeThreadKey}`;
+  const finishInFlightAndFlushDeferred = (previousSucceeded: boolean) => {
+    const deferred = deferredSendRef.current;
+    deferredSendRef.current = null;
+    toastManager.close(deferredSendToastId);
+    if (!previousSucceeded || deferred === null) return;
+    // Wait one task so React commits `isSendBusy = false` before the deferred send enters `onSend`.
+    setTimeout(() => {
+      deferred.dispatch();
+    }, 0);
+  };
+  const releaseSendInFlight = (previousSucceeded = false) => {
+    sendInFlightRef.current = false;
+    triggerWebThreadOutboxDrain(routeThreadKey);
+    finishInFlightAndFlushDeferred(previousSucceeded);
+  };
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
   const pendingApprovalsRef = useRef(pendingApprovals);
   const respondingRequestIdsRef = useRef(respondingRequestIds);
@@ -495,12 +568,16 @@ export function useComposerSend(input: ComposerSendInput) {
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     const fork =
       !queuedRunEdit.isEditing &&
+      !isEditingOfflineMessage &&
       !activePendingUserInput &&
       pendingApprovals.length === 0 &&
       isForkComposerCommand(promptAtSend);
     if (
       (fork ||
-        (usageLimitsOffered && usageLimitsKey !== null && isUsageLimitsCommand(promptAtSend))) &&
+        (!isEditingOfflineMessage &&
+          usageLimitsOffered &&
+          usageLimitsKey !== null &&
+          isUsageLimitsCommand(promptAtSend))) &&
       !directAnnotation &&
       !draftHasNonPromptContent(composerDraftTarget) &&
       countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
@@ -538,7 +615,7 @@ export function useComposerSend(input: ComposerSendInput) {
       : composerRef.current?.getSendContext();
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
-      sendCtx && !directAnnotation && !queuedRunEdit.isEditing
+      sendCtx && !directAnnotation && !queuedRunEdit.isEditing && !isEditingOfflineMessage
         ? parseSideChatCommand(promptAtSend)
         : null;
     const answeringQuestion =
@@ -566,37 +643,102 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    const canQueueOffline =
+      isServerThread &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !isEditingOfflineMessage &&
+      !answeringQuestion &&
+      !startsSideChat &&
+      pendingApprovals.length === 0;
+    const canSubmitOffline =
+      activeEnvironmentUnavailable && (canQueueOffline || isEditingOfflineMessage);
+    const operateBlocked = canSubmitOffline
+      ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+      : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      operateBlocked ||
       !activeThread ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
-      threadDetailLoading ||
+      (threadDetailLoading && !canSubmitOffline) ||
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
       notifyDirectAnnotationAttached();
       return;
     }
-    if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
+    const busySending = (isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current;
+    if (busySending || enqueueInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
-      } else if (
+        return;
+      }
+      const hasDraftToDefer =
         promptAtSend.trim().length > 0 ||
         draftHasNonPromptContent(composerDraftTarget) ||
-        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0
-      ) {
-        toastManager.add(
-          stackedThreadToast({
+        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0;
+      if (!hasDraftToDefer) return;
+      if (canQueueOffline && !detachedOverride) {
+        const liveDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+        const existingDeferred = deferredSendRef.current;
+        // Block duplicate double-presses silently when the identical draft is already deferred.
+        if (
+          existingDeferred !== null &&
+          existingDeferred.prompt === promptAtSend &&
+          !composerDraftContentChanged(existingDeferred.draft, liveDraft)
+        ) {
+          return;
+        }
+        deferredSendRef.current = {
+          prompt: promptAtSend,
+          draft: liveDraft,
+          dispatchMode,
+          submissionIntent,
+          dispatch: () => {
+            const currentDraft = useComposerDraftStore
+              .getState()
+              .getComposerDraft(composerDraftTarget);
+            if (composerDraftContentChanged(liveDraft, currentDraft)) {
+              return;
+            }
+            if (
+              currentRouteThreadKeyRef.current !== routeThreadKey ||
+              !deferredDispatchRunnerRef.current
+            ) {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "info",
+                  title: m(msg("Message not sent")),
+                  description: m(msg("Your follow-up draft was kept in the composer.")),
+                }),
+              );
+              return;
+            }
+            if (promptRef.current !== promptAtSend) return;
+            deferredDispatchRunnerRef.current(dispatchMode, submissionIntent);
+          },
+        };
+        toastManager.add({
+          id: deferredSendToastId,
+          ...stackedThreadToast({
             type: "info",
-            title: m(msg("Still sending your previous message.")),
-            description: m(msg("Send again once it goes through or fails.")),
+            title: m(msg("Sends after your previous message.")),
+            description: m(msg("Edit the draft to cancel.")),
           }),
-        );
+        });
+        return;
       }
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Still sending your previous message.")),
+          description: m(msg("Send again once it goes through or fails.")),
+        }),
+      );
       return;
     }
     if (needsLoadBalancing) {
@@ -618,7 +760,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (activeEnvironmentUnavailable) {
+    if (activeEnvironmentUnavailable && !canSubmitOffline) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -792,7 +934,7 @@ export function useComposerSend(input: ComposerSendInput) {
           titleSeed: deriveComposerSendTitle(snapshot, m),
         });
       }).finally(() => {
-        sendInFlightRef.current = false;
+        releaseSendInFlight(false);
       });
       const startedOk = started._tag === "Success" && started.value;
       if (started._tag === "Failure") {
@@ -926,6 +1068,54 @@ export function useComposerSend(input: ComposerSendInput) {
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    if (isEditingOfflineMessage && onSaveOfflineMessageEdit) {
+      if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Queued message not updated")),
+            description: m(
+              msg("A queued message can't move to a side chat. Remove /side or /btw to save it."),
+            ),
+          }),
+        );
+        return;
+      }
+      if (
+        composerImages.length > 0 ||
+        composerFiles.length > 0 ||
+        composerTerminalContexts.length > 0 ||
+        composerReviewComments.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerThreadContexts.length > 0 ||
+        composerEnvironmentContexts.length > 0 ||
+        replyTo !== null
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Queued message not updated")),
+            description: m(
+              msg("Attachments and context can't be added when editing an offline queued message."),
+            ),
+          }),
+        );
+        return;
+      }
+      const trimmedEdit = promptAtSend.trim();
+      const formattedEditText =
+        trimmedEdit.length > 0
+          ? formatOutgoingPrompt({
+              provider: ctxSelectedProvider,
+              model: ctxSelectedModel,
+              models: ctxSelectedProviderModels,
+              effort: ctxSelectedPromptEffort,
+              text: trimmedEdit,
+            })
+          : ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
+      await onSaveOfflineMessageEdit(formattedEditText, promptAtSend);
+      return;
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -1105,6 +1295,230 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
+
+    // Route offline or backlogged existing-thread sends to the durable outbox BEFORE online RPCs
+    // (git status / worktree layout approval), so offline sends never hang on the network.
+    const eligibleForOfflineOutbox =
+      canQueueOffline && multipleModelSelections === null && !isLocalDraftThread;
+    const draftBeforeOutboxGate = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget);
+    if (eligibleForOfflineOutbox && !activeEnvironmentUnavailable) {
+      enqueueInFlightRef.current = true;
+      const syncResult = await settlePromise(() => ensureWebOutboxSynced());
+      enqueueInFlightRef.current = false;
+      if (syncResult._tag === "Failure") {
+        setThreadError(
+          threadIdForSend,
+          thrownErrorMessage(squashAtomCommandFailure(syncResult), m) ??
+            m(msg("Could not access offline message queue. Try again.")),
+        );
+        finishInFlightAndFlushDeferred(false);
+        return;
+      }
+      if (
+        composerDraftContentChanged(
+          draftBeforeOutboxGate,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        finishInFlightAndFlushDeferred(false);
+        return;
+      }
+    }
+    const hasBacklogForThread =
+      eligibleForOfflineOutbox && hasWebOutboxBacklog(environmentId, threadIdForSend);
+    const shouldEnqueueToOutbox =
+      eligibleForOfflineOutbox && (activeEnvironmentUnavailable || hasBacklogForThread);
+    if (shouldEnqueueToOutbox) {
+      const plainProjectBaseBranchOffline = readWorktreeBaseBranch(activeProject);
+      const offlinePlan = planComposerTurn({
+        messageText: messageTextForSend,
+        sendQueuesBehindSetup,
+        isServerThread,
+        activeMessageCount,
+        sendEnvMode,
+        worktreePath: activeThread.worktreePath,
+        activeThreadBranch,
+        projectIsGitRepo: knownIsGitRepo ?? isGitRepo,
+        plainProjectBaseBranch: plainProjectBaseBranchOffline,
+        isScratchProject: activeProjectIsScratch,
+        resumeCompactionTokens,
+        keepFullHistory,
+        phase,
+        dispatchMode,
+        freshContext: freshArm !== undefined,
+      });
+      if (offlinePlan.missingWorktreeBaseBranch) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Select a base branch before sending in New worktree mode.")),
+        );
+        return;
+      }
+      const outgoingOfflineText = formatOutgoingPrompt({
+        provider: ctxSelectedProvider,
+        model: ctxSelectedModel,
+        models: ctxSelectedProviderModels,
+        effort: ctxSelectedPromptEffort,
+        text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      });
+      if (
+        isCurrentRouteThread() &&
+        composerRef.current?.validateProviderInput(outgoingOfflineText) === false
+      ) {
+        return;
+      }
+      if (!activeEnvironmentUnavailable) {
+        const offlineFileBlockReason = liveAttachmentCapabilities(
+          environmentId,
+          composerFilesSnapshot,
+          m,
+        ).fileBlockReason;
+        if (offlineFileBlockReason !== null) {
+          setThreadError(threadIdForSend, offlineFileBlockReason);
+          return;
+        }
+      }
+      const offlineContext = buildMessageContext({
+        terminalContexts: composerTerminalContextsSnapshot,
+        reviewComments: composerReviewCommentsSnapshot,
+        previewAnnotations: composerPreviewAnnotationsSnapshot,
+        threadContexts: composerThreadContextsSnapshot,
+        environmentContexts: composerEnvironmentContextsSnapshot,
+        replyTo,
+        attachments: composerAttachmentsSnapshot.map((attachment) => ({
+          attachment,
+          attachmentId: attachment.id,
+        })),
+      });
+      const offlineTitle = deriveComposerSendTitle(sendSnapshot, m);
+      const offlinePrepareWorktree =
+        offlinePlan.baseBranchForWorktree !== null && !hasBacklogForThread;
+      const offlineWorktreeBootstrap = offlinePrepareWorktree
+        ? {
+            existingThread: {
+              projectId: activeProject.id,
+              title: activeThread.title,
+            },
+            prepareWorktree: {
+              projectCwd: activeProject.workspaceRoot,
+              ...(offlinePlan.baseBranchForWorktree
+                ? { baseBranch: offlinePlan.baseBranchForWorktree }
+                : plainProjectBaseBranchOffline
+                  ? { plainProjectBaseBranch: plainProjectBaseBranchOffline }
+                  : {}),
+              ...(startFromOrigin ? { startFromOrigin: true } : {}),
+              ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+            },
+            runSetupScript: true,
+          }
+        : undefined;
+      const advanceToNextAfterEnqueue =
+        submissionIntent === "next"
+          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+            handleNewThreadInActiveProject)
+          : null;
+      const offlineMessageId = newMessageId();
+      const offlineCreatedAt = new Date().toISOString();
+      const { outboxAttachments: offlineAttachments, adoptedIds: offlineAdoptedIds } =
+        mapAttachmentsForOutbox(composerAttachmentsSnapshot, environmentId);
+      // Normalize implicit offline/backlogged sends to FIFO "queue" so reconnect drain does not
+      // accidentally steer or interrupt the first message's turn.
+      const offlineDispatchMode: ComposerDispatchMode = offlinePlan.compactBeforeSend
+        ? "queue"
+        : dispatchMode === "steer" || dispatchMode === "restart"
+          ? dispatchMode
+          : "queue";
+      enqueueInFlightRef.current = true;
+      const enqueueResult = await settlePromise(() =>
+        enqueueWebOutboxMessage({
+          environmentId,
+          threadId: threadIdForSend,
+          messageId: offlineMessageId,
+          text: outgoingOfflineText,
+          draftText: sendSnapshot.draftText,
+          ...(offlineContext ? { context: offlineContext } : {}),
+          attachments: offlineAttachments,
+          modelSelection: ctxSelectedModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: offlineDispatchMode,
+          ...(offlinePlan.compactBeforeSend ? { compactBeforeSend: true } : {}),
+          ...(freshArm !== undefined ? { freshContext: true } : {}),
+          titleSeed: offlineTitle,
+          ...(localCheckoutBranchMismatch
+            ? { syncBranch: localCheckoutBranchMismatch.currentBranch }
+            : {}),
+          ...(offlineWorktreeBootstrap ? { worktreeBootstrap: offlineWorktreeBootstrap } : {}),
+          createdAt: offlineCreatedAt,
+        }),
+      );
+      enqueueInFlightRef.current = false;
+      if (enqueueResult._tag === "Failure") {
+        setThreadError(
+          threadIdForSend,
+          thrownErrorMessage(squashAtomCommandFailure(enqueueResult), m) ??
+            m(msg("Could not queue message offline.")),
+        );
+        finishInFlightAndFlushDeferred(false);
+        return;
+      }
+      setThreadError(threadIdForSend, null);
+      if (expiredTerminalContextCount > 0) {
+        const toastCopy = buildExpiredTerminalContextToastCopy(
+          expiredTerminalContextCount,
+          "omitted",
+          m,
+        );
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: toastCopy.title,
+            description: toastCopy.description,
+          }),
+        );
+      }
+      if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
+      if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+      clearUsageLimitsFor(routeThreadKey);
+      adoptDraftAttachments(composerAttachmentsSnapshot, offlineAdoptedIds);
+      const currentDraftAfterEnqueue = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      if (!composerDraftContentChanged(draftBeforeOutboxGate, currentDraftAfterEnqueue)) {
+        clearComposerDraftContent(composerDraftTarget);
+        writeToEditor("");
+      }
+      if (!activeEnvironmentUnavailable) {
+        triggerWebThreadOutboxDrain(routeThreadKey);
+      }
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        if (submissionIntent === "background") handleNewThreadInActiveProject();
+        else advanceToNextAfterEnqueue?.();
+      }
+      void recordPromptSent(environmentId);
+      finishInFlightAndFlushDeferred(true);
+      return;
+    }
+    if (activeEnvironmentUnavailable) {
+      const toastSlot = environmentUnavailableSendToastSlotRef.current;
+      environmentUnavailableSendToastSlotRef.current =
+        (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
+      toastManager.add({
+        ...stackedThreadToast({
+          type: "warning",
+          title: m(msg("Not connected: message not sent")),
+          description: m(msg("Reconnecting to the environment. Try again once it is connected.")),
+        }),
+        id: `chat-send-environment-unavailable:${toastSlot}`,
+      });
+      return;
+    }
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
@@ -1140,6 +1554,7 @@ export function useComposerSend(input: ComposerSendInput) {
           threadIdForSend,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
         );
+        releaseSendInFlight(false);
         return;
       }
     }
@@ -1202,9 +1617,13 @@ export function useComposerSend(input: ComposerSendInput) {
         sendInFlightRef.current = false;
         if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
       });
-      if (layoutApproval.status === "cancelled") return;
+      if (layoutApproval.status === "cancelled") {
+        releaseSendInFlight(false);
+        return;
+      }
       if (layoutApproval.status === "blocked") {
         setThreadError(threadIdForSend, layoutApproval.message);
+        releaseSendInFlight(false);
         return;
       }
       if (
@@ -1217,6 +1636,7 @@ export function useComposerSend(input: ComposerSendInput) {
           threadIdForSend,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
         );
+        releaseSendInFlight(false);
         return;
       }
     }
@@ -1292,7 +1712,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const sendGeneration = ++composerSendGenerationRef.current;
     const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
     if (attachmentCapabilitiesBeforeUpload.fileBlockReason !== null) {
-      sendInFlightRef.current = false;
+      releaseSendInFlight(false);
       setThreadError(threadIdForSend, attachmentCapabilitiesBeforeUpload.fileBlockReason);
       return;
     }
@@ -1325,7 +1745,7 @@ export function useComposerSend(input: ComposerSendInput) {
 
     const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
     if (draftChangedDuringPreparation()) {
-      sendInFlightRef.current = false;
+      releaseSendInFlight(false);
       setThreadError(
         threadIdForSend,
         m(msg("Draft changed while preparing this message. Review it and send again.")),
@@ -1339,7 +1759,7 @@ export function useComposerSend(input: ComposerSendInput) {
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       attachmentCapabilitiesBeforeDispatch.fileBlockReason !== null
     ) {
-      sendInFlightRef.current = false;
+      releaseSendInFlight(false);
       setThreadError(
         threadIdForSend,
         attachmentCapabilitiesBeforeDispatch.fileBlockReason ??
@@ -1362,7 +1782,7 @@ export function useComposerSend(input: ComposerSendInput) {
         draftTarget: composerDraftTarget,
       });
       if (draftChangedDuringPreparation()) {
-        sendInFlightRef.current = false;
+        releaseSendInFlight(false);
         setThreadError(
           threadIdForSend,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
@@ -1378,7 +1798,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? m(msg("Retry or remove failed uploads before sending."))
           : null);
       if (uploadBlockReason !== null) {
-        sendInFlightRef.current = false;
+        releaseSendInFlight(false);
         setThreadError(threadIdForSend, uploadBlockReason);
         setDockedDraftHeroThreadKey((currentThreadKey) =>
           currentThreadKey === activeThreadKey ? null : currentThreadKey,
@@ -1446,7 +1866,7 @@ export function useComposerSend(input: ComposerSendInput) {
             threadIdForSend,
             m(msg("Send approval feedback without attachments or added context.")),
           );
-          sendInFlightRef.current = false;
+          releaseSendInFlight(false);
           return;
         }
         if (
@@ -1454,7 +1874,7 @@ export function useComposerSend(input: ComposerSendInput) {
           approvalResponding ||
           currentRouteThreadKeyRef.current !== routeThreadKey
         ) {
-          sendInFlightRef.current = false;
+          releaseSendInFlight(false);
           return;
         }
         const sent = await sendApprovalFeedback(
@@ -1462,7 +1882,7 @@ export function useComposerSend(input: ComposerSendInput) {
           messageTextForSend,
           onRespondToApprovalStable,
         ).catch(() => false);
-        sendInFlightRef.current = false;
+        releaseSendInFlight(false);
         if (
           sent &&
           !draftChangedSinceSend() &&
@@ -1498,7 +1918,7 @@ export function useComposerSend(input: ComposerSendInput) {
         approvalArrived ||
         currentRouteThreadKeyRef.current !== routeThreadKey
       ) {
-        sendInFlightRef.current = false;
+        releaseSendInFlight(false);
         setDockedDraftHeroThreadKey((currentThreadKey) =>
           currentThreadKey === activeThreadKey ? null : currentThreadKey,
         );
@@ -1664,13 +2084,18 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
+    const commandIdForSend = CommandId.make(randomUUID());
+    const compactCommandIdForSend = compactBeforeSend ? CommandId.make(randomUUID()) : undefined;
+    const compactMessageIdForSend = compactBeforeSend ? MessageId.make(randomUUID()) : undefined;
+    let compactSucceeded = false;
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
         input: {
+          ...(compactCommandIdForSend ? { commandId: compactCommandIdForSend } : {}),
           threadId: threadIdForSend,
           message: {
-            messageId: newMessageId(),
+            messageId: compactMessageIdForSend ?? newMessageId(),
             role: "user",
             text: "/compact",
             attachments: [],
@@ -1679,17 +2104,23 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: "queue",
           waitForSession: true,
+          ...(eligibleForOfflineOutbox ? { resendAfterSocketLoss: false } : {}),
         },
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
+      } else {
+        compactSucceeded = true;
       }
     }
 
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
+    let turnStartAttempted = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
+      turnStartAttempted = true;
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
         isLocalDraftThread || prepareWorktree
@@ -1748,6 +2179,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const launch = startThreadTurn({
         environmentId,
         input: {
+          commandId: commandIdForSend,
           threadId: threadIdForSend,
           message: {
             messageId: messageIdForSend,
@@ -1769,6 +2201,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
           waitForSession: true,
+          ...(eligibleForOfflineOutbox ? { resendAfterSocketLoss: false } : {}),
           onSent: markMessageSent,
         },
       });
@@ -1857,7 +2290,93 @@ export function useComposerSend(input: ComposerSendInput) {
 
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
-    if (failure !== null && !serverRemoved) {
+    // Mid-flight transport loss on an existing server thread: capture into the durable outbox
+    // reusing the exact commandId/compactCommandId so the message is never lost or duplicated.
+    let capturedToOutbox = false;
+    const environmentDisconnected =
+      readEnvironmentPresentation(environmentId)?.connection.phase !== "connected";
+    if (
+      failure !== null &&
+      !serverRemoved &&
+      eligibleForOfflineOutbox &&
+      (isAtomCommandInterrupted(failure) ||
+        shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(failure)) ||
+        environmentDisconnected)
+    ) {
+      const { outboxAttachments: capturedAttachments, adoptedIds: capturedAdoptedIds } =
+        mapAttachmentsForOutbox(composerAttachmentsSnapshot, environmentId);
+      const capturedWorktreeBootstrap =
+        prepareWorktree && !isLocalDraftThread
+          ? {
+              existingThread: {
+                projectId: activeProject.id,
+                title: activeThread.title,
+              },
+              prepareWorktree: {
+                projectCwd: activeProject.workspaceRoot,
+                ...(baseBranchForWorktree === undefined
+                  ? plainProjectBaseBranch && { plainProjectBaseBranch }
+                  : { baseBranch: baseBranchForWorktree }),
+                ...(startFromOrigin ? { startFromOrigin: true } : {}),
+                ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+              },
+              runSetupScript: true,
+            }
+          : undefined;
+      try {
+        await enqueueWebOutboxMessage({
+          environmentId,
+          threadId: threadIdForSend,
+          messageId: messageIdForSend,
+          commandId: commandIdForSend,
+          text: outgoingMessageText,
+          draftText: sendSnapshot.draftText,
+          ...(outgoingMessageContext ? { context: outgoingMessageContext } : {}),
+          attachments: capturedAttachments,
+          modelSelection: ctxSelectedModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode:
+            turnDispatchMode === "steer" || turnDispatchMode === "restart"
+              ? turnDispatchMode
+              : "queue",
+          ...(compactBeforeSend && !compactSucceeded
+            ? {
+                compactBeforeSend: true,
+                ...(compactCommandIdForSend ? { compactCommandId: compactCommandIdForSend } : {}),
+                ...(compactMessageIdForSend ? { compactMessageId: compactMessageIdForSend } : {}),
+              }
+            : {}),
+          ...(freshArm !== undefined ? { freshContext: true } : {}),
+          titleSeed: title,
+          ...(localCheckoutBranchMismatch
+            ? { syncBranch: localCheckoutBranchMismatch.currentBranch }
+            : {}),
+          ...(capturedWorktreeBootstrap ? { worktreeBootstrap: capturedWorktreeBootstrap } : {}),
+          ...(turnStartAttempted ? { dispatchAttempted: true } : {}),
+          createdAt: messageCreatedAt,
+        });
+        capturedToOutbox = true;
+        setOptimisticUserMessages((existing) => {
+          const next = existing.filter((message) => message.id !== messageIdForSend);
+          return next.length === existing.length ? existing : next;
+        });
+        optimisticBlobPreviews.release(optimisticMessage);
+        if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
+        if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+        clearUsageLimitsFor(routeThreadKey);
+        if (turnUsesAttachmentUploads) {
+          adoptDraftAttachments(composerAttachmentsSnapshot, capturedAdoptedIds);
+        }
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          if (submissionIntent === "background") handleNewThreadInActiveProject();
+          else advanceToNextThread?.();
+        }
+      } catch {
+        capturedToOutbox = false;
+      }
+    }
+    if (failure !== null && !serverRemoved && !capturedToOutbox) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(
@@ -2035,9 +2554,23 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
     }
+    triggerWebThreadOutboxDrain(routeThreadKey);
+    finishInFlightAndFlushDeferred(turnStartSucceeded || capturedToOutbox);
   };
 
   const onSendLatest = useStableCallback(onSend);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes latest send runner to deferred sends that survive pop-outs and remounts
+  useLayoutEffect(() => {
+    const runner = (mode: ComposerDispatchMode, intent: ComposerSubmissionIntent) => {
+      void onSendLatest(undefined, mode, intent);
+    };
+    deferredDispatchRunnerRef.current = runner;
+    return () => {
+      if (deferredDispatchRunnerRef.current === runner) {
+        deferredDispatchRunnerRef.current = null;
+      }
+    };
+  }, [deferredDispatchRunnerRef, onSendLatest]);
   const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   // Auto balance can move a draft to another machine, and so to another key, while it stays open.
   const isStillOpen = () => currentRouteThreadKeyRef.current !== null;
