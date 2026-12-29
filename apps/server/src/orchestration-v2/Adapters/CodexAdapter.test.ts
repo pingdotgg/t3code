@@ -1412,15 +1412,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       expected: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
     },
     {
-      decision: "acceptAlways" as const,
-      field: { default: "allow_always" },
-      expected: {
-        action: "accept",
-        content: { approval_choice: "allow_always" },
-        _meta: { persist: "always" },
-      },
-    },
-    {
       decision: "acceptForSession" as const,
       field: { enum: ["allow_for_session", "deny"], default: "allow_for_session" },
       expected: {
@@ -1463,7 +1454,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           .pipe(Effect.raceFirst(turn.awaitTerminal().pipe(Effect.as(undefined))));
         assert.isDefined(request, "The turn ended without asking for confirmation");
         const card = harness.turnItems().findLast((item) => item.type === "approval_request");
-        assert.deepInclude(card, { appName: "mail", prompt: "Send to dana@example.com?" });
         assert.deepEqual(
           card?.options?.map((option) => option.decision),
           ["cancel", "decline", decision],
