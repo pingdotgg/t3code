@@ -796,6 +796,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "desktop-control-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -821,6 +822,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "desktop-control-missing") {
+      return "Windows packaged payload is missing Tandem's desktop control helper.";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1186,7 +1190,9 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
-export const MAC_DESKTOP_CONTROL_EXTRA_RESOURCES = [
+export const DESKTOP_CONTROL_WINDOWS_EXE = "t3-desktop-control.exe";
+/** Tandem's desktop helper: the Swift one on macOS, the Rust one on Windows. */
+export const DESKTOP_CONTROL_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/desktop-control", to: "desktop-control" },
 ] as const;
 /** scripts/the-hub/install-the-hub.sh, which moves a TruHub install to The Hub. */
@@ -2711,6 +2717,53 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
+/** Tandem's Rust helper for Windows; off Windows, cargo-xwin links it against the MSVC SDK. */
+const stageWindowsDesktopControl = Effect.fn("stageWindowsDesktopControl")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const hostPlatform = yield* HostProcess.Platform;
+  const crate = path.join(input.repoRoot, "native/desktop-control-win");
+  const rustTarget = resolveResourceMonitorRustTargets("win", input.arch)[0]!;
+  const build = [
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    path.join(crate, "Cargo.toml"),
+  ];
+  const spawnCommand = yield* resolveSpawnCommand(
+    "cargo",
+    hostPlatform === "win32"
+      ? [...build, "--target", rustTarget]
+      : ["xwin", ...build, "--target", rustTarget],
+  );
+  yield* runCommand(
+    ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      cwd: input.repoRoot,
+      shell: spawnCommand.shell,
+    }),
+    { label: `cargo build Windows desktop control helper (${rustTarget})`, verbose: input.verbose },
+  );
+  const binaryPath = path.join(crate, "target", rustTarget, "release", DESKTOP_CONTROL_WINDOWS_EXE);
+  if (!(yield* fs.exists(binaryPath))) {
+    return yield* new ResourceMonitorBuildOutputMissingError({
+      binaryPath,
+      rustTarget,
+      platform: "win",
+      arch: input.arch,
+    });
+  }
+  const destination = path.join(input.stageResourcesDir, "desktop-control");
+  yield* fs.remove(destination, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(destination, { recursive: true });
+  yield* fs.copyFile(binaryPath, path.join(destination, DESKTOP_CONTROL_WINDOWS_EXE));
+});
+
 export const stageDesktopControl = Effect.fn("stageDesktopControl")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2718,6 +2771,7 @@ export const stageDesktopControl = Effect.fn("stageDesktopControl")(function* (i
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
 }) {
+  if (input.platform === "win") return yield* stageWindowsDesktopControl(input);
   if (input.platform !== "mac") return;
   const path = yield* Path.Path;
   yield* runCommand(
@@ -3119,7 +3173,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
-      ...(platform === "mac" ? MAC_DESKTOP_CONTROL_EXTRA_RESOURCES : []),
+      ...(platform === "mac" || platform === "win" ? DESKTOP_CONTROL_EXTRA_RESOURCES : []),
       ...(platform === "mac" || platform === "linux" ? THE_HUB_INSTALLER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
@@ -3892,6 +3946,14 @@ export const validateWindowsPackagedPayload = Effect.fn(
       reason: "resource-monitor-missing",
       packagedAppDir,
       missingFiles: ["resource-monitor/t3-resource-monitor.exe"],
+    });
+  }
+
+  if (!(yield* isFile(path.join(resourcesDir, "desktop-control", DESKTOP_CONTROL_WINDOWS_EXE)))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "desktop-control-missing",
+      packagedAppDir,
+      missingFiles: [`desktop-control/${DESKTOP_CONTROL_WINDOWS_EXE}`],
     });
   }
 

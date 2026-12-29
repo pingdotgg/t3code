@@ -1,4 +1,5 @@
 import * as NodeOS from "node:os";
+import { desktopControlRunsOn } from "@t3tools/contracts/desktopControl";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
@@ -187,23 +188,31 @@ function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
-// Desktop control's Swift helper; macOS only. Missing in a build without Xcode 26, which only
-// leaves desktop control unavailable.
+// Desktop control's helper: Swift on macOS, Rust on Windows. Missing in a macOS build without
+// Xcode 26, which only leaves desktop control unavailable.
 const resolveDesktopControlHelperPath = Effect.fn(
   "desktop.backendConfiguration.resolveDesktopControlHelperPath",
 )(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  if (environment.platform !== "darwin") return Option.none<string>();
+  if (!desktopControlRunsOn(environment.platform)) return Option.none<string>();
+  const windows = environment.platform === "win32";
+  const executable = windows ? "t3-desktop-control.exe" : "t3-desktop-control";
   const candidates = environment.isPackaged
-    ? [environment.path.join(environment.resourcesPath, "desktop-control", "t3-desktop-control")]
+    ? [environment.path.join(environment.resourcesPath, "desktop-control", executable)]
     : [
-        environment.path.join(
-          environment.rootDir,
-          "native/desktop-control/build",
-          environment.processArch,
-          "t3-desktop-control",
-        ),
+        windows
+          ? environment.path.join(
+              environment.rootDir,
+              "native/desktop-control-win/target/release",
+              executable,
+            )
+          : environment.path.join(
+              environment.rootDir,
+              "native/desktop-control/build",
+              environment.processArch,
+              executable,
+            ),
       ];
   for (const candidate of candidates) {
     if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {

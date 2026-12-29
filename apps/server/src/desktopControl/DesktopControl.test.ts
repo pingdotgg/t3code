@@ -1792,9 +1792,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("refuses while turned off in Settings, or off macOS", () => {
+  it.effect("refuses while turned off in Settings, or off macOS and Windows", () => {
     const off = setup({ enabled: false });
     const linux = setup({ platform: "linux" });
+    const windows = setup({ platform: "win32" });
     return Effect.gen(function* () {
       const turnedOff = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
@@ -1809,8 +1810,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           Effect.provide(linux.layer),
         ),
       );
-      expect(notMac.message).toContain("only when The Hub server runs on macOS");
+      expect(notMac.message).toContain("only when The Hub server runs on macOS or Windows");
       expect(linux.sent).toEqual([]);
+      const onWindows = yield* DesktopControl.DesktopControl.pipe(
+        Effect.flatMap((desktop) => desktop.observe({}, thread)),
+        Effect.provide(windows.layer),
+      );
+      expect(onWindows.screenshot.mimeType).toBe("image/jpeg");
     });
   });
 

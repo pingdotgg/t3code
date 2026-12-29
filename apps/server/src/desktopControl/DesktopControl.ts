@@ -17,6 +17,7 @@ import {
   type TandemSpeakReplyInput,
   type TandemSpeakReplyResult,
   type TandemUseThreadResult,
+  desktopControlRunsOn,
 } from "@t3tools/contracts/desktopControl";
 import {
   type OrchestrationV2DomainEvent,
@@ -1158,7 +1159,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
   const wanted = settings.getSettings.pipe(
-    Effect.map((current) => platform === "darwin" && current.enableDesktopControl),
+    Effect.map((current) => desktopControlRunsOn(platform) && current.enableDesktopControl),
     Effect.orElseSucceed(() => false),
   );
   // Starting the helper and telling it how to listen and look; it forgets on a restart, so this
@@ -1704,8 +1705,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
 
   const ready = Effect.gen(function* () {
-    if (platform !== "darwin") {
-      return yield* unavailable("Desktop control works only when The Hub server runs on macOS.");
+    if (!desktopControlRunsOn(platform)) {
+      return yield* unavailable(
+        "Desktop control works only when The Hub server runs on macOS or Windows.",
+      );
     }
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(() => unavailable("Could not read The Hub's settings.")),
@@ -2581,6 +2584,8 @@ const usageOf = ({
 }: typeof LiveVoiceBridge.HelperLiveUsage.Type): TruSphereVoiceUsageInput => usage;
 
 const HELPER_NAME = "t3-desktop-control";
+// The Rust helper speaks the Swift one's protocol (docs/internals/19_desktop-control.md#helper-contract).
+const WINDOWS_HELPER = "native/desktop-control-win/target/release/t3-desktop-control.exe";
 
 interface Running {
   readonly scope: Scope.Closeable;
@@ -2595,6 +2600,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const architecture = yield* HostProcess.Architecture;
+  const platform = yield* HostProcess.Platform;
+  const windows = platform === "win32";
+  const helperName = windows ? "The Windows desktop helper" : "The macOS desktop helper";
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const current = yield* Ref.make(Option.none<Running>());
@@ -2609,12 +2617,14 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const candidates = [
     environment.T3CODE_DESKTOP_CONTROL_HELPER,
     config.desktopControlHelperPath,
-    path.resolve(
-      import.meta.dirname,
-      "../../../../native/desktop-control/build",
-      architecture,
-      HELPER_NAME,
-    ),
+    windows
+      ? path.resolve(import.meta.dirname, "../../../..", WINDOWS_HELPER)
+      : path.resolve(
+          import.meta.dirname,
+          "../../../../native/desktop-control/build",
+          architecture,
+          HELPER_NAME,
+        ),
   ].filter((candidate): candidate is string => Boolean(candidate));
 
   const resolve = Effect.gen(function* () {
@@ -2622,7 +2632,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) return candidate;
     }
     return yield* unavailable(
-      `Desktop control needs ${INSTALL_IDENTITY.productName}'s desktop app on a Mac; its helper is missing from this install.`,
+      `Desktop control needs ${INSTALL_IDENTITY.productName}'s desktop app on a Mac or Windows PC; its helper is missing from this install.`,
     );
   });
 
@@ -2644,7 +2654,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       )
       .pipe(
         Scope.provide(scope),
-        Effect.mapError(() => unavailable("The macOS desktop helper could not start.")),
+        Effect.mapError(() => unavailable(`${helperName} could not start.`)),
       );
     const replies = yield* Queue.unbounded<Option.Option<unknown>>();
     yield* handle.stdout.pipe(
@@ -2786,7 +2796,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           Effect.catch(() => lost("The Hub could not encode a desktop helper request.")),
         );
         yield* Stream.run(Stream.encodeText(Stream.make(`${line}\n`)), running.handle.stdin).pipe(
-          Effect.catch(() => lost("The macOS desktop helper stopped.")),
+          Effect.catch(() => lost(`${helperName} stopped.`)),
         );
         const take = Queue.take(running.replies);
         const next =
@@ -2794,28 +2804,23 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             ? take.pipe(Effect.asSome)
             : take.pipe(Effect.timeoutOption(timeout));
         const reply = yield* next;
-        if (Option.isNone(reply)) return yield* lost("The macOS desktop helper did not answer.");
-        if (Option.isNone(reply.value)) return yield* lost("The macOS desktop helper stopped.");
+        if (Option.isNone(reply)) return yield* lost(`${helperName} did not answer.`);
+        if (Option.isNone(reply.value)) return yield* lost(`${helperName} stopped.`);
         const value = reply.value.value;
         const header = yield* decodeReply(value).pipe(
-          Effect.catch(() =>
-            lost("The macOS desktop helper answered in a form The Hub does not read."),
-          ),
+          Effect.catch(() => lost(`${helperName} answered in a form The Hub does not read.`)),
         );
         if (header.id !== id) {
-          return yield* lost("The macOS desktop helper answered out of order.");
+          return yield* lost(`${helperName} answered out of order.`);
         }
         if (!header.ok) {
-          return yield* unavailable(
-            `The macOS desktop helper failed: ${header.error ?? "unknown"}.`,
-          );
+          return yield* unavailable(`${helperName} failed: ${header.error ?? "unknown"}.`);
         }
         return value;
       }).pipe(whole ? Effect.uninterruptible : (exchange) => exchange),
     );
 
-  const unreadable = () =>
-    unavailable("The macOS desktop helper answered in a form The Hub does not read.");
+  const unreadable = () => unavailable(`${helperName} answered in a form The Hub does not read.`);
 
   const info = request({ op: "info" }, Duration.seconds(10)).pipe(
     Effect.flatMap((value) => decodeInfo(value).pipe(Effect.mapError(unreadable))),

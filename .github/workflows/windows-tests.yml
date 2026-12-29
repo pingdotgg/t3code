@@ -5,6 +5,7 @@
 #   gh workflow run windows-tests.yml --ref <branch> -f package=packages/shared
 #   gh workflow run windows-tests.yml --ref <branch> -f package=apps/server \
 #     -f files="src/process/externalLauncher.test.ts src/cli/theme.test.ts"
+#   gh workflow run windows-tests.yml --ref <branch> -f desktop-control-smoke=true
 #   gh run watch && gh run view --log-failed
 name: Windows Tests
 
@@ -19,6 +20,10 @@ on:
         description: "Space-separated test files relative to the package directory. Empty runs the package's whole suite. Requires package."
         type: string
         default: ""
+      desktop-control-smoke:
+        description: "Build Tandem's Windows helper (native/desktop-control-win) and drive it on the runner's desktop instead of running tests."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +31,7 @@ permissions:
 jobs:
   test:
     name: Test (${{ inputs.package || 'all non-server' }})
+    if: ${{ !inputs.desktop-control-smoke }}
     runs-on: blacksmith-8vcpu-windows-2025
     timeout-minutes: 45
     steps:
@@ -76,3 +82,84 @@ jobs:
             Set-Location $package
             vp test run $files.Split(' ')
           }
+
+  desktop-control-smoke:
+    name: Tandem Windows helper smoke
+    if: ${{ inputs.desktop-control-smoke }}
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.cargo/
+            /native/desktop-control-win/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Build helper
+        shell: bash
+        run: |
+          # The release build passes --locked, so the lockfile is committed; make one if it is missing.
+          if [ -f native/desktop-control-win/Cargo.lock ]; then locked=--locked; else locked=; fi
+          cargo build $locked --release --manifest-path native/desktop-control-win/Cargo.toml
+
+      - name: Upload lockfile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-control-win-lock
+          path: native/desktop-control-win/Cargo.lock
+          if-no-files-found: ignore
+
+      - name: Drive helper
+        shell: pwsh
+        timeout-minutes: 5
+        working-directory: native/desktop-control-win
+        run: |
+          python -m pip install --quiet pillow
+          python tests/smoke.py target/release/t3-desktop-control.exe
+
+      - name: Upload capture
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-control-win-capture
+          path: native/desktop-control-win/capture.jpg
+          if-no-files-found: ignore
+
+  # The release cross-builds the helper on Linux (scripts/build-desktop-artifact.ts); prove that path.
+  desktop-control-xwin:
+    name: Tandem Windows helper cross-build
+    if: ${{ inputs.desktop-control-smoke }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.cargo/
+            /native/desktop-control-win/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install cargo-xwin
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      - name: Cross-build helper
+        run: |
+          cargo xwin build --locked --release --manifest-path native/desktop-control-win/Cargo.toml --target x86_64-pc-windows-msvc
+          file native/desktop-control-win/target/x86_64-pc-windows-msvc/release/t3-desktop-control.exe | tee /dev/stderr | grep -q 'PE32+'

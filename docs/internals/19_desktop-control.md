@@ -1,6 +1,6 @@
 # Desktop control (Tandem)
 
-Desktop control, called Tandem in the product, lets an agent in one of the owner's threads see the Mac the server runs on, use it
+Desktop control, called Tandem in the product, lets an agent in one of the owner's threads see the Mac or Windows PC the server runs on, use it
 like a person at the keyboard, and draw on the screen to show the person things. It is enabled by
 default; setting `desktop_control=0` in `T3CODE_FEATURE_FLAGS` removes it. The
 `enableDesktopControl` server setting (Settings > Labs, on by default) turns it off and on again
@@ -31,13 +31,15 @@ later keeps its notice in the file that holds it.
 - **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
   `CaptureEngine.swift`, `CursorEngine.swift` (with `CursorStyle.swift`, `CursorSprites.swift`,
   `NamedPointerSprite.swift`), `InkEngine.swift`, `BlossomView.swift`,
-  `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in
-  the macOS desktop app. The server starts it on first use and keeps it running, because the
+  `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped in the
+  macOS desktop app; `native/desktop-control-win/` (Rust) speaks the same protocol for the Windows
+  desktop app (see [Helper contract](#helper-contract)). The server starts it on first use and keeps it running, because the
   overlay, persistent `SCStream` capture buffer, and per-turn borrowed pointer outlive a single
   call. One JSON request per stdin line, one reply per stdout line, strictly in order.
 - **Finding it.** `T3CODE_DESKTOP_CONTROL_HELPER`, then the path the desktop app passes in its
   bootstrap (`desktopControlHelperPath`), then `native/desktop-control/build/<arch>/` in a dev
-  checkout (`node apps/desktop/scripts/build-desktop-control.mjs`). Without one, the tools fail
+  checkout (`node apps/desktop/scripts/build-desktop-control.mjs`), or on Windows
+  `native/desktop-control-win/target/release/t3-desktop-control.exe` (`cargo build --release`). Without one, the tools fail
   with a plain reason.
 - **Coordinates.** Screenshot pixels of one display, long edge at most 1568 (the size Claude reads
   images at). The service maps them to global points; displays left of or above the main one have
@@ -130,6 +132,43 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
   Beta" records it, and a second pill session opens Brave Beta on its first try.
   `TandemMemory.test.ts` covers dedupe by key, the refusals and the byte cap. The
   `mcp-tool-use` eval does not load desktop tools yet, so model behaviour is checked live.
+
+## Helper contract
+
+What the server actually sends and reads (`MacHelper` in `DesktopControl.ts`). Every request is one
+JSON line with a numeric `id` and an `op`; every request gets exactly one reply line,
+`{"id", "ok": true, ...}` or `{"id", "ok": false, "error": "<plain reason>"}`, in order. A missing,
+late or out-of-order reply ends the helper, so an op a helper lacks must answer `ok: false`, never
+stay silent. Lines without an `id` are events: `{"event":"stop","reason":"escape"|"button"|"shortcut"}`
+plus the pill's `prompt`, `utterance`, `opened`, `closed`, `heard`, `frame` and `stream-stopped`.
+Coordinates are global display points (on Windows, physical pixels under per-monitor DPI awareness
+v2); displays left of or above the main one have negative origins.
+
+| op                                                                                                                                | request                                                                                                                            | reply (besides `id`, `ok`)                                                                                                                                                                    | Windows                                           |
+| --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `info`                                                                                                                            | —                                                                                                                                  | `displays[{id,x,y,width,height,main}]` (main first), `front {pid,name}` or null, `pointer {x,y}`, `accessibility`, `screenRecording`, `ink[]`, optional `heldModifiers[]`, `monotonicSeconds` | yes; `ink` is always empty, both permissions true |
+| `capture`                                                                                                                         | `display`, `width`, `height` (long edge ≤ 1568), `jpeg: true`, optional `quiet`, `rect {x,y,width,height}` in the display's points | `data` (base64 JPEG scaled to exactly `width`×`height`), optional `capturedAt` (monotonic s)                                                                                                  | yes                                               |
+| `act`                                                                                                                             | `steps[]` (`HelperStep`, global points), `generation`                                                                              | `results[{status: done\|failed, detail?, ms?}]` (stops at the first failure), optional `stopped: escape\|button\|shortcut\|steer\|user-input`, `postedAt`                                     | pointer and keyboard verbs; see below             |
+| `status`                                                                                                                          | `working`, `text`                                                                                                                  | —                                                                                                                                                                                             | ok, keeps the "at work" window open               |
+| `cursor`                                                                                                                          | `style`, `color`                                                                                                                   | —                                                                                                                                                                                             | ok, no-op (no drawn cursor)                       |
+| `stream`                                                                                                                          | `fps` (0–2)                                                                                                                        | —                                                                                                                                                                                             | ok for 0; other rates fail                        |
+| `voice`                                                                                                                           | `careful`, `realtime`, `provider`                                                                                                  | —                                                                                                                                                                                             | ok, no-op (no pill)                               |
+| `launcher`, `notice`, `reply`, `answer`, `speak`, `reader`, `listening`, `ack`, `live-session`, `live-unavailable`, `live-result` | see `MacHelper`                                                                                                                    | `listening` may add `listening`                                                                                                                                                               | fail: the pill is macOS-only                      |
+| `read_screen`, `act_element`, `list_windows`, `manage_window`, `list_tabs`, `manage_tab`                                          | [23_tandem-core-tools.md](23_tandem-core-tools.md)                                                                                 |                                                                                                                                                                                               | fail                                              |
+
+`act` steps: `click {at?, button, count}`, `move {at, ms?, preset?, speed?, relativeX?, relativeY?}`,
+`drag {from, to}`, `scroll {at?, dx, dy, pixels?}` (lines of 36 px unless `pixels`; positive is
+up/left), `type {text}`, `press {keyCode, flags}`, `hold {button? | keyCode?, flags}`, `release`,
+`wait {seconds}`, `speed {preset}`, `angle {degrees}`, `open {app}`, `hotkey {id}`, `ink`, `raster`,
+`clear`, `pill`, `confirm`. Key codes and flags are macOS virtual key codes and `CGEventFlags`
+bits whatever the platform; the Windows helper translates them, and maps Command to Control so the
+agent's `cmd+c` copies. Windows runs every pointer and keyboard verb, `wait`, `speed`, `angle`
+(no-op) and `open` (Start-menu name or path); `ink`, `raster`, `clear`, `pill`, `confirm` and
+`hotkey` fail their line with a plain reason. The Windows stops match the Mac's where Windows
+allows: Escape twice within 1 s while the agent is at work (a low-level keyboard hook), and
+physical mouse movement mid-batch ending it with `stopped: "user-input"`; the helper tags its own
+`SendInput` events so it can tell them apart. It moves the real cursor (there is no drawn agent
+cursor) and puts it back where the person left it when the agent's turn ends.
 
 ## Traps
 
@@ -232,7 +271,10 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
 - `DesktopControl.test.ts`, with a fake `MacHelper` and click finder: pixel-to-point mapping on a
   scaled secondary display, ink mapped both ways, line statuses after a failure, a stop ending the
   turn, description clicks split into runs and zoomed on an ultrawide, and the turned-off and
-  non-macOS errors.
+  unsupported-platform errors.
+- `windows-tests.yml` with `desktop-control-smoke`: the Windows helper on a real Windows runner
+  answers `info`, captures a display at the requested size, moves the cursor and reads it back, and
+  stops on a synthetic Escape pair and mouse move from another process.
 - With the flag unset no tool is registered, so `AgentContextBudget.test.ts` is unchanged.
 - A real pass on a Mac with both permissions: click, double-click, drag, type and scroll in
   TextEdit while the person's pointer ends where it started, and ink visible in the next

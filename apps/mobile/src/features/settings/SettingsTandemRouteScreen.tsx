@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import {
   formatTandemModelSelection,
+  hasTandemPill,
   isTandemEnabled,
   tandemActorModelOptions,
   tandemPlannerModelOptions,
@@ -144,94 +145,100 @@ function TandemMacSettings({
     return preset ? tandemCursorColorLabel(preset.name, m) : color;
   };
 
+  const pill = hasTandemPill(config);
+
   return (
     <View className="gap-6">
-      <SettingsSection
-        title={title(gt`Cursor`)}
-        footer={footer(
-          gt`How the agent's cursor looks while it uses this Mac.`,
-          "tandemCursorStyle",
-          "tandemCursorColor",
-        )}
-      >
-        <SettingsSelectRow
-          label={gt`Cursor style`}
-          value={tandemCursorStyleLabel(settings.tandemCursorStyle, m)}
-          actions={
-            locked("tandemCursorStyle")
-              ? []
-              : TANDEM_CURSOR_STYLES.map((style) => ({
-                  id: style,
-                  title: tandemCursorStyleLabel(style, m),
-                  state: style === settings.tandemCursorStyle ? "on" : "off",
-                }))
-          }
-          onSelect={(id) => {
-            const style = TANDEM_CURSOR_STYLES.find((candidate) => candidate === id);
-            if (style !== undefined) void save({ tandemCursorStyle: style });
-          }}
-        />
-        <SettingsSelectRow
-          borderTop
-          label={gt`Cursor color`}
-          value={colorLabel(settings.tandemCursorColor)}
-          valueIcon={
-            <View
-              className="size-4 rounded-full"
-              style={{ backgroundColor: settings.tandemCursorColor }}
+      {pill ? (
+        <>
+          <SettingsSection
+            title={title(gt`Cursor`)}
+            footer={footer(
+              gt`How the agent's cursor looks while it uses this Mac.`,
+              "tandemCursorStyle",
+              "tandemCursorColor",
+            )}
+          >
+            <SettingsSelectRow
+              label={gt`Cursor style`}
+              value={tandemCursorStyleLabel(settings.tandemCursorStyle, m)}
+              actions={
+                locked("tandemCursorStyle")
+                  ? []
+                  : TANDEM_CURSOR_STYLES.map((style) => ({
+                      id: style,
+                      title: tandemCursorStyleLabel(style, m),
+                      state: style === settings.tandemCursorStyle ? "on" : "off",
+                    }))
+              }
+              onSelect={(id) => {
+                const style = TANDEM_CURSOR_STYLES.find((candidate) => candidate === id);
+                if (style !== undefined) void save({ tandemCursorStyle: style });
+              }}
             />
-          }
-          actions={
-            locked("tandemCursorColor")
-              ? []
-              : TANDEM_CURSOR_PRESETS.map((preset) => ({
-                  id: preset.hex,
-                  title: tandemCursorColorLabel(preset.name, m),
-                  state: preset.hex === settings.tandemCursorColor.toLowerCase() ? "on" : "off",
-                }))
-          }
-          onSelect={(hex) => void save({ tandemCursorColor: hex })}
-        />
-      </SettingsSection>
-      <SettingsSection
-        title={title(gt`Voice`)}
-        footer={footer(
-          tandemVoiceProviderDescription(voices, m),
-          "desktopControlVoiceProvider",
-          "desktopControlCarefulVoice",
-          "desktopControlRealtimeVoice",
-        )}
-      >
-        <SettingsSelectRow
-          label={gt`Tandem voice`}
-          value={voices.find((option) => option.id === voice)?.label ?? ""}
-          actions={
-            locked("desktopControlVoiceProvider")
-              ? []
-              : voices.map((option) => ({
-                  id: option.id,
-                  title: option.label,
-                  state: option.id === voice ? "on" : "off",
-                }))
-          }
-          onSelect={(id) => {
-            const option = voices.find((candidate) => candidate.id === id);
-            if (option !== undefined) void save({ desktopControlVoiceProvider: option.id });
-          }}
-        />
-        <SettingsSwitchRow
-          icon="mic"
-          label={gt`Wait for finished sentences`}
-          subtitle={gt`The pill sends only finished sentences, after you pause.`}
-          {...voiceRow("desktopControlCarefulVoice")}
-        />
-        <SettingsSwitchRow
-          icon="mic"
-          label={gt`Real-time voice (experimental)`}
-          subtitle={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
-          {...voiceRow("desktopControlRealtimeVoice")}
-        />
-      </SettingsSection>
+            <SettingsSelectRow
+              borderTop
+              label={gt`Cursor color`}
+              value={colorLabel(settings.tandemCursorColor)}
+              valueIcon={
+                <View
+                  className="size-4 rounded-full"
+                  style={{ backgroundColor: settings.tandemCursorColor }}
+                />
+              }
+              actions={
+                locked("tandemCursorColor")
+                  ? []
+                  : TANDEM_CURSOR_PRESETS.map((preset) => ({
+                      id: preset.hex,
+                      title: tandemCursorColorLabel(preset.name, m),
+                      state: preset.hex === settings.tandemCursorColor.toLowerCase() ? "on" : "off",
+                    }))
+              }
+              onSelect={(hex) => void save({ tandemCursorColor: hex })}
+            />
+          </SettingsSection>
+          <SettingsSection
+            title={title(gt`Voice`)}
+            footer={footer(
+              tandemVoiceProviderDescription(voices, m),
+              "desktopControlVoiceProvider",
+              "desktopControlCarefulVoice",
+              "desktopControlRealtimeVoice",
+            )}
+          >
+            <SettingsSelectRow
+              label={gt`Tandem voice`}
+              value={voices.find((option) => option.id === voice)?.label ?? ""}
+              actions={
+                locked("desktopControlVoiceProvider")
+                  ? []
+                  : voices.map((option) => ({
+                      id: option.id,
+                      title: option.label,
+                      state: option.id === voice ? "on" : "off",
+                    }))
+              }
+              onSelect={(id) => {
+                const option = voices.find((candidate) => candidate.id === id);
+                if (option !== undefined) void save({ desktopControlVoiceProvider: option.id });
+              }}
+            />
+            <SettingsSwitchRow
+              icon="mic"
+              label={gt`Wait for finished sentences`}
+              subtitle={gt`The pill sends only finished sentences, after you pause.`}
+              {...voiceRow("desktopControlCarefulVoice")}
+            />
+            <SettingsSwitchRow
+              icon="mic"
+              label={gt`Real-time voice (experimental)`}
+              subtitle={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
+              {...voiceRow("desktopControlRealtimeVoice")}
+            />
+          </SettingsSection>
+        </>
+      ) : null}
       <SettingsSection
         title={title(gt`Answers & memory`)}
         footer={footer(null, "tandemAnswerOnScreen", "tandemMemoryEnabled", "tandemMemory")}
