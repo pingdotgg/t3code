@@ -3534,24 +3534,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
-      // So does a worker an agent starts there, and its first message does not wake it.
-      const workerId = ThreadId.make("lifecycle-sleeper-worker");
-      yield* orchestrator.dispatch({
-        ...create,
-        createdBy: "agent",
-        creationSource: "mcp",
-        commandId: CommandId.make("lifecycle-sleeper-worker-c"),
-        threadId: workerId,
-        group: sleepers,
-        initialMessage: {
-          messageId: MessageId.make("lifecycle-sleeper-worker-message"),
-          text: "Start the work.",
-          attachments: [],
-          workspaceStrategy: { type: "root" },
-        },
-      });
-      const worker = yield* orchestrator.getThreadProjection(workerId);
+      // So does a worker that a member launches, and its first message does not wake it.
+      const launchWorker = (id: string) =>
+        orchestrator
+          .dispatch({
+            ...create,
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`${id}-c`),
+            threadId: ThreadId.make(id),
+            launchedFrom: { threadId: ThreadId.make("lifecycle-sleeper-20") },
+            initialMessage: {
+              messageId: MessageId.make(`${id}-message`),
+              text: "Start the work.",
+              attachments: [],
+              workspaceStrategy: { type: "root" },
+            },
+          })
+          .pipe(Effect.andThen(orchestrator.getThreadProjection(ThreadId.make(id))));
+      const worker = yield* launchWorker("lifecycle-sleeper-worker");
       assert.lengthOf(worker.runs, 1);
+      assert.deepEqual(worker.thread.group, sleepers);
       assert.equal(DateTime.formatIso(worker.thread.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       // A subagent saved while subagents still inherited their parent's group never wakes it.
       const sleeperParent = (yield* orchestrator.getThreadProjection(
@@ -3632,6 +3635,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
+      const workerWhileOff = yield* launchWorker("lifecycle-worker-while-off");
+      assert.isNull(workerWhileOff.thread.group ?? null);
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator

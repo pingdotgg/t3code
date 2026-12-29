@@ -143,10 +143,10 @@ const makeTestLayer = () => {
               modelSelection: input.modelSelection,
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
-              ...(input.group === undefined ? {} : { group: input.group }),
               branch: null,
               worktreePath: null,
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+              ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
@@ -548,7 +548,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         );
 
-      // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
+      // Off: no offered tool names groups, and a direct call finds no tool.
       const whileOff = yield* offered(agent(false));
       assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
       assert.deepEqual(
@@ -564,10 +564,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         group: { id: "sneaky", name: "Sneaky" },
       }).pipe(Effect.flip);
       assert.include(String(direct), "not found");
-      const offRetry = { clientRequestId: "launched-while-off" };
-      const ungrouped = yield* launch(agent(false), "Launched while off", offRetry);
-      assert.equal(yield* groupOf(ungrouped), null);
-      assert.equal(yield* groupOf(parent), null);
       let commands = 0;
       const setGroup = (
         threadId: ThreadId,
@@ -580,67 +576,31 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           group,
         });
 
-      // A failed launch leaves the parent ungrouped, unless the worker was saved before the failure.
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:local-failure");
-      const failLaunch = (commit: boolean) =>
-        SpawnGroup.withSpawnGroup(
-          agent(true),
-          threads,
-          parent,
-          { threadId },
-          (group) =>
-            Effect.gen(function* () {
-              if (!group) return yield* Effect.die("Expected a group");
-              if (commit) {
-                yield* threads.dispatch({
-                  type: "thread.create",
-                  threadId,
-                  commandId: CommandId.make("create:local-failure"),
-                  projectId,
-                  title: "Committed worker",
-                  modelSelection: { instanceId, model: "gpt-5" },
-                  runtimeMode: "auto",
-                  interactionMode: "default",
-                  branch: null,
-                  worktreePath: null,
-                  createdBy: "agent",
-                  creationSource: "mcp",
-                  group,
-                });
-              }
-              return yield* Effect.fail("launch failed");
-            }),
-          () => false,
-        ).pipe(Effect.flip);
-      assert.equal(yield* failLaunch(false), "launch failed");
-      assert.isNull(yield* groupOf(parent));
-      assert.equal(yield* failLaunch(true), "launch failed");
-      assert.isNotNull(yield* groupOf(threadId));
-      assert.deepEqual(yield* groupOf(parent), yield* groupOf(threadId));
-      yield* setGroup(parent, null);
-
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
       const retry = { clientRequestId: "first-worker" };
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
+      // One command groups both, so no client sees the parent grouped alone or the worker ungrouped.
       const events = yield* EventStore.EventStoreV2;
-      const [creation] = yield* Stream.runCollect(
+      const [created] = yield* Stream.runCollect(
         events.read({ threadId: first, eventType: "thread.created" }),
       );
+      const [joined] = yield* Stream.runCollect(
+        events.read({ threadId: parent, eventType: "thread.tags-updated" }),
+      );
       assert.deepEqual(
-        creation?.event.type === "thread.created" && creation.event.payload.group,
+        created?.event.type === "thread.created" && created.event.payload.group,
         group,
       );
+      assert.isDefined(joined);
+      assert.equal(joined?.commandId, created?.commandId);
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
 
-      // A retry groups nothing: not a thread launched while off, nor one the user took out.
-      assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);
-      assert.equal(yield* groupOf(ungrouped), null);
+      // A retry never regroups a thread the user took out.
       yield* setGroup(first, null);
       assert.equal(yield* launch(agent(true), "First worker", retry), first);
       assert.equal(yield* groupOf(first), null);
@@ -680,6 +640,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(later), fresh);
 
       // A linked launch runs its group step once per launched thread, so its retry changes nothing.
+      const threads = yield* ThreadManagement.ThreadManagementService;
       let joins = 0;
       const linked = (join: Effect.Effect<void, string>) =>
         SpawnGroup.groupSpawnedThread(

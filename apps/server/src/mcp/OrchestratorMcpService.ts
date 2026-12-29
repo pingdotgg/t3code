@@ -4123,42 +4123,32 @@ const make = Effect.gen(function* () {
                       text: request.prompt,
                       attachments: [],
                     };
-              const created = yield* SpawnGroup.withSpawnGroup(
-                scope,
+              const created = yield* SpawnGroup.besideLinkedLaunches(
                 threadManagement,
-                // A retry leaves the thread's group to the user.
-                isRetryOfAcceptedCreation ? undefined : scope.thread.threadId,
-                { threadId },
-                (group) =>
-                  threadManagement.dispatch({
-                    type: "thread.create",
-                    createdBy: "agent",
-                    creationSource: "mcp",
-                    commandId,
-                    threadId,
-                    projectId: parent.thread.projectId,
-                    title,
-                    ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                    modelSelection,
-                    runtimeMode,
-                    interactionMode,
-                    branch: parent.thread.branch,
-                    worktreePath: parent.thread.worktreePath,
-                    ...(parent.thread.toolOverrides === undefined
-                      ? {}
-                      : { toolOverrides: parent.thread.toolOverrides }),
-                    ...(parent.thread.linkOrigin === undefined
-                      ? {}
-                      : { linkOrigin: parent.thread.linkOrigin }),
-                    launchedFrom: { threadId: scope.thread.threadId },
-                    ...(group === undefined ? {} : { group }),
-                    ...(initialMessage === undefined ? {} : { initialMessage }),
-                  }),
-                (result, group) =>
-                  result.storedEvents.some(
-                    ({ event }) =>
-                      event.type === "thread.created" && event.payload.group?.id === group.id,
-                  ),
+                scope.thread.threadId,
+                threadManagement.dispatch({
+                  type: "thread.create",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  commandId,
+                  threadId,
+                  projectId: parent.thread.projectId,
+                  title,
+                  ...(request.title?.trim() ? { titleRenamed: true } : {}),
+                  modelSelection,
+                  runtimeMode,
+                  interactionMode,
+                  branch: parent.thread.branch,
+                  worktreePath: parent.thread.worktreePath,
+                  ...(parent.thread.toolOverrides === undefined
+                    ? {}
+                    : { toolOverrides: parent.thread.toolOverrides }),
+                  ...(parent.thread.linkOrigin === undefined
+                    ? {}
+                    : { linkOrigin: parent.thread.linkOrigin }),
+                  launchedFrom: { threadId: scope.thread.threadId },
+                  ...(initialMessage === undefined ? {} : { initialMessage }),
+                }),
               ).pipe(
                 Effect.mapError((error) =>
                   failure(

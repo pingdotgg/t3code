@@ -1129,6 +1129,11 @@ function metadataUpdateContinuation(
   };
 }
 
+const launcherOnThisMachine = ({
+  launchedFrom,
+}: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>) =>
+  launchedFrom?.environmentId === undefined ? launchedFrom?.threadId : undefined;
+
 // A later command for the first message would leave the new thread committed with no run,
 // and every client would show it idle until that command landed.
 function threadCreateInitialMessage(
@@ -5299,13 +5304,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const groupWakeTime = Effect.fnUntraced(function* (
     command: OrchestrationV2Command,
-    group: ThreadGroup,
+    filter: { readonly groupId: string } | { readonly threadIds: ReadonlyArray<ThreadId> },
     now: DateTime.Utc,
   ) {
     // Only listed members count: older subagents still carry their parent's group, and
     // nothing snoozes them, a side chat or a workflow step.
     const members = (yield* projectionStore
-      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: group.id })
+      .getShellSnapshot({ location: "active", unsettledOnly: true, ...filter })
       .pipe(mapDispatchError(command))).threads.filter((member) =>
       isListedThreadLineage(member.lineage),
     );
@@ -5350,15 +5355,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
-    const group =
-      command.group !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
-        ? command.group
-        : undefined;
-    // A thread the user starts in a group is one they want to see, so only an agent's sleeps with it.
+    const threadGroupsEnabled =
+      (command.group !== undefined || command.launchedFrom !== undefined) &&
+      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
+    // A thread an agent launches joins its launcher's group, and an ungrouped launcher joins a new
+    // one with it. The launcher's lock is held here.
+    const launcherId = launcherOnThisMachine(command);
+    const launcher =
+      threadGroupsEnabled && command.group === undefined && launcherId !== undefined
+        ? yield* findThread(launcherId)
+        : null;
+    const groupsLaunch =
+      launcher !== null && launcher.deletedAt === null && canShareGroup(launcher);
+    const madeGroup = groupsLaunch && !launcher.group ? newGroupFor(launcher) : undefined;
+    const group = !threadGroupsEnabled
+      ? undefined
+      : groupsLaunch
+        ? (launcher.group ?? madeGroup)
+        : command.group;
+    // An awake launcher keeps its group awake, so an ordinary launch reads no other member.
+    const launcherIsAwake =
+      launcher !== null &&
+      launcher.archivedAt === null &&
+      launcher.settledOverride !== "settled" &&
+      launcher.settledAt === null &&
+      (launcher.snoozedUntil == null || DateTime.isLessThanOrEqualTo(launcher.snoozedUntil, now));
     const snoozedUntil =
-      group !== undefined && command.creationSource === "mcp"
-        ? yield* groupWakeTime(command, group, now)
+      groupsLaunch && group !== undefined && !launcherIsAwake
+        ? yield* groupWakeTime(
+            command,
+            madeGroup === undefined ? { groupId: group.id } : { threadIds: [launcher.id] },
+            now,
+          )
         : null;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
@@ -5422,6 +5450,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
+    if (groupsLaunch && madeGroup !== undefined) {
+      yield* emitEvent({
+        type: "thread.tags-updated",
+        threadId: launcher.id,
+        providerInstanceId: launcher.providerInstanceId,
+        occurredAt: now,
+        payload: { ...launcher, group: madeGroup },
+      });
+    }
     if (command.importedNativeThread !== undefined) {
       const providerThreadId = nativeImportProviderThreadId(
         command.modelSelection.instanceId,
@@ -6515,7 +6552,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.settledAt === null &&
       (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now))
     ) {
-      const wakeTime = yield* groupWakeTime(command, command.group, now);
+      const wakeTime = yield* groupWakeTime(command, { groupId: command.group.id }, now);
       if (wakeTime !== null) {
         const projection = yield* loadSnoozeRecords(command);
         const shell = yield* projectionStore
@@ -21126,6 +21163,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
         dispatch,
       );
+    }
+    // A launch can put its launcher in a new group, so it holds the launcher's lock too.
+    const launcherId =
+      command.type === "thread.create" ? launcherOnThisMachine(command) : undefined;
+    if (
+      launcherId !== undefined &&
+      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
+    ) {
+      return yield* threadDispatch.withLock(launcherId, dispatch);
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a

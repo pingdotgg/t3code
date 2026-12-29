@@ -588,7 +588,7 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
-      const launchInput: ThreadLaunch.ThreadLaunchInput = {
+      const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
         projectId,
@@ -628,16 +628,11 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
           : { workflowRun: input.workflowRun }),
-      };
-      const result = yield* SpawnGroup.withSpawnGroup(
-        scope,
-        context.threads,
-        // A retry leaves the thread's group to the user.
-        replaying ? undefined : caller?.id,
-        { threadId },
-        (group) =>
-          ThreadMessageIntake.launchThread(group ? { ...launchInput, group } : launchInput),
-        (result, group) => result.projection.thread.group?.id === group.id,
+      });
+      const result = yield* (
+        caller === undefined
+          ? launch
+          : SpawnGroup.besideLinkedLaunches(context.threads, caller.id, launch)
       ).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
