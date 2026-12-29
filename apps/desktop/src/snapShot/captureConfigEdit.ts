@@ -49,17 +49,11 @@ export function captureConfigBinding(format: CaptureConfigFormat, appId: string,
     : `bind = ${chord.modifiers}, ${chord.key}, global, ${action}`;
 }
 
-type ActiveKdlNode = KdlNode & { close: number };
-
-function niriBindsBlocks(source: string): ActiveKdlNode[] {
+function niriBinds(source: string) {
   const blocks = readKdlNodes(source).filter((node) => node.name === "binds");
-  if (blocks.some((node) => node.header.length > 1))
+  if (blocks.length > 1 || blocks.some((node) => node.header.length > 1))
     throw new Error("This Niri config has an unexpected binds section. Check it in Advanced.");
-  return blocks.filter((node): node is ActiveKdlNode => node.close !== undefined);
-}
-
-function niriBindsChildren(blocks: readonly ActiveKdlNode[]) {
-  return blocks.flatMap((block) => block.children);
+  return blocks[0];
 }
 
 function hasNiriConflict(nodes: readonly KdlNode[], appId: string, keys: string) {
@@ -155,7 +149,7 @@ export function niriConfigIncludes(source: string) {
 }
 
 export function niriConfigConflict(source: string, appId: string, keys: string) {
-  return hasNiriConflict(niriBindsChildren(niriBindsBlocks(source)), appId, keys);
+  return hasNiriConflict(niriBinds(source)?.children ?? [], appId, keys);
 }
 
 function removeNodes(source: string, ranges: { start: number; end: number; kept?: string }[]) {
@@ -201,7 +195,7 @@ export function editCaptureConfig(
       "This Lua config needs a manual edit. Choose your bindings file or use manual setup in Advanced.",
     );
   const niri = format === "niri";
-  const niriChildren = niri ? niriBindsChildren(niriBindsBlocks(source)) : [];
+  const niriChildren = niri ? (niriBinds(source)?.children ?? []) : [];
   const existing = niri
     ? niriChildren
         .filter((node) => niriCaptureNode(node, appId))
@@ -219,16 +213,17 @@ export function editCaptureConfig(
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);
   if (operation === "remove") return { after, shortcut: keys };
-  const afterBlocks = niri ? niriBindsBlocks(after) : [];
+  const block = niri ? niriBinds(after) : undefined;
   const conflict = niri
-    ? hasNiriConflict(niriBindsChildren(afterBlocks), appId, keys)
+    ? hasNiriConflict(block?.children ?? [], appId, keys)
     : hyprlandBinds(after, format === "hyprland-lua").some((bind) => sameKeys(bind.keys, keys));
   if (conflict) throw new Error(`${keys} is already used in this config. Choose another shortcut.`);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const binding = captureConfigBinding(format, appId, keys);
   if (niri) {
-    const block = afterBlocks.at(-1);
     if (block) {
+      if (block.close === undefined)
+        throw new Error("This Niri config has an unexpected binds section. Check it in Advanced.");
       const lineStart = after.lastIndexOf("\n", block.close - 1) + 1;
       const indent = after.slice(lineStart, block.close);
       if (!indent.trim())
