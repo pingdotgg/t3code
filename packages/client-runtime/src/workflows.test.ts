@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import {
   applyWorkflowRunsUpdate,
@@ -520,28 +520,41 @@ describe("workflowRunsAboutIssue", () => {
 });
 
 describe("classifyWorkflowSections", () => {
+  const server = { environmentId: EnvironmentId.make("server") };
+  const laptop = { environmentId: EnvironmentId.make("laptop") };
   const empty = { workflows: [], runs: [], questions: [] };
   const cached = { ...empty, runs: [run("r1")] };
+  const loaded = { environment: server, snapshot: empty, error: null };
+  const nothingLeftOut = new Set<EnvironmentId>();
 
   it("reports a failed environment instead of calling the list empty", () => {
-    const loaded = { environment: "a", snapshot: empty, error: null };
-    const failed = { environment: "b", snapshot: null, error: "Forbidden" };
+    const failed = { environment: laptop, snapshot: null, error: "Forbidden" };
 
-    expect(classifyWorkflowSections([loaded]).isEmpty).toBe(true);
-    expect(classifyWorkflowSections([loaded, failed])).toEqual({
+    expect(classifyWorkflowSections([loaded, failed], nothingLeftOut)).toEqual({
       withRuns: [],
-      errors: [{ environment: "b", error: "Forbidden" }],
+      errors: [{ environment: laptop, error: "Forbidden" }],
       isEmpty: false,
     });
   });
 
   it("keeps cached runs next to the error of a failed refresh", () => {
     expect(
-      classifyWorkflowSections([{ environment: "a", snapshot: cached, error: "Forbidden" }]),
+      classifyWorkflowSections(
+        [{ environment: server, snapshot: cached, error: "Forbidden" }],
+        nothingLeftOut,
+      ),
     ).toEqual({
-      withRuns: [{ environment: "a", snapshot: cached }],
-      errors: [{ environment: "a", error: "Forbidden" }],
+      withRuns: [{ environment: server, snapshot: cached }],
+      errors: [{ environment: server, error: "Forbidden" }],
       isEmpty: false,
     });
+  });
+
+  it("waits for a pending environment unless it is left out", () => {
+    const pending = { environment: laptop, snapshot: null, error: null };
+    const leftOut = new Set([laptop.environmentId]);
+
+    expect(classifyWorkflowSections([loaded, pending], nothingLeftOut).isEmpty).toBe(false);
+    expect(classifyWorkflowSections([loaded, pending], leftOut).isEmpty).toBe(true);
   });
 });

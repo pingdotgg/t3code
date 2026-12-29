@@ -1,5 +1,6 @@
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueRef } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
@@ -379,13 +380,19 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
   return groups.workflows.some((section) => section.active.length > 0) ? "running" : "all";
 }
 
-/** Splits the environments' run lists so the empty state never stands in for a failed load. */
-export function classifyWorkflowSections<TEnvironment>(
+/**
+ * Splits the environments' run lists so the empty state never stands in for a failed load.
+ * It does not wait for `leftOut`: often-offline machines that are not answering.
+ */
+export function classifyWorkflowSections<
+  TEnvironment extends { readonly environmentId: EnvironmentId },
+>(
   sections: ReadonlyArray<{
     readonly environment: TEnvironment;
     readonly snapshot: WorkflowRunsSnapshot | null;
     readonly error: string | null;
   }>,
+  leftOut: ReadonlySet<EnvironmentId>,
 ) {
   return {
     withRuns: sections.flatMap(({ environment, snapshot }) =>
@@ -397,7 +404,11 @@ export function classifyWorkflowSections<TEnvironment>(
     ),
     isEmpty:
       sections.length > 0 &&
-      sections.every(({ snapshot, error }) => error === null && snapshot?.runs.length === 0),
+      sections.every(
+        ({ environment, snapshot, error }) =>
+          error === null &&
+          (snapshot === null ? leftOut.has(environment.environmentId) : snapshot.runs.length === 0),
+      ),
   };
 }
 

@@ -28,6 +28,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
@@ -280,6 +281,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
   );
+  const leftOut = useAtomValue(workspaceConnections.leftOutEnvironmentIdsAtom);
   const preferences = useAtomValue(preferencesAtom);
 
   const navBar = (
@@ -314,7 +316,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
       error: result?._tag === "Failure" ? workflowQueryError(result.cause, m) : null,
     };
   });
-  const { withRuns, errors, isEmpty } = classifyWorkflowSections(sections);
+  const { withRuns, errors, isEmpty } = classifyWorkflowSections(sections, leftOut);
   const opening =
     TAB_ORDER.find((candidate) =>
       withRuns.some(

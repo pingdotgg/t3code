@@ -36,6 +36,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { workspaceConnections } from "../../state/workspace";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -234,6 +235,7 @@ export function WorkflowsScreen() {
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
   );
+  const leftOut = useAtomValue(workspaceConnections.leftOutEnvironmentIdsAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   if (isReady && environments.length === 0) {
@@ -253,7 +255,7 @@ export function WorkflowsScreen() {
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
-  const { withRuns, errors, isEmpty } = classifyWorkflowSections(sections);
+  const { withRuns, errors, isEmpty } = classifyWorkflowSections(sections, leftOut);
   // Open on the most pressing list any environment has.
   const opening =
     TAB_ORDER.find((candidate) =>
