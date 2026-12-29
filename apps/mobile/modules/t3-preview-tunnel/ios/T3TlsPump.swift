@@ -44,7 +44,10 @@ final class T3TlsPump {
     guard let ctx = SSL_CTX_new(TLS_client_method()) else { throw SetupError.openssl(Self.lastError()) }
     // OpenSSL-Universal is built without assembly, so AES-GCM runs as table-based C: slow, and
     // not constant-time. ChaCha20-Poly1305 is fast in plain C; the host takes our order.
-    guard SSL_CTX_ctrl(ctx, SSL_CTRL_SET_MIN_PROTO_VERSION, Int(TLS1_2_VERSION), nil) == 1,
+    // The groups and signatures are the only ones the host has: post-quantum, with no fallback.
+    guard SSL_CTX_ctrl(ctx, SSL_CTRL_SET_MIN_PROTO_VERSION, Int(TLS1_3_VERSION), nil) == 1,
+      Self.set(ctx, SSL_CTRL_SET_GROUPS_LIST, "X25519MLKEM768"),
+      Self.set(ctx, SSL_CTRL_SET_SIGALGS_LIST, "mldsa65"),
       SSL_CTX_set_ciphersuites(
         ctx, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384") == 1,
       let ssl = SSL_new(ctx)
@@ -78,6 +81,12 @@ final class T3TlsPump {
       },
       Unmanaged.passUnretained(self).toOpaque()
     )
+  }
+
+  /// `SSL_CTX_set1_groups_list` and `SSL_CTX_set1_sigalgs_list` are macros, which Swift can't call.
+  private static func set(_ ctx: OpaquePointer, _ control: Int32, _ list: String) -> Bool {
+    var list = Array(list.utf8CString)
+    return SSL_CTX_ctrl(ctx, control, 0, &list) == 1
   }
 
   deinit { finish() }

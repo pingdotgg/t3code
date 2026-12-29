@@ -428,10 +428,8 @@ const serveTunnelledPeer = Effect.gen(function* () {
     probe: McpToolAccess.reads(() => Effect.succeed({ modes: "tunnelled" })),
     hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
   });
-  const hostKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
-  const otherPin = TlsIdentity.pinForKey(
-    NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
-  );
+  const hostKey = NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey;
+  const otherPin = TlsIdentity.pinForKey(NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey);
   const box = descriptorOf("environment-box", "Box");
   const identity = yield* TlsIdentity.fromPrivateKey(hostKey);
   const serveHostKey = HttpRouter.middleware<{ provides: TlsIdentity.TlsIdentity }>()(

@@ -18,5 +18,14 @@ dependencies {
   implementation project(':expo-modules-core')
   implementation "androidx.webkit:webkit:${rootProject.ext.has('webkitVersion') ? rootProject.ext.get('webkitVersion') : '1.14.0'}"
   implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  implementation 'org.conscrypt:conscrypt-android:2.10.0'
   testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.conscrypt:conscrypt-openjdk-uber:2.10.0'
+}
+
+// Unit tests run on the JVM, where Conscrypt is a different artifact with the same classes.
+configurations.configureEach {
+  if (name.endsWith('UnitTestRuntimeClasspath')) {
+    exclude group: 'org.conscrypt', module: 'conscrypt-android'
+  }
 }

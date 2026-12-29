@@ -5,6 +5,9 @@ everything end to end: only that machine can read it. This covers your threads, 
 images, sign-in codes, and access tokens. Anything in between, such as T3 Connect, your router,
 Tailscale, or your own proxy, passes the data along but cannot read or change it.
 
+The encryption is post-quantum: traffic someone records today should stay unreadable even to a future
+quantum computer.
+
 It works without any setup, on every connection the desktop and mobile apps make to another machine.
 [Linked environments](./remote-access.md#link-another-environment) use it too when one machine works on another.
 Connections to the same machine, such as the desktop app's own environment, don't need it.

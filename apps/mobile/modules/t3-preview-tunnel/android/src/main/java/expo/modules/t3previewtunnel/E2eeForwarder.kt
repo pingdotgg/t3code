@@ -4,7 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.security.Provider
 import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -23,13 +25,22 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.conscrypt.Conscrypt
 
 private const val TLS_HANDSHAKE_TIMEOUT_SECONDS = 15L
 private const val KEY_CHECK_TIMEOUT_SECONDS = 10L
 
-/** base64url, unpadded, of SHA-256 over the certificate's SubjectPublicKeyInfo DER. */
+/** Bundled, because Android's own TLS has neither the host's key exchange nor its signatures. */
+internal val conscrypt: Provider by lazy { Conscrypt.newProvider() }
+
+/**
+ * base64url, unpadded, of SHA-256 over the certificate's SubjectPublicKeyInfo DER. Parsed by
+ * Conscrypt, which keeps the certificate's bytes: other parsers re-encode keys they don't know.
+ */
 internal fun spkiPin(certificate: X509Certificate): String =
-  certificate.publicKey.encoded.toByteString().sha256().base64Url().trimEnd('=')
+  (CertificateFactory.getInstance("X.509", conscrypt)
+    .generateCertificate(certificate.encoded.inputStream()) as X509Certificate)
+    .publicKey.encoded.toByteString().sha256().base64Url().trimEnd('=')
 
 /** Trusts exactly the server key named by [pin]; chain, hostname and expiry are ignored. */
 internal class PinnedTrustManager(private val pin: String) : X509ExtendedTrustManager() {
@@ -78,10 +89,13 @@ internal class PinnedTrustManager(private val pin: String) : X509ExtendedTrustMa
 internal fun pinnedClientEngine(pin: String): SSLEngine = pinnedClientEngine(PinnedTrustManager(pin))
 
 internal fun pinnedClientEngine(trust: PinnedTrustManager): SSLEngine =
-  SSLContext.getInstance("TLS")
+  SSLContext.getInstance("TLSv1.3", conscrypt)
     .apply { init(null, arrayOf(trust), null) }
     .createSSLEngine()
-    .apply { useClientMode = true }
+    .apply {
+      useClientMode = true
+      enabledProtocols = arrayOf("TLSv1.3")
+    }
 
 internal class E2eeCheckFailed(val code: String, message: String, cause: Throwable?) :
   IOException(message, cause)

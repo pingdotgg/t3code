@@ -7,17 +7,17 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.KeyPair
 import java.security.KeyPairGenerator
-import java.security.KeyStore
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.X509KeyManager
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -26,9 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TlsPumpTest {
-  private val keys: KeyPair = KeyPairGenerator.getInstance("EC")
-    .apply { initialize(ECGenParameterSpec("secp256r1")) }
-    .generateKeyPair()
+  private val keys: KeyPair = KeyPairGenerator.getInstance("ML-DSA-65", conscrypt).generateKeyPair()
   private val certificate = selfSigned(keys)
 
   @Test
@@ -122,13 +120,8 @@ class TlsPumpTest {
   }
 
   private fun serve(handle: (Socket) -> Unit): SSLServerSocket {
-    val store = KeyStore.getInstance("PKCS12").apply {
-      load(null)
-      setKeyEntry("server", keys.private, CharArray(0), arrayOf(certificate))
-    }
-    val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-      .apply { init(store, CharArray(0)) }.keyManagers
-    val context = SSLContext.getInstance("TLS").apply { init(keyManagers, null, null) }
+    val context = SSLContext.getInstance("TLSv1.3", conscrypt)
+      .apply { init(arrayOf(HostKey(keys.private, certificate)), null, null) }
     val server = context.serverSocketFactory
       .createServerSocket(0, 1, InetAddress.getLoopbackAddress()) as SSLServerSocket
     Thread {
@@ -137,8 +130,26 @@ class TlsPumpTest {
     return server
   }
 
+  /** Conscrypt's server asks for "EC" or "RSA" and uses whatever key it gets. */
+  private class HostKey(
+    private val key: PrivateKey,
+    private val certificate: X509Certificate
+  ) : X509KeyManager {
+    override fun chooseServerAlias(type: String?, issuers: Array<out Principal>?, socket: Socket?) =
+      "server"
+    override fun getServerAliases(type: String?, issuers: Array<out Principal>?) = arrayOf("server")
+    override fun getCertificateChain(alias: String?) = arrayOf(certificate)
+    override fun getPrivateKey(alias: String?) = key
+    override fun chooseClientAlias(
+      types: Array<out String>?,
+      issuers: Array<out Principal>?,
+      socket: Socket?
+    ): String? = null
+    override fun getClientAliases(type: String?, issuers: Array<out Principal>?): Array<String>? = null
+  }
+
   private fun selfSigned(keys: KeyPair): X509Certificate {
-    val ecdsaWithSha256 = der(0x30, oid(1, 2, 840, 10045, 4, 3, 2))
+    val mlDsa65 = der(0x30, oid(2, 16, 840, 1, 101, 3, 4, 3, 18))
     val name = der(0x30, der(0x31, der(0x30, oid(2, 5, 4, 3), der(0x0c, "t3".toByteArray()))))
     val validity = der(
       0x30,
@@ -149,19 +160,19 @@ class TlsPumpTest {
       0x30,
       der(0xa0, der(0x02, byteArrayOf(2))),
       der(0x02, byteArrayOf(1)),
-      ecdsaWithSha256,
+      mlDsa65,
       name,
       validity,
       name,
       keys.public.encoded
     )
-    val signature = Signature.getInstance("SHA256withECDSA").run {
+    val signature = Signature.getInstance("ML-DSA-65", conscrypt).run {
       initSign(keys.private)
       update(tbs)
       sign()
     }
-    val encoded = der(0x30, tbs, ecdsaWithSha256, der(0x03, byteArrayOf(0) + signature))
-    return CertificateFactory.getInstance("X.509")
+    val encoded = der(0x30, tbs, mlDsa65, der(0x03, byteArrayOf(0) + signature))
+    return CertificateFactory.getInstance("X.509", conscrypt)
       .generateCertificate(encoded.inputStream()) as X509Certificate
   }
 

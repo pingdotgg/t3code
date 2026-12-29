@@ -300,9 +300,6 @@ catalogs:
     pg:
       specifier: 8.23.1
       version: 8.23.1
-    pkijs:
-      specifier: 3.4.0
-      version: 3.4.0
     plist:
       specifier: 3.1.1
       version: 3.1.1
@@ -1300,9 +1297,6 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
-      pkijs:
-        specifier: 'catalog:'
-        version: 3.4.0
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)

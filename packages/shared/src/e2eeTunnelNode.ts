@@ -31,6 +31,17 @@ export class E2eeTunnelError extends Schema.TaggedError<E2eeTunnelError>()("E2ee
   }
 }
 
+/**
+ * Both ends of the tunnel's TLS. One choice each, all post-quantum: recorded traffic must stay
+ * unreadable, and the pinned key unforgeable, if elliptic curves fall. Nothing weaker is offered,
+ * so a hop can't negotiate down to it.
+ */
+export const E2EE_TLS_OPTIONS = {
+  minVersion: "TLSv1.3",
+  ecdhCurve: "X25519MLKEM768",
+  sigalgs: "mldsa65",
+} as const satisfies NodeTls.SecureContextOptions;
+
 /** The network socket under a WebSocket, for writes to wait on. */
 interface DrainTarget {
   readonly writableNeedDrain: boolean;
@@ -118,7 +129,11 @@ const connectTunnel = Effect.fn("E2eeTunnel.connect")(function* (input: {
   readonly pin: string;
 }) {
   const stream = yield* openTunnelStream(input.tunnelUrl);
-  const secure = NodeTls.connect({ socket: stream, rejectUnauthorized: false });
+  const secure = NodeTls.connect({
+    ...E2EE_TLS_OPTIONS,
+    socket: stream,
+    rejectUnauthorized: false,
+  });
   yield* Effect.addFinalizer(() => Effect.sync(() => secure.destroy()));
   yield* Effect.callback<void, E2eeTunnelError>((resume) => {
     const failed = (cause: unknown) =>

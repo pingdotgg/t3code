@@ -39,10 +39,14 @@ listener as an accepted connection.
   Instead the client runs a loopback forwarder ([desktop main process](../../apps/desktop/src/e2ee/DesktopE2eeTunnel.ts),
   native module on mobile), and its base URL points at `127.0.0.1`. Everything above it runs
   unchanged, so new features are covered without thinking about it.
-- **A pinned key, not a certificate authority.** The environment keeps a P-256 key in its secret
+- **A pinned key, not a certificate authority.** The environment keeps an ML-DSA-65 key in its secret
   store and signs a throwaway certificate with it at startup. Clients pin the hash of its public
   key and ignore chain, name and expiry, so nothing needs renewing. The forwarder reads nothing
   from the device until the handshake proves that key, so a wrong key never sees a byte.
+- **Post-quantum only, with no fallback.** Both ends offer one key exchange (X25519MLKEM768) and one
+  signature (ML-DSA-65). Traffic recorded at a hop today must stay unreadable if elliptic curves
+  fall, and changing the key's algorithm later would show every device a changed key. Platform TLS
+  can't do both, so the mobile apps bundle OpenSSL and Conscrypt.
 - **The request is still `http://127.0.0.1:<port>`.** The environment treats tunnel connections as
   unencrypted HTTP, because that is the URL the client addressed and signed its DPoP proofs for.
   A decrypted connection has no addresses, and a relay's headers stay on the outer upgrade, so code

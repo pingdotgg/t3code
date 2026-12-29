@@ -2,7 +2,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { expect, it } from "@effect/vitest";
 import { makeForwarder, verifyTunnel } from "@t3tools/shared/e2eeTunnelNode";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no EC key generation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no ML-DSA key generation.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
@@ -24,7 +24,7 @@ import * as E2eeTunnel from "./E2eeTunnel.ts";
 import * as TlsIdentity from "./TlsIdentity.ts";
 import { tunnelOrigin } from "./tunnelConnections.ts";
 
-const hostKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+const hostKey = NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey;
 
 /** A host whose only other route echoes request bodies and counts the requests it sees. */
 const serveHost = Effect.fn(function* (
@@ -111,7 +111,7 @@ it.effect("carries requests through TLS that the host terminates", () =>
 it.effect("sends nothing to a host whose key does not match the pin", () =>
   Effect.gen(function* () {
     const host = yield* serveHost();
-    const otherKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+    const otherKey = NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey;
     const forwarder = yield* makeForwarder({
       httpBaseUrl: host.httpBaseUrl,
       pin: TlsIdentity.pinForKey(otherKey),
