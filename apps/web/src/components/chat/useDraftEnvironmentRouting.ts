@@ -105,6 +105,37 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
  * project on the target machine. A triage draft takes its session along: the
  * target machine prepares one, and the playbook link follows.
  */
+type DraftAttachmentSnapshot = {
+  readonly prompt: string;
+  readonly images: ReadonlyArray<{ readonly id: string }>;
+  readonly files: ReadonlyArray<{
+    readonly id: string;
+    readonly file: unknown;
+    readonly uploadedAttachmentId?: string;
+  }>;
+};
+
+const hasRestoredUploadedFile = (draft: DraftAttachmentSnapshot | null | undefined) =>
+  draft?.files.some((file) => file.file === null && file.uploadedAttachmentId !== undefined) ??
+  false;
+
+const sameComposerDraftContent = (
+  a: DraftAttachmentSnapshot | null | undefined,
+  b: DraftAttachmentSnapshot | null | undefined,
+) =>
+  a === b ||
+  (a != null &&
+    b != null &&
+    a.prompt === b.prompt &&
+    a.images.length === b.images.length &&
+    a.images.every((img, index) => img.id === b.images[index]?.id) &&
+    a.files.length === b.files.length &&
+    a.files.every(
+      (file, index) =>
+        file.id === b.files[index]?.id &&
+        (file.file === null) === (b.files[index]?.file === null),
+    ));
+
 export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) {
   const m = useMessages();
   const gt = useGT();
@@ -138,10 +169,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
+  const hasRestoredFile = draftId
+    ? hasRestoredUploadedFile(useComposerDraftStore.getState().getComposerDraft(draftId))
+    : false;
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
-      (!draftThread?.promotedTo &&
+      (!hasRestoredFile &&
+        !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
@@ -234,9 +269,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const originalDraft = getDraftSession(draftId);
     const scope = mountedRoutingScope.current;
     if (!originalDraft || originalDraft.promotedTo || !scope) return null;
+    const composerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
     const shouldBalance =
       automaticEnvironment &&
-      originalDraft.loadBalancedEnvironmentId != null;
+      originalDraft.loadBalancedEnvironmentId != null &&
+      !hasRestoredUploadedFile(composerDraft);
     if (
       !shouldBalance &&
       (!isGitRepo ||
@@ -246,7 +283,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         originalDraft.branch !== null)
     )
       return null;
-    const composerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
     const readCurrentRouting = () => {
       const current = readRouting();
       const latestDraft = getDraftSession(draftId);
@@ -278,7 +314,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             current.input.loadBalancingSettings.loadBalancingWeights ===
               loadBalancingSettings.loadBalancingWeights &&
             current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
-            useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft))
+            !hasRestoredUploadedFile(
+              useComposerDraftStore.getState().getComposerDraft(draftId),
+            ) &&
+            sameComposerDraftContent(
+              useComposerDraftStore.getState().getComposerDraft(draftId),
+              composerDraft,
+            )))
         ? current
         : null;
     };
