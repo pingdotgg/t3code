@@ -21,7 +21,6 @@ import {
   GITHUB_ALERT_MARKER,
   GITHUB_ALERT_MARKER_PREFIX,
 } from "@t3tools/shared/markdownGithubAlerts";
-import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
@@ -1128,16 +1127,19 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       if (walk.options.extensions.inert && src.startsWith("attachment:")) props.dataLocalSrc = src;
     } else if (tagName === "video") {
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
-      const authored = [child, ...child.children].find(
-        (part) => isElementNode(part) && typeof part.properties.src === "string",
-      );
-      const src = authored && isElementNode(authored) ? String(authored.properties.src) : "";
-      const url = page ? resolveChangeRequestMediaUrl(src, page) : src;
-      // The image renderer plays videos; sanitizing would drop this tag.
-      if (url !== src && mediaKindFromPath(url) === "video") {
-        child.tagName = "img";
-        child.properties = { src: normalizeUri(url) };
-        child.children = [];
+      if (page) {
+        const src =
+          props.src ??
+          child.children.find(
+            (part): part is Element => isElement(part, "source") && Boolean(part.properties.src),
+          )?.properties.src;
+        const url = typeof src === "string" ? resolveChangeRequestMediaUrl(src, page) : src;
+        // Sanitizing drops a `<video>`; the image renderer plays one in place.
+        if (typeof url === "string" && url !== src) {
+          child.tagName = "img";
+          child.properties = { src: normalizeUri(url), dataVideo: true };
+          child.children = [];
+        }
       }
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {

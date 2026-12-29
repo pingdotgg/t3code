@@ -28,11 +28,8 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
  * and one trailing segment renders the body's notes.
  */
-export function splitPullRequestBody(
-  body: string,
-  resolveUrl?: (url: string) => string,
-): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBody(body, markdownReferenceDefinitions, { resolveUrl });
+export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
+  const segments = splitBody(body, markdownReferenceDefinitions);
   if ((segments.length < 2 && segments[0]?.kind !== "table") || !body.includes("[^"))
     return segments;
   const labels = markdownFootnoteLabels(body);

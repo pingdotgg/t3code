@@ -3,7 +3,6 @@ import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
-import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -279,12 +278,8 @@ export function PullRequestMarkdown({
   /** `markerOffset` is into `text`. Checkboxes stay read-only without it. */
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
 }) {
+  const segments = splitPullRequestBody(text);
   const context = useContext(PullRequestMarkdownContext);
-  const page = context?.extensions.changeRequest ?? context?.extensions.mediaPage;
-  const segments = splitPullRequestBody(
-    text,
-    page ? (url) => resolveChangeRequestMediaUrl(url, page) : undefined,
-  );
   const resolvedThreadRef = threadRef ?? context?.threadRef ?? undefined;
   return (
     <div

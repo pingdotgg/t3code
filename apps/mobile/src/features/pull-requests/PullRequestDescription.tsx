@@ -50,10 +50,7 @@ export function PullRequestDescription(props: {
     const resolveUrl = (url: string) => resolvePullRequestMediaUrl(url, changeRequest);
     const content = pullRequestDescriptionContent(
       document,
-      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, {
-        resolveUrl,
-        liftRelativeMarkdownMedia: true,
-      }),
+      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, resolveUrl),
       messages,
       resolveUrl,
     );

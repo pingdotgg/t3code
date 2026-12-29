@@ -91,7 +91,6 @@ function videoTagSource(html: string): string | undefined {
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
-const DETAILS_TAG_PATTERN = /<(\/?)details(?=[\s>])/giu;
 
 /** Bounded like `VIDEO_TAG_MAX_LINES`; room for a before/after table with several rows. */
 const TABLE_MAX_LINES = 64;
@@ -313,7 +312,7 @@ type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
 function tableRows(
   html: string,
   htmlOffset: number,
-  options: SplitPullRequestBodyOptions | undefined,
+  resolveUrl: ((url: string) => string) | undefined,
 ): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
@@ -332,7 +331,7 @@ function tableRows(
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart, options),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
       });
       cell = null;
     } else {
@@ -367,7 +366,7 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
-  options: SplitPullRequestBodyOptions | undefined,
+  resolveUrl: ((url: string) => string) | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
@@ -381,7 +380,7 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, options);
+  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -438,25 +437,17 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
   return count;
 }
 
-export type SplitPullRequestBodyOptions = {
-  /**
-   * Resolves the forge's root-relative links, so a `<video>` tag that uses one is lifted. Web keeps
-   * one inside `<details>` in its Markdown, which plays it there: lifting would end the disclosure.
-   */
-  readonly resolveUrl?: ((url: string) => string) | undefined;
-  /**
-   * Also lifts relative media links and videos written as images, as GitLab writes its uploads: a
-   * native image view cannot play one. Web's Markdown renders both in place.
-   */
-  readonly liftRelativeMarkdownMedia?: boolean;
-};
-
+/**
+ * `resolveUrl` resolves the forge's root-relative links, for clients whose Markdown cannot play a
+ * video. With it, a relative `<video>` and a video written as an image, as GitLab writes its
+ * uploads, are lifted too. Web leaves both in place, so its `<details>` and tables stay whole.
+ */
 export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
-  options?: SplitPullRequestBodyOptions,
+  resolveUrl?: (url: string) => string,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0, options);
+  const segments = splitBodyAt(body, 0, resolveUrl);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
@@ -482,7 +473,7 @@ export function splitPullRequestBody(
 function splitBodyAt(
   body: string,
   baseOffset: number,
-  options: SplitPullRequestBodyOptions | undefined,
+  resolveUrl: ((url: string) => string) | undefined,
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
@@ -495,7 +486,6 @@ function splitBodyAt(
   } | null = null;
   let openComment = false;
   let openPre = false;
-  let openDetails = 0;
   // Whether the paragraph so far ends in a `<!--` that nothing closed yet: a comment only if the
   // parse says so, as a code span, an escape or a block that ends the paragraph can undo it.
   let commentOpener = false;
@@ -617,10 +607,6 @@ function splitBodyAt(
       markdown.push(line);
       continue;
     }
-    if (openFence === null && !HTML_COMMENT_START_PATTERN.test(line)) {
-      for (const tag of line.matchAll(DETAILS_TAG_PATTERN))
-        openDetails = Math.max(0, openDetails + (tag[1] ? -1 : 1));
-    }
     if (openFence !== null || INDENTED_CODE_PATTERN.test(line)) {
       markdown.push(line);
       continue;
@@ -636,9 +622,8 @@ function splitBodyAt(
       continue;
     }
 
-    const tagOptions = openDetails > 0 && !options?.liftRelativeMarkdownMedia ? undefined : options;
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, tagOptions);
+      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -648,10 +633,7 @@ function splitBodyAt(
       }
     }
 
-    const bareAttachment = attachmentFromLine(
-      line,
-      options?.liftRelativeMarkdownMedia ? options.resolveUrl : undefined,
-    );
+    const bareAttachment = attachmentFromLine(line, resolveUrl);
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
     // settles it; past its budget the line is lifted as before.
@@ -691,7 +673,7 @@ function splitBodyAt(
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
       ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
       : undefined;
-    const url = source === undefined ? undefined : (tagOptions?.resolveUrl?.(source) ?? source);
+    const url = source === undefined ? undefined : (resolveUrl?.(source) ?? source);
     if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
       segments.push({

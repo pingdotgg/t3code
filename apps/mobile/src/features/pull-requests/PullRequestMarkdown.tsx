@@ -144,10 +144,9 @@ export function PullRequestMarkdown(props: {
   const changeRequest = useContext(ChangeRequestContext);
   const segments = useMemo(
     () =>
-      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, {
-        resolveUrl: (url) => resolvePullRequestMediaUrl(url, changeRequest),
-        liftRelativeMarkdownMedia: true,
-      }),
+      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, (url) =>
+        resolvePullRequestMediaUrl(url, changeRequest),
+      ),
     [props.markdown, changeRequest],
   );
   const [undoneTicks, setUndoneTicks] = useState(0);

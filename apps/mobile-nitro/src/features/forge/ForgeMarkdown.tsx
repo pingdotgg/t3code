@@ -340,11 +340,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const expanded = useMemo(() => expandGithubEmojiAliasesInMarkdown(props.text), [props.text]);
   const segments = useMemo(
-    () =>
-      splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, {
-        resolveUrl,
-        liftRelativeMarkdownMedia: true,
-      }),
+    () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);

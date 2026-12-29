@@ -520,19 +520,19 @@ describe("wordsHast", () => {
     expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
   });
 
-  it("keeps a forge-relative video inside its disclosure", () => {
-    const upload = `/uploads/${"0".repeat(32)}/clip.mp4`;
-    const video = `<video controls>\n  <source src="${upload}">\n</video>`;
+  // regression: a video lifted out of its `<details>` showed the text after it while collapsed
+  it("plays a forge-relative video inside its disclosure", () => {
+    const video = '<video controls>\n  <source src="/api/attachments/attach_1">\n</video>';
     const html = wordsHtml(
-      `<details>\n<summary>Replay</summary>\n\n${video}\n\nNotes\n\n</details>`,
+      `<details>\n<summary>Replay</summary>\n\nExample: \`</details>\`\n\n${video}\n\nNotes\n\n</details>`,
       {
         extensions: {
-          mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" },
+          mediaPage: { provider: "gitcafe", url: "https://git.cafe/pingdotgg/t3code/pulls/1" },
         },
       },
     );
     const disclosure = html.slice(html.indexOf("<details"), html.indexOf("</details>"));
-    expect(disclosure).toContain(`<img src="https://gitlab.example.com/group/app${upload}"`);
+    expect(disclosure).toContain('<img src="https://git.cafe/api/attachments/attach_1" data-video');
     expect(disclosure).toContain("Notes");
   });
 
