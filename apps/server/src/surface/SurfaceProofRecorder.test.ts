@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Creates an executable fake ffmpeg shim in a temp dir so CI tests do not require libx264.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -8,11 +7,9 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
+import { withFakeFfmpeg } from "../../testkit/fakeFfmpeg.ts";
 import * as ServerConfig from "../config.ts";
 import * as SurfaceMediaHub from "./SurfaceMediaHub.ts";
 import * as SurfaceProofRecorder from "./SurfaceProofRecorder.ts";
@@ -62,45 +59,6 @@ function makeTinyPng(r: number, g: number, b: number, width = 8, height = 8): Ui
   const idat = chunk("IDAT", NodeZlib.deflateSync(raw));
   return Buffer.concat([sig, chunk("IHDR", ihdr), idat, chunk("IEND", new Uint8Array(0))]);
 }
-
-function installFakeFfmpeg(encoder = "libx264"): {
-  readonly dir: string;
-  readonly prev: string | undefined;
-} {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fake-ffmpeg-"));
-  const bin = NodePath.join(dir, "fake-ffmpeg.mjs");
-  NodeFS.writeFileSync(
-    bin,
-    `#!${process.execPath}
-import fs from "node:fs";
-if (process.argv.includes("-encoders")) {
-  console.log(" V....D ${encoder} H.264");
-  process.exit(0);
-}
-const out = process.argv[process.argv.length - 1];
-const iIdx = process.argv.indexOf("-i");
-const concat = iIdx >= 0 ? fs.readFileSync(process.argv[iIdx + 1], "utf8") : "";
-fs.writeFileSync(out, Buffer.from("FAKE_MP4:" + concat));
-`,
-    { mode: 0o755 },
-  );
-  const prev = process.env.SERVE_EMU_FFMPEG;
-  process.env.SERVE_EMU_FFMPEG = bin;
-  return { dir, prev };
-}
-
-function restoreFakeFfmpeg(state: { readonly dir: string; readonly prev: string | undefined }) {
-  if (state.prev === undefined) delete process.env.SERVE_EMU_FFMPEG;
-  else process.env.SERVE_EMU_FFMPEG = state.prev;
-  NodeFS.rmSync(state.dir, { recursive: true, force: true });
-}
-
-const withFakeFfmpeg = <A, E, R>(effect: Effect.Effect<A, E, R>, encoder?: string) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => installFakeFfmpeg(encoder)),
-    () => effect,
-    (state) => Effect.sync(() => restoreFakeFfmpeg(state)),
-  );
 
 const testLayer = SurfaceProofRecorder.layer.pipe(
   Layer.provideMerge(SurfaceMediaHub.layer),
