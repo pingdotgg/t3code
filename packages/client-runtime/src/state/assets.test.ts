@@ -32,6 +32,7 @@ import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
   createAssetEnvironmentAtoms,
+  createStoredImageRefusals,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
@@ -549,11 +550,55 @@ describe("storedImageUse", () => {
   it("reads the disk only while the host is away, and drops the copy once it refuses", () => {
     const loading = { _tag: "Loading" } as const;
     const failure = { _tag: "Failure" } as const;
+    const denied = { _tag: "Failure", reason: "missing-file-access" } as const;
     for (const phase of ["offline", "reconnecting", "error"] as const) {
       expect(storedImageUse(failure, phase)).toBe("look-up");
+      expect(storedImageUse(denied, phase)).toBe("none");
+      expect(storedImageUse(failure, phase, true)).toBe("none");
     }
     expect(storedImageUse(loading, "connecting")).toBe("keep");
     expect(storedImageUse(loading, "connected")).toBe("keep");
     expect(storedImageUse(failure, "connected")).toBe("none");
+    expect(storedImageUse(loading, "offline", true)).toBe("none");
+  });
+
+  it("preserves a connected refusal across offline/reconnecting switches until a fresh Success", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const refusals = createStoredImageRefusals();
+    const failure = { _tag: "Failure" } as const;
+    const success = { _tag: "Success" } as const;
+    let evicted = 0;
+
+    // Legitimate offline cache hit before any refusal.
+    const beforeRefusal = refusals.sync(envA, "att-1", failure, "offline");
+    expect(beforeRefusal).toBe(false);
+    expect(storedImageUse(failure, "offline", beforeRefusal)).toBe("look-up");
+
+    // Host refuses while connected: record refusal and fire eviction once.
+    expect(refusals.sync(envA, "att-1", failure, "connected", () => (evicted += 1))).toBe(true);
+    expect(refusals.sync(envA, "att-1", failure, "connected", () => (evicted += 1))).toBe(true);
+    expect(evicted).toBe(1);
+    expect(storedImageUse(failure, "connected", refusals.isRefused("att-1"))).toBe("none");
+
+    // Switching to offline or reconnecting must NOT resurrect the refused cached image.
+    for (const phase of ["offline", "reconnecting", "error", "available", "connecting"] as const) {
+      const stillRefused = refusals.sync(envA, "att-1", failure, phase);
+      expect(stillRefused).toBe(true);
+      expect(storedImageUse(failure, phase, stillRefused)).toBe("none");
+    }
+
+    // Other environments remain independent; clearing envA only clears envA keys.
+    expect(refusals.sync(envB, "att-2", failure, "connected")).toBe(true);
+    refusals.clearEnvironment(envA);
+    expect(refusals.isRefused("att-1")).toBe(false);
+    expect(refusals.isRefused("att-2")).toBe(true);
+
+    // Fresh authorized Success clears the refusal so a later offline drop can use the cache again.
+    expect(refusals.sync(envB, "att-2", success, "connected")).toBe(false);
+    expect(refusals.isRefused("att-2")).toBe(false);
+    expect(
+      storedImageUse(failure, "offline", refusals.sync(envB, "att-2", failure, "offline")),
+    ).toBe("look-up");
   });
 });

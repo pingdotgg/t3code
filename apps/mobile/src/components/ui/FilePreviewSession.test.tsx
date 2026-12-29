@@ -11,7 +11,14 @@ import type { useMediaActions } from "../../state/mediaActions";
 
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
-    vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
+    vi.fn<
+      (
+        environmentId: string,
+        resource: { url?: string; attachmentId?: string },
+      ) => Promise<string | null>
+    >(),
+  readStoredAttachmentImageUri: vi.fn<() => Promise<string | null>>(async () => null),
+  clearStoredAttachmentImageRefusal: vi.fn(),
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
@@ -22,8 +29,13 @@ const harness = vi.hoisted(() => ({
 
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
-  useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
-    harness.refreshAssetUrl(environmentId, resource),
+  useRefreshAssetUrl:
+    (environmentId: string, resource: { url?: string; attachmentId?: string }) => () =>
+      harness.refreshAssetUrl(environmentId, resource),
+}));
+vi.mock("../../lib/attachmentImage", () => ({
+  readStoredAttachmentImageUri: harness.readStoredAttachmentImageUri,
+  clearStoredAttachmentImageRefusal: harness.clearStoredAttachmentImageRefusal,
 }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("../../lib/attachmentDownload", () => ({
@@ -180,7 +192,7 @@ it.each([true, false])(
   async (progressiveGallery) => {
     const slow = Promise.withResolvers<string>();
     harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) =>
-      resource.url.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
+      resource.url?.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
     );
     const selected = image("https://github.com/a.png");
     await using _preview = await openGallery(
@@ -222,8 +234,8 @@ it.each([
   "opens the gallery when a sibling cannot be resolved (progressive: %s)",
   async (progressiveGallery, selectedIndex, images) => {
     harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
-      if (resource.url.endsWith("missing.png")) throw new Error("not found");
-      return `https://signed.test/${resource.url.split("/").pop()}`;
+      if (resource.url?.endsWith("missing.png")) throw new Error("not found");
+      return `https://signed.test/${resource.url?.split("/").pop()}`;
     });
     const selected = image("https://github.com/a.png");
     await using preview = await openGallery(
@@ -244,8 +256,8 @@ it.each([
 
 it("closes the preview when the selected image cannot be resolved", async () => {
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
-    if (resource.url.endsWith("missing.png")) throw new Error("not found");
-    return `https://signed.test/${resource.url.split("/").pop()}`;
+    if (resource.url?.endsWith("missing.png")) throw new Error("not found");
+    return `https://signed.test/${resource.url?.split("/").pop()}`;
   });
   const selected = image("https://github.com/missing.png");
   await using preview = await openGallery(
@@ -253,6 +265,51 @@ it("closes the preview when the selected image cannot be resolved", async () => 
     [image("https://github.com/a.png"), selected],
     true,
   );
+
+  expect(preview.onRequestClose).toHaveBeenCalledOnce();
+  expect(harness.alert).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+  "opens a cached offline attachment photo instead of alerting and closing (progressive: %s)",
+  async (progressiveGallery) => {
+    harness.refreshAssetUrl.mockResolvedValue(null);
+    harness.readStoredAttachmentImageUri.mockResolvedValue("file:///cache/photo.jpg");
+    const resource = {
+      _tag: "attachment",
+      attachmentId: "att-1",
+      fileName: "photo.jpg",
+      mimeType: "image/jpeg",
+    } as const;
+    const selected: FilePreviewItem = {
+      kind: "image",
+      name: "photo.jpg",
+      environmentId,
+      resource,
+      actionsSource: { name: "photo.jpg", mimeType: "image/jpeg", environmentId, resource },
+    };
+    await using preview = await openGallery(selected, [selected], progressiveGallery);
+
+    expect(preview.onRequestClose).not.toHaveBeenCalled();
+    expect(harness.alert).not.toHaveBeenCalled();
+    expect(harness.previews.at(-1)).toMatchObject({
+      kind: "image",
+      selectedIndex: 0,
+      images: [{ uri: "file:///cache/photo.jpg" }],
+    });
+  },
+);
+
+it("still alerts and closes when an offline attachment has no cached copy", async () => {
+  harness.refreshAssetUrl.mockResolvedValue(null);
+  harness.readStoredAttachmentImageUri.mockResolvedValue(null);
+  const selected: FilePreviewItem = {
+    kind: "image",
+    name: "missing.jpg",
+    environmentId,
+    resource: { _tag: "attachment", attachmentId: "att-missing" },
+  };
+  await using preview = await openGallery(selected, [selected], true);
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();

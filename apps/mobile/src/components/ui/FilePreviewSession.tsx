@@ -8,6 +8,10 @@ import { type M, getMessages, useMessages, msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
 import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
 
+import {
+  clearStoredAttachmentImageRefusal,
+  readStoredAttachmentImageUri,
+} from "../../lib/attachmentImage";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import {
   downloadAndShareAttachment,
@@ -86,13 +90,20 @@ async function resolvePreviewUri(
   const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
     .then((value) => {
       if (!value) throw translatableError(msg("Reconnect to this environment and try again."));
+      if (item.kind === "image" && item.resource._tag === "attachment") {
+        clearStoredAttachmentImageRefusal(item.environmentId, item.resource);
+      }
       return value;
     })
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       // The server cannot fetch this host (an older release, or the host turned off), so the
       // inline image loaded it directly; the preview does the same.
       if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {
         return item.resource.url;
+      }
+      if (item.kind === "image" && item.resource._tag === "attachment") {
+        const stored = await readStoredAttachmentImageUri(item.environmentId, item.resource);
+        if (stored !== null) return stored;
       }
       throw new PreviewResolutionError({
         cause: error,
@@ -181,8 +192,21 @@ function ResolvedFilePreview(
     if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
     const images = items.map((item, index) => {
       const uri = uris[index];
+      const actionsSource =
+        uri && /^file:/i.test(uri) && item.actionsSource && "resource" in item.actionsSource
+          ? {
+              name: item.actionsSource.name,
+              mimeType: item.actionsSource.mimeType,
+              ...(item.actionsSource.sourceIdentifier
+                ? { sourceIdentifier: item.actionsSource.sourceIdentifier }
+                : {}),
+              ...(item.actionsSource.reference ? { reference: item.actionsSource.reference } : {}),
+              uri,
+            }
+          : item.actionsSource;
       return {
         ...item,
+        ...(actionsSource ? { actionsSource } : {}),
         name: filePreviewName(item),
         sourceIdentifier: filePreviewSourceIdentifier(item),
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),

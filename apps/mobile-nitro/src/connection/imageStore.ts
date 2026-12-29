@@ -28,15 +28,20 @@ export function createImageStore(files: ImageStoreBackend) {
   const imagesPath = (environmentId: EnvironmentId) =>
     `${encodeURIComponent(environmentId)}/images`;
 
-  const read = async (environmentId: EnvironmentId, name: string) => {
+  const locate = async (
+    environmentId: EnvironmentId,
+    name: string,
+  ): Promise<{ readonly path: string; readonly bytes: ArrayBuffer } | undefined> => {
     for (const folder of [0, 1]) {
-      const bytes = await files
-        .readFile(`${imagesPath(environmentId)}/${folder}/${name}`)
-        .catch(() => undefined);
-      if (bytes !== undefined && isImage(bytes)) return bytes;
+      const path = `${imagesPath(environmentId)}/${folder}/${name}`;
+      const bytes = await files.readFile(path).catch(() => undefined);
+      if (bytes !== undefined && isImage(bytes)) return { path, bytes };
     }
     return undefined;
   };
+
+  const read = async (environmentId: EnvironmentId, name: string) =>
+    (await locate(environmentId, name))?.bytes;
 
   const write = async (environmentId: EnvironmentId, name: string, bytes: ArrayBuffer) => {
     const path = imagesPath(environmentId);
@@ -61,6 +66,9 @@ export function createImageStore(files: ImageStoreBackend) {
     /** The stored file of `key`, or undefined without one. */
     read: (environmentId: EnvironmentId, key: string): Promise<ArrayBuffer | undefined> =>
       read(environmentId, files.fileName(key)),
+    /** The cache-relative path of the stored file of `key`, or undefined without a valid one. */
+    locatePath: async (environmentId: EnvironmentId, key: string): Promise<string | undefined> =>
+      (await locate(environmentId, files.fileName(key)))?.path,
     /**
      * The stored file of `key`, or what `download` gets, which is then stored if it `mayStay` and
      * nothing was cleared meanwhile.
@@ -86,6 +94,19 @@ export function createImageStore(files: ImageStoreBackend) {
           .catch(() => undefined);
       }
       return bytes;
+    },
+    /** Removes the stored file of `key` once earlier queued writes settle. */
+    remove: (environmentId: EnvironmentId, key: string): Promise<void> => {
+      const name = files.fileName(key);
+      const path = imagesPath(environmentId);
+      queue = queue
+        .then(async () => {
+          for (const folder of [0, 1]) {
+            await files.removeFiles(`${path}/${folder}/${name}`).catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+      return queue;
     },
     /** Resolves once every write before it is done, so that the files can be deleted. */
     clearEnvironment: (environmentId: EnvironmentId): Promise<void> => {

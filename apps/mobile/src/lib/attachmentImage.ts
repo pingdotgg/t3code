@@ -1,12 +1,44 @@
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
-import { storedImageUse } from "@t3tools/client-runtime/state/assets";
+import { createStoredImageRefusals, storedImageUse } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
 
 import { type AssetUrlState, useImageAssetUrlState } from "../state/assets";
-import { useEnvironmentConnection } from "../state/presentation";
+import { appAtomRegistry } from "../state/atom-registry";
+import { environmentPresentations, useEnvironmentConnection } from "../state/presentation";
+
+const refusedImages = createStoredImageRefusals();
+
+export function clearStoredAttachmentImageRefusal(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): void {
+  if (resource._tag !== "attachment") return;
+  const cacheKey = assetImageCacheKey(environmentId, resource);
+  if (cacheKey !== undefined) refusedImages.clear(cacheKey);
+}
+
+/**
+ * Looks up the native image cache file for an attachment whose remote URL could not be refreshed,
+ * only while the host is away and has not refused it.
+ */
+export async function readStoredAttachmentImageUri(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): Promise<string | null> {
+  if (resource._tag !== "attachment") return null;
+  const cacheKey = assetImageCacheKey(environmentId, resource);
+  if (cacheKey === undefined) return null;
+  const phase = appAtomRegistry.get(environmentPresentations.connectionAtom(environmentId))?.phase;
+  const refused = refusedImages.sync(environmentId, cacheKey, { _tag: "Failure" }, phase);
+  if (storedImageUse({ _tag: "Failure" }, phase, refused) === "none") return null;
+  const path = await Image.getCachePathAsync(cacheKey).catch(() => null);
+  if (!path || refusedImages.isRefused(cacheKey)) return null;
+  // Both platforms answer with a bare path.
+  return path.startsWith("file:") ? path : `file://${path}`;
+}
 
 /** The image cache's file of an attachment whose `state` has no URL while its environment is away. */
 export function useStoredAttachmentImageUri(
@@ -19,7 +51,11 @@ export function useStoredAttachmentImageUri(
     environmentId !== null && resource?._tag === "attachment"
       ? assetImageCacheKey(environmentId, resource)
       : undefined;
-  const use = cacheKey === undefined ? "none" : storedImageUse(state, phase);
+  const refused =
+    environmentId !== null && cacheKey !== undefined
+      ? refusedImages.sync(environmentId, cacheKey, state, phase)
+      : false;
+  const use = cacheKey === undefined ? "none" : storedImageUse(state, phase, refused);
   const [stored, setStored] = useState<{ readonly key: string; readonly uri: string } | null>(null);
   if (use === "none" && stored !== null) setStored(null);
   const lookUpKey = use === "look-up" ? cacheKey : undefined;
@@ -29,7 +65,7 @@ export function useStoredAttachmentImageUri(
     let active = true;
     Image.getCachePathAsync(lookUpKey).then(
       (path) => {
-        if (!active || !path) return;
+        if (!active || !path || refusedImages.isRefused(lookUpKey)) return;
         // Both platforms answer with a bare path.
         setStored({ key: lookUpKey, uri: path.startsWith("file:") ? path : `file://${path}` });
       },

@@ -119,7 +119,7 @@ export interface ShownAssetUrl {
  * is not connected, or while the query runs again, says nothing about the file.
  */
 export function isAssetUrlRefused(
-  state: AssetUrlState,
+  state: Pick<AssetUrlState, "_tag"> & { readonly reason?: string },
   connectionPhase: EnvironmentConnectionPhase | undefined,
   waiting: boolean,
 ): boolean {
@@ -130,16 +130,17 @@ export function isAssetUrlRefused(
 }
 
 /**
- * What a client may do with its stored copy of an attachment image that has no URL to show.
- * Looking one up reads the disk, so that waits until the host is known to be away: a thread
- * opened while connected or connecting never pays for it. A copy already found stays through
- * the reconnect, until the host answers.
+ * What a client may do with a stored attachment image when it has no URL to show.
+ * Disk reads wait until the host is away, and a `refused` key stays hidden across phase changes
+ * until a fresh `Success` clears it.
  */
 export function storedImageUse(
-  state: Pick<AssetUrlState, "_tag">,
+  state: Pick<AssetUrlState, "_tag"> & { readonly reason?: string },
   connectionPhase: EnvironmentConnectionPhase | undefined,
+  refused = false,
 ): "look-up" | "keep" | "none" {
-  if (state._tag === "Success") return "none";
+  if (state._tag === "Success" || refused) return "none";
+  if (state._tag === "Failure" && state.reason === "missing-file-access") return "none";
   switch (connectionPhase) {
     case "connected":
       return state._tag === "Failure" ? "none" : "keep";
@@ -155,6 +156,44 @@ export function storedImageUse(
     case "unsupported":
       return "look-up";
   }
+}
+
+/**
+ * Remembers stored attachment keys the host refused while connected so switching to `offline`
+ * or `reconnecting` cannot resurrect a cached copy until a fresh `Success` authorizes it again.
+ */
+export function createStoredImageRefusals() {
+  const byKey = new Map<string, EnvironmentId>();
+  return {
+    sync: (
+      environmentId: EnvironmentId,
+      key: string,
+      state: Pick<AssetUrlState, "_tag"> & { readonly reason?: string },
+      connectionPhase: EnvironmentConnectionPhase | undefined,
+      onRefuse?: () => void,
+    ): boolean => {
+      if (state._tag === "Success") {
+        byKey.delete(key);
+        return false;
+      }
+      if (isAssetUrlRefused(state, connectionPhase, false)) {
+        const alreadyRefused = byKey.has(key);
+        byKey.set(key, environmentId);
+        if (!alreadyRefused) onRefuse?.();
+        return true;
+      }
+      return byKey.has(key);
+    },
+    clear: (key: string): void => {
+      byKey.delete(key);
+    },
+    isRefused: (key: string): boolean => byKey.has(key),
+    clearEnvironment: (environmentId: EnvironmentId): void => {
+      for (const [key, owner] of byKey) {
+        if (owner === environmentId) byKey.delete(key);
+      }
+    },
+  };
 }
 
 /**

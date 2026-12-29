@@ -12,7 +12,8 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
+import { useStoredAttachmentImageUrl } from "../../ui/assetImages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -413,7 +414,7 @@ export async function shareMediaUrl(
 
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
 export function urlMenuItems(url: string | null, resolve: MessageResolver, media?: UrlMediaInfo) {
-  if (url === null) return [];
+  if (url === null || /^file:/i.test(url)) return [];
   const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
   const isVideo = mimeType !== null && mimeType.toLowerCase().startsWith("video/");
@@ -481,13 +482,22 @@ export function ImagePreviewScreen() {
   );
 }
 
+function usePreviewAssetUrl(environmentId: EnvironmentId, resource: AssetResource): string | null {
+  const state = useImageAssetUrlState(environmentId, resource);
+  const storedUrl = useStoredAttachmentImageUrl(environmentId, resource, state);
+  return state._tag === "Success" ? state.url : storedUrl;
+}
+
 function AssetImagePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly resource: AssetResource;
 }) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <ImagePreview
+      title={props.title}
+      url={usePreviewAssetUrl(props.environmentId, props.resource)}
+    />
   );
 }
 
@@ -555,7 +565,7 @@ function ResolvedGalleryItemUrl(props: {
   readonly resource: AssetResource;
   readonly onResolved: (index: number, url: string | null) => void;
 }) {
-  const signed = useAssetUrl(props.environmentId, props.resource);
+  const signed = usePreviewAssetUrl(props.environmentId, props.resource);
   const { index, onResolved } = props;
   useEffect(() => {
     onResolved(index, signed);

@@ -91,7 +91,9 @@ describe("createImageStore", () => {
           files.set(path, bytes);
         },
         removeFiles: async (path) => {
-          for (const file of files.keys()) if (file.startsWith(`${path}/`)) files.delete(file);
+          for (const file of files.keys()) {
+            if (file === path || file.startsWith(`${path}/`)) files.delete(file);
+          }
         },
         filesSize: async (path) =>
           [...files].reduce(
@@ -115,7 +117,7 @@ describe("createImageStore", () => {
         // Resolves once every write before it is done.
         await store.clearEnvironment(EnvironmentId.make("env-b"));
       };
-      return { load, clear };
+      return { load, clear, store };
     };
     const stored = () => [...files.keys()].flatMap((file) => /(\w+)\.image$/.exec(file)?.[1] ?? []);
     return { open, stored, downloads: () => downloads };
@@ -150,5 +152,16 @@ describe("createImageStore", () => {
     // Both folders are full now, and only the older one may be emptied.
     await open().load("m");
     expect(stored().sort().join("")).toBe("ghijklm");
+  });
+
+  it("locates and removes a single stored image when invalidated", async () => {
+    const { open } = setup(1);
+    const { load, store } = open();
+    await load("photo");
+    expect(await store.locatePath(environmentId, "photo")).toMatch(/\/images\/0\/photo\.image$/);
+
+    await store.remove(environmentId, "photo");
+    expect(await store.locatePath(environmentId, "photo")).toBeUndefined();
+    expect(await store.read(environmentId, "photo")).toBeUndefined();
   });
 });

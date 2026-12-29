@@ -4,6 +4,11 @@ import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { watchAssetUrlState } from "../../state/assets.ts";
+import {
+  clearStoredAttachmentImageRefusal,
+  copyStoredAttachmentImageUrl,
+  storedAttachmentImageUse,
+} from "../../ui/assetImages.ts";
 import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
@@ -53,12 +58,47 @@ export function openImagePreview(
   // first URL, and a newly minted one after its download fails.
   items.forEach((item, index) => {
     if (!("resource" in item)) return;
+    let fallbackState: "idle" | "loading" | "delivered" | "missing" = "idle";
     stops.push(
       watchAssetUrlState(params.environmentId, item.resource, (state) => {
-        if (presentation !== token || state._tag === "Loading") return;
+        if (presentation !== token) return;
         // A cached URL can outlive its signature; the refresh after mount brings a live one.
-        if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
-        updateImageViewer(index, state._tag === "Success" ? state.url : "");
+        if (state._tag === "Success") {
+          if (state.expiresAt <= Date.now()) return;
+          clearStoredAttachmentImageRefusal(params.environmentId, item.resource);
+          updateImageViewer(index, state.url);
+          return;
+        }
+        if (item.resource._tag === "attachment") {
+          const use = storedAttachmentImageUse(params.environmentId, item.resource, state);
+          if (use === "look-up" && fallbackState === "idle") {
+            fallbackState = "loading";
+            void copyStoredAttachmentImageUrl(params.environmentId, item.resource).then((copy) => {
+              if (copy === null) {
+                fallbackState = "missing";
+                if (presentation === token && state._tag === "Failure") {
+                  updateImageViewer(index, "");
+                }
+                return;
+              }
+              if (presentation !== token) {
+                copy.dispose();
+                return;
+              }
+              fallbackState = "delivered";
+              stops.push(copy.dispose);
+              updateImageViewer(index, copy.url);
+            });
+            return;
+          }
+          if (
+            use !== "none" &&
+            (use === "keep" || fallbackState === "loading" || fallbackState === "delivered")
+          ) {
+            return;
+          }
+        }
+        if (state._tag === "Failure") updateImageViewer(index, "");
       }),
     );
   });
