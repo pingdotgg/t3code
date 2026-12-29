@@ -4,16 +4,22 @@ import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdo
 import { scanRawHtmlAnchors } from "@t3tools/shared/markdownRawHtmlAnchors";
 import { decodeHTMLStrict } from "entities";
 
+// GFM tagfilter displays these tags as literal text, including their closing tags.
+const literalTag =
+  /^<\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\s/>])/i;
+
 /** Decode prose only. Code displays entities literally and hidden comments
  * must not compete with visible text for a line number. */
 function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks: number[]) {
-  const markdown = text.replace(/\r\n?/g, "\n");
+  let markdown = text.replace(/\r\n?/g, "\n");
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
     /^ {0,3}\[[^\]\n]+\]:|\\([!-/:-@[-`{-~])|<!--|<\/?[a-z][\w-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>|\]\(|\n(?=[ \t>])|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
-  let match = tokens.exec(markdown);
-  if (!match) return markdown;
+  if (!tokens.test(markdown) && !/~~~|```/.test(markdown)) return markdown;
+  tokens.lastIndex = 0;
+  let masked = "";
+  let copied = 0;
   const links = new Map<number, number>();
   const spans = [...inlineCodeRanges(markdown, (_, start, end) => links.set(start, end))];
   const inCode = ascendingRangeLookup(spans);
@@ -23,13 +29,20 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
   visitMarkdownLines(
     markdown,
     (line, start, code, boundary, _, columns) => {
+      // Fence metadata is invisible. Preserve offsets for the following token scan.
+      if (boundary === "fence") {
+        masked += markdown.slice(copied, start) + " ".repeat(line.length);
+        copied = start + line.length;
+      }
       // Container indentation is measured in columns, but tokens use UTF-16 offsets.
-      if (columns && inCode(start) && markdown[start - 1] === "\n") {
+      if (!code && start > 0 && inCode(start)) {
         let offset = 0;
-        for (let col = 0; col < columns; offset++) {
+        for (let col = 0; col < (columns ?? 0); offset++) {
           col += line[offset] === "\t" ? 4 - (col % 4) : 1;
         }
-        continuations.set(start, start + offset);
+        // Words strips paragraph indentation after the quote or list prefix too.
+        while (line[offset] === " " || line[offset] === "\t") offset++;
+        if (offset) continuations.set(start, start + offset);
       }
       // The scanner marks block comments as code with a start boundary.
       // Leave them to the masking pass below, including any fences inside.
@@ -38,6 +51,7 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     true,
     (start, end) => rows.push([start, end]),
   );
+  if (copied) markdown = masked + markdown.slice(copied);
   // Only documents with possible placeholders need a look ahead for closing anchors.
   const placeholders = new Set<number>();
   if (/<a\s*\/?>/i.test(markdown)) {
@@ -52,7 +66,7 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
         scan.lastIndex = end < 0 ? markdown.length : end + 3;
       } else if (tag[0] === "](") {
         scan.lastIndex = links.get(tag.index + 1) ?? scan.lastIndex;
-      } else if (tag[0].startsWith("<")) {
+      } else if (tag[0].startsWith("<") && !literalTag.test(tag[0])) {
         children.push({ type: "raw", value: tag[0], offset: tag.index });
       }
     }
@@ -72,7 +86,7 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
       note = undefined;
     }
   };
-  for (; match; match = tokens.exec(markdown)) {
+  for (let match = tokens.exec(markdown); match; match = tokens.exec(markdown)) {
     finishNote(match.index);
     if (match[0] === "\n") {
       const end = continuations.get(tokens.lastIndex);
@@ -82,7 +96,8 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
       }
       continue;
     }
-    if (inBlock(match.index) || placeholders.has(match.index)) continue;
+    if (inBlock(match.index) || placeholders.has(match.index) || literalTag.test(match[0]))
+      continue;
     // GFM unescapes a table separator even inside inline code.
     if (inSpan(match.index) && !(match[1] === "|" && inTable(match.index))) continue;
     result += markdown.slice(cursor, match.index);

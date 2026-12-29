@@ -852,7 +852,7 @@ export function visitMarkdownLines(
     line: string,
     start: number,
     code: boolean,
-    boundary?: "start" | "around",
+    boundary?: "start" | "around" | "fence",
     containerLine?: number,
     containerColumns?: number,
   ) => void,
@@ -978,14 +978,14 @@ export function visitMarkdownLines(
           fence = { marker: opener, indented: true };
           visit(line, start, true);
         } else {
-          visit(line, start, !paragraph);
+          visit(line, start, !paragraph, undefined, undefined, position);
         }
         break;
       }
       indentedCode = false;
       if (opener) {
         fence = { marker: opener, indented: false };
-        visit(line, start, true);
+        visit(line, start, true, "fence");
         break;
       }
       if (blankHtmlComments && content.startsWith("<!--")) {

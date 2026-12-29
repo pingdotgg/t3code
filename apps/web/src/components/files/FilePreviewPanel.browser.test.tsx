@@ -1859,12 +1859,13 @@ it.each([
   ["Review this\n\nSee [^a] and [^b].\n\n[^a]: alpha\n[^b]:    beta", "p", "L1", "Review this"],
   ["Review this\n\nFrom <A> to <A> keeps the value", "p", "L1", "Review this"],
   ["Review this\n\n![Recording](./demo.mp3)", "p", "L1", "Review this"],
+  ["Review this\n\nBefore<script>hidden</script>After", "p", "L1", "Review this"],
   ["&amp;amp;\n\n`&amp;`", "code", "L3", "`&amp;`"],
   ["`&amp;`\n\n<!-- &amp;amp; -->", "code", "L1", "`&amp;`"],
   ["~~~text\n&amp;\n~~~\n\n<!-- &amp;amp; -->", "pre:not([aria-hidden])", "L2", "&amp;"],
   ["Review this\n\n> [!NOTE]\n> Context", "p", "L1", "Review this"],
   ["A &amp; B\n\nA & B", "p", "L1", "A &amp; B"],
-  ["# Example\n\n`foo\nbar`\n\nliteral foo bar", "code", "L3 to L4", "`foo\nbar`"],
+  ["# Example\n\n`foo\n   bar`\n\nliteral foo bar", "code", "L3 to L4", "`foo\n   bar`"],
 ])("resolves rendered %s to its own source", async (contents, selector, rangeLabel, diff) => {
   using _settings = setup();
   await using screen = await render(
