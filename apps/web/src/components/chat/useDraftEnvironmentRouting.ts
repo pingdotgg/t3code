@@ -141,8 +141,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
-      (!composerHasAttachments &&
-        !draftThread?.promotedTo &&
+      (!draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
@@ -237,8 +236,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (!originalDraft || originalDraft.promotedTo || !scope) return null;
     const shouldBalance =
       automaticEnvironment &&
-      originalDraft.loadBalancedEnvironmentId != null &&
-      !composerHasAttachments;
+      originalDraft.loadBalancedEnvironmentId != null;
     if (
       !shouldBalance &&
       (!isGitRepo ||
@@ -277,7 +275,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         draftMatches &&
         (!shouldBalance ||
           (current.input.automaticEnvironment &&
-            !current.input.composerHasAttachments &&
             current.input.loadBalancingSettings.loadBalancingWeights ===
               loadBalancingSettings.loadBalancingWeights &&
             current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
