@@ -1257,6 +1257,20 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
 
     const again = yield* visitToPair(worker, `${REMOTE}/pair-browser#token=y`);
     assert.strictEqual(urlOf(worker, again), `${REMOTE}/pair-browser#paired`);
+
+    // One the user paused is not said to be paired, nor resumed, until they accept the offer.
+    const environmentId = EnvironmentId.make("env-remote");
+    const isEnabled = Effect.map(now(worker), ({ environments }) => environments[0]?.enabled);
+    yield* worker.popup.SetEnvironmentEnabled({ environmentId, enabled: false });
+    const paused = yield* visit(worker, `${REMOTE}/pair-browser#token=z`);
+    assert.strictEqual(urlOf(worker, paused), `${REMOTE}/pair-browser#token=z`);
+    assert.isFalse(yield* isEnabled);
+    const local = yield* visitToPair(worker, withRemote("fresh"));
+    assert.include(urlOf(worker, local), "#error=");
+    assert.isFalse(yield* isEnabled);
+    yield* worker.popup.AcceptPairingOffer({ origin: REMOTE });
+    assert.strictEqual(urlOf(worker, paused), `${REMOTE}/pair-browser#paired`);
+    assert.isTrue(yield* isEnabled);
   }),
 );
 

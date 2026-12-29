@@ -274,8 +274,8 @@ const layerPopup = PopupRpcs.toLayer(
       }));
     });
 
-    const isPairedAt = (current: WorkerState.State, origin: string) =>
-      current.environments.some(
+    const pairedAt = (current: WorkerState.State, origin: string) =>
+      current.environments.find(
         (paired) => !paired.revoked && new URL(paired.httpBaseUrl).origin === origin,
       );
 
@@ -302,7 +302,13 @@ const layerPopup = PopupRpcs.toLayer(
           failures.push("One of the links is not a pairing link.");
           continue;
         }
-        if (isPairedAt(current, origin)) continue;
+        const known = pairedAt(current, origin);
+        if (known !== undefined) {
+          if (!known.enabled) {
+            failures.push(`"${known.label}" is paused. Resume it in the T3 Code extension.`);
+          }
+          continue;
+        }
         const result = yield* Effect.result(pair(link));
         if (result._tag === "Failure") failures.push(result.failure.message);
       }
@@ -346,13 +352,14 @@ const layerPopup = PopupRpcs.toLayer(
       const current = yield* state.get;
       if (pairingPage) {
         // The user asked for this page, so it offers whatever they answered before, and in
-        // place of an offer that another tab of this T3 Code made without a link.
-        return isPairedAt(current, origin)
+        // place of an offer that another tab of this T3 Code made without a link. One they
+        // paused is theirs to resume, which accepting the offer does.
+        return pairedAt(current, origin)?.enabled === true
           ? yield* showPairResult(tab.id, origin, undefined)
           : yield* pairOrOffer(tab, origin, url.href);
       }
       if (
-        isPairedAt(current, origin) ||
+        pairedAt(current, origin) !== undefined ||
         current.dismissedOrigins.includes(origin) ||
         current.pairingOffers.some((offer) => offer.origin === origin) ||
         attempted.has(origin)
