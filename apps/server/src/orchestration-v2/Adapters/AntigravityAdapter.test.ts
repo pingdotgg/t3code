@@ -2635,6 +2635,73 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    // Step order recorded from agy 1.6.5: a steer becomes user input only once agy takes it.
+    it.effect.each([
+      { label: "keeps a launch notice unread through the old step's own tool call", read: false },
+      { label: "reports a launch notice answered in one reply after a tool", read: true },
+    ])("$label", ({ read }) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-notice-");
+        yield* profile.appendStep(14, 3, "prompt 1");
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.5",
+            holdsFirstPrompt: true,
+            initialToolCalls: [u.msg("Running the tests.")],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            hasPendingReply: () => Effect.succeed(false),
+          },
+        );
+        assert.isTrue(agy.harness.session.reportsLaunchNoticeReads);
+        const notice = "The thread you launched ended.";
+        const messageId = MessageId.make("launch-completed");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        const tool = (status: "in_progress" | "completed") =>
+          status === "completed"
+            ? u.tcu("call_tests", status)
+            : u.tc("call_tests", "vp test", "execute", status, { CommandLine: "vp test" });
+        const steer = turn.steer(notice, { messageId, requeuedIfUnread: true });
+
+        if (!read) yield* steer;
+        yield* profile.appendStep(15, 3, "Running the tests.");
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(tool("in_progress"));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_tests",
+        );
+        if (read) {
+          yield* steer;
+          yield* agy.send(tool("completed"));
+          yield* profile.appendStep(14, 3, notice);
+          yield* profile.appendStep(15, 3, "The launched thread is done.");
+          yield* agy.send(u.msg("The launched thread is done."));
+          yield* agy.send(AGY_USAGE);
+          // Reported while the turn runs, not only when it settles.
+          yield* agy.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+          yield* agy.releaseSteer;
+        } else {
+          const stop = yield* turn
+            .interrupt({ requestRuntimeRestart: true })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* agy.releaseSteer;
+          yield* Fiber.join(stop);
+        }
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          steerEvents(agy.harness.events()),
+          read ? [[messageId, "completed", false]] : [],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     // regression: #51206 agy left the steer's session/prompt open after its final reply
     it.effect("completes a steered turn whose steer prompt stays open", () =>
       Effect.gen(function* () {
@@ -4297,6 +4364,64 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* agy.thread.startTurn("next message");
         yield* TestClock.adjust("11 seconds");
         assert.equal(agy.spawnCount(), 1, "agy was restarted while the long build still ran");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "reports the settled thread's lost command before clearing it when the agent exits",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-exit-bg-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        const eventsBeforeExit = agy.harness.events().length;
+        const updatesBeforeExit = new Set(agy.harness.eventsOf("provider_thread.updated"));
+
+        yield* agy.controller().terminate(acpTransportError("agent exited"));
+        const clearedThread = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) =>
+            !updatesBeforeExit.has(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        const afterExit = agy.harness.events().slice(eventsBeforeExit);
+        const lostIndex = afterExit.findIndex((event) => event.type === "background_work.lost");
+        const clearIndex = afterExit.findIndex(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+        assert.isAtLeast(lostIndex, 0);
+        assert.isBelow(lostIndex, clearIndex);
+        const lost = afterExit[lostIndex];
+        assert.equal(lost?.type, "background_work.lost");
+        if (lost?.type === "background_work.lost") {
+          assert.deepEqual(lost.tasks, [
+            {
+              taskId: agy.command.toolCallId,
+              kind: "command",
+              description: agy.command.title,
+              awaited: true,
+            },
+          ]);
+        }
+        assert.equal(clearedThread.providerThread.status, "idle");
       }).pipe(Effect.provide(layerSession)),
   );
 
