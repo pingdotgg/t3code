@@ -420,31 +420,15 @@ const TEXTMATE_THEME_COLORS = [
 
 const TEXTMATE_HEX_COLOR = /^#?(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-function isTextMateThemeSource(path: string, source: string): boolean {
-  return (
-    /\.(?:tmtheme|plist)$/i.test(path) ||
-    /^<(?:\?xml|!DOCTYPE\s+plist|plist)\b/i.test(source.trimStart())
-  );
-}
-
-function isBlankScope(value: unknown): boolean {
-  return value == null || (typeof value === "string" && !value.replaceAll(",", "").trim());
-}
-
-function isUnscopedTextMateRule(rule: Record<string, unknown>): boolean {
-  const { scope } = rule;
-  return isBlankScope(scope) || (Array.isArray(scope) && scope.every(isBlankScope));
-}
-
 function extractTextMateColors(tokenColors: ReadonlyArray<unknown>): Record<string, string> {
   const colors: Record<string, string> = {};
   for (const rule of tokenColors) {
-    if (!isRecord(rule) || !isUnscopedTextMateRule(rule) || !isRecord(rule.settings)) continue;
+    if (!isRecord(rule) || rule.scope || !isRecord(rule.settings)) continue;
     for (const [textMateKey, workbenchKey] of TEXTMATE_THEME_COLORS) {
-      const raw = rule.settings[textMateKey];
-      if (typeof raw !== "string" || raw.length > MAX_COLOR_VALUE_LENGTH) continue;
-      const trimmed = raw.trim();
-      if (TEXTMATE_HEX_COLOR.test(trimmed)) colors[workbenchKey] = trimmed;
+      const value = rule.settings[textMateKey];
+      if (typeof value === "string" && TEXTMATE_HEX_COLOR.test(value.trim())) {
+        colors[workbenchKey] = value.trim();
+      }
     }
   }
   return colors;
@@ -691,23 +675,17 @@ async function loadThemeObject(
   if (ancestors.has(path)) throw localizedError(resolve, msg("Theme includes contain a cycle."));
   const cached = cache.get(path);
   if (cached) return cached;
-  const cacheTextMateTheme = (tokenColors: unknown[]) => {
-    const themeObject = { colors: extractTextMateColors(tokenColors), tokenColors };
-    cache.set(path, themeObject);
-    return themeObject;
-  };
-  const cachedTextMate = textMateCache.get(path);
-  if (cachedTextMate) return cacheTextMateTheme(cachedTextMate);
   budget.files += 1;
   if (budget.files > MAX_RESOLVED_THEME_FILES) {
     throw localizedError(resolve, msg("That extension references too many theme files."));
   }
 
   const source = await readZipText(zip, path, path, resolve, signal);
-  if (isTextMateThemeSource(path, source)) {
+  if (source.trimStart().startsWith("<")) {
     const tokenColors = parseTextMateTokenColors(source);
-    textMateCache.set(path, tokenColors);
-    return cacheTextMateTheme(tokenColors);
+    const theme = { colors: extractTextMateColors(tokenColors), tokenColors };
+    cache.set(path, theme);
+    return theme;
   }
 
   const value = sanitizeThemeObject(parseJsoncObject(source, path, resolve));
@@ -725,8 +703,7 @@ async function loadThemeObject(
       textMateCache.set(tokenColorsPath, tokenColors);
     }
     value.tokenColors = tokenColors;
-    // VS Code applies a TextMate file's unscoped background, foreground,
-    // caret, and selection colors after this file's own workbench colors.
+    // VS Code lets a token file's unscoped rules override this file's own workbench colors.
     value.colors = {
       ...(isRecord(value.colors) ? value.colors : {}),
       ...extractTextMateColors(tokenColors),
