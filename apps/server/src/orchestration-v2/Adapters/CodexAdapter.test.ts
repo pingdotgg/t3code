@@ -68,6 +68,7 @@ import {
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -2121,6 +2122,75 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         enabled_tools: ["t3_thread_wait", "delegate_task"],
         omit_tools_from: ["code_mode", "deferred"],
       });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reloads a changed MCP command on the same Codex thread before its next turn", () =>
+    Effect.gen(function* () {
+      const scenario = "changed-mcp-command";
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const tools = (role: string) =>
+        agentTools(
+          [
+            {
+              name: "notes",
+              transport: { type: "stdio", command: "notes", args: [role], env: [] },
+            },
+          ],
+          [],
+        );
+      let role = "reader";
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        tools: tools(role),
+        refreshGatewayTools: (thread) =>
+          Effect.gen(function* () {
+            const session = yield* sessions.read(thread.id);
+            if (!session) return;
+            const updated = { ...session, tools: tools(role) };
+            yield* sessions.set(updated);
+            return updated;
+          }),
+        relayCommands: (session) => {
+          const transport = session.tools?.servers[0]?.transport;
+          assert.equal(transport?.type, "stdio");
+          const url = `${session.endpoint}/up/~${transport?.type === "stdio" && transport.args[0]}`;
+          return Effect.succeed({
+            ...session,
+            tools: {
+              ...session.tools!,
+              servers: [{ name: "notes", transport: { type: "http", url, headers: [] } }],
+            },
+          });
+        },
+      });
+      const { thread, controller, nativeThreadId } = yield* openCodexHarness({ scenario });
+      const id = nativeThreadId();
+      yield* thread.turn("Read.");
+      role = "sender";
+      yield* thread.turn("Write.");
+      yield* thread.turn("Continue.");
+      const requests = controller
+        .requests()
+        .filter(({ method }) =>
+          ["thread/unsubscribe", "thread/resume", "turn/start"].includes(method),
+        );
+      assert.deepEqual(
+        requests.map(({ method }) => method),
+        ["turn/start", "thread/unsubscribe", "thread/resume", "turn/start", "turn/start"],
+      );
+      assert.include(requests[2]?.params, { threadId: id });
+      assert.nestedPropertyVal(
+        requests[2]?.params,
+        "config.mcp_servers\\.notes.url",
+        "http://127.0.0.1:43123/mcp/up/~sender",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
