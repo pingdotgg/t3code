@@ -56,6 +56,7 @@ import {
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -10306,6 +10307,469 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           for (const file of files)
             assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
           assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["busy"]);
+        }),
+    );
+
+    const mockBtrfsSnapshot = (
+      fs: ReturnType<typeof process.getBuiltinModule<"node:fs">>,
+      pathService: Path.Path,
+      options: {
+        readonly inode?: number;
+        readonly fsMagic?: number;
+        readonly mounts?: ReadonlyArray<string> | (() => ReadonlyArray<string>);
+        readonly rename?: (from: string, to: string) => void;
+        readonly renameAny?: (from: string, to: string) => void;
+        readonly chmod?: (target: string, mode: number) => void;
+        readonly unlink?: (target: string) => void;
+        readonly open?: (target: string, flags: number) => number;
+        readonly rm?: (target: string, opts?: Parameters<typeof fs.rmSync>[1]) => void;
+      } = {},
+    ) => {
+      const {
+        chmodSync,
+        existsSync,
+        fstatSync,
+        lstatSync,
+        openSync,
+        readFileSync,
+        realpathSync,
+        renameSync,
+        rmSync,
+        statSync,
+        unlinkSync,
+      } = fs;
+      const suffix = pathService.join("app", "node_modules");
+      const logicalOf = (target: string) => {
+        const match = /^\/proc\/self\/fd\/(\d+)(\/.*)?$/.exec(target);
+        if (!match) return target;
+        return `${realpathSync(`/proc/self/fd/${match[1]}`)}${match[2] ?? ""}`;
+      };
+      const isPackages = (target: string) => logicalOf(target).endsWith(suffix);
+      const isInside = (target: string) => logicalOf(target).includes(suffix);
+      const adjustStat = <T extends { dev: number | bigint; ino: number | bigint } | undefined>(
+        target: string,
+        stat: T,
+      ): T => {
+        if (stat === undefined || typeof stat.dev !== "number") return stat;
+        if (isInside(target)) stat.dev += 1;
+        if (isPackages(target)) stat.ino = options.inode ?? 256;
+        return stat;
+      };
+      const spies = [
+        vi
+          .spyOn(fs, "existsSync")
+          .mockImplementation((file) => file === "/proc/self/mountinfo" || existsSync(file)),
+        vi
+          .spyOn(fs, "lstatSync")
+          .mockImplementation(((target: string, opts?: { throwIfNoEntry?: boolean }) =>
+            adjustStat(
+              String(target),
+              lstatSync(target, opts as Parameters<typeof lstatSync>[1]),
+            )) as typeof fs.lstatSync),
+        vi
+          .spyOn(fs, "statSync")
+          .mockImplementation(((target: string, opts?: { throwIfNoEntry?: boolean }) =>
+            adjustStat(
+              String(target),
+              statSync(target, opts as Parameters<typeof statSync>[1]),
+            )) as typeof fs.statSync),
+        vi.spyOn(fs, "fstatSync").mockImplementation(((fd: number) => {
+          const stat = fstatSync(fd);
+          const pinned = `/proc/self/fd/${fd}`;
+          if (existsSync(pinned)) adjustStat(realpathSync(pinned), stat);
+          return stat;
+        }) as typeof fs.fstatSync),
+        vi.spyOn(fs, "statfsSync").mockImplementation((() => ({
+          type: options.fsMagic ?? 0x9123683e,
+        })) as unknown as typeof fs.statfsSync),
+        vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, opts?: unknown) => {
+          if (file === "/proc/self/mountinfo") {
+            const list =
+              typeof options.mounts === "function" ? options.mounts() : (options.mounts ?? []);
+            return ["/", "/dev/shm", ...list]
+              .map((mount) => `36 35 0:31 / ${mount.replaceAll(" ", "\\040")} rw - ext4 disk rw`)
+              .join("\n");
+          }
+          return readFileSync(file, opts as Parameters<typeof readFileSync>[1]);
+        }) as typeof fs.readFileSync),
+        vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+          const src = String(from);
+          const dst = String(to);
+          if (isPackages(src)) return (options.rename ?? renameSync)(src, dst);
+          if (isInside(src))
+            throw Object.assign(new Error("EXDEV: cross-device link not permitted"), {
+              code: "EXDEV",
+            });
+          return (options.renameAny ?? renameSync)(src, dst);
+        }),
+        vi.spyOn(fs, "chmodSync").mockImplementation((target, mode) => {
+          const path = logicalOf(String(target));
+          if (isInside(path) && options.chmod) {
+            options.chmod(path, Number(mode));
+            return;
+          }
+          chmodSync(target, mode);
+        }),
+        vi.spyOn(fs, "openSync").mockImplementation(((target: string, flags: number) => {
+          if (options.open) return options.open(logicalOf(String(target)), flags);
+          return openSync(target, flags);
+        }) as typeof fs.openSync),
+        vi.spyOn(fs, "unlinkSync").mockImplementation((target) => {
+          const path = logicalOf(String(target));
+          if (isInside(path)) options.unlink?.(path);
+          unlinkSync(target);
+        }),
+        vi.spyOn(fs, "rmSync").mockImplementation((target, opts) => {
+          options.rm?.(String(target), opts);
+          rmSync(target, opts);
+        }),
+      ];
+      return () => {
+        for (const spy of spies) spy.mockRestore();
+      };
+    };
+
+    const seedSnapshotWorktree = (worktreePath: string) =>
+      Effect.gen(function* () {
+        yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+        yield* writeTextFile(worktreePath, "a/work.ts", "not committed");
+        for (const name of ["pkg/lib", "package-0", "package-1", "package-2"])
+          yield* writeTextFile(worktreePath, `app/node_modules/${name}/index.js`, name);
+      });
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "removes a worktree containing a Btrfs subvolume snapshot",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const fs = process.getBuiltinModule("node:fs");
+          const packages = pathService.join(worktreePath, "app", "node_modules");
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            mounts: [`${packages}-cache`, pathService.join(root, "other")],
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          removeWorktreeContents(worktreePath, mark, process.pid);
+
+          assert.deepEqual(fs.readdirSync(root), []);
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "keeps a worktree whole when a Btrfs snapshot hits a mount, protected file, ENOSPC, or wrong fs",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const fs = process.getBuiltinModule("node:fs");
+          const cases = [
+            { name: "mount inside", error: /is a mount point/ },
+            { name: "mount during move", error: /is a mount point/ },
+            { name: "locked folder", error: /EACCES/ },
+            { name: "immutable file", error: /EPERM/ },
+            { name: "ENOSPC after snapshot move", error: /ENOSPC/ },
+            { name: "non-subvolume inode", error: /EXDEV/ },
+            { name: "non-Btrfs filesystem", error: /EXDEV/ },
+          ] as const;
+
+          for (const row of cases) {
+            const root = yield* makeTmpDir("git-worktrees-");
+            const worktreePath = pathService.join(root, "my tree");
+            const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+            yield* seedSnapshotWorktree(worktreePath);
+            const packages = pathService.join(worktreePath, "app", "node_modules");
+            const lockedDir = pathService.join(packages, "pkg", "lib");
+            let movedTo = "";
+            let unlinked = 0;
+            const realRename = fs.renameSync;
+            const realChmod = fs.chmodSync;
+            if (row.name === "locked folder") realChmod(lockedDir, 0o555);
+            const restore = mockBtrfsSnapshot(fs, pathService, {
+              ...(row.name === "non-subvolume inode" ? { inode: 2 } : {}),
+              ...(row.name === "non-Btrfs filesystem" ? { fsMagic: 0xef53 } : {}),
+              ...(row.name === "mount inside" ? { mounts: [lockedDir] } : {}),
+              ...(row.name === "mount during move"
+                ? {
+                    rename: (from, to) => {
+                      movedTo = to;
+                      realRename(from, to);
+                    },
+                    mounts: () => (movedTo === "" ? [] : [pathService.join(movedTo, "pkg", "lib")]),
+                  }
+                : {}),
+              ...(row.name === "immutable file"
+                ? {
+                    chmod: (target, mode) => {
+                      if (target.endsWith(pathService.join("pkg", "lib", "index.js")))
+                        throw Object.assign(new Error("EPERM: operation not permitted"), {
+                          code: "EPERM",
+                        });
+                      realChmod(target, mode);
+                    },
+                  }
+                : {}),
+              ...(row.name === "ENOSPC after snapshot move"
+                ? {
+                    rename: (from, to) => {
+                      if (to.includes(".removing-")) movedTo = to;
+                      realRename(from, to);
+                    },
+                    renameAny: (from, to) => {
+                      if (
+                        movedTo !== "" &&
+                        pathService.basename(from) === ".git" &&
+                        to.includes(".removing-")
+                      )
+                        throw Object.assign(new Error("ENOSPC: no space left on device"), {
+                          code: "ENOSPC",
+                        });
+                      realRename(from, to);
+                    },
+                  }
+                : {}),
+              unlink: () => {
+                unlinked++;
+              },
+            });
+            try {
+              assert.throws(
+                () => removeWorktreeContents(worktreePath, mark, process.pid),
+                row.error,
+              );
+            } finally {
+              restore();
+              if (row.name === "locked folder") fs.chmodSync(lockedDir, 0o755);
+            }
+            assert.equal(unlinked, 0, row.name);
+            assert.deepEqual(fs.readdirSync(root), ["my tree"], row.name);
+            assert.isTrue(fs.existsSync(pathService.join(lockedDir, "index.js")), row.name);
+            assert.isFalse(fs.existsSync(mark), row.name);
+          }
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "never follows a snapshot directory swapped for a symlink pointing outside the worktree",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const outside = yield* makeTmpDir("outside-target-");
+          const secret = pathService.join(outside, "secret.txt");
+          yield* writeTextFile(outside, "secret.txt", "keep me");
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const fs = process.getBuiltinModule("node:fs");
+          const { openSync, renameSync, rmSync, symlinkSync } = fs;
+          let swapped = false;
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            open: (target, flags) => {
+              if (!swapped && target.endsWith(pathService.join("pkg", "lib"))) {
+                swapped = true;
+                const realDir = fs.realpathSync(target);
+                rmSync(realDir, { recursive: true, force: true });
+                symlinkSync(outside, realDir);
+              }
+              return openSync(target, flags);
+            },
+            rename: (from, to) => renameSync(from, to),
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /ELOOP|ENOTDIR|not a directory/,
+          );
+          assert.equal(fs.readFileSync(secret, "utf8"), "keep me");
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "stops without rollback or further deletion when a bind mount appears inside a snapshot mid-delete",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const fs = process.getBuiltinModule("node:fs");
+          const mounts: string[] = [];
+          const unlinkedPaths: string[] = [];
+          let mountedSubdir = "";
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            mounts: () => mounts,
+            unlink: (target) => {
+              unlinkedPaths.push(target);
+              if (mounts.length === 0) {
+                const base = target.slice(
+                  0,
+                  target.indexOf("node_modules") + "node_modules".length,
+                );
+                mountedSubdir = target.includes(pathService.join("pkg", "lib"))
+                  ? "package-0"
+                  : pathService.join("pkg", "lib");
+                mounts.push(pathService.join(base, mountedSubdir));
+              }
+            },
+            rm: (target) => {
+              if (target !== mark) assert.fail(`deleted into a mount: ${target}`);
+            },
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /is a mount point/,
+          );
+          assert.notEqual(mountedSubdir, "");
+          assert.isFalse(
+            unlinkedPaths.some((p) => p.includes(mountedSubdir)),
+            `unlinked inside newly mounted child ${mountedSubdir}`,
+          );
+          assert.isFalse(fs.existsSync(mark));
+          assert.isFalse(fs.existsSync(worktreePath));
+          const [aside] = fs.readdirSync(root);
+          assert.match(aside!, /^my tree\.removing-/);
+          assert.isTrue(
+            fs.existsSync(
+              pathService.join(root, aside!, "app", "node_modules", mountedSubdir, "index.js"),
+            ),
+          );
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "leaves an older Btrfs snapshot aside when a newer folder took its place before rollback",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const fs = process.getBuiltinModule("node:fs");
+          const { mkdirSync, renameSync, writeFileSync } = fs;
+          const packages = pathService.join(worktreePath, "app", "node_modules");
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            rename: (from, to) => {
+              renameSync(from, to);
+              if (to.includes(".removing-")) {
+                mkdirSync(packages, { recursive: true });
+                writeFileSync(pathService.join(packages, "fresh.js"), "newer");
+              }
+            },
+            unlink: () => {
+              throw new Error("EBUSY: resource busy");
+            },
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /older copies are in/,
+          );
+          assert.equal(fs.readFileSync(pathService.join(packages, "fresh.js"), "utf8"), "newer");
+          const aside = fs.readdirSync(root).find((name) => name.startsWith("my tree.removing-"))!;
+          assert.equal(
+            fs.readFileSync(
+              pathService.join(root, aside, "app", "node_modules", "pkg", "lib", "index.js"),
+              "utf8",
+            ),
+            "pkg/lib",
+          );
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "never restores a partially deleted Btrfs snapshot after the first file is unlinked",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const fs = process.getBuiltinModule("node:fs");
+          let count = 0;
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            unlink: () => {
+              assert.isFalse(fs.existsSync(mark));
+              if (++count === 2) throw new Error("EIO: i/o error");
+            },
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          removeWorktreeContents(worktreePath, mark, process.pid);
+
+          assert.deepEqual(fs.readdirSync(root), []);
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "keeps a colliding moved Btrfs snapshot whole during undoStoppedRemoval after a restart",
+      () =>
+        Effect.gen(function* () {
+          const baseFs = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const adminDir = yield* makeTmpDir("git-worktree-admin-");
+          const worktreePath = pathService.join(root, "my tree");
+          const aside = pathService.join(root, "my tree.removing-stopped");
+          yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+          yield* writeTextFile(worktreePath, "app/node_modules/fresh.js", "newer");
+          yield* writeTextFile(aside, "a/work.ts", "not committed");
+          yield* writeTextFile(aside, "app/node_modules/old.js", "older");
+          yield* writeTextFile(adminDir, REMOVAL_MARK, aside);
+          const oldSnapshot = pathService.join(aside, "app", "node_modules");
+          const subvolumeFs: FileSystem.FileSystem = {
+            ...baseFs,
+            lstat: (target) =>
+              baseFs
+                .lstat(target)
+                .pipe(
+                  Effect.map((info) =>
+                    target === oldSnapshot || target.startsWith(`${oldSnapshot}/`)
+                      ? { ...info, dev: info.dev + 1n }
+                      : info,
+                  ),
+                ),
+            rename: (from, to) =>
+              from.startsWith(`${oldSnapshot}/`)
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "rename",
+                      pathOrDescriptor: from,
+                      description: "EXDEV: cross-device link not permitted",
+                    }),
+                  )
+                : baseFs.rename(from, to),
+          };
+
+          yield* undoStoppedRemoval(worktreePath, adminDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, subvolumeFs),
+          );
+
+          const fs = process.getBuiltinModule("node:fs");
+          assert.equal(
+            fs.readFileSync(pathService.join(worktreePath, "a", "work.ts"), "utf8"),
+            "not committed",
+          );
+          assert.equal(
+            fs.readFileSync(
+              pathService.join(worktreePath, "app", "node_modules", "fresh.js"),
+              "utf8",
+            ),
+            "newer",
+          );
+          assert.equal(fs.readFileSync(pathService.join(oldSnapshot, "old.js"), "utf8"), "older");
+          assert.isFalse(fs.existsSync(pathService.join(adminDir, REMOVAL_MARK)));
         }),
     );
 

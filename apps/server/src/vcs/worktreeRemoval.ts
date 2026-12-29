@@ -97,6 +97,7 @@ const putBack = Effect.fnUntraced(function* (
 ): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const fromDev = (yield* fileSystem.lstat(from)).dev;
   let emptied = true;
   for (const { name, type } of yield* fileSystem.readDirectoryEntries(from)) {
     const source = path.join(from, name);
@@ -106,7 +107,13 @@ const putBack = Effect.fnUntraced(function* (
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
     );
     if (existing === null) yield* fileSystem.rename(source, target);
-    else if (type !== "Directory" || existing !== "Directory" || !(yield* putBack(source, target)))
+    else if (
+      type !== "Directory" ||
+      existing !== "Directory" ||
+      // A moved subvolume snapshot has its own device; merging its files out throws EXDEV.
+      (yield* fileSystem.lstat(source)).dev !== fromDev ||
+      !(yield* putBack(source, target))
+    )
       emptied = false;
   }
   if (emptied) yield* fileSystem.remove(from, { recursive: true });
