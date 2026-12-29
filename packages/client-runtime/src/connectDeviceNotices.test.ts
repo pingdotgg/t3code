@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  acknowledgeApprovedConnectDevices,
   acknowledgeConnectDevices,
   connectDeviceArrivals,
   type ConnectDevicesSeen,
@@ -182,5 +183,15 @@ describe("mergeConnectDeviceArrivals", () => {
     const seen = seenAt({ a: 1_000, b: 1_000 });
     expect(announce([a, b], seen).announced).toEqual(["b: stranger"]);
     expect(announce([a, b], announce([a], seen).afterQuiet).announced).toEqual(["b: stranger"]);
+
+    // Explicitly approving the device on host A acknowledges it across hosts without trusting baselines.
+    const manuallyApproved = acknowledgeApprovedConnectDevices(
+      seen,
+      EnvironmentId.make("a"),
+      a.devices,
+      new Set(["ABCD-EFGH"]),
+    );
+    expect(manuallyApproved.matchedCodes).toEqual(["ABCD-EFGH"]);
+    expect(announce([a, b], manuallyApproved.seen).announced).toEqual([]);
   });
 });

@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
+  acknowledgeApprovedConnectDevices,
   acknowledgeConnectDevices,
   connectDeviceArrivals,
   type ConnectDevicesSeen,
   mergeConnectDeviceArrivals,
+  OWN_DEVICE_KEY_RETRY_DELAYS_MS,
   settleConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -23,6 +25,7 @@ import { Fragment, useEffect, useRef } from "react";
 
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
@@ -44,6 +47,16 @@ import {
  */
 export function ConnectDeviceApprovalCoordinator() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  useEffect(
+    () =>
+      onAppStateChange((state) => {
+        if (state !== "active" || !ownKeyDeferred || watchedHosts.size === 0) return;
+        clearOwnKeyRetry();
+        ownKeyRetryAttempts = 0;
+        newDeviceNotices.offer([]);
+      }),
+    [],
+  );
   const connected = [...presentations.entries()].flatMap(([environmentId, presentation]) =>
     presentation.connection.phase === "connected" && presentation.serverConfig != null
       ? [
@@ -122,13 +135,82 @@ const writeSeen = ({ seenThrough, known }: ConnectDevicesSeen) =>
     () => undefined,
   );
 
+const pendingManualApprovals = new Map<EnvironmentId, Set<string>>();
+
+const applyPendingManualApprovals = async (
+  hosts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly devices: ReadonlyArray<AuthConnectDevice>;
+  }>,
+  seen: ConnectDevicesSeen,
+): Promise<ConnectDevicesSeen> => {
+  let next = seen;
+  let changed = false;
+  for (const host of hosts) {
+    const codes = pendingManualApprovals.get(host.environmentId);
+    if (!codes || codes.size === 0) continue;
+    const applied = acknowledgeApprovedConnectDevices(
+      next,
+      host.environmentId,
+      host.devices,
+      codes,
+    );
+    if (applied.matchedCodes.length === 0) continue;
+    for (const code of applied.matchedCodes) codes.delete(code);
+    if (codes.size === 0) pendingManualApprovals.delete(host.environmentId);
+    if (applied.seen !== next) {
+      next = applied.seen;
+      changed = true;
+    }
+  }
+  if (changed) await writeSeen(next);
+  return next;
+};
+
+const recordManualApproval = async (
+  environmentId: EnvironmentId,
+  verificationCode: string,
+): Promise<void> => {
+  const codes = pendingManualApprovals.get(environmentId) ?? new Set<string>();
+  codes.add(verificationCode);
+  pendingManualApprovals.set(environmentId, codes);
+  const current = watchedHosts.get(environmentId);
+  if (!current) return;
+  await applyPendingManualApprovals([current], readSeen());
+};
+
+let ownKeyRetryAttempts = 0;
+let ownKeyRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let ownKeyDeferred = false;
+
+const clearOwnKeyRetry = () => {
+  if (ownKeyRetryTimer !== null) {
+    clearTimeout(ownKeyRetryTimer);
+    ownKeyRetryTimer = null;
+  }
+};
+
+const scheduleOwnKeyRetry = () => {
+  ownKeyDeferred = true;
+  if (ownKeyRetryTimer !== null) return;
+  const delay = OWN_DEVICE_KEY_RETRY_DELAYS_MS[ownKeyRetryAttempts];
+  if (delay === undefined) return;
+  ownKeyRetryAttempts += 1;
+  ownKeyRetryTimer = setTimeout(() => {
+    ownKeyRetryTimer = null;
+    if (watchedHosts.size > 0) newDeviceNotices.offer([]);
+  }, delay);
+};
+
 /** Loading the key can create it, so only a device about to be announced asks for it. */
 const loadOwnDeviceKey = (): Promise<Option.Option<string | null>> => {
   if (AsyncResult.isFailure(appAtomRegistry.get(authEnvironment.deviceKeyResultAtom))) {
     appAtomRegistry.refresh(authEnvironment.deviceKeyResultAtom);
   }
   return Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, authEnvironment.deviceKeyResultAtom).pipe(
+    AtomRegistry.getResult(appAtomRegistry, authEnvironment.deviceKeyResultAtom, {
+      suspendOnWaiting: true,
+    }).pipe(
       Effect.asSome,
       Effect.catchCause(() => Effect.succeed(Option.none<string | null>())),
     ),
@@ -156,10 +238,18 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
     const ownDeviceKey = await loadOwnDeviceKey();
-    if (Option.isNone(ownDeviceKey)) return answer("later");
-    const seen = readSeen();
+    if (Option.isNone(ownDeviceKey)) {
+      answer("later");
+      scheduleOwnKeyRetry();
+      return;
+    }
+    ownKeyDeferred = false;
+    ownKeyRetryAttempts = 0;
+    clearOwnKeyRetry();
+    const watched = [...watchedHosts.values()];
+    const seen = await applyPendingManualApprovals(watched, readSeen());
     const notice = mergeConnectDeviceArrivals(
-      [...watchedHosts.values()].map((host) => connectDeviceArrivals(host, seen)),
+      watched.map((host) => connectDeviceArrivals(host, seen)),
       seen,
       ownDeviceKey.value,
     );
@@ -240,13 +330,16 @@ function NewConnectDeviceWatcher(props: {
     void (async () => {
       const watched = { environmentId, label: environmentLabel, approvalRequired, devices };
       watchedHosts.set(environmentId, watched);
-      const seen = readSeen();
+      const seen = await applyPendingManualApprovals([watched], readSeen());
+      if (watchedHosts.get(environmentId) !== watched) return;
       const host = connectDeviceArrivals(watched, seen);
       if (approvalRequired || host.unseen.length === 0) {
         const { quiet } = mergeConnectDeviceArrivals([host], seen, null);
         if (quiet.length > 0) await writeSeen(settleConnectDevices(seen, quiet));
         return;
       }
+      ownKeyRetryAttempts = 0;
+      clearOwnKeyRetry();
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${host.newest}`, environmentId }]);
     })();
   }, [devices, props.approvalRequired]);
@@ -255,7 +348,13 @@ function NewConnectDeviceWatcher(props: {
     const environmentId = props.environmentId;
     return () => {
       watchedHosts.delete(environmentId);
+      pendingManualApprovals.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
+      if (watchedHosts.size === 0) {
+        ownKeyDeferred = false;
+        ownKeyRetryAttempts = 0;
+        clearOwnKeyRetry();
+      }
     };
   }, [props.environmentId]);
 
@@ -324,9 +423,12 @@ const queuedApprovalPrompt = (
       authEnvironment.approveConnectDevice,
       { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
       { reportFailure: false },
-    ).then((result) =>
-      result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
-    ),
+    ).then(async (result) => {
+      if (result._tag !== "Success") return "failed";
+      if (!result.value.approved) return "gone";
+      await recordManualApproval(environmentId, prompt.verificationCode);
+      return "done";
+    }),
   deny: () =>
     runAtomCommand(
       appAtomRegistry,

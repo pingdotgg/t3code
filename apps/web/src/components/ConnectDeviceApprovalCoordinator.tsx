@@ -8,13 +8,15 @@ import {
 import { AuthAccessWriteScope, type AuthConnectDevice } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  acknowledgeApprovedConnectDevices,
   acknowledgeConnectDevices,
   connectDeviceArrivals,
   type ConnectDevicesSeen,
   mergeConnectDeviceArrivals,
+  OWN_DEVICE_KEY_RETRY_DELAYS_MS,
   settleConnectDevices,
 } from "@t3tools/client-runtime/connect-device-notices";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -115,6 +117,49 @@ const writeSeen = ({ seenThrough, known }: ConnectDevicesSeen) => {
   writeLocalStorageValue(CONNECT_DEVICES_KNOWN_KEY, known, {}, ConnectDevicesKnown);
 };
 
+const pendingManualApprovals = new Map<EnvironmentId, Set<string>>();
+const manualApprovalListeners = new Set<() => void>();
+
+/** Remembers a device code manually approved on a host so its key counts as known across hosts. */
+export function recordManualConnectDeviceApproval(
+  environmentId: EnvironmentId,
+  verificationCode: string,
+): void {
+  const codes = pendingManualApprovals.get(environmentId) ?? new Set<string>();
+  codes.add(verificationCode);
+  pendingManualApprovals.set(environmentId, codes);
+  for (const notify of manualApprovalListeners) notify();
+}
+
+const applyPendingManualApprovals = (
+  seen: ConnectDevicesSeen,
+  hosts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly devices: ReadonlyArray<AuthConnectDevice>;
+  }>,
+): { readonly seen: ConnectDevicesSeen; readonly changed: boolean } => {
+  let next = seen;
+  let changed = false;
+  for (const host of hosts) {
+    const codes = pendingManualApprovals.get(host.environmentId);
+    if (!codes || codes.size === 0) continue;
+    const applied = acknowledgeApprovedConnectDevices(
+      next,
+      host.environmentId,
+      host.devices,
+      codes,
+    );
+    if (applied.matchedCodes.length === 0) continue;
+    for (const code of applied.matchedCodes) codes.delete(code);
+    if (codes.size === 0) pendingManualApprovals.delete(host.environmentId);
+    if (applied.seen !== next) {
+      next = applied.seen;
+      changed = true;
+    }
+  }
+  return { seen: next, changed };
+};
+
 // Loading the key can create it, so only a device about to be announced asks for it.
 const deviceKeyNeededAtom = Atom.make(false);
 const neededDeviceKeyAtom = Atom.make((get) =>
@@ -135,11 +180,68 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
   );
   const ownDeviceKey = useAtomValue(neededDeviceKeyAtom);
   const setDeviceKeyNeeded = useAtomSet(deviceKeyNeededAtom);
+  const refreshDeviceKey = useAtomRefresh(authEnvironment.deviceKeyResultAtom);
+  const [, setManualApprovalVersion] = useState(0);
   const settledLists = useRef(new WeakSet<ReadonlyArray<AuthConnectDevice>>());
+  const failedLists = useRef(new WeakSet<ReadonlyArray<AuthConnectDevice>>());
+  const ownDeviceKeyRef = useRef(ownDeviceKey);
+  const needsOwnKeyRef = useRef(false);
+  const retryState = useRef<{ attempts: number; timer: ReturnType<typeof setTimeout> | null }>({
+    attempts: 0,
+    timer: null,
+  });
   const shown = useRef<{ toastId: string; renderedKey: string } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-runs notice evaluation after a manual approval in this window
+  useEffect(() => {
+    const notify = () => {
+      settledLists.current = new WeakSet();
+      setManualApprovalVersion((version) => version + 1);
+    };
+    manualApprovalListeners.add(notify);
+    return () => {
+      manualApprovalListeners.delete(notify);
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries a failed own-device key lookup when the tab becomes visible and clears pending timers on unmount
+  useEffect(() => {
+    const clearRetryTimer = () => {
+      if (retryState.current.timer !== null) {
+        clearTimeout(retryState.current.timer);
+        retryState.current.timer = null;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!needsOwnKeyRef.current) return;
+      const currentKey = ownDeviceKeyRef.current;
+      if (!AsyncResult.isFailure(currentKey) || currentKey.waiting) return;
+      clearRetryTimer();
+      retryState.current.attempts = 0;
+      refreshDeviceKey();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      clearRetryTimer();
+    };
+  }, [refreshDeviceKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
   useEffect(() => {
+    ownDeviceKeyRef.current = ownDeviceKey;
+    const clearRetryTimer = () => {
+      if (retryState.current.timer !== null) {
+        clearTimeout(retryState.current.timer);
+        retryState.current.timer = null;
+      }
+    };
+    if (AsyncResult.isSuccess(ownDeviceKey)) {
+      needsOwnKeyRef.current = false;
+      clearRetryTimer();
+      retryState.current.attempts = 0;
+    }
     const close = () => {
       if (shown.current) toastManager.close(shown.current.toastId);
       shown.current = null;
@@ -151,13 +253,26 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       return devices === undefined ? [] : [{ ...host, devices }];
     });
     // Session changes keep the same device list, and a settled list has nothing left to save.
-    if (watched.every(({ devices }) => settledLists.current.has(devices))) return close();
-    let seen = readSeen();
-    const arrivals = watched.map((host) => connectDeviceArrivals(host, seen));
     if (
-      !AsyncResult.isSuccess(ownDeviceKey) &&
-      arrivals.some((host) => !host.approvalRequired && host.unseen.length > 0)
+      watched.every(
+        ({ environmentId, devices }) =>
+          settledLists.current.has(devices) &&
+          (pendingManualApprovals.get(environmentId)?.size ?? 0) === 0,
+      )
     ) {
+      needsOwnKeyRef.current = false;
+      return close();
+    }
+    let seen = readSeen();
+    const manual = applyPendingManualApprovals(seen, watched);
+    if (manual.changed) {
+      seen = manual.seen;
+      writeSeen(seen);
+    }
+    const arrivals = watched.map((host) => connectDeviceArrivals(host, seen));
+    const needsOwnKey = arrivals.some((host) => !host.approvalRequired && host.unseen.length > 0);
+    needsOwnKeyRef.current = needsOwnKey;
+    if (!AsyncResult.isSuccess(ownDeviceKey) && needsOwnKey) {
       const readyToSettle = arrivals.filter(
         (host) => host.approvalRequired || host.unseen.length === 0,
       );
@@ -168,7 +283,24 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
           writeSeen(seen);
         }
       }
-      if (AsyncResult.isInitial(ownDeviceKey)) setDeviceKeyNeeded(true);
+      if (AsyncResult.isInitial(ownDeviceKey)) {
+        setDeviceKeyNeeded(true);
+      } else if (AsyncResult.isFailure(ownDeviceKey) && !ownDeviceKey.waiting) {
+        if (!watched.every(({ devices }) => failedLists.current.has(devices))) {
+          retryState.current.attempts = 0;
+          for (const { devices } of watched) failedLists.current.add(devices);
+        }
+        if (retryState.current.timer === null) {
+          const delay = OWN_DEVICE_KEY_RETRY_DELAYS_MS[retryState.current.attempts];
+          if (delay !== undefined) {
+            retryState.current.attempts += 1;
+            retryState.current.timer = setTimeout(() => {
+              retryState.current.timer = null;
+              refreshDeviceKey();
+            }, delay);
+          }
+        }
+      }
       return;
     }
     const notice = mergeConnectDeviceArrivals(
@@ -349,9 +481,13 @@ function ConnectDeviceRequestToasts({
             close();
             void settle(
               id,
-              reportFailure(m(msg("Could not approve the device")), () =>
-                approve({ environmentId, input: { pairingLinkId: id } }),
-              ),
+              reportFailure(m(msg("Could not approve the device")), async () => {
+                const result = await approve({ environmentId, input: { pairingLinkId: id } });
+                if (result._tag === "Success" && result.value.approved) {
+                  recordManualConnectDeviceApproval(environmentId, request.verificationCode);
+                }
+                return result;
+              }),
             );
           },
         },

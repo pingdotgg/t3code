@@ -3,6 +3,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const MAX_REMOVED_PER_HOST = 200;
 
+/** Bounded backoff delays (ms) for retrying a failed own-device key lookup. */
+export const OWN_DEVICE_KEY_RETRY_DELAYS_MS = [2_000, 5_000, 15_000] as const;
+
 /** What this client remembers about T3 Connect devices it has already told its user about. */
 export interface ConnectDevicesSeen {
   /**
@@ -179,4 +182,43 @@ export function settleConnectDevices(
     known[environmentId] = { ...listed, ...withKeys(unseen, false) };
   }
   return { seenThrough, known };
+}
+
+/**
+ * Marks devices matching a manually approved verification code as acknowledged on `environmentId`,
+ * without treating automatic baselines or pre-existing approval-required devices as acknowledged.
+ */
+export function acknowledgeApprovedConnectDevices(
+  seen: ConnectDevicesSeen,
+  environmentId: EnvironmentId,
+  devices: ReadonlyArray<AuthConnectDevice>,
+  approvedCodes: ReadonlySet<string>,
+): { readonly seen: ConnectDevicesSeen; readonly matchedCodes: ReadonlyArray<string> } {
+  if (approvedCodes.size === 0) return { seen, matchedCodes: [] };
+  const matched = devices.filter((device) => approvedCodes.has(device.verificationCode));
+  if (matched.length === 0) return { seen, matchedCodes: [] };
+  const currentSeenThrough = seen.seenThrough[environmentId];
+  const nextSeenThrough = matched.reduce(
+    (latest, device) => Math.max(latest, device.approvedAt.epochMilliseconds),
+    currentSeenThrough ?? 0,
+  );
+  const currentKnown = seen.known[environmentId] ?? {};
+  const matchedCodes = [...new Set(matched.map((device) => device.verificationCode))];
+  const changed =
+    nextSeenThrough !== currentSeenThrough ||
+    matched.some((device) => currentKnown[device.proofKeyThumbprint] !== true);
+  if (!changed) return { seen, matchedCodes };
+  return {
+    seen: {
+      seenThrough: { ...seen.seenThrough, [environmentId]: nextSeenThrough },
+      known: {
+        ...seen.known,
+        [environmentId]: {
+          ...currentKnown,
+          ...withKeys(matched, true),
+        },
+      },
+    },
+    matchedCodes,
+  };
 }
