@@ -414,7 +414,10 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
 function foldRefSearchText(value: string): string {
-  return value.toLowerCase().replace(/ς/g, "σ");
+  return value
+    .toLowerCase()
+    .replace(/ς/g, "σ")
+    .replace(/[\u2018\u2019]/g, "'");
 }
 
 export function refSearchMatches(name: string, query: string): boolean {
