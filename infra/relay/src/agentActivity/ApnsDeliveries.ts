@@ -446,6 +446,7 @@ export type SendLiveActivityDeliveryInput =
       readonly kind: "live_activity_update";
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert?: ApnsLiveActivityAlert | null;
+      readonly notificationRings?: boolean;
     })
   | (SendLiveActivityDeliveryInputBase & {
       readonly kind: "live_activity_end";
@@ -457,7 +458,6 @@ function makeLiveActivityDeliveryRequest(
   apns: Apns.ApnsClient["Service"],
   input: SendLiveActivityDeliveryInput,
   now: DateTime.DateTime,
-  notificationRings: boolean,
 ) {
   const epochSeconds = Math.floor(now.epochMilliseconds / 1_000);
   const base = {
@@ -474,7 +474,7 @@ function makeLiveActivityDeliveryRequest(
           ...base,
           event: deliveryEvent(input.kind),
           state: input.aggregate,
-          alert: notificationRings ? null : (input.alert ?? null),
+          alert: input.notificationRings ? null : (input.alert ?? null),
           urgent: Boolean(input.alert),
         }),
       };
@@ -770,7 +770,6 @@ const make = Effect.gen(function* () {
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
       now,
-      currentTarget.push_token !== null,
     );
     const result = yield* apns
       .sendLiveActivityRequest({
@@ -1001,6 +1000,7 @@ const make = Effect.gen(function* () {
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
+            notificationRings: payload.notificationRings ?? false,
           });
         case "live_activity_end":
           return sendLiveActivity({
@@ -1101,19 +1101,14 @@ const make = Effect.gen(function* () {
                 preferences: parsePreferences(input.target.preferences_json),
               })
           : delivery.alert;
-      const result = yield* deliveryQueue.enqueueLiveActivity({
-        userId: input.target.user_id,
-        deviceId: input.target.device_id,
-        kind: delivery.kind,
-        token: delivery.token,
-        bundleId: input.target.bundle_id,
-        apsEnvironment: input.target.aps_environment,
-        aggregate: delivery.aggregate,
-        alert,
-      });
       // A card's own alert shows no banner on a locked phone and leaves nothing in Notification
-      // Center, so results also go out as a notification. The card is then sent without an alert.
-      if (notification && input.target.push_token) {
+      // Center, so results also go out as a notification. Queue it first: if that fails, the publish
+      // fails before a silent card update can mark the result as delivered.
+      if (
+        notification &&
+        input.target.push_token &&
+        (delivery.kind === "live_activity_end" || delivery.alert)
+      ) {
         yield* deliveryQueue.enqueuePushNotification({
           userId: input.target.user_id,
           deviceId: input.target.device_id,
@@ -1123,7 +1118,17 @@ const make = Effect.gen(function* () {
           notification,
         });
       }
-      return result;
+      return yield* deliveryQueue.enqueueLiveActivity({
+        userId: input.target.user_id,
+        deviceId: input.target.device_id,
+        kind: delivery.kind,
+        token: delivery.token,
+        bundleId: input.target.bundle_id,
+        apsEnvironment: input.target.aps_environment,
+        aggregate: delivery.aggregate,
+        alert,
+        notificationRings: input.target.push_token !== null,
+      });
     }),
   });
 });

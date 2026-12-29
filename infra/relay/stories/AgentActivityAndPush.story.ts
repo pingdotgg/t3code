@@ -370,12 +370,39 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         "push-first-result: Which color?",
       ]),
 
+      // Renaming the project publishes the waiting thread again with the time it started waiting.
+      Story.External.clearRecorded("apns"),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "waiting_for_input",
+        threadTitle: "Which color?",
+        projectTitle: "Renamed",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a rename does not ring again", []),
+
       // Registering again clears the baseline; repainting the finished card stays silent.
       Story.External.clearRecorded("apns"),
       Story.User.registerLiveActivity(alice, phone, "la-first-result"),
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
+
+      // This result was queued before the phone had a notification token, so only the card can ring.
+      Story.External.clearRecorded("apns"),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "side-chat", {
+        phase: "completed",
+        threadTitle: "Side question",
+      }),
+      Story.ok(),
+      Story.User.registerDevice(alice, { ...cardOnlyPhone, pushToken: "push-late" }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a token registered while queued does not silence the card", [
+        "la-card-only: Side question",
+        "push-first-result: Side question",
+      ]),
     );
   });
 
