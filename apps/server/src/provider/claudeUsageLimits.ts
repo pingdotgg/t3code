@@ -1,10 +1,10 @@
 import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import type {
-  ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
+import type { StreamUsageLimitsUpdate } from "@t3tools/provider-core/server/snapshot";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -148,24 +148,67 @@ function makeWindow(
   };
 }
 
+export function claudeOverageAllowed(info: {
+  readonly overageStatus?: string;
+  readonly isUsingOverage?: boolean;
+  readonly overageInUse?: boolean;
+}): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+// The CLI can send all buckets together with no utilization on the outer event.
+// Decode each independently so a new or malformed bucket cannot hide the others.
+const decodeStreamWindow = Schema.decodeUnknownOption(
+  Schema.Struct({ utilization: Schema.Finite, resetsAt: Schema.optionalKey(Schema.Finite) }),
+);
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
-): ProviderUsageLimitsUpdate | undefined {
-  const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
+): StreamUsageLimitsUpdate | undefined {
+  // Every reply can carry the bundle. Publishing each changed reading would rewrite the
+  // provider snapshot mid-stream, so read it only once a limit has been reached. Overage
+  // keeps replies streaming past that, so there only the full windows, which stay put, count.
+  const limited =
+    info.status === "rejected" || info.isUsingOverage === true || info.overageInUse === true;
+  const unified = limited && "unifiedWindows" in info ? info.unifiedWindows : undefined;
+  const overage = claudeOverageAllowed(info);
+  const windows: ServerProviderUsageWindow[] = [];
+  const usageOnlyWindowIds: string[] = [];
+  for (const id of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
+    const nested =
+      typeof unified === "object" && unified !== null
+        ? Option.getOrUndefined(decodeStreamWindow(Reflect.get(unified, id)))
+        : undefined;
+    const primary = info.rateLimitType === id ? info : undefined;
+    // The event can be fresher than its accompanying snapshot.
+    const utilization = primary?.utilization ?? nested?.utilization;
+    if (utilization === undefined || !Number.isFinite(utilization)) continue;
+    const resetsAt = isoFromEpochSeconds(primary?.resetsAt ?? nested?.resetsAt);
+    const window =
+      id !== OVERAGE_INCLUDED_EVENT_TYPE
+        ? makeWindow(id, utilization * 100, resetsAt)
+        : names.overageIncluded
+          ? scopedWindow(names.overageIncluded, utilization * 100, resetsAt)
+          : undefined;
+    if (!window) continue;
+    if (overage && primary?.utilization === undefined && window.usedPercent < 100) continue;
+    if (primary && window.usedPercent === 100 && overage) {
+      windows.push({ ...window, overageAllowed: true });
+      continue;
+    }
+    // A rejection may reveal a full sibling for the first time, but cannot revoke its overage.
+    if (!primary && window.usedPercent === 100) usageOnlyWindowIds.push(window.id);
+    windows.push(window);
   }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
-  }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  if (!windows.length) return;
+  return usageOnlyWindowIds.length ? { windows, usageOnlyWindowIds } : { windows };
 }
 
 /** get_usage percentages are already 0-100. */

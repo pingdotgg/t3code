@@ -7950,6 +7950,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
                   ? {}
                   : {
                       resetsAt: DateTime.toEpochMillis(now) / 1000 + row.sdkResetSeconds,
+                      unifiedWindows: {
+                        five_hour: { utilization: 0.5 },
+                        seven_day: {
+                          utilization: 1,
+                          resetsAt: DateTime.toEpochMillis(now) / 1000 + 86_400,
+                        },
+                      },
                     }),
               }),
             ]
@@ -7999,6 +8006,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           );
         }
         assert.equal(terminal.failure.resetAt, row.sdkResetSeconds === null ? null : modelReset);
+        // The rejection names the session, but a full week in its bundle holds the account longer.
+        assert.deepEqual(
+          terminal.exhaustedWindows,
+          row.sdkResetSeconds == null
+            ? undefined
+            : [
+                {
+                  id: "seven_day",
+                  resetAt: DateTime.formatIso(DateTime.addDuration(now, "1 day")),
+                },
+              ],
+        );
       } else {
         assert.equal(terminal.failure.resetAt, row.proxy ? null : undefined);
       }

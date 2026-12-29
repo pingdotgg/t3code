@@ -323,6 +323,10 @@ export const ProviderAdapterEvent = Schema.Union([
         accountResetAt: Schema.optional(Schema.NullOr(Schema.String)),
       }),
     ),
+    /** Every usage window the turn's rejection reported full, which can outlast the one it named. */
+    exhaustedWindows: Schema.optional(
+      Schema.Array(Schema.Struct({ id: Schema.String, resetAt: Schema.String })),
+    ),
     retry: Schema.optional(OrchestrationV2ProviderRetry),
     retryStartedAt: Schema.optional(Schema.DateTimeUtc),
     threadDisposition: Schema.Literals(["reusable", "broken"]),

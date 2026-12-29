@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
+import * as DelegateLaunches from "../../../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -572,6 +573,12 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      // A linked environment's delegated task waits in this environment's launch queue.
+      if (!replaying && linkOrigin !== undefined && input.delegatedFrom !== undefined)
+        yield* OrchestrationMcp.refuseLongQuotaHold(
+          yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches),
+          modelSelection,
+        );
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(

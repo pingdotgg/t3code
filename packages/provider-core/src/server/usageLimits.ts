@@ -1,5 +1,4 @@
 import type {
-  ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
@@ -7,6 +6,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type { StreamUsageLimitsUpdate } from "./snapshot.ts";
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
@@ -96,7 +96,7 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
 
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
-  readonly update: ProviderUsageLimitsUpdate;
+  readonly update: StreamUsageLimitsUpdate;
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
@@ -118,6 +118,17 @@ export function applyUsageLimitsUpdate(input: {
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
+    // A repeated reading must not erase or re-date the decision for this period.
+    if (
+      existing?.overageAllowed &&
+      next.overageAllowed === undefined &&
+      update.usageOnlyWindowIds?.includes(window.id) &&
+      next.resetsAt !== undefined &&
+      Date.parse(next.resetsAt) > Date.parse(input.checkedAt) &&
+      usageWindowEquals(existing, { ...next, overageAllowed: true })
+    ) {
+      continue;
+    }
     if (existing === undefined || !usageWindowEquals(existing, next)) {
       updateTimes.set(next, input.checkedAt);
       merged.set(window.id, next);

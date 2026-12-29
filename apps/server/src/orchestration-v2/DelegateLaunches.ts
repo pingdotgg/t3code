@@ -30,6 +30,8 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+// Waiting in the queue suits a limit that clears soon. Past this, the caller should hear about it.
+const LONG_HOLD_MS = 5 * 60_000;
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -239,9 +241,34 @@ function reconcileQuota(
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
+    // Account failures carry a deadline but no window ID. Only an explicit
+    // overage decision for that deadline can release it between full probes.
+    let accountReport = provider;
+    if (
+      model === undefined &&
+      provider.partial &&
+      usageLimits.windows.some(
+        (w) =>
+          w.overageAllowed &&
+          windowLimitsModel(w, null) &&
+          Date.parse(w.resetsAt ?? "") === next?.reset,
+      )
+    ) {
+      // A shorter session may still block the account after the weekly cap lifts.
+      const windows = new Map<string, ServerProviderUsageWindow>();
+      for (const report of reports) {
+        for (const w of report.usageLimits?.windows ?? []) windows.set(w.id, w);
+        if (report === provider) break;
+      }
+      accountReport = {
+        ...provider,
+        usageLimits: { ...usageLimits, windows: [...windows.values()] },
+      };
+      next = undefined;
+    }
     const window =
       model === undefined
-        ? exhaustedUsageWindow(provider, now, null)
+        ? exhaustedUsageWindow(accountReport, now, null)
         : usageLimits.windows.find((candidate) =>
             typeof model === "string"
               ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
@@ -251,8 +278,8 @@ function reconcileQuota(
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
-    if (!window || window.usedPercent < 100 || reset <= now) {
-      if (confirmed) next = undefined;
+    if (!window || window.overageAllowed || window.usedPercent < 100 || reset <= now) {
+      if (confirmed || window?.overageAllowed) next = undefined;
       continue;
     }
     if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
@@ -310,19 +337,26 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
+function holdLimitsModel({ model: window }: QuotaHold, model: string) {
+  return (
+    typeof window === "object" &&
+    (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
+  );
+}
+
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
   return (
     model &&
     modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    (modelResets.has(model) || modelResets.values().some((hold) => holdLimitsModel(hold, model)))
   );
+}
+
+function modelResetAt({ modelResets }: Account, model: string) {
+  let reset = modelResets.get(model)?.reset ?? 0;
+  for (const hold of modelResets.values())
+    if (holdLimitsModel(hold, model)) reset = Math.max(reset, hold.reset);
+  return reset;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -350,6 +384,10 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
+    readonly quotaBlock: (
+      instanceId: ProviderInstanceId,
+      model: string,
+    ) => Effect.Effect<{ scope: "account" | "model"; resetAt: string } | undefined>;
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -381,6 +419,9 @@ export class DelegateLaunches extends Context.Service<
               windowId?: string | undefined;
               accountResetAt?: string | null | undefined;
             }
+          | undefined;
+        readonly exhaustedWindows?:
+          | readonly { readonly id: string; readonly resetAt: string }[]
           | undefined;
       },
     ) => Effect.Effect<void>;
@@ -575,7 +616,8 @@ const make = Effect.gen(function* () {
       const { usageLimits } = provider;
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
-        if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
+        if (window.overageAllowed || window.usedPercent < 100 || modelResets.has(window.id))
+          continue;
         const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
         if (!budget && windowLimitsModel(window, null)) continue;
         // Claude can publish a rejected window before the terminal identifies
@@ -743,6 +785,21 @@ const make = Effect.gen(function* () {
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
   return DelegateLaunches.of({
+    // Only a known, distant quota deadline precludes new work. Short holds, startup
+    // probes and retry backoff still go through normal admission, as do accepted tasks.
+    quotaBlock: Effect.fn("DelegateLaunches.quotaBlock")(function* (instanceId, model) {
+      const { key, provider } = yield* accountKey(instanceId);
+      const account = accounts.get(launchKey(key, model));
+      if (!account) return;
+      if (provider) updateLogin(account, provider);
+      const accountReset = account.quota?.reset ?? 0;
+      const reset = Math.max(accountReset, modelResetAt(account, model));
+      if (reset - (yield* Clock.currentTimeMillis) <= LONG_HOLD_MS) return;
+      return {
+        scope: reset === accountReset ? "account" : "model",
+        resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+      } as const;
+    }),
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const blocked: [ProviderInstanceId, string | null][] = [];
@@ -877,7 +934,7 @@ const make = Effect.gen(function* () {
       if (!timing) return;
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
-      const reset = modelCooldown
+      let reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
@@ -914,6 +971,17 @@ const make = Effect.gen(function* () {
         limit(account, now, until);
         return yield* signal;
       }
+      // The rejection's readings predate this failure, so reconciling skips them.
+      for (const { id, resetAt } of context?.exhaustedWindows ?? []) {
+        const end = Date.parse(resetAt);
+        const known = current
+          ?.flatMap((report) => report.usageLimits?.windows ?? [])
+          .findLast((window) => window.id === id);
+        if (known?.overageAllowed && Date.parse(known.resetsAt ?? "") === end) continue;
+        if (windowLimitsModel({ id }, null)) reset = Math.max(reset, end);
+        else if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
+          account.modelResets.set(id, { model: { id }, reset: end, at, auth });
+      }
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
@@ -933,7 +1001,7 @@ const make = Effect.gen(function* () {
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
       }
       if (current) reconcileModels(account, current, now, at);
-      if (!checkQuota) return yield* signal;
+      if (!checkQuota && reset <= now) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;

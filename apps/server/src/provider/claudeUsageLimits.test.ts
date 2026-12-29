@@ -126,6 +126,50 @@ describe("claudeUsageResponseToLimits", () => {
 });
 
 describe("claudeRateLimitEventToUpdate", () => {
+  it("updates all named windows when a rejection omits top-level utilization", () => {
+    const event = {
+      status: "rejected",
+      rateLimitType: "seven_day",
+      resetsAt: 1_784_000_000,
+      unifiedWindows: {
+        five_hour: { utilization: 0, status: "allowed" },
+        seven_day: { utilization: 1, resetsAt: 1_784_000_000, status: "rejected" },
+        seven_day_overage_included: { utilization: 0.9, status: "allowed_warning" },
+      },
+    } as const;
+    const update = claudeRateLimitEventToUpdate(event, { overageIncluded: "Fable" });
+    expect(update?.windows).toEqual([
+      expect.objectContaining({ id: "five_hour", usedPercent: 0 }),
+      expect.objectContaining({
+        id: "seven_day",
+        usedPercent: 100,
+        resetsAt: "2026-07-14T03:33:20.000Z",
+      }),
+      expect.objectContaining({ id: "seven_day_fable", usedPercent: 90 }),
+    ]);
+  });
+
+  it("reports a full weekly window without granting it the model's overage", () => {
+    const event = {
+      status: "rejected",
+      rateLimitType: "seven_day_overage_included",
+      utilization: 1,
+      overageStatus: "allowed",
+      unifiedWindows: {
+        five_hour: { utilization: 0.4 },
+        seven_day: { utilization: 1, status: "rejected" },
+        seven_day_overage_included: { utilization: 0.9 },
+      },
+    } as const;
+    const update = claudeRateLimitEventToUpdate(event, { overageIncluded: "Fable" });
+    expect(update?.windows).toEqual([
+      expect.objectContaining({ id: "seven_day", usedPercent: 100 }),
+      expect.objectContaining({ id: "seven_day_fable", usedPercent: 100, overageAllowed: true }),
+    ]);
+    expect(update?.windows[0]?.overageAllowed).toBeUndefined();
+    expect(update?.usageOnlyWindowIds).toEqual(["seven_day"]);
+  });
+
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
     expect(
       claudeRateLimitEventToUpdate(

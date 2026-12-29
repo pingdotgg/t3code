@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -46,6 +47,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -72,6 +74,9 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
+import { claudeRateLimitEventToUpdate } from "../provider/claudeUsageLimits.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -3025,6 +3030,190 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }),
       ),
+  );
+
+  it.effect("refuses a new child before dispatch when its provider is waiting for quota", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const model = "claude-fable-5-2";
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+      const failed = {
+        id: TurnItemId.make("usage-limit"),
+        providerThreadId: ProviderThreadId.make("limited"),
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Weekly limit reached",
+          resetAt,
+          retryable: true,
+        },
+      } as const;
+      // The rejection names a session about to reset, but its bundle shows a full week too.
+      yield* launches.observe(
+        instanceId,
+        {
+          ...failed,
+          failure: {
+            ...failed.failure,
+            resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 3 })),
+          },
+        },
+        { timedRetries: new Map(), exhaustedWindows: [{ id: "seven_day", resetAt }] },
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const error = yield* service
+          .delegateTask(scope, {
+            task: "Review the change.",
+            target: { providerInstanceId: instanceId, model },
+            mode: "wait",
+          })
+          .pipe(Effect.flip);
+        assert.equal(error.code, "provider_unavailable");
+        assert.include(error.message, resetAt);
+        assert.include(error.message, "account");
+        assert.include(error.message, model);
+
+        // A longer Fable-only cooldown must not keep other models waiting.
+        const modelReset = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+        yield* launches.observe(instanceId, failed, {
+          timedRetries: new Map(),
+          modelCooldown: { model, windowId: "seven_day_fable", resetAt: modelReset },
+        });
+        // A stream can permit overage for just one of several exhausted allowances.
+        const provider = providerSnapshot({
+          instanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model,
+        });
+        const sessionReset = DateTime.formatIso(DateTime.add(now, { minutes: 30 }));
+        const session = {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          resetsAt: sessionReset,
+          usedPercent: 100,
+        } as const;
+        const names = { overageIncluded: "Fable" };
+        const unifiedWindows = {
+          seven_day: { utilization: 1, resetsAt: Date.parse(resetAt) / 1000 },
+          seven_day_overage_included: { utilization: 1, resetsAt: Date.parse(modelReset) / 1000 },
+        };
+        for (const [id, readingsFirst] of [
+          ["seven_day", false],
+          ["seven_day", true],
+          ["seven_day_overage_included", false],
+          ["seven_day_overage_included", true],
+        ] as const) {
+          const account = id === "seven_day";
+          const permission = {
+            status: "rejected",
+            rateLimitType: id,
+            overageStatus: "allowed",
+            unifiedWindows,
+          } as const;
+          const allowed = applyUsageLimitsUpdate({
+            previous: { checkedAt: DateTime.formatIso(now), windows: [session] },
+            update: claudeRateLimitEventToUpdate(permission, names)!,
+            checkedAt: DateTime.formatIso(DateTime.add(now, { seconds: 1 })),
+          });
+          // The next session rejection repeats the weekly readings without deciding overage.
+          const sessionEvent = {
+            status: "rejected",
+            rateLimitType: "five_hour",
+            utilization: 1,
+            unifiedWindows,
+          } as const;
+          const usageLimits = applyUsageLimitsUpdate({
+            previous: allowed,
+            update: claudeRateLimitEventToUpdate(sessionEvent, names)!,
+            checkedAt: DateTime.formatIso(DateTime.add(now, { seconds: 2 })),
+          });
+          yield* Effect.gen(function* () {
+            const queue = yield* DelegateLaunches.DelegateLaunches;
+            if (readingsFirst)
+              yield* queue.observe(
+                instanceId,
+                {
+                  ...failed,
+                  updatedAt: DateTime.add(now, { seconds: 3 }),
+                  failure: { ...failed.failure, resetAt: sessionReset },
+                },
+                {
+                  timedRetries: new Map(),
+                  exhaustedWindows: [
+                    { id: "seven_day", resetAt },
+                    { id: "seven_day_fable", resetAt: modelReset },
+                  ],
+                },
+              );
+            else
+              yield* queue.observe(instanceId, failed, {
+                timedRetries: new Map(),
+                modelCooldown: { model, resetAt: modelReset, accountResetAt: resetAt },
+              });
+            assert.deepEqual(yield* queue.quotaBlock(instanceId, "claude-sonnet-4-6"), {
+              scope: "account",
+              resetAt: account ? sessionReset : resetAt,
+            });
+            assert.deepEqual(
+              yield* queue.quotaBlock(instanceId, model),
+              account ? { scope: "model", resetAt: modelReset } : { scope: "account", resetAt },
+            );
+          }).pipe(
+            Effect.provide(
+              Layer.fresh(DelegateLaunches.layer).pipe(
+                Layer.provide(ProviderInstanceRegistry.layerEmpty),
+                Layer.provide(ProviderRegistryMock.layer([{ ...provider, usageLimits }])),
+              ),
+            ),
+          );
+        }
+        // A reset this close stays queued: the launch queue starts the child by itself.
+        yield* TestClock.adjust("55 minutes");
+        assert.isUndefined(yield* launches.quotaBlock(instanceId, "claude-sonnet-4-6"));
+        assert.deepEqual(yield* launches.quotaBlock(instanceId, model), {
+          scope: "model",
+          resetAt: modelReset,
+        });
+        yield* TestClock.adjust("1 hour");
+        assert.isUndefined(yield* launches.quotaBlock(instanceId, model));
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              providerSnapshot({
+                instanceId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                model,
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId, instanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+                dispatch: () => Effect.die("a quota-blocked child was queued"),
+              }),
+          }),
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
