@@ -30,6 +30,7 @@ import {
   provider,
   replay,
   PULL_REQUESTS,
+  thread,
   WORKSPACE_FILES,
 } from "../testkit/FakeServer.ts";
 
@@ -156,6 +157,39 @@ it.effect("the @ menu keeps a model found by its provider past a space, as apps/
       yield* play.expect(HtmlLocator.role("option", { name: /^GPT-5/ })).toExist();
     }
   }).pipe(Effect.provide(playComposer())),
+);
+
+/** `@astra` over a thread titled "Trial attract demos", which only a typo matches, and `file`. */
+const typoMenu = (file: string) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("@astra"));
+    const name = file.slice(file.lastIndexOf("/") + 1);
+    yield* play.expect(HtmlLocator.role("option", { name: new RegExp(`^${name}`) })).toExist();
+    return { play, typoThread: HtmlLocator.role("option", { name: /Trial attract demos/ }) };
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        shell: {
+          threads: [
+            thread({ id: "thread-1", projectId: "proj-1" }),
+            thread({ id: "thread-attract", projectId: "proj-1", title: "Trial attract demos" }),
+          ],
+        },
+        workspace: { files: WORKSPACE_FILES, searches: { astra: [file] } },
+      }),
+    ),
+  );
+
+it.effect("the @ menu offers a thread found by a typo only when no result holds the text", () =>
+  Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const { play, typoThread } = yield* typoMenu("src/aStreamReader.ts");
+      yield* play.expect(typoThread).toExist();
+    }).pipe(Effect.scoped);
+    const { play, typoThread } = yield* typoMenu("src/astra/index.ts");
+    yield* play.expect(typoThread).toBeAbsent();
+  }),
 );
 
 it.effect(

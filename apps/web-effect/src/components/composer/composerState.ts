@@ -62,6 +62,7 @@ import {
   StoredDraft,
   StoredDraftFile,
   ThreadMention,
+  ThreadSearchResult,
 } from "../../domain/composer/composerSchemas.ts";
 
 /** A sent message's file put back in the draft, and the context ids its old copy had. */
@@ -653,7 +654,7 @@ export const ComposerModel = Schema.Struct({
   fileQuery: Schema.NullOr(Schema.String),
   fileResults: Schema.Array(ProjectFileEntry),
   threadQuery: Schema.NullOr(Schema.String),
-  threadResults: Schema.Array(ThreadMention),
+  threadResults: Schema.Array(ThreadSearchResult),
   projectResults: Schema.Array(ProjectMention),
   threadMentions: Schema.Array(ThreadMention),
   /** Preview annotations and terminal excerpts the draft cites, sent as context records. */
@@ -1303,7 +1304,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SucceededSearchFiles: { query: Schema.String, entries: Schema.Array(ProjectFileEntry) },
   SucceededSearchThreads: {
     query: Schema.String,
-    threads: Schema.Array(ThreadMention),
+    threads: Schema.Array(ThreadSearchResult),
     projects: Schema.Array(ProjectMention),
   },
   ToggledModelPicker: {},

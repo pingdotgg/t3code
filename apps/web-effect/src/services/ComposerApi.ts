@@ -130,6 +130,7 @@ import {
   type ProviderStatusNotice,
   type ModelOptionSelection,
   ThreadMention,
+  ThreadSearchResult,
   type ProjectMention,
   type RuntimeModeValue,
   type SendPromptInput,
@@ -503,7 +504,7 @@ export class ComposerApi extends Context.Service<
     readonly searchThreads: (
       query: string,
       excludeThreadId?: ThreadId,
-    ) => Effect.Effect<ReadonlyArray<ThreadMention>, ComposerError>;
+    ) => Effect.Effect<ReadonlyArray<ThreadSearchResult>, ComposerError>;
     /** Projects on this machine to mention with `@` as their folders; an empty query matches none. */
     readonly searchProjects: (query: string) => Effect.Effect<ReadonlyArray<ProjectMention>>;
     /** The server's predicted next prompt for a thread, or null when it has none. */
@@ -1872,6 +1873,7 @@ const make = Effect.gen(function* () {
         threadId: item.thread.threadId,
         title: item.label,
         ...(sideChat ? { sideChat: true } : {}),
+        ...(item.matchedByTypo ? { matchedByTypo: true } : {}),
       };
     });
   });
