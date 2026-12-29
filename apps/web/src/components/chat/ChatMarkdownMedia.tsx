@@ -1,4 +1,5 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { previewQuery } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type {
   AssetImageDimensions,
@@ -258,12 +259,17 @@ export function ChatMarkdownImage(props: {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = props.src ?? loadedSrc;
+  const asset = props.actionsSource.asset;
+  const previewSrc =
+    asset && src
+      ? src.replace(/^[^#]+/, (url) => url + previewQuery(asset.environmentId, url))
+      : src;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
-    if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
+    if (image.complete && image.naturalWidth > 0) setLoadedSrc(src);
     markdownImageItems.set(image, {
       src,
       name: props.alt.trim() || "image",
@@ -289,7 +295,7 @@ export function ChatMarkdownImage(props: {
         <img
           {...props.imageProps}
           ref={markLoadedIfComplete}
-          src={src}
+          src={previewSrc ?? undefined}
           alt={props.alt}
           data-markdown-copy={props.copyMarkdown}
           decoding="async"
@@ -346,7 +352,7 @@ export function ChatMarkdownImage(props: {
         ) : src !== null ? (
           <img
             ref={markLoadedIfComplete}
-            src={src}
+            src={previewSrc ?? undefined}
             alt={props.alt}
             decoding="async"
             loading="lazy"

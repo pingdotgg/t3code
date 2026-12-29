@@ -115,6 +115,27 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
 
+const openLinks = new Set<{ environmentId: EnvironmentId; slow: boolean }>();
+const lastLinks = new Map<EnvironmentId, boolean>();
+
+export function recordRoundTrip(environmentId: EnvironmentId, millis: number) {
+  const link = { environmentId, slow: millis >= 400 };
+  openLinks.add(link);
+  return () => {
+    if (openLinks.delete(link)) lastLinks.set(environmentId, link.slow);
+  };
+}
+
+/** Prefer the fastest live route. During reconnect, use the last route that closed. */
+export function linkLooksSlow(environmentId?: EnvironmentId): boolean {
+  const open = [...openLinks].filter(
+    (link) => environmentId === undefined || link.environmentId === environmentId,
+  );
+  if (open.length) return open.every((link) => link.slow);
+  if (environmentId !== undefined) return lastLinks.get(environmentId) === true;
+  return lastLinks.size > 0 && [...lastLinks.values()].every(Boolean);
+}
+
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the
  * offset lies within that window. Keep the one nearest 0, so clocks that agree

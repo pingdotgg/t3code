@@ -1,6 +1,7 @@
 import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { linkLooksSlow } from "../clock.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 
 /**
@@ -37,4 +38,9 @@ export function assetImageCacheKey(
     default:
       return undefined;
   }
+}
+
+/** Use the same suffix on the inline URL and its cache key. Downloads keep the original. */
+export function previewQuery(environmentId: EnvironmentId, url: string): string {
+  return /\.png$/i.test(url) && linkLooksSlow(environmentId) ? "?preview" : "";
 }

@@ -401,15 +401,9 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         Stream.onFirst(() => {
                           expectedFailureRetries = 0;
                           if (openingSession === undefined) return Effect.void;
-                          const isActive = (active: Option.Option<RpcSession>) =>
-                            Option.getOrNull(active) === session;
-                          if (isActive(SubscriptionRef.getUnsafe(supervisor.session))) {
-                            return Effect.void;
-                          }
-                          // Send early, but hold the first batch until the supervisor validates and
-                          // publishes this socket. switchMap cancels the wait if the route loses.
+                          // Only publish data from the winning socket. switchMap cancels a lost route.
                           return SubscriptionRef.changes(supervisor.session).pipe(
-                            Stream.filter(isActive),
+                            Stream.filter((live) => Option.getOrNull(live) === session),
                             Stream.runHead,
                             Effect.asVoid,
                           );

@@ -74,7 +74,7 @@ async function renderAndRelease(context: ImageManipulatorContext) {
 
 async function renderPhotoLoop(
   uri: string,
-  format: "jpeg" | "png",
+  format: "jpeg" | "png" | "webp",
   includeBase64: boolean,
   options?: { readonly resize?: boolean },
 ): Promise<{ base64: string | undefined; sizeBytes: number; uri: string }> {
@@ -91,8 +91,8 @@ async function renderPhotoLoop(
         image = resized;
       }
       const saved = await image.saveAsync({
-        format: format === "png" ? SaveFormat.PNG : SaveFormat.JPEG,
-        compress: PHOTO_JPEG_QUALITY,
+        format: { jpeg: SaveFormat.JPEG, png: SaveFormat.PNG, webp: SaveFormat.WEBP }[format],
+        compress: format === "webp" ? 0.5 : PHOTO_JPEG_QUALITY,
         base64: includeBase64,
       });
       let sizeBytes = estimateBase64ByteSize(saved.base64 ?? "");
@@ -132,7 +132,7 @@ export async function renderPhoto(
 
 export async function renderPhotoFile(
   uri: string,
-  format: "jpeg" | "png" = "jpeg",
+  format: "jpeg" | "png" | "webp" = "jpeg",
   options?: { readonly resize?: boolean },
 ): Promise<{ sizeBytes: number; uri: string }> {
   const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, false, options));

@@ -4,12 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   activateCloudRelayAccount,
+  attachCloudAccount,
   cloudAccountService,
   deactivateCloudRelayAccount,
 } from "./cloudAccountService";
 import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRegistration";
 import { requestConnectOnboarding } from "./connectOnboarding";
-import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
+import {
+  getComposerCloudAccountId,
+  restoreCloudComposerDrafts,
+} from "../../state/use-composer-drafts";
 
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: vi.fn(),
@@ -107,5 +111,27 @@ describe("cloudAccountService", () => {
     expect(vi.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
     // Clerk already had this account on its first emission, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
+  });
+
+  it("starts from the saved sign-in and asks Clerk again 30 s later", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getComposerCloudAccountId).mockResolvedValueOnce("account-1");
+    const { clerk } = fakeClerk();
+    const hooks: Array<(request: { method: string; path: string }) => Promise<void>> = [];
+    const reload = vi.fn(async () => undefined);
+    attachCloudAccount(
+      Object.assign(clerk, {
+        __internal_getCachedResources: async () => ({ client: { last_active_session_id: "s" } }),
+        __internal_onBeforeRequest: (hook: (typeof hooks)[number]) => hooks.push(hook),
+        __internal_reloadInitialResources: reload,
+      }),
+    );
+    await expect(hooks[0]?.({ method: "GET", path: "/client" })).rejects.toThrow();
+    // A sign-in during the 30 s asks for the client again.
+    await hooks[0]?.({ method: "GET", path: "/client" });
+    await hooks[0]?.({ method: "POST", path: "/client/sessions/s/tokens/relay" });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reload).toHaveBeenCalledOnce();
+    vi.useRealTimers();
   });
 });

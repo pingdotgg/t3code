@@ -1,3 +1,4 @@
+import { linkLooksSlow } from "@t3tools/client-runtime/clock";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
@@ -633,7 +634,9 @@ async function prepareComposerMedia(
       sourceBytes = null;
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
+    const format = resizeImages !== false && linkLooksSlow() ? "webp" : "jpeg";
     const originalMimeType =
+      (format === "jpeg" || mimeType === "image/gif") &&
       mimeType !== undefined &&
       isProviderSendTurnSupportedImageMimeType(mimeType) &&
       sourceBytes !== null &&
@@ -657,13 +660,13 @@ async function prepareComposerMedia(
           uri: fitted?.uri ?? asset.uri,
         };
       } else {
-        const rendered = await renderPhotoFile(asset.uri, "jpeg", {
+        const rendered = await renderPhotoFile(asset.uri, format, {
           resize: resizeImages,
         });
         image = {
           sizeBytes: rendered.sizeBytes,
-          mimeType: "image/jpeg",
-          name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
+          mimeType: `image/${format}`,
+          name: name.replace(/(\.[^.]+)?$/, format === "webp" ? ".webp" : ".jpg"),
           uri: rendered.uri,
         };
       }

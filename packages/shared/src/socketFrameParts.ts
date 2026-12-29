@@ -2,10 +2,12 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
+import { Inflate } from "fflate";
 
 // Old clients omit these; old servers ignore them.
 export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
+export const SOCKET_DEFLATE_QUERY_PARAM = "deflate";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
 // Byte-windowed streams cap the bytes in flight and stay 1-for-1 on Ack across client and server.
@@ -118,13 +120,24 @@ export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
   });
 }
 
-/** Client side: joins parts back into whole frames. */
-export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
+/** Client side: inflates the binary frames of the socket's one deflate stream and joins parts. */
+export function joinSocketFrameParts(socket: Socket.Socket, encoding?: "deflate"): Socket.Socket {
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
       let pending = "";
+      const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+      let inflate: Inflate | undefined;
+      let inflated = "";
       const join = (frame: string | Uint8Array) => {
-        if (typeof frame !== "string") return frame;
+        if (typeof frame !== "string") {
+          if (encoding === undefined) return frame;
+          // A server may still send plain text. Allocate a dictionary only on the first binary reply.
+          inflate ??= new Inflate((bytes) => {
+            inflated = utf8.decode(bytes);
+          });
+          inflate.push(frame);
+          frame = inflated;
+        }
         if (frame.startsWith(PART_PREFIX)) {
           pending += frame.slice(PART_PREFIX.length);
           return PART_RECEIVED_FRAME;

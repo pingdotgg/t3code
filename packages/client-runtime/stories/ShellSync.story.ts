@@ -510,18 +510,18 @@ describe("Spec: Environment Shell Synchronization", () => {
   );
 
   it.effect(
-    "aborts stalled early HTTP after 30ms grace on empty cache and falls back to WS snapshot",
+    "aborts stalled early HTTP after a 3s grace on empty cache and falls back to WS snapshot",
     () => {
       const relay = Shell.familyBox("env-stalled-empty");
       return Story.make({
-        name: "shell-stalled-http-30ms-grace",
+        name: "shell-stalled-http-grace",
         initialCloudAccount: { accountId: "account-1" },
         hosts: [relay],
       })(
         Shell.setClock(NOW),
         Shell.open(relay, { transport: "relay", http: { kind: "custom", gate: true } }),
         Shell.awaitHttpStarted(relay),
-        Story.advance("30 millis"),
+        Story.advance("3 seconds"),
         Shell.acceptSub(relay, {
           exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
         }),

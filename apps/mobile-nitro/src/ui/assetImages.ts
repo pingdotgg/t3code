@@ -1,4 +1,7 @@
-import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import {
+  assetImageCacheKey,
+  previewQuery,
+} from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetUrlState } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -128,12 +131,12 @@ export function useAssetImageLoader(
   // renders them again when it comes back, which takes a loader before the view asks for one.
   useInspectorPane();
   const asset = state?._tag === "Success" ? state : null;
+  const query = asset ? previewQuery(environmentId, asset.url) : "";
   const key =
     asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
-  const image =
-    asset === null || key === undefined ? null : assetImage(environmentId, key, asset.url);
+  const uri = asset && asset.url + query;
+  const image = uri && key ? assetImage(environmentId, key + query, uri) : null;
   // Before the next task, so an image that a view has just taken is never freed.
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
-  if (asset === null) return null;
-  return image === null ? imageLoaderFor(asset.url) : image.loader;
+  return uri === null ? null : (image?.loader ?? imageLoaderFor(uri));
 }
