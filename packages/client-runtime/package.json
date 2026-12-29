@@ -6,6 +6,7 @@
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",
+    "./android-agent-notifications": "./src/androidAgentNotifications.ts",
     "./access-settings": "./src/accessSettings.ts",
     "./scoped-switch": "./src/scopedSwitch.ts",
     "./machine-symbols": "./src/machineSymbols.ts",

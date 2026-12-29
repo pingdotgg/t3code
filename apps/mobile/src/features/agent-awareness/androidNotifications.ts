@@ -1,9 +1,19 @@
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
+import { getMessages } from "gt-react-native";
 import { Linking, Platform } from "react-native";
 
+import { androidAgentNotificationLabels } from "@t3tools/client-runtime/android-agent-notifications";
+
 interface AndroidAgentNotifications {
-  configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
+  configure(
+    deviceId: string,
+    userId: string,
+    scheme: string,
+    ongoingEnabled: boolean,
+    labelsJson: string,
+  ): void;
+  setNotificationLabels?(labelsJson: string): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
@@ -14,6 +24,8 @@ const native =
   Platform.OS === "android"
     ? requireOptionalNativeModule<AndroidAgentNotifications>("T3AgentNotifications")
     : null;
+
+let labelsJson = "";
 
 export function supportsAndroidAgentNotifications(): boolean {
   return typeof native?.configure === "function" && typeof native?.clear === "function";
@@ -29,7 +41,18 @@ export function configureAndroidAgentNotifications(
   userId: string,
   ongoingEnabled: boolean,
 ): void {
-  native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled);
+  native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled, labelsJson);
+}
+
+/** Re-resolves native notification copy after a language switch. */
+export function syncAndroidAgentNotificationLabels(): void {
+  if (!native) return;
+  void getMessages()
+    .then((messages) => {
+      labelsJson = JSON.stringify(androidAgentNotificationLabels(messages));
+      native.setNotificationLabels?.(labelsJson);
+    })
+    .catch(() => undefined);
 }
 
 export function showAndroidShowcaseAgentActivity(data: Record<string, string>): boolean {

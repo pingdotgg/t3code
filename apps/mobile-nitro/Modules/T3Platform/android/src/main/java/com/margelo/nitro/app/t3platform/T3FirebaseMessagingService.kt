@@ -92,13 +92,16 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
 
   private fun ensureChannel() {
     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+    val labels = AgentNotificationLabels.load(this)
     val channel = NotificationChannel(
       CHANNEL_ID,
-      "Agent updates",
+      labels.text("channel.updates", "Agent updates"),
       NotificationManager.IMPORTANCE_HIGH,
     ).apply {
-      description = "Notifications when coding agents need input, approval, or finish a task."
+      description = labels.text(
+        "channel.updatesDescription",
+        "Notifications when coding agents need input, approval, or finish a task.",
+      )
     }
     manager.createNotificationChannel(channel)
   }

@@ -15,11 +15,16 @@ class T3AgentNotificationsModule : Module() {
         deviceId: String,
         userId: String,
         scheme: String,
-        ongoingEnabled: Boolean
+        ongoingEnabled: Boolean,
+        labelsJson: String
       ->
       appContext.reactContext?.let {
-        AgentNotifications.configure(it, deviceId, userId, scheme, ongoingEnabled)
+        AgentNotifications.configure(it, deviceId, userId, scheme, ongoingEnabled, labelsJson)
       }
+    }
+
+    Function("setNotificationLabels") { labelsJson: String ->
+      appContext.reactContext?.let { AgentNotifications.setLabels(it, labelsJson) }
     }
 
     Function("clear") {
