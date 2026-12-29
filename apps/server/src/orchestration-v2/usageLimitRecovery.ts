@@ -8,17 +8,19 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+// Older servers persisted only the request ID. Resume at reset uses a client ID.
+export const automaticLimitRequestPrefixes = [
+  "limit-arm:",
+  "limit-resume:",
+  "command:fixture:usage-limit-recovery:",
+  "command:runtime-reconcile:",
+];
+
 export function explicitLimitResume(recovery: OrchestrationV2LimitRecovery): boolean {
-  if (recovery.explicitResume !== undefined) return recovery.explicitResume;
-  // Older servers persisted only the request ID. Automatic arms and their replacements
-  // use server IDs, while a user's Resume at reset carries the client's command ID.
   const id = recovery.requestId;
   return (
-    id !== undefined &&
-    !id.startsWith("limit-arm:") &&
-    !id.startsWith("limit-resume:") &&
-    !id.startsWith("command:fixture:usage-limit-recovery:") &&
-    !id.startsWith("command:runtime-reconcile:")
+    recovery.explicitResume ??
+    (id !== undefined && !automaticLimitRequestPrefixes.some((prefix) => id.startsWith(prefix)))
   );
 }
 
@@ -52,10 +54,7 @@ export function limitRecoveryCommand(
   const recovery = thread.limitRecovery;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
-    // A per-thread resume of the run a refused continuation retries still applies.
-    const resumes =
-      autoResume ||
-      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    const resumes = autoResume || thread.resumeContinuation === true;
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",

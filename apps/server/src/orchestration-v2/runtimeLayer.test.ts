@@ -6679,13 +6679,25 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
         if (scenario === "auto-settle-disabled") return;
       }
+      const explicitResume = scenario === "parent-settled-explicit-resume";
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
       const nextRecovery = Effect.gen(function* () {
-        const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
-          (thread) => thread.id === threadId,
-        )!;
-        return limitRecoveryCommand(shell, true, DateTime.toEpochMillis(yield* DateTime.now));
+        const at = yield* DateTime.now;
+        const [candidate] = yield* projections.getLimitRecoveryCandidates({
+          threadId,
+          now: at,
+          autoResume: !explicitResume,
+          snooze: false,
+        });
+        assert(candidate, "missing usage-limit recovery candidate");
+        return limitRecoveryCommand(candidate, !explicitResume, DateTime.toEpochMillis(at));
       });
-      if (scenario === "parent-settled-explicit-resume") {
+      const settleParent = orchestrator.dispatch({
+        type: scenario === "parent-archived" ? "thread.archive" : "thread.settle",
+        commandId: CommandId.make(`recovery:settle-parent:${scenario}`),
+        threadId: parentThreadId,
+      });
+      if (explicitResume) {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`recovery:explicit:${scenario}`),
@@ -6697,6 +6709,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         const resume = yield* nextRecovery;
         assert(resume?.type === "message.dispatch");
         yield* orchestrator.dispatch(resume);
+        yield* settleParent;
         const retry = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
         yield* failRun(
           retry,
@@ -6711,7 +6724,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         limitRecovery: arm.limitRecovery,
       };
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
-      if (changeParent) {
+      if (changeParent && !explicitResume) {
         if (scenario === "parent-archived") {
           yield* orchestrator.dispatch({
             type: "thread.metadata.update",
@@ -6720,11 +6733,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             limitRecovery: { runId: run.id, resetAt, snooze: true },
           });
         }
-        yield* orchestrator.dispatch({
-          type: scenario === "parent-archived" ? "thread.archive" : "thread.settle",
-          commandId: CommandId.make(`recovery:settle-parent:${scenario}`),
-          threadId: parentThreadId,
-        });
+        yield* settleParent;
         if (scenario === "parent-reopened") {
           yield* orchestrator.dispatch({
             type: "thread.unsettle",
@@ -6792,11 +6801,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         );
       }
       yield* TestClock.adjust("1 minute");
-      const resume = limitRecoveryCommand(
-        armedShell,
-        true,
-        DateTime.toEpochMillis(yield* DateTime.now),
-      );
+      const resume = explicitResume
+        ? yield* nextRecovery
+        : limitRecoveryCommand(armedShell, true, DateTime.toEpochMillis(yield* DateTime.now));
       assert.isNotNull(resume);
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
@@ -6820,7 +6827,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         scenario === "resume" ||
         scenario === "auto-settle" ||
         scenario === "parent-reopened" ||
-        scenario === "parent-settled-explicit-resume";
+        explicitResume;
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (changeParent && !resumes) {
         assert.isFalse(after.thread.limitRecovery?.autoResume);
