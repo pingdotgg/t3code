@@ -32,6 +32,9 @@ function collapsedRangeRect(range: Range, scroller: HTMLElement): DOMRect | null
   return box && box.height > 0 ? box : null;
 }
 
+/** A virtualized list measures rows that got shorter, then moves the rows below them, a frame or two after a resize. */
+const SETTLE_FRAMES = 3;
+
 /** Native anchoring keeps a paragraph's start fixed, losing the visible line in a long paragraph. */
 export function preserveReadingPosition(
   scroller: HTMLElement,
@@ -45,6 +48,7 @@ export function preserveReadingPosition(
   let width: number | null = null;
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
+  let stopContent: (() => void) | null = null;
 
   const capture = () => {
     width ??= scroller.clientWidth;
@@ -103,6 +107,20 @@ export function preserveReadingPosition(
     const delta = rect.top - scroller.getBoundingClientRect().top - anchor.top;
     if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
   };
+  const endHold = () => {
+    if (frame !== null) view.cancelAnimationFrame(frame);
+    frame = null;
+    stopContent?.();
+    stopContent = null;
+  };
+  const hold = (frames: number) => {
+    frame = view.requestAnimationFrame(() => {
+      restore();
+      if (frames > 1) return hold(frames - 1);
+      endHold();
+      capture();
+    });
+  };
   const stop = observeResize(scroller, () => {
     const nextWidth = scroller.clientWidth;
     if (width === null) width = nextWidth;
@@ -113,12 +131,12 @@ export function preserveReadingPosition(
     width = nextWidth;
     restore();
     if (frame !== null) view.cancelAnimationFrame(frame);
-    // Virtualized rows can finish measuring in the next frame. Keep the same text anchor then.
-    frame = view.requestAnimationFrame(() => {
-      restore();
-      frame = null;
-      capture();
-    });
+    // Only a place in a virtualized list can still move; the composer and a reader at the end are done.
+    if (!anchor || scroller.isContentEditable) return hold(1);
+    hold(SETTLE_FRAMES);
+    // Watched only during a hold: a streaming reply resizes the content too.
+    const content = scroller.firstElementChild;
+    if (content) stopContent ??= observeResize(content, restore);
   });
   scroller.addEventListener("scroll", capture, { passive: true });
   // Typing fires input, then selectionchange for the same caret. Measure it once.
@@ -146,7 +164,7 @@ export function preserveReadingPosition(
   };
   if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   const interrupt = () => {
-    if (frame !== null) view.cancelAnimationFrame(frame);
+    endHold();
     anchor = null;
     // Scrolling wins over a pending resize correction; the next frame captures the reader's new place.
     frame = view.requestAnimationFrame(() => {
@@ -159,7 +177,7 @@ export function preserveReadingPosition(
   scroller.addEventListener("touchmove", interrupt, { passive: true });
   return () => {
     stop();
-    if (frame !== null) view.cancelAnimationFrame(frame);
+    endHold();
     scroller.removeEventListener("scroll", capture);
     scroller.removeEventListener("input", captureInput);
     document.removeEventListener("selectionchange", captureSelection);

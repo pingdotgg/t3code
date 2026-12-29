@@ -53,6 +53,7 @@ import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.LayoutNode
 import com.margelo.nitro.renderer.NativeView
+import com.margelo.nitro.renderer.TextLayoutView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
@@ -2520,7 +2521,7 @@ private class SimpleLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 }
 
 /** One run of a document's text. */
-internal class MarkdownTextView(context: Context) : ViewGroup(context) {
+internal class MarkdownTextView(context: Context) : ViewGroup(context), TextLayoutView {
   init {
     setWillNotDraw(false)
   }
@@ -2530,6 +2531,7 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
   private var boundStyle: MarkdownStyle? = null
   var renderedLayout: StaticLayout? = null
     private set
+  override val textLayout: Layout? get() = renderedLayout
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
