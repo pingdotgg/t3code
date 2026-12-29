@@ -12,7 +12,7 @@ const COMMON_HANGUL =
 
 // Nearly every CP949 (the `euc-kr` label) byte pair is also valid GB18030, so a decode that succeeds
 // says nothing. The bytes are Korean only when they read as more ordinary Korean than Chinese;
-// a tie, or a runtime without the Korean decoder, keeps GB18030.
+// a tie, or a runtime without the Korean decoder, leaves GB18030 or neither.
 export function createLegacyTextEncodingDetector() {
   const hangulSet = (commonHangul ??= new Set(COMMON_HANGUL));
   const hanziSet = (commonHanzi ??= new Set(COMMON_HANZI));
@@ -27,33 +27,30 @@ export function createLegacyTextEncodingDetector() {
   let hangul = 0;
   let hanzi = 0;
   let afterLead = false;
-  let chinesePairs = 0;
-  let westernPairs = 0;
-  // Pairs that follow each other directly, by whether their second byte is high or ASCII.
-  let highPairs = 0;
-  let asciiPairs = 0;
-  // Traditional Chinese in GBK mixes both kinds in a run; accented Western text rarely does.
-  const totals = () =>
-    highPairs > 0
-      ? { chinese: chinesePairs + highPairs + asciiPairs, western: westernPairs }
-      : { chinese: chinesePairs, western: westernPairs + asciiPairs };
+  // In Windows-1252 text an accented letter and the ASCII letter after it form a valid GB18030 pair,
+  // while most Chinese pairs have two high bytes. Traditional Chinese in GBK mixes both kinds, so
+  // adjacent pairs count together: as Chinese (above zero) when any of them has two high bytes.
+  let balance = 0;
+  let runPairs = 0;
+  let runHasHighPair = false;
+  const balanceWithRun = () => balance + (runHasHighPair ? runPairs : -runPairs);
   return {
     push(bytes: Uint8Array) {
       for (let index = 0; index < bytes.length; index++) {
         const byte = bytes[index]!;
         if (!afterLead) {
           afterLead = byte >= 0x80;
-          if (!afterLead && highPairs + asciiPairs > 0) {
-            ({ chinese: chinesePairs, western: westernPairs } = totals());
-            highPairs = 0;
-            asciiPairs = 0;
+          if (!afterLead && runPairs > 0) {
+            balance = balanceWithRun();
+            runPairs = 0;
+            runHasHighPair = false;
           }
           continue;
         }
         afterLead = false;
-        if (byte >= 0x80) highPairs++;
         // A digit here belongs to a four-byte character, which counts for neither.
-        else if (byte >= 0x40) asciiPairs++;
+        if (byte >= 0x40) runPairs++;
+        if (byte >= 0x80) runHasHighPair = true;
       }
       if (!korean) return;
       let text;
@@ -77,10 +74,7 @@ export function createLegacyTextEncodingDetector() {
     /** Null when the bytes pushed so far read as neither. */
     encoding(): LegacyTextEncoding | null {
       if (korean && hangul > 1 && hangul > hanzi) return "euc-kr";
-      // In Windows-1252 text an accented letter and the ASCII letter after it form a valid GB18030
-      // pair, while most Chinese pairs have two high bytes.
-      const { chinese: chineseTotal, western } = totals();
-      return western > chineseTotal ? null : "gb18030";
+      return balanceWithRun() < 0 ? null : "gb18030";
     },
   };
 }

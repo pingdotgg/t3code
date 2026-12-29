@@ -265,17 +265,15 @@ function decodeBoundedText(bytes: Uint8Array, truncated: boolean) {
   } catch {
     if (encoding !== "utf-8") return null;
   }
-  let text: string | null = null;
   try {
     const detector = createLegacyTextEncodingDetector();
     detector.push(bytes);
     const legacy = detector.encoding();
-    if (legacy !== null) text = decode(legacy);
+    if (legacy !== null) return decode(legacy);
   } catch {
     // A runtime without these decoders, or bytes that fit neither encoding.
   }
-  if (text === null) throw new FilePreviewDecodeError({ code: "text-not-utf8" });
-  return text;
+  throw new FilePreviewDecodeError({ code: "text-not-utf8" });
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
