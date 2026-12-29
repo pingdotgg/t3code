@@ -1,10 +1,9 @@
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";

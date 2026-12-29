@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ANTIGRAVITY_DEFAULT_MODEL, ProviderInstanceId } from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -54,6 +55,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly catalogLevel?: string | undefined;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -161,13 +163,16 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           return config;
         }),
         getEvents: () => Stream.fromQueue(events),
-        setModel: (model) =>
-          Effect.sync(() => {
-            state.selectedModels.push(model);
-            currentModel = model;
-          }),
-        setConfigOption: (id, value) =>
+        setConfigOption: (id, value, writeOptions) =>
           Effect.gen(function* () {
+            const current = id === "model" ? currentModel : thinkingLevel;
+            if (value === current && writeOptions?.resendCurrentValue !== true) {
+              return { configOptions: [] };
+            }
+            if (id === "model" && typeof value === "string") {
+              state.selectedModels.push(value);
+              currentModel = value;
+            }
             if (id === "thinking_level" && typeof value === "string") {
               state.thinkingUpdates.push(value);
               if (options.rejectThinkingUpdate) {
@@ -249,6 +254,28 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     profileDirectory,
     makeRuntime,
     withProcess,
+    models: Effect.succeed([
+      {
+        slug: modelSelection.model,
+        name: "Gemini test",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "thinking_level",
+              label: "Thinking level",
+              type: "select",
+              role: "reasoning",
+              currentValue: options.catalogLevel ?? "high",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+      },
+    ]),
   });
   const titleInput = { cwd: projectDirectory, message: "Repair Google login", modelSelection };
   const assertCleaned = Effect.gen(function* () {
@@ -404,6 +431,13 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   it.effect.each([
     { name: "native default", selected: undefined, expected: "high", updates: [] },
     {
+      name: "catalog default",
+      selected: undefined,
+      expected: "low",
+      updates: ["low"],
+      catalogLevel: "low",
+    },
+    {
       name: "after switching models",
       selected: "low",
       expected: "low",
@@ -420,11 +454,12 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     },
   ])(
     "generates a title with the thinking level $name",
-    ({ selected, expected, updates, initialModel, rejectThinkingUpdate }) =>
+    ({ selected, expected, updates, initialModel, rejectThinkingUpdate, catalogLevel }) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture({
           initialModel: initialModel ?? modelSelection.model,
           rejectThinkingUpdate: rejectThinkingUpdate === true,
+          catalogLevel,
         });
         const result = yield* fixture.textGeneration.generateThreadTitle({
           ...fixture.titleInput,

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownFieldsDirection, markdownProseDirection, textDirection } from "./textDirection";
+import {
+  markdownFieldsDirection,
+  markdownProseDirection,
+  textDirection,
+  withTextDirectionMark,
+} from "./textDirection";
 
 describe("textDirection", () => {
   it.each([
@@ -31,6 +36,18 @@ describe("textDirection", () => {
     ],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
+  });
+});
+
+describe("withTextDirectionMark", () => {
+  it.each([
+    ["mostly Arabic after an English term", "API مفتاح الوصول إلى الخدمة.", "\u200f"],
+    ["mostly English after an Arabic word", "مرحبا is the login screen label", "\u200e"],
+    ["Arabic", "مفتاح الوصول إلى الخدمة.", ""],
+    ["English", "Something is broken", ""],
+    ["no letters", "123", ""],
+  ])("marks %s only when its first letter misleads", (_, text, mark) => {
+    expect(withTextDirectionMark(text)).toBe(mark + text);
   });
 });
 

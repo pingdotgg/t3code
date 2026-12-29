@@ -1,17 +1,21 @@
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  type AntigravityAuthMethod,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ProviderSendTurnInput,
-  type RuntimeMode,
-} from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+} from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -34,7 +38,9 @@ import {
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
@@ -143,7 +149,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  SecureRandom.SecureRandom | Scope.Scope
+  Scope.Scope
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
   const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
@@ -313,17 +319,13 @@ function resolveAntigravityModel(input: {
   readonly model: string | null | undefined;
   readonly defaultModel?: string | undefined;
 }): string | undefined {
-  const modelConfig = input.configOptions.find((option) => option.id === "model");
-  const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
-  if (!input.defaultModel) return current;
+  if (!input.defaultModel) return undefined;
   const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
   // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.
-  return (
-    (listed.includes(input.defaultModel)
-      ? input.defaultModel
-      : legacyAntigravityFamily(listed, input.defaultModel)) ?? current
-  );
+  return listed.includes(input.defaultModel)
+    ? input.defaultModel
+    : legacyAntigravityFamily(listed, input.defaultModel);
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -331,7 +333,7 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
   function* <E>(input: {
     readonly runtime: Pick<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
-      "getConfigOptions" | "setModel" | "setConfigOption"
+      "getConfigOptions" | "setConfigOption"
     >;
     readonly model: string | null | undefined;
     readonly defaultModel?: string | undefined;
@@ -345,29 +347,60 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       model: input.model,
       defaultModel: input.defaultModel,
     });
-    const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-    if (resolved === undefined || (!explicit && resolved === current)) return current;
+    if (resolved === undefined) return current;
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
-    const legacyFamily = listed.includes(resolved)
-      ? undefined
-      : legacyAntigravityFamily(listed, resolved);
-    if (legacyFamily !== undefined) {
-      yield* input.runtime
-        .setConfigOption("model", resolved, { allowUnlistedValue: true })
-        .pipe(Effect.mapError(input.mapError));
-      return legacyFamily;
-    }
-    if (!listed.includes(resolved)) {
-      return yield* Effect.fail(
-        input.mapError(
-          EffectAcpErrors.AcpRequestError.invalidParams(
-            `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
-          ),
-        ),
-      );
-    }
-    yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
-    return resolved;
+    const unlisted = !listed.includes(resolved);
+    yield* input.runtime
+      .setConfigOption("model", resolved, {
+        // A live session keeps the list it opened with, so agy decides on models added since.
+        allowUnlistedValue: unlisted,
+        // agy can advertise a current model it has not bound yet, and then fails the first prompt.
+        resendCurrentValue: true,
+      })
+      .pipe(Effect.mapError(input.mapError));
+    return unlisted ? (legacyAntigravityFamily(listed, resolved) ?? resolved) : resolved;
+  },
+);
+
+/** agy keeps the session's level when only the model is set, so an unpicked level is sent too. */
+export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinkingLevel")(
+  function* (input: {
+    readonly runtime: Pick<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      "getConfigOptions" | "setConfigOption"
+    >;
+    readonly modelSelection: ModelSelection;
+    /** The model `applyAntigravityAcpModelSelection` selected. */
+    readonly appliedModel: string | undefined;
+    readonly models: ReadonlyArray<ServerProviderModel>;
+  }): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
+    const thinking = antigravityThinkingConfig(yield* input.runtime.getConfigOptions);
+    if (thinking === undefined) return;
+    const { model, options } = input.modelSelection;
+    // A saved 1.3 ID sets its own level and is not in the catalog, so it gets no default.
+    const slug = model === ANTIGRAVITY_DEFAULT_MODEL ? input.appliedModel : model;
+    const catalogDefault = getProviderOptionCurrentValue(
+      input.models
+        .find((entry) => entry.slug === slug)
+        ?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === thinking.id),
+    );
+    const offered = collectSessionConfigOptionValues(thinking);
+    const level = [
+      options?.find((option) => option.id === thinking.id)?.value,
+      catalogDefault,
+    ].find((value) => typeof value === "string" && offered.includes(value));
+    if (level === undefined || level === thinking.currentValue) return;
+    yield* input.runtime.setConfigOption(thinking.id, level).pipe(
+      Effect.catchTags({
+        AcpRequestError: (error) =>
+          error.code === -32602
+            ? Effect.logDebug("Antigravity rejected the thinking level", {
+                optionId: thinking.id,
+                value: level,
+              })
+            : Effect.fail(error),
+      }),
+    );
   },
 );
 

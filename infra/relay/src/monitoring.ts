@@ -95,7 +95,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: environments unreachable",
     description:
-      "Share of environments clients tried to reach that connected at least once in 30 min. Offline hosts keep this below 100%, and retry storms against them do not move it. Healthy: 65-72%.",
+      "Share of environments clients tried to reach that connected at least once in 60 min. Offline hosts keep this below 100%, and retry storms against them do not move it. Healthy: 69-78%.",
     query: (dataset) =>
       [
         `['${dataset}']`,
@@ -105,8 +105,10 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
         `| project reachable_pct = iff(environments >= 1000, 100.0 * connected / environments, 100.0)`,
       ].join("\n"),
     operator: "Below",
-    threshold: 55,
-    rangeMinutes: 30,
+    threshold: 65,
+    // Clients that lost their connections together reconnect together, about once an hour. A shorter
+    // window that falls between two of those waves reads as an outage.
+    rangeMinutes: 60,
     triggerFromNRuns: 2,
   },
   {
@@ -249,7 +251,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: tunnel cleanup stopped",
     description:
-      "Tunnel cleanup sweeps that finished in 2 h. Healthy: 120. The cron is not running, or every sweep fails, as during the 2026-10-19 Cloudflare 429s and from 2026-11-15 when listing tunnels timed out. Idle tunnels pile up and are billed meanwhile.",
+      "Tunnel cleanup sweeps that finished in 2 h. Healthy: 120. The cron is not running, or every sweep fails, as during the 2026-10-19 Cloudflare 429s and from 2026-11-15 when listing tunnels timed out. Expired tunnels pile up meanwhile.",
     query: (dataset) =>
       `['${dataset}']\n| where ${SWEEP} and error != true\n| summarize sweeps = count()`,
     operator: "Below",
@@ -266,7 +268,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: tunnel cleanup stalled",
     description:
-      "Share of tunnels due for deletion that the release queue deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep queues up to 250 a minute. Low means sweeps stop before queueing, or the release queue consumer is failing or rate limited (see the tunnel deletions failing alert). Idle tunnels pile up and are billed meanwhile.",
+      "Share of tunnels due for deletion that the release queue deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep queues up to 250 a minute. Low means sweeps stop before queueing, or the release queue consumer is failing or rate limited (see the tunnel deletions failing alert). Expired tunnels pile up meanwhile.",
     query: (dataset) =>
       `['${dataset}']\n| where ${REAPER}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 250)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
     operator: "Below",
@@ -342,8 +344,8 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     ),
     timeSeries(
       "reachability",
-      "Environments reachable per 30 min (%)",
-      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED}) by bin(_time, 30m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
+      "Environments reachable per 60 min (%)",
+      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED}) by bin(_time, 60m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
     ),
     timeSeries(
       "tunnel",
@@ -382,8 +384,8 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
       "Tunnel cleanup per sweep",
       `${source}\n| where ${REAPER}\n| summarize enqueued = sum(${sweepCounter("enqueued")}), deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(${SWEEP} and error == true) by bin_auto(_time)`,
     ),
-    // Cloudflare's own counts for this stage, including tunnels the reaper
-    // skips, so this is the idle tunnels still billed.
+    // Cloudflare's own counts of tunnels past their grace period, including
+    // ones the reaper skips.
     timeSeries(
       "tunnel-backlog",
       "Idle tunnels in Cloudflare",

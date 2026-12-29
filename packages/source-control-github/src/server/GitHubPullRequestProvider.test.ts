@@ -4,8 +4,9 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -19,7 +20,7 @@ const mockGitHubPullRequestApi = Layer.mock(GitHubPullRequestApi.GitHubPullReque
 /** The API with a policy that runs every call as it is: these tests map answers, not accounts. */
 const mockApi = (api: Parameters<typeof mockGitHubPullRequestApi>[0]) =>
   Layer.merge(
-    mockGitHubPullRequestApi(api),
+    mockGitHubPullRequestApi({ getPullRequestChecks: () => Effect.succeed(null), ...api }),
     Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
       withRepositoryAccount: (_input, effect) => effect,
     }),
@@ -40,6 +41,25 @@ const coreFields = {
     autoMergeAllowed: true,
   },
 };
+
+it.effect("names the Enterprise Server variables when its host has no credential", () =>
+  Effect.gen(function* () {
+    const host = "github.example.com";
+    const provider = yield* make.pipe(
+      Effect.provide(
+        mockApi({
+          getViewerLogin: () => Effect.fail(new GitHubCredentials.GitHubCliMissingError({ host })),
+        }),
+      ),
+    );
+    const error = yield* provider.getViewer({ cwd: "/w", host }).pipe(Effect.flip);
+    expect(error.reason).toBe("missing-tool");
+    // PullRequestService shows the requirement in place of the error's own detail.
+    const shown = provider.unavailableRequirement?.missing ?? error.detail;
+    expect(shown).toContain("GH_ENTERPRISE_TOKEN and GH_HOST");
+    expect(shown).toContain("gh auth login --hostname github.example.com");
+  }),
+);
 
 it.effect("maps credential verification failures without relabeling operation failures", () =>
   Effect.gen(function* () {
@@ -365,6 +385,24 @@ describe("gitHubViewerPermissions", () => {
               comments: [],
               commits: [],
             }),
+          getPullRequestChecks: () =>
+            Effect.succeed({
+              state: "open",
+              isCrossRepository: true,
+              headRepositoryOwner: "octocat",
+              headSha: "abc123",
+              headBranch: "feat/page",
+              checks: [
+                {
+                  name: "manual gate",
+                  status: "action-required",
+                  description: null,
+                  url: "https://example.com/manual-gate",
+                },
+                { name: "build", status: "success", description: null, url: null },
+              ],
+              workflowRuns: { awaitingApproval: true, unfinished: [] },
+            }),
           listUnfinishedWorkflowRuns: () => Effect.succeed([]),
           listWorkflowRunsRequiringApproval: () =>
             Effect.succeed([
@@ -432,15 +470,11 @@ const sameRepositoryChecks = [
   },
 ];
 
-it.effect("adds unstarted same-repository workflow runs as pending, not as approvals", () =>
+it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;
-    const detail = yield* provider.getChangeRequest({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "github.com",
-      number: 7,
-    });
+    const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+    const detail = yield* provider.getChangeRequest(input);
 
     expect(detail.workflowApprovalsRequired).toBe(0);
     expect(detail.checks).toEqual([
@@ -451,14 +485,31 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
       },
+      {
+        name: "deploy",
+        status: "action-required",
+        description: "This job is waiting for its environment's reviewers.",
+        url: "https://github.com/acme/web/actions/runs/203/job/9",
+      },
     ]);
+    // Reading the checks alone keeps the same unfinished runs.
+    const refreshed = yield* provider.getChangeRequestChecks!(input);
+    expect(refreshed.checks).toEqual(detail.checks);
   }).pipe(
     Effect.provide(
       mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
-        // Run 201 is represented by its running job; run 202 is queued before any job exists.
+        getPullRequestChecks: () =>
+          Effect.succeed({
+            ...openDetail,
+            isCrossRepository: false,
+            checks: sameRepositoryChecks,
+            workflowRuns: { awaitingApproval: false, unfinished: [] },
+          }),
+        // Run 201 is represented by its running job; run 202 is queued before any job exists; run
+        // 203 has a job held by its environment.
         listUnfinishedWorkflowRuns: () =>
           Effect.succeed([
             {
@@ -466,12 +517,21 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
               id: 201,
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
+              status: "pending",
             },
             {
               pullRequestNumbers: [],
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
+              status: "pending",
+            },
+            {
+              pullRequestNumbers: [],
+              id: 203,
+              name: "deploy",
+              url: "https://github.com/acme/web/actions/runs/203/job/9",
+              status: "action-required",
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
@@ -835,10 +895,18 @@ describe("listChangeRequestsAcross", () => {
 
   it.effect("leaves a repository search does not cover to be read on its own", () =>
     Effect.gen(function* () {
+      const checks: Array<string> = [];
+      const page = { items: [searched("acme/web")], truncated: false };
       const read = yield* providerAnswering({
-        pages: [{ items: [searched("acme/web")], truncated: false }],
+        pages: [page, page, page],
         covered: (repository) => repository !== "acme/docs",
+        checks,
       });
+      // Its own read of a text or a cursor is the same search again.
+      const cursor = { updatedBefore: "2026-07-02T00:00:00Z", delivered: 1, seenAt: [] };
+      expect((yield* read({ ...across, query: "scroll" })).unresolved).toEqual([]);
+      expect((yield* read({ ...across, cursor })).unresolved).toEqual([]);
+      expect(checks).toEqual([]);
       expect((yield* read(across)).unresolved).toEqual(["acme/docs"]);
     }),
   );

@@ -793,6 +793,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  // Android has no color picker of its own, so ColorRow opens a sheet of swatches instead.
+  override fun pickColor(
+    title: String,
+    color: String,
+    onChange: Callback<(color: String) -> Unit>,
+    onClose: Callback<() -> Unit>,
+  ) {
+    onClose.callAndForget()
+  }
+
   override fun promptSecrets(
     title: String,
     message: String,
@@ -1373,11 +1383,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
           else retriever.setDataSource(url, HashMap())
           val edge = maxEdge.toInt()
+          val metadata = { key: Int -> retriever.extractMetadata(key)?.toIntOrNull() ?: 0 }
+          val codedWidth = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+          val codedHeight = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+          val rotation = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+          val turned = rotation == 90 || rotation == 270
+          val videoWidth = if (turned) codedHeight else codedWidth
+          val videoHeight = if (turned) codedWidth else codedHeight
+          // The platform enlarges a small frame to fill the box it is given, and the poster's size
+          // is read as the video's, so the box is never larger than the video itself.
+          val fit =
+            if (videoWidth > 0 && videoHeight > 0) {
+              minOf(1.0, edge.toDouble() / maxOf(videoWidth, videoHeight))
+            } else {
+              0.0
+            }
+          val boxWidth = if (fit > 0.0) maxOf(1, (videoWidth * fit).toInt()) else edge
+          val boxHeight = if (fit > 0.0) maxOf(1, (videoHeight * fit).toInt()) else edge
           // A scaled decode keeps a 4K frame from costing tens of MB per poster.
           val frame =
             (if (android.os.Build.VERSION.SDK_INT >= 27) {
               retriever.getScaledFrameAtTime(
-                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, boxWidth, boxHeight)
             } else {
               retriever.getFrameAtTime(0)
             }) ?: error("The video has no frame to show.")
@@ -1623,7 +1650,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
 
+    private var jumpModifierReported = false
+
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+      trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
@@ -1632,6 +1662,44 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       callback.callAndForget(command)
       return true
     }
+
+    /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
+    private fun trackJumpModifier(event: KeyEvent) {
+      val modifierKey = event.keyCode in JUMP_MODIFIER_KEYS
+      // A modifier's own press may not carry its meta state yet.
+      val ctrl = event.isCtrlPressed ||
+        event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+      val meta = event.isMetaPressed ||
+        event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT
+      val modifierAlone = ctrl != meta && !event.isShiftPressed && !event.isAltPressed
+      when {
+        event.action == KeyEvent.ACTION_DOWN && modifierKey && modifierAlone -> {
+          if (jumpModifierReported || !enabledHardwareCommands.contains("thread.jump.1")) return
+          val callback = hardwareCommandCallback ?: return
+          jumpModifierReported = true
+          callback.callAndForget("threadJumpHold")
+        }
+        // A digit keeps the hints for the next jump; any other key makes this another shortcut.
+        event.action == KeyEvent.ACTION_DOWN &&
+          modifierAlone &&
+          event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {}
+        event.action == KeyEvent.ACTION_DOWN || modifierKey -> releaseJumpModifier()
+      }
+    }
+
+    /** For a lost window focus, where the modifier's release never arrives. */
+    fun releaseJumpModifier() {
+      if (!jumpModifierReported) return
+      jumpModifierReported = false
+      hardwareCommandCallback?.callAndForget("threadJumpRelease")
+    }
+
+    private val JUMP_MODIFIER_KEYS = setOf(
+      KeyEvent.KEYCODE_CTRL_LEFT,
+      KeyEvent.KEYCODE_CTRL_RIGHT,
+      KeyEvent.KEYCODE_META_LEFT,
+      KeyEvent.KEYCODE_META_RIGHT,
+    )
 
     private fun hardwareCommandFor(event: KeyEvent): String? {
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
