@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { observeSelectionActions } from "./selectionActions";
+import { observeSelectionActions, resolveSelectionToolbarPosition } from "./selectionActions";
 
 describe("observeSelectionActions", () => {
   it("consumes Escape only while an action element is shown", () => {
@@ -120,5 +120,30 @@ describe("observeSelectionActions", () => {
     await scrolled;
 
     expect(shown).toBe(true);
+  });
+});
+
+describe("resolveSelectionToolbarPosition", () => {
+  it.each([
+    { where: "on the selected line", y: 310 },
+    { where: "just below the selected line", y: 330 },
+  ])("keeps the toolbar off the cursor when a drag ends $where", ({ y }) => {
+    const release = { x: 400, y };
+    const size = { width: 200, height: 36 };
+    const position = resolveSelectionToolbarPosition({
+      bounds: { left: 0, top: 0, right: 1000, bottom: 800 },
+      viewport: { width: 1000, height: 800 },
+      selection: { top: 300, bottom: 320 },
+      anchorLeft: 100,
+      release,
+      size,
+    });
+    const underCursor =
+      release.x >= position.x &&
+      release.x <= position.x + size.width &&
+      release.y >= position.y &&
+      release.y <= position.y + size.height;
+
+    expect(underCursor).toBe(false);
   });
 });
