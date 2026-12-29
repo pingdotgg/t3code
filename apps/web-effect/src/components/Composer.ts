@@ -449,6 +449,8 @@ import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RAW_AUDIO_HINT_TOAST_ID, recordingFile } from "./composer/voiceRawAudio.ts";
 import { attachRecordingToDraft } from "./composer/VoiceOwnerIndicator.ts";
+import { COMPOSER_FILE_PREVIEW_DIALOG_ID } from "./app/workspaceFocus.ts";
+import { PassFindToCode } from "./thread/FileLinkDialog.ts";
 import { readVoiceRecording, saveVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import {
@@ -4769,29 +4771,38 @@ function AttachmentPreviewDialog(
         resolve: m,
         children: [
           h.div.class("sr-only").children(Dialog.Title(h, dialog).children(target.name)),
-          h.div.class("flex h-[min(85vh,52rem)] min-h-0 flex-col overflow-hidden").children(
-            AttachmentPreview(h, {
-              key: id,
-              fallback: () => h.div.class("min-h-0 flex-1"),
-              props: {
-                attachment: target,
-                ...(props.environmentId === undefined
-                  ? {}
-                  : { environmentId: props.environmentId }),
-                theme,
-                origin: m(
-                  msg({ context: "where an attachment comes from: the unsent message" })`Draft`,
-                ),
-                removable: true,
-                closable: true,
-                ...(local !== undefined && local.startsWith("blob:") ? { localUrl: local } : {}),
-              },
-              onEmit: (event) =>
-                event._tag === "RequestedRemove"
-                  ? remove
-                  : ComposerMessage.ClosedAttachmentPreview(),
-            }),
-          ),
+          h.div
+            .attr("id", COMPOSER_FILE_PREVIEW_DIALOG_ID)
+            .class("flex h-[min(85vh,52rem)] min-h-0 flex-col overflow-hidden")
+            // apps/web: the app's Find key searches a previewed text file, as a chat link's does.
+            .onMount(
+              PassFindToCode({
+                keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+              }),
+            )
+            .children(
+              AttachmentPreview(h, {
+                key: id,
+                fallback: () => h.div.class("min-h-0 flex-1"),
+                props: {
+                  attachment: target,
+                  ...(props.environmentId === undefined
+                    ? {}
+                    : { environmentId: props.environmentId }),
+                  theme,
+                  origin: m(
+                    msg({ context: "where an attachment comes from: the unsent message" })`Draft`,
+                  ),
+                  removable: true,
+                  closable: true,
+                  ...(local !== undefined && local.startsWith("blob:") ? { localUrl: local } : {}),
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedRemove"
+                    ? remove
+                    : ComposerMessage.ClosedAttachmentPreview(),
+              }),
+            ),
         ],
       }),
   });

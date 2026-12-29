@@ -18,7 +18,7 @@ import { FilePreview, type FilePreviewEvents } from "../files/FilePreview.ts";
  * apps/web's passFindToCode: focus starts on the dialog, and only a key press opens the code's
  * search, so the app's Find key pressed anywhere else in the dialog is handed to the code.
  */
-const PassFindToCode = Mount.make(
+export const PassFindToCode = Mount.make(
   "FileLinkDialogFind",
   { args: { keybindings: ResolvedKeybindingsConfig } },
   (node: HTMLElement, initial, changes) =>

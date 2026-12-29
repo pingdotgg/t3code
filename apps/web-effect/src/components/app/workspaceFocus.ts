@@ -262,6 +262,14 @@ export const NO_FOCUS_CONTEXT: FocusContext = {
 
 /** The file dialog over the chat, where focus counts as preview focus. */
 export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
+/** The composer's staged-file preview, which counts as preview focus too. */
+export const COMPOSER_FILE_PREVIEW_DIALOG_ID = "composer-file-preview-dialog";
+
+const inDialogOf = (active: Element, id: string) =>
+  active.ownerDocument
+    .getElementById(id)
+    ?.closest('[data-slot="dialog-popup"]')
+    ?.contains(active) === true;
 
 const focusContextOf = (active: Element | null): FocusContext =>
   active === null
@@ -272,10 +280,8 @@ const focusContextOf = (active: Element | null): FocusContext =>
         // it. Only focus inside it counts: this is read on focus changes, and none follows its close.
         previewFocus:
           active.closest("[data-preview-tab]") !== null ||
-          active.ownerDocument
-            .getElementById(FILE_PREVIEW_DIALOG_ID)
-            ?.closest('[data-slot="dialog-popup"]')
-            ?.contains(active) === true,
+          inDialogOf(active, FILE_PREVIEW_DIALOG_ID) ||
+          inDialogOf(active, COMPOSER_FILE_PREVIEW_DIALOG_ID),
         keybindingCapture: active.closest("[data-keybinding-capture]") !== null,
       };
 
