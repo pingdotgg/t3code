@@ -215,12 +215,13 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
-    evaluate: vi.fn(async () => ({
-      url,
-      title: "test page",
-      loading: false,
-      visibleText: "delete",
-    })),
+    consoleMessages: vi.fn(async () => []),
+    pageErrors: vi.fn(async () => []),
+    evaluate: vi.fn(async (script?: unknown) =>
+      String(script).includes("getEntriesByType")
+        ? []
+        : { url, title: "test page", loading: false, visibleText: "delete" },
+    ),
     ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
     locator: vi.fn((): unknown => {
       throw new Error("Unexpected locator action");
