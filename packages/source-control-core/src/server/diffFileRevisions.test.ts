@@ -163,5 +163,14 @@ describe("diffFileSection", () => {
     const patch = `${aToB}${bToA}${gone}`;
     assert.strictEqual(diffFileSection(patch, "a.ts"), bToA);
     assert.strictEqual(diffFileSection(patch, "gone.ts"), gone);
+    const link = patchOf(
+      "diff --git a/gone.ts b/gone.ts",
+      "new file mode 120000",
+      "--- /dev/null",
+      "+++ b/gone.ts",
+      "@@ -0,0 +1 @@",
+      "+target.ts",
+    );
+    assert.strictEqual(diffFileSection(gone + link + aToB, "gone.ts"), gone + link);
   });
 });
