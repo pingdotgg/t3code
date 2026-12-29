@@ -750,6 +750,8 @@ interface Walk {
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
+  /** The file paths written in `source`, collected when a drive path with spaces first needs them. */
+  sourcePaths?: ReadonlySet<string> | undefined;
   readonly options: WordsHastOptions;
   readonly renderOptions: RenderOptions;
   readonly mathEnabled: boolean;
@@ -910,7 +912,7 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
-  const recoveredWalk: Walk = { ...walk, source, mathEntries: [] };
+  const recoveredWalk: Walk = { ...walk, source, sourcePaths: undefined, mathEntries: [] };
   transform(recovered, recoveredWalk, inLink, inCode);
   if (recoveredWalk.mathEntries.length > 0) {
     populateMathSearchText(recoveredWalk);
@@ -989,7 +991,10 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
   for (const { index, path, href, isDrivePath } of paths) {
     // After a space, Words reads a drive path's `\.` as an escape and drops its separator.
-    if (path.includes(" ") && !walk.source.includes(path)) continue;
+    if (isDrivePath && path.includes(" ")) {
+      walk.sourcePaths ??= new Set(absoluteFilePathMatches(walk.source).map((match) => match.path));
+      if (!walk.sourcePaths.has(path)) continue;
+    }
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.

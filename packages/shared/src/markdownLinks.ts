@@ -1522,7 +1522,7 @@ export function absoluteFilePathMatches(
     const cut = scriptPunctuationAfterAscii(candidate);
     const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
     const path =
-      quotedSpacedFilePath(text, index) ??
+      (text[index + candidate.length] === " " ? quotedSpacedFilePath(text, index) : null) ??
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.

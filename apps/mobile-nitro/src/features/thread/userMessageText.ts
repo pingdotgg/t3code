@@ -5,6 +5,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.
@@ -78,7 +79,12 @@ const cache = new Map<string, string>();
  * breaks stay as written: the bubble's view keeps them (`preserveSoftBreaks`).
  */
 export function userMessageMarkdown(source: string, shown: string): string | null {
-  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
+  if (
+    !MARKDOWN_HINT.test(shown) &&
+    !SKILL_MENTION.test(shown) &&
+    absoluteFilePathMatches(shown).length === 0
+  )
+    return null;
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
