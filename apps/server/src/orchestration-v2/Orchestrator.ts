@@ -1665,6 +1665,8 @@ function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
   run: OrchestrationV2Run,
   now: DateTime.Utc,
+  // A run dropped on an idle thread never ran: given the previous turn's end, that turn stays latest.
+  endedAt?: DateTime.Utc | null,
 ): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
   const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
   const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
@@ -1676,7 +1678,7 @@ function queuedRunCancellationEvents(
       ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
-      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: endedAt ?? now },
     },
   ];
   if (attempt !== undefined && rootNode !== undefined) {
@@ -2960,9 +2962,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">;
       readonly run: OrchestrationV2Run;
       readonly now: DateTime.Utc;
+      readonly endedAt?: DateTime.Utc | null | undefined;
     }) {
       const emitEvent = emit(input.events, input.command);
-      for (const event of queuedRunCancellationEvents(input.projection, input.run, input.now)) {
+      for (const event of queuedRunCancellationEvents(
+        input.projection,
+        input.run,
+        input.now,
+        input.endedAt,
+      )) {
         yield* emitEvent(event);
       }
     },
@@ -3177,6 +3185,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         run,
         now: yield* DateTime.now,
+        endedAt: latestExecutedRun(projection.runs)?.completedAt,
       });
     }
     const cancellations = yield* Ref.get(events);
@@ -3311,7 +3320,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isStalePullRequestWatchWake(projection, storedQueuedRun)
       ) {
         yield* writeSystemEvents(
-          queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
+          queuedRunCancellationEvents(
+            projection,
+            storedQueuedRun,
+            yield* DateTime.now,
+            latestExecutedRun(projection.runs)?.completedAt,
+          ),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = nextQueuedRun(projection);
