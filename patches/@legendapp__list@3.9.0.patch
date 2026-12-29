@@ -51,26 +51,24 @@ index 4c3bc016daca018a1334bf42996254249bb66b15..71e9d868b006fe419094aa58b4a5e9eb
          key: string;
          offset: number;
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f0949263d 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6953cafc34ae73b424b7aed0c6080b9a948f9895 100644
 --- a/react-native.js
 +++ b/react-native.js
-@@ -1172,6 +1172,15 @@ function armAppScrollRearm(ctx) {
+@@ -1172,6 +1172,13 @@ function armAppScrollRearm(ctx) {
  }
  function rearmEndFollowIfSettled(ctx) {
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  if (releaseSize !== void 0) {
-+    const contentSize = getContentSize(ctx);
-+    if (contentSize !== releaseSize && contentSize - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
-+      state.visibleContentAnchor = void 0;
-+      state.scheduledWork.cancel("appScrollRearm");
-+    }
++  // Raw length, because end-alignment padding can absorb the whole change in a short list.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++    state.visibleContentAnchor = void 0;
++    state.scheduledWork.cancel("appScrollRearm");
 +  }
    if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
      state.endFollowInterrupted = false;
      if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -1344,7 +1353,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1344,7 +1351,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -80,7 +78,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3717,7 +3727,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3717,7 +3725,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -89,7 +87,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3812,7 +3822,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3812,7 +3820,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -103,7 +101,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5940,15 +5955,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -5940,15 +5953,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -137,7 +135,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7486,6 +7515,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7486,6 +7513,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -148,7 +146,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8254,7 +8287,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8254,7 +8285,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    return {
@@ -157,16 +155,16 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
        if (!state.didFinishInitialScroll || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch)
          return void 0;
        const observed = getObservedScrollOffset(ctx);
-@@ -8266,7 +8299,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8266,7 +8297,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        if (hold && !(peek$(ctx, "isFollowingEnd") && peek$(ctx, "isAtEnd"))) {
          updateScroll(ctx, observed, true, { markHasScrolled: false });
          interruptMaintainScrollAtEnd(ctx);
 -        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index] };
-+        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getContentSize(ctx) : void 0 };
++        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getRawContentLength(ctx) : void 0 };
        }
        return { key: String(id), offset };
      },
-@@ -8288,7 +8321,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8319,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -179,26 +177,24 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..602dc6be7fb29de2b586ca2991c7b68f
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f2b74e977 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..d5c4f0579c5fd580973d8e6cc0afb4d151513254 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
-@@ -1151,6 +1151,15 @@ function armAppScrollRearm(ctx) {
+@@ -1151,6 +1151,13 @@ function armAppScrollRearm(ctx) {
  }
  function rearmEndFollowIfSettled(ctx) {
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  if (releaseSize !== void 0) {
-+    const contentSize = getContentSize(ctx);
-+    if (contentSize !== releaseSize && contentSize - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
-+      state.visibleContentAnchor = void 0;
-+      state.scheduledWork.cancel("appScrollRearm");
-+    }
++  // Raw length, because end-alignment padding can absorb the whole change in a short list.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++    state.visibleContentAnchor = void 0;
++    state.scheduledWork.cancel("appScrollRearm");
 +  }
    if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
      state.endFollowInterrupted = false;
      if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -1323,7 +1332,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1323,7 +1330,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -208,7 +204,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3696,7 +3706,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3696,7 +3704,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -217,7 +213,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3791,7 +3801,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3791,7 +3799,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -231,7 +227,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5919,15 +5934,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -5919,15 +5932,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -265,7 +261,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7465,6 +7494,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7465,6 +7492,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -276,7 +272,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8233,7 +8266,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8233,7 +8264,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    return {
@@ -285,16 +281,16 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..5be4e4b33de95d6a41c50f1bb0a8cc6f
        if (!state.didFinishInitialScroll || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch)
          return void 0;
        const observed = getObservedScrollOffset(ctx);
-@@ -8245,7 +8278,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8245,7 +8276,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        if (hold && !(peek$(ctx, "isFollowingEnd") && peek$(ctx, "isAtEnd"))) {
          updateScroll(ctx, observed, true, { markHasScrolled: false });
          interruptMaintainScrollAtEnd(ctx);
 -        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index] };
-+        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getContentSize(ctx) : void 0 };
++        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getRawContentLength(ctx) : void 0 };
        }
        return { key: String(id), offset };
      },
-@@ -8267,7 +8300,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8298,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -320,26 +316,24 @@ index b639519650112548ee2f1e526d0b3f474ff49e84..c1b13f26a6eb625a5fcc833eb718b590
          key: string;
          offset: number;
 diff --git a/react-native.web.js b/react-native.web.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..ba759c46eb5d68e1ca4efcf6a999e8286162512f 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..cccba10cf695df591ef7af5732214088efa5a3a3 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
-@@ -1138,6 +1138,15 @@ function armAppScrollRearm(ctx) {
+@@ -1138,6 +1138,13 @@ function armAppScrollRearm(ctx) {
  }
  function rearmEndFollowIfSettled(ctx) {
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  if (releaseSize !== void 0) {
-+    const contentSize = getContentSize(ctx);
-+    if (contentSize !== releaseSize && contentSize - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
-+      state.visibleContentAnchor = void 0;
-+      state.scheduledWork.cancel("appScrollRearm");
-+    }
++  // Raw length, because end-alignment padding can absorb the whole change in a short list.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++    state.visibleContentAnchor = void 0;
++    state.scheduledWork.cancel("appScrollRearm");
 +  }
    if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
      state.endFollowInterrupted = false;
      if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -8990,7 +8999,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8990,7 +8997,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    return {
@@ -348,16 +342,16 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..ba759c46eb5d68e1ca4efcf6a999e828
        if (!state.didFinishInitialScroll || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch)
          return void 0;
        const observed = getObservedScrollOffset(ctx);
-@@ -9002,7 +9011,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9002,7 +9009,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        if (hold && !(peek$(ctx, "isFollowingEnd") && peek$(ctx, "isAtEnd"))) {
          updateScroll(ctx, observed, true, { markHasScrolled: false });
          interruptMaintainScrollAtEnd(ctx);
 -        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index] };
-+        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getContentSize(ctx) : void 0 };
++        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getRawContentLength(ctx) : void 0 };
        }
        return { key: String(id), offset };
      },
-@@ -9024,7 +9033,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9031,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -370,26 +364,24 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..ba759c46eb5d68e1ca4efcf6a999e828
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..b0cc58f14eb19a66db4887caf31472fedde380b4 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..f733dd53bb775525d8020a4542a20c81484d7d36 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
-@@ -1117,6 +1117,15 @@ function armAppScrollRearm(ctx) {
+@@ -1117,6 +1117,13 @@ function armAppScrollRearm(ctx) {
  }
  function rearmEndFollowIfSettled(ctx) {
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  if (releaseSize !== void 0) {
-+    const contentSize = getContentSize(ctx);
-+    if (contentSize !== releaseSize && contentSize - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
-+      state.visibleContentAnchor = void 0;
-+      state.scheduledWork.cancel("appScrollRearm");
-+    }
++  // Raw length, because end-alignment padding can absorb the whole change in a short list.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++    state.visibleContentAnchor = void 0;
++    state.scheduledWork.cancel("appScrollRearm");
 +  }
    if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
      state.endFollowInterrupted = false;
      if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -8969,7 +8978,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8969,7 +8976,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    return {
@@ -398,16 +390,16 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..b0cc58f14eb19a66db4887caf31472fe
        if (!state.didFinishInitialScroll || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch)
          return void 0;
        const observed = getObservedScrollOffset(ctx);
-@@ -8981,7 +8990,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8981,7 +8988,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        if (hold && !(peek$(ctx, "isFollowingEnd") && peek$(ctx, "isAtEnd"))) {
          updateScroll(ctx, observed, true, { markHasScrolled: false });
          interruptMaintainScrollAtEnd(ctx);
 -        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index] };
-+        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getContentSize(ctx) : void 0 };
++        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getRawContentLength(ctx) : void 0 };
        }
        return { key: String(id), offset };
      },
-@@ -9003,7 +9012,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9010,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -433,26 +425,24 @@ index b639519650112548ee2f1e526d0b3f474ff49e84..c1b13f26a6eb625a5fcc833eb718b590
          key: string;
          offset: number;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcbae3b0d25 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..092076975c879131bf11822091138a6bad1b94e3 100644
 --- a/react.js
 +++ b/react.js
-@@ -1138,6 +1138,15 @@ function armAppScrollRearm(ctx) {
+@@ -1138,6 +1138,13 @@ function armAppScrollRearm(ctx) {
  }
  function rearmEndFollowIfSettled(ctx) {
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  if (releaseSize !== void 0) {
-+    const contentSize = getContentSize(ctx);
-+    if (contentSize !== releaseSize && contentSize - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
-+      state.visibleContentAnchor = void 0;
-+      state.scheduledWork.cancel("appScrollRearm");
-+    }
++  // Raw length, because end-alignment padding can absorb the whole change in a short list.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++    state.visibleContentAnchor = void 0;
++    state.scheduledWork.cancel("appScrollRearm");
 +  }
    if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
      state.endFollowInterrupted = false;
      if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -3623,6 +3632,15 @@ function getContainerLayoutBaseline(element) {
+@@ -3623,6 +3630,15 @@ function getContainerLayoutBaseline(element) {
  function setContainerLayoutBaseline(element, size) {
    containerLayoutBaselines.set(element, size);
  }
@@ -468,7 +458,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
  function measureContainerLayoutSize(element) {
    const rect = element.getBoundingClientRect();
    if (Math.abs(rect.width - element.offsetWidth) >= 1 || Math.abs(rect.height - element.offsetHeight) >= 1) {
-@@ -5870,7 +5888,7 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+@@ -5870,7 +5886,7 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
      if (itemKey !== void 0 && element && isContainerItemCurrent(ctx, containerId, itemKey)) {
        const generation = (_b = ctx.state.containerItemGenerations[containerId]) != null ? _b : 0;
        const size = measureContainerLayoutSize(element);
@@ -477,7 +467,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
        measurements.push({
          containerId,
          generation,
-@@ -5975,6 +5993,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5975,6 +5991,9 @@ function sortDOMElements(container, indexByElement) {
        stableElements.add(elements[focusedIndex]);
      }
    }
@@ -487,7 +477,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
    for (let targetPos = 0; targetPos < items.length; targetPos++) {
      const element = items[targetPos][0];
      if (!stableElements.has(element)) {
-@@ -5998,6 +6019,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5998,6 +6017,9 @@ function sortDOMElements(container, indexByElement) {
    if (focused && focused !== focusRoot.activeElement && focused.isConnected) {
      focused.focus({ preventScroll: true });
    }
@@ -497,7 +487,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
  }
  function findLIS(arr) {
    const n = arr.length;
-@@ -6041,15 +6065,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -6041,15 +6063,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -531,7 +521,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -6402,6 +6440,12 @@ function createResizeObserver(element, callback) {
+@@ -6402,6 +6438,12 @@ function createResizeObserver(element, callback) {
      }
    };
  }
@@ -544,7 +534,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
  function useLatestRef(value) {
    const ref = React3__namespace.useRef(value);
    ref.current = value;
-@@ -6415,7 +6459,8 @@ function useOnLayoutSync({
+@@ -6415,7 +6457,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -554,7 +544,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = React3.useCallback(
-@@ -6448,7 +6493,7 @@ function useOnLayoutSync({
+@@ -6448,7 +6491,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -563,7 +553,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6458,7 +6503,10 @@ function useOnLayoutSync({
+@@ -6458,7 +6501,10 @@ function useOnLayoutSync({
          top: entry.contentRect.top,
          width: borderBoxSize.inlineSize
        } : (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;
@@ -575,7 +565,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
        const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
        prevRect = rectObserved;
        const shouldResyncLayout = !!((_c = (_b2 = callbacks.current).webLayoutResync) == null ? void 0 : _c.call(_b2));
-@@ -6466,7 +6514,26 @@ function useOnLayoutSync({
+@@ -6466,7 +6512,26 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -603,7 +593,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7842,10 +7909,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7842,10 +7907,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -616,7 +606,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7989,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7922,6 +7987,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -633,7 +623,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7976,7 +8053,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7976,7 +8051,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -642,7 +632,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8077,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8000,7 +8075,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -651,7 +641,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8986,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8909,7 +8984,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -665,7 +655,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -8990,7 +9072,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8990,7 +9070,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    return {
@@ -674,16 +664,16 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
        if (!state.didFinishInitialScroll || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch)
          return void 0;
        const observed = getObservedScrollOffset(ctx);
-@@ -9002,7 +9084,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9002,7 +9082,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        if (hold && !(peek$(ctx, "isFollowingEnd") && peek$(ctx, "isAtEnd"))) {
          updateScroll(ctx, observed, true, { markHasScrolled: false });
          interruptMaintainScrollAtEnd(ctx);
 -        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index] };
-+        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getContentSize(ctx) : void 0 };
++        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getRawContentLength(ctx) : void 0 };
        }
        return { key: String(id), offset };
      },
-@@ -9024,7 +9106,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9104,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -696,26 +686,24 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..039124f339b16571b9e7d89ab6f30fcb
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91e75bd005 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..3134bccd5e026dbac1f0d97cbd1ddd52df07f254 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -1117,6 +1117,15 @@ function armAppScrollRearm(ctx) {
+@@ -1117,6 +1117,13 @@ function armAppScrollRearm(ctx) {
  }
  function rearmEndFollowIfSettled(ctx) {
    const { state } = ctx;
 +  // T3 patch: a collapsed row can leave its anchor resting at the end, where it would block following until a user scroll.
 +  const releaseSize = state.visibleContentAnchor == null ? void 0 : state.visibleContentAnchor.releaseAtEndSize;
-+  if (releaseSize !== void 0) {
-+    const contentSize = getContentSize(ctx);
-+    if (contentSize !== releaseSize && contentSize - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
-+      state.visibleContentAnchor = void 0;
-+      state.scheduledWork.cancel("appScrollRearm");
-+    }
++  // Raw length, because end-alignment padding can absorb the whole change in a short list.
++  if (releaseSize !== void 0 && getRawContentLength(ctx) !== releaseSize && getContentSize(ctx) - state.scroll - state.scrollLength <= EDGE_POSITION_EPSILON) {
++    state.visibleContentAnchor = void 0;
++    state.scheduledWork.cancel("appScrollRearm");
 +  }
    if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
      state.endFollowInterrupted = false;
      if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -3602,6 +3611,15 @@ function getContainerLayoutBaseline(element) {
+@@ -3602,6 +3609,15 @@ function getContainerLayoutBaseline(element) {
  function setContainerLayoutBaseline(element, size) {
    containerLayoutBaselines.set(element, size);
  }
@@ -731,7 +719,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
  function measureContainerLayoutSize(element) {
    const rect = element.getBoundingClientRect();
    if (Math.abs(rect.width - element.offsetWidth) >= 1 || Math.abs(rect.height - element.offsetHeight) >= 1) {
-@@ -5849,7 +5867,7 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+@@ -5849,7 +5865,7 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
      if (itemKey !== void 0 && element && isContainerItemCurrent(ctx, containerId, itemKey)) {
        const generation = (_b = ctx.state.containerItemGenerations[containerId]) != null ? _b : 0;
        const size = measureContainerLayoutSize(element);
@@ -740,7 +728,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
        measurements.push({
          containerId,
          generation,
-@@ -5954,6 +5972,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5954,6 +5970,9 @@ function sortDOMElements(container, indexByElement) {
        stableElements.add(elements[focusedIndex]);
      }
    }
@@ -750,7 +738,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
    for (let targetPos = 0; targetPos < items.length; targetPos++) {
      const element = items[targetPos][0];
      if (!stableElements.has(element)) {
-@@ -5977,6 +5998,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5977,6 +5996,9 @@ function sortDOMElements(container, indexByElement) {
    if (focused && focused !== focusRoot.activeElement && focused.isConnected) {
      focused.focus({ preventScroll: true });
    }
@@ -760,7 +748,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
  }
  function findLIS(arr) {
    const n = arr.length;
-@@ -6020,15 +6044,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -6020,15 +6042,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -794,7 +782,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -6381,6 +6419,12 @@ function createResizeObserver(element, callback) {
+@@ -6381,6 +6417,12 @@ function createResizeObserver(element, callback) {
      }
    };
  }
@@ -807,7 +795,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
  function useLatestRef(value) {
    const ref = React3.useRef(value);
    ref.current = value;
-@@ -6394,7 +6438,8 @@ function useOnLayoutSync({
+@@ -6394,7 +6436,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -817,7 +805,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = useCallback(
-@@ -6427,7 +6472,7 @@ function useOnLayoutSync({
+@@ -6427,7 +6470,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -826,7 +814,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6437,7 +6482,10 @@ function useOnLayoutSync({
+@@ -6437,7 +6480,10 @@ function useOnLayoutSync({
          top: entry.contentRect.top,
          width: borderBoxSize.inlineSize
        } : (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;
@@ -838,7 +826,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
        const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
        prevRect = rectObserved;
        const shouldResyncLayout = !!((_c = (_b2 = callbacks.current).webLayoutResync) == null ? void 0 : _c.call(_b2));
-@@ -6445,7 +6493,26 @@ function useOnLayoutSync({
+@@ -6445,7 +6491,26 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -866,7 +854,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7821,10 +7888,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7821,10 +7886,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -879,7 +867,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7968,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7901,6 +7966,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -896,7 +884,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7955,7 +8032,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7955,7 +8030,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -905,7 +893,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8056,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7979,7 +8054,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -914,7 +902,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8965,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8888,7 +8963,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -928,7 +916,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -8969,7 +9051,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8969,7 +9049,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      }
    };
    return {
@@ -937,16 +925,16 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..4b69f1e87214ec86b6a662599f330b91
        if (!state.didFinishInitialScroll || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch)
          return void 0;
        const observed = getObservedScrollOffset(ctx);
-@@ -8981,7 +9063,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8981,7 +9061,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        if (hold && !(peek$(ctx, "isFollowingEnd") && peek$(ctx, "isAtEnd"))) {
          updateScroll(ctx, observed, true, { markHasScrolled: false });
          interruptMaintainScrollAtEnd(ctx);
 -        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index] };
-+        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getContentSize(ctx) : void 0 };
++        state.visibleContentAnchor = { key: id, offset: state.scroll - state.positions[index], releaseAtEndSize: releaseAtEnd ? getRawContentLength(ctx) : void 0 };
        }
        return { key: String(id), offset };
      },
-@@ -9003,7 +9085,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9083,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
