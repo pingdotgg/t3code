@@ -224,6 +224,10 @@ const withSavedProjectSettings = Effect.gen(function* () {
         resolved.sources.defaultModelSelection === "project"
           ? resolved.settings.defaultModelSelection
           : null,
+      defaultThreadEnvMode:
+        resolved.sources.defaultThreadEnvMode === "project"
+          ? resolved.settings.defaultThreadEnvMode
+          : null,
       scripts: resolveProjectScripts(settings, project),
       autoPull: resolved.settings.defaultAutoPull,
     };
