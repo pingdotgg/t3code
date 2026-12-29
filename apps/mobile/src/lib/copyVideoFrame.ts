@@ -1,9 +1,24 @@
 import * as Haptics from "expo-haptics";
 import type { VideoPlayer } from "expo-video";
-import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
+import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "./clipboardWriteObserver";
 import { removePhotoRender } from "./composerImageFit";
 
 export async function copyVideoFrame(player: VideoPlayer, signal: AbortSignal) {
+  notifyClipboardWriteStart();
+  let superseded = false;
+  const unsubscribe = subscribeClipboardWriteStart(() => {
+    superseded = true;
+  });
+  try {
+    await writeVideoFrame(player, () => signal.aborted || superseded);
+  } catch (error) {
+    if (!superseded) throw error;
+  } finally {
+    unsubscribe();
+  }
+}
+
+async function writeVideoFrame(player: VideoPlayer, cancelled: () => boolean) {
   // At the exact end AVFoundation can return the first keyframe instead of the last frame.
   const { currentTime, duration } = player;
   const time =
@@ -11,7 +26,7 @@ export async function copyVideoFrame(player: VideoPlayer, signal: AbortSignal) {
   const [frame] = await player.generateThumbnailsAsync([time]);
   if (!frame) throw new Error("Video frame unavailable");
   try {
-    if (signal.aborted) return;
+    if (cancelled()) return;
     const [{ ImageManipulator, SaveFormat }, Clipboard] = await Promise.all([
       import("expo-image-manipulator"),
       import("expo-clipboard"),
@@ -22,10 +37,10 @@ export async function copyVideoFrame(player: VideoPlayer, signal: AbortSignal) {
       .saveAsync({ format: SaveFormat.PNG, base64: true })
       .finally(() => image.release());
     await removePhotoRender(png.uri);
-    if (signal.aborted) return;
+    if (cancelled()) return;
     if (!png.base64) throw new Error("Video frame encoding failed");
-    notifyClipboardWriteStart();
     await Clipboard.setImageAsync(png.base64);
+    if (cancelled()) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   } finally {
     frame.release();

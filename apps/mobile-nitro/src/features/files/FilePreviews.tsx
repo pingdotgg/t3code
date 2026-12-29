@@ -11,7 +11,13 @@ import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
+import {
+  notifyClipboardWriteStart,
+  openUrl,
+  randomUUID,
+  subscribeClipboardWriteStart,
+  t3Platform,
+} from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -412,6 +418,24 @@ export async function shareMediaUrl(
   }
 }
 
+async function copyVideoFrame(player: NativeVideoPlayerView, resolve: MessageResolver) {
+  notifyClipboardWriteStart();
+  let superseded = false;
+  const unsubscribe = subscribeClipboardWriteStart(() => {
+    superseded = true;
+    unsubscribe();
+    player.cancelVideoFrameCopy();
+  });
+  try {
+    await player.copyVideoFrame();
+    if (!superseded) impactHaptic();
+  } catch {
+    if (!superseded) alert(resolve(msg("Could not copy video frame")), resolve(msg("Try again.")));
+  } finally {
+    unsubscribe();
+  }
+}
+
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
 export function urlMenuItems(
   url: string | null,
@@ -445,11 +469,7 @@ export function urlMenuItems(
             title: resolve(msg("Copy video frame")),
             icon: "doc.on.doc",
             onPress: () => {
-              void player
-                .copyVideoFrame()
-                .then(impactHaptic, () =>
-                  alert(resolve(msg("Could not copy video frame")), resolve(msg("Try again."))),
-                );
+              void copyVideoFrame(player, resolve);
             },
           },
         ]

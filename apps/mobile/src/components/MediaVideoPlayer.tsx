@@ -87,7 +87,10 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
-  const ready = status === "readyToPlay" && loadState === "complete";
+  const ready =
+    loadState === "complete" &&
+    (status === "readyToPlay" ||
+      (Platform.OS === "android" && status === "idle" && player.duration > 0));
   useImperativeHandle(ready ? props.playerRef : null, () => player, [player]);
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();

@@ -22,6 +22,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.Dispatchers
@@ -75,8 +76,15 @@ private constructor(
     mainHandler.post { if (videoView.isPlaying) videoView.pause() }
   }
 
-  override fun copyVideoFrame(): Promise<Unit> =
-    Promise.async {
+  private val frameCopyGeneration = AtomicInteger()
+
+  override fun cancelVideoFrameCopy() {
+    frameCopyGeneration.incrementAndGet()
+  }
+
+  override fun copyVideoFrame(): Promise<Unit> {
+    val generation = frameCopyGeneration.get()
+    return Promise.async {
       val context = videoView.context
       val frame = withContext(Dispatchers.Main) {
         val size = videoView.holder.surfaceFrame
@@ -101,8 +109,13 @@ private constructor(
       }
       val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
       val clipboard = checkNotNull(context.getSystemService(ClipboardManager::class.java))
-      clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, file.name, uri))
+      withContext(Dispatchers.Main) {
+        if (frameCopyGeneration.get() == generation) {
+          clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, file.name, uri))
+        }
+      }
     }
+  }
 
   override fun setOnReady(
     listener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>?,

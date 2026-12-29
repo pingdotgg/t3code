@@ -6,6 +6,7 @@ internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
 internal import UIKit
+internal import os
 
 final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
   typealias AllowedChildrenType = Never
@@ -41,7 +42,14 @@ final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
     view.pause()
   }
 
+  private let frameCopyGeneration = OSAllocatedUnfairLock(initialState: 0)
+
+  func cancelVideoFrameCopy() throws {
+    frameCopyGeneration.withLock { $0 += 1 }
+  }
+
   func copyVideoFrame() throws -> any Promise<Void> {
+    let generation = frameCopyGeneration.withLock { $0 }
     let host = view
     return .async { @MainActor in
       guard let item = host.currentItem, item.status == .readyToPlay else {
@@ -56,6 +64,7 @@ final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
       generator.requestedTimeToleranceAfter = .zero
       generator.requestedTimeToleranceBefore = .zero
       let (image, _) = try await generator.image(at: time)
+      guard self.frameCopyGeneration.withLock({ $0 == generation }) else { return }
       UIPasteboard.general.image = UIImage(cgImage: image)
     }
   }
