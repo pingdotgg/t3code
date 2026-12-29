@@ -134,6 +134,18 @@ function list(node: AdfNode, marker: (index: number) => string): string {
     .join("\n");
 }
 
+function taskList(node: AdfNode): string {
+  return children(node)
+    .flatMap((item) => {
+      if (item.type === "taskList") {
+        const nested = taskList(item);
+        return nested.length === 0 ? [] : [indent(nested, "  ")];
+      }
+      return [`- [${item.attrs?.["state"] === "DONE" ? "x" : " "}] ${inlines(item)}`];
+    })
+    .join("\n");
+}
+
 function table(node: AdfNode): string {
   const rows = children(node).map((row) =>
     children(row).map((cell) =>
@@ -168,9 +180,7 @@ function block(node: AdfNode): string {
       return list(node, (index) => `${start + index}. `);
     }
     case "taskList":
-      return children(node)
-        .map((item) => `- [${item.attrs?.["state"] === "DONE" ? "x" : " "}] ${inlines(item)}`)
-        .join("\n");
+      return taskList(node);
     case "codeBlock": {
       const code = children(node)
         .map((child) => child.text ?? "")

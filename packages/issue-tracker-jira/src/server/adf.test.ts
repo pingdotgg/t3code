@@ -114,4 +114,49 @@ describe("adf", () => {
     expect(hasUnwritableContent(markdownToAdf(MARKDOWN))).toBe(false);
     expect(adfToMarkdown(null)).toBe("");
   });
+
+  it("renders nested Jira checklists as indented task items", () => {
+    const item = (state: "TODO" | "DONE", label: string) => ({
+      type: "taskItem",
+      attrs: { localId: label, state },
+      content: [{ type: "text", text: label }],
+    });
+    const document = {
+      type: "doc",
+      content: [
+        {
+          type: "taskList",
+          attrs: { localId: "outer" },
+          content: [
+            item("DONE", "Ship release"),
+            {
+              type: "taskList",
+              attrs: { localId: "inner" },
+              content: [
+                item("TODO", "Write notes"),
+                item("DONE", "Tag build"),
+                {
+                  type: "taskList",
+                  attrs: { localId: "deep" },
+                  content: [item("DONE", "Verify checksums")],
+                },
+              ],
+            },
+            item("TODO", "Announce"),
+          ],
+        },
+      ],
+    };
+
+    expect(adfToMarkdown(document)).toBe(
+      [
+        "- [x] Ship release",
+        "  - [ ] Write notes",
+        "  - [x] Tag build",
+        "    - [x] Verify checksums",
+        "- [ ] Announce",
+      ].join("\n"),
+    );
+    expect(hasUnwritableContent(document)).toBe(true);
+  });
 });
