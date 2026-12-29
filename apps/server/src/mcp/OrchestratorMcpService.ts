@@ -489,6 +489,28 @@ function defaultsToFastTier(descriptor: ProviderOptionDescriptor): boolean {
 export const isAgentCaller = (scope: McpInvocationScope) =>
   scope.thread !== undefined || scope.client?.linked === true;
 
+/** Fast was a `fastMode` toggle before Codex listed service tiers; older saved selections still hold it. */
+function withLegacyFastMode(
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (
+    !options?.some(({ id, value }) => id === "fastMode" && value === true) ||
+    options.some(({ id }) => id === STANDARD_SERVICE_TIER.id)
+  )
+    return options;
+  const tiers = descriptors?.find(({ id }) => id === STANDARD_SERVICE_TIER.id);
+  const fast =
+    tiers?.type === "select"
+      ? tiers.options.find((choice) => serviceTierSpeed(choice) === "fast")
+      : undefined;
+  return fast === undefined
+    ? options
+    : options.map((option) =>
+        option.id === "fastMode" ? { id: STANDARD_SERVICE_TIER.id, value: fast.id } : option,
+      );
+}
+
 /**
  * Codex fills an unset tier from the user's `config.toml`, so delegated work that nobody asked to
  * run Fast must name Standard. Slower configured tiers, such as Flex, still apply.
@@ -497,13 +519,7 @@ function withoutUnrequestedFastTier(
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  // Codex still runs older saved selections with `fastMode: true` on Fast.
-  if (
-    options?.some(
-      ({ id, value }) => id === STANDARD_SERVICE_TIER.id || (id === "fastMode" && value === true),
-    )
-  )
-    return options;
+  if (options?.some(({ id }) => id === STANDARD_SERVICE_TIER.id)) return options;
   return descriptors?.some(defaultsToFastTier)
     ? [...(options ?? []), STANDARD_SERVICE_TIER]
     : options;
@@ -512,12 +528,11 @@ function withoutUnrequestedFastTier(
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
 function capabilityModelOption(
   descriptor: ProviderOptionDescriptor,
-  fastNeedsChoice: boolean,
+  serviceTier: ProviderOptionSelection["value"] | undefined,
 ): OrchestratorMcpModelOption {
   const defaultValue =
-    fastNeedsChoice && defaultsToFastTier(descriptor)
-      ? STANDARD_SERVICE_TIER.value
-      : getProviderOptionCurrentValue(descriptor);
+    (descriptor.id === STANDARD_SERVICE_TIER.id ? serviceTier : undefined) ??
+    getProviderOptionCurrentValue(descriptor);
   return {
     id: descriptor.id,
     values:
@@ -576,9 +591,11 @@ export function agentStartedSelection(
   const provider = withWorkspaceModels(providers, cwd).find(
     ({ instanceId }) => instanceId === selection.instanceId,
   );
+  const descriptors =
+    provider && advertisedModel(provider, selection.model)?.capabilities?.optionDescriptors;
   const options = withoutUnrequestedFastTier(
-    selection.options,
-    provider && advertisedModel(provider, selection.model)?.capabilities?.optionDescriptors,
+    withLegacyFastMode(selection.options, descriptors),
+    descriptors,
   );
   return options === undefined ? selection : { ...selection, options };
 }
@@ -692,7 +709,10 @@ export function savedModelOptions(
   );
   const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
   return withoutAgentModePicks(
-    knownOptions(withLegacyUltracodeEffort(descriptors, saved?.options), descriptors),
+    knownOptions(
+      withLegacyFastMode(withLegacyUltracodeEffort(descriptors, saved?.options), descriptors),
+      descriptors,
+    ),
     descriptors ?? [],
   );
 }
@@ -3578,6 +3598,10 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const callerSettings = resolveProjectSettings(
+        settings,
+        parent?.thread.projectId ?? null,
+      ).settings;
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
@@ -3622,12 +3646,19 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
-              // A child on the caller's own model inherits an unset tier, so the configured one runs.
-              const inheritsConfiguredTier =
-                inherited !== undefined &&
-                selectsModel(inherited, provider, model.slug) &&
-                !inherited.options?.some(({ id }) => id === STANDARD_SERVICE_TIER.id);
-              const fastNeedsChoice = isAgentCaller(scope) && !inheritsConfiguredTier;
+              // The tier a child gets when its target names none, as resolveTarget picks it.
+              const childOptions =
+                inherited !== undefined && selectsModel(inherited, provider, model.slug)
+                  ? inherited.options
+                  : isAgentCaller(scope)
+                    ? withoutUnrequestedFastTier(
+                        savedModelOptions(callerSettings, provider, model.slug),
+                        options,
+                      )
+                    : undefined;
+              const serviceTier = childOptions?.find(
+                ({ id }) => id === STANDARD_SERVICE_TIER.id,
+              )?.value;
               return {
                 id: model.slug,
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
@@ -3636,9 +3667,7 @@ const make = Effect.gen(function* () {
                 ...(options.length === 0
                   ? {}
                   : {
-                      options: options.map((option) =>
-                        capabilityModelOption(option, fastNeedsChoice),
-                      ),
+                      options: options.map((option) => capabilityModelOption(option, serviceTier)),
                     }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
               };

@@ -4600,6 +4600,40 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             },
           },
           {
+            name: "a Fast tier saved with the user's default model stays",
+            settings: {
+              defaultModelSelection: {
+                instanceId: codexInstanceId,
+                model: "config-fast",
+                options: [{ id: "serviceTier", value: "priority" }],
+              },
+            },
+            target: { model: "config-fast" },
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
+            name: "Fast saved with the older toggle stays",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: codexInstanceId,
+                model: "config-fast",
+                options: [{ id: "fastMode", value: true }],
+              },
+            },
+            target: { model: "config-fast" },
+            advertisedTier: "priority",
+            expected: {
+              instanceId: codexInstanceId,
+              model: "config-fast",
+              options: [{ id: "serviceTier", value: "priority" }],
+            },
+          },
+          {
             name: "clearing options does not fall back to a configured Fast tier",
             parent: {
               instanceId: codexInstanceId,
@@ -4607,6 +4641,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               options: [{ id: "serviceTier", value: "priority" }],
             },
             target: { options: {} },
+            advertisedTier: "priority",
             expected: {
               instanceId: codexInstanceId,
               model: "config-fast",
@@ -4617,6 +4652,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             name: "a parent on the configured Fast tier passes it on",
             parent: { instanceId: codexInstanceId, model: "config-fast" },
             target: {},
+            advertisedTier: "priority",
             expected: { instanceId: codexInstanceId, model: "config-fast" },
           },
           {
@@ -4749,13 +4785,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 {
                   id: "serviceTier",
                   values: ["default", "priority"],
-                  // Only a child that inherits the unset tier runs on the configured one.
-                  default:
-                    parent.model === "config-fast" && parent.options === undefined
-                      ? "priority"
-                      : "default",
+                  default: "advertisedTier" in testCase ? testCase.advertisedTier : "default",
                 },
               ],
+              testCase.name,
             );
             yield* service.delegateTask(scope, {
               task: "Review the change.",
