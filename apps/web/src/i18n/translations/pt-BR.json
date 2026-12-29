@@ -13142,5 +13142,7 @@
   "57b6da999c6ba69d": "Exclui arquivos não rastreados e ignorados, incluindo .env.",
   "9a3b1725b04145eb": "Desativado",
   "5558452323257b22": "Imediatamente",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Após ", ["count"], " dia"], "other": ["Após ", ["count"], " dias"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Após ", ["count"], " dia"], "other": ["Após ", ["count"], " dias"] }]],
+  "e7431ee50141e23a": "Selecione Todos os projetos",
+  "9b0330fdb23be18a": ["Modelo indisponível em ", ["environments"], "."]
 }

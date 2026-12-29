@@ -14055,5 +14055,7 @@
   "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
   "9a3b1725b04145eb": "Wył.",
   "5558452323257b22": "Od razu",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]],
+  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
+  "9b0330fdb23be18a": ["Model niedostępny na: ", ["environments"], "."]
 }

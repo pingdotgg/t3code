@@ -13436,5 +13436,7 @@
   "57b6da999c6ba69d": "Löscht nicht versionierte und ignorierte Dateien, einschließlich .env.",
   "9a3b1725b04145eb": "Aus",
   "5558452323257b22": "Sofort",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Nach ", ["count"], " Tag"], "other": ["Nach ", ["count"], " Tagen"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Nach ", ["count"], " Tag"], "other": ["Nach ", ["count"], " Tagen"] }]],
+  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
+  "9b0330fdb23be18a": ["Modell auf ", ["environments"], " nicht verfügbar."]
 }

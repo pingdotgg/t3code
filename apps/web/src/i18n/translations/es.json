@@ -13188,5 +13188,7 @@
   "57b6da999c6ba69d": "Elimina los archivos sin seguimiento e ignorados, incluido .env.",
   "9a3b1725b04145eb": "Desactivado",
   "5558452323257b22": "De inmediato",
-  "69753ecd20aba656": [["count", "plural", { "one": ["Tras ", ["count"], " día"], "other": ["Tras ", ["count"], " días"] }]]
+  "69753ecd20aba656": [["count", "plural", { "one": ["Tras ", ["count"], " día"], "other": ["Tras ", ["count"], " días"] }]],
+  "e7431ee50141e23a": "Elige Todos los proyectos para cambiarlo",
+  "9b0330fdb23be18a": ["El modelo no está disponible en ", ["environments"], "."]
 }
