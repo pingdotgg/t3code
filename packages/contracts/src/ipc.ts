@@ -1475,6 +1475,13 @@ export interface ConfirmDialogOptions {
   readonly initialFocus?: "confirm" | "cancel";
 }
 
+export interface ContextMenuShowOptions<T extends string = string> {
+  readonly minWidth?: number;
+  readonly subscribe?: (
+    update: (items: readonly ContextMenuItem<T>[]) => void,
+  ) => (() => void) | void;
+}
+
 export interface LocalApi {
   dialogs: {
     pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
@@ -1489,7 +1496,7 @@ export interface LocalApi {
       items: readonly ContextMenuItem<T>[],
       position?: { x: number; y: number },
       source?: ContextMenuSource,
-      options?: { minWidth: number },
+      options?: ContextMenuShowOptions<T>,
     ) => Promise<T | null>;
     close: () => Promise<void>;
   };

@@ -7,7 +7,7 @@ import { attachSidebarTree } from "../lib/sidebarTree";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   dropThreadContext,
@@ -207,6 +207,7 @@ import {
   joinMenuGroups,
   isThreadTriageAction,
   threadActionRequiresOperate,
+  type DraftActionMenuId,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
@@ -3372,7 +3373,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const taskFolder = draftTaskFolderAtom(session, draftProject);
         const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
         const taskFolderState = taskFolder ? appAtomRegistry.get(taskFolder) : null;
-        const draftPath =
+        let draftPath =
           taskFolder === null
             ? workspacePath
             : taskFolderState?._tag === "Success"
@@ -3380,31 +3381,66 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : taskFolderState?._tag === "Failure"
                 ? workspacePath
                 : undefined;
-        const pathPending =
+        let pathPending =
           taskFolder !== null &&
           taskFolderState?._tag !== "Success" &&
           taskFolderState?._tag !== "Failure";
+        const buildItems = () =>
+          buildDraftActionMenuItems(
+            {
+              hasPath: Boolean(draftPath),
+              hasPathPending: pathPending,
+              hasBranch: Boolean(session.branch),
+              hasProject: projectGroup != null,
+            },
+            messages,
+          );
+        let updateMenu: ((items: readonly ContextMenuItem<DraftActionMenuId>[]) => void) | null =
+          null;
+        let querySettled = taskFolder === null;
         if (taskFolder) {
           void executeAtomQuery(appAtomRegistry, taskFolder, {
             reportFailure: false,
             reportDefect: false,
-          }).finally(() => releaseTaskFolder?.());
+          })
+            .then((result) => {
+              const hadPath = Boolean(draftPath);
+              const wasPending = pathPending;
+              draftPath =
+                result._tag === "Success"
+                  ? (result.value.workingDirectory ?? workspacePath)
+                  : workspacePath;
+              pathPending = false;
+              querySettled = true;
+              if (wasPending || Boolean(draftPath) !== hadPath) {
+                updateMenu?.(buildItems());
+              }
+            })
+            .finally(() => releaseTaskFolder?.());
         }
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
-            buildDraftActionMenuItems(
-              {
-                hasPath: Boolean(draftPath),
-                hasPathPending: pathPending,
-                hasBranch: Boolean(session.branch),
-                hasProject: projectGroup != null,
-              },
-              messages,
-            ),
+            buildItems(),
             position,
             source,
+            pathPending
+              ? {
+                  subscribe: (update) => {
+                    updateMenu = update;
+                    if (querySettled) {
+                      update(buildItems());
+                    }
+                    return () => {
+                      if (updateMenu === update) {
+                        updateMenu = null;
+                      }
+                    };
+                  },
+                }
+              : undefined,
           ),
         );
+        updateMenu = null;
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
           case "project-settings":

@@ -23,14 +23,20 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { dismissContextMenu } from "../contextMenuFallback";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { filesystemEnvironment } from "../state/filesystem";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1875,5 +1881,126 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("sidebar draft context menu", () => {
+  it("enables Copy -> Path while open when the task-folder lookup settles and ignores stale drafts", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => dismissContextMenu(false));
+    const drafts = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(drafts, true));
+
+    const storefront = {
+      ...project("storefront"),
+      workspaceRoot: "/projects/demo-repo/apps/storefront",
+      repositoryIdentity: {
+        canonicalKey: "github.com/example-org/demo-repo",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://github.com/example-org/demo-repo.git",
+        },
+        provider: SourceControlProviderKind.make("github"),
+        owner: "example-org",
+        name: "demo-repo",
+        displayName: "example-org/demo-repo",
+        rootPath: "/projects/demo-repo",
+      },
+    };
+    vi.mocked(useProjects).mockReturnValue([storefront]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => vi.mocked(useProjects).mockRestore());
+    stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+    stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+
+    const draftA = DraftId.make("draft-a");
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(storefront.environmentId, storefront.id),
+      draftA,
+      {
+        threadId: ThreadId.make("draft-thread-a"),
+        worktreePath: "/worktrees/feat-a",
+        branch: "feat/a",
+      },
+    );
+    drafts.setPrompt(draftA, "First draft");
+
+    const draftB = DraftId.make("draft-b");
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(storefront.environmentId, storefront.id),
+      draftB,
+      {
+        threadId: ThreadId.make("draft-thread-b"),
+        worktreePath: "/worktrees/feat-b",
+        branch: "feat/b",
+      },
+    );
+    drafts.setPrompt(draftB, "Second draft");
+
+    const resolvers = new Map<string, (workingDirectory: string) => void>();
+    const atoms = new Map<string, ReturnType<typeof filesystemEnvironment.taskFolder>>();
+    stack.use(
+      vi.spyOn(filesystemEnvironment, "taskFolder").mockImplementation(({ input }) => {
+        let atom = atoms.get(input.worktreePath);
+        if (!atom) {
+          atom = Atom.make(
+            Effect.callback<{ taskFolder: null; workingDirectory: string }>((resume) => {
+              resolvers.set(input.worktreePath, (workingDirectory) =>
+                resume(Effect.succeed({ taskFolder: null, workingDirectory })),
+              );
+            }),
+          ) as unknown as ReturnType<typeof filesystemEnvironment.taskFolder>;
+          atoms.set(input.worktreePath, atom);
+        }
+        return atom;
+      }),
+    );
+
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    stack.use(writeText);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const findMenuButton = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu="true"] button')].find(
+        (button) => button.textContent?.trim() === label,
+      );
+
+    // Open draft A's menu while pending, then switch to draft B before draft A settles.
+    const rowA = screen.getByText("First draft").element();
+    rowA.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    await expect.poll(() => findMenuButton("Copy")).toBeDefined();
+
+    const rowB = screen.getByText("Second draft").element();
+    rowB.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 60, clientY: 60 }));
+    await expect.poll(() => resolvers.has("/worktrees/feat-b")).toBe(true);
+
+    // Open the Copy submenu on draft B while Path is still pending.
+    findMenuButton("Copy")!.click();
+    await expect.poll(() => findMenuButton("Path")?.disabled).toBe(true);
+    expect(findMenuButton("Branch")?.disabled).toBe(false);
+
+    // Settling draft A must not enable or mutate draft B's open menu.
+    resolvers.get("/worktrees/feat-a")?.("/worktrees/feat-a/apps/storefront");
+    await executeAtomQuery(appAtomRegistry, atoms.get("/worktrees/feat-a")!, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+    expect(findMenuButton("Path")?.disabled).toBe(true);
+
+    // Settling draft B enables Path in the already-open submenu and copies draft B's path on click.
+    resolvers.get("/worktrees/feat-b")?.("/worktrees/feat-b/apps/storefront");
+    await expect.poll(() => findMenuButton("Path")?.disabled).toBe(false);
+
+    await userEvent.click(findMenuButton("Path")!);
+    await expect
+      .poll(() => writeText.mock.calls.at(-1)?.[0])
+      .toBe("/worktrees/feat-b/apps/storefront");
   });
 });

@@ -1,4 +1,8 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import type {
+  ContextMenuItem,
+  ContextMenuShowOptions,
+  ContextMenuSource,
+} from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
 import { watchBack } from "./components/ui/open-popups";
@@ -287,8 +291,9 @@ export function showContextMenuFallback<T extends string>(
   position?: { x: number; y: number },
   source?: ContextMenuSource,
   m: M = mSource,
-  minWidth?: number,
+  options?: ContextMenuShowOptions<T>,
 ): Promise<T | null> {
+  const minWidth = options?.minWidth;
   dismissContextMenu();
   return new Promise<T | null>((resolve) => {
     // A thread pop-out's chat runs in this page, so the globals name the main window.
@@ -308,9 +313,13 @@ export function showContextMenuFallback<T extends string>(
         ? previouslyFocusedElement
         : null;
     const menuStack: HTMLDivElement[] = [];
+    const menuInnerStack: Array<HTMLDivElement | undefined> = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
+    const submenuItemIdStack: Array<T | undefined> = [];
     const backWatchStack: Array<() => void> = [];
     const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
+    let currentItems: readonly ContextMenuItem<T>[] = items;
+    let unsubscribe: (() => void) | null = null;
     let isDisposed = false;
     let canDismissFromPointer = false;
 
@@ -331,6 +340,8 @@ export function showContextMenuFallback<T extends string>(
         return;
       }
       isDisposed = true;
+      unsubscribe?.();
+      unsubscribe = null;
       for (const stopWatchingBack of backWatchStack) stopWatchingBack();
       stopSafePolygonFromLevel(0);
       if (activeContextMenuDismiss === dismiss) {
@@ -448,6 +459,8 @@ export function showContextMenuFallback<T extends string>(
       }
       while (menuStack.length > level) {
         submenuTriggerStack.pop()?.setAttribute("aria-expanded", "false");
+        submenuItemIdStack.pop();
+        menuInnerStack.pop();
         backWatchStack.pop()?.();
         menuStack.pop()?.remove();
       }
@@ -461,36 +474,11 @@ export function showContextMenuFallback<T extends string>(
       } else cleanup(null);
     };
 
-    const openMenu = (
+    const buildMenuInner = (
+      menu: HTMLDivElement,
       entries: readonly ContextMenuItem<T>[],
-      preferredLeft: number,
-      preferredTop: number,
       level: number,
-      parentTrigger?: HTMLButtonElement,
-    ) => {
-      closeMenusFromLevel(level);
-
-      const menu = document.createElement("div");
-      menu.className =
-        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
-      menu.style.cssText =
-        "position:fixed;z-index:10000;min-width:8rem;max-width:min(24rem, calc(100vw - 0.5rem));overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
-      if (level === 0 && minWidth !== undefined) {
-        menu.style.minWidth = `min(${minWidth}px, calc(100vw - 0.5rem))`;
-      }
-      menu.style.left = `${preferredLeft}px`;
-      menu.style.top = `${preferredTop}px`;
-      menu.dataset.level = String(level);
-      menu.dataset.contextMenu = "true";
-      menu.setAttribute("role", "menu");
-      menu.setAttribute(
-        "aria-label",
-        parentTrigger?.textContent ??
-          menuButton?.getAttribute("aria-label") ??
-          m(msg("Context menu")),
-      );
-      menu.tabIndex = -1;
-
+    ): HTMLDivElement => {
       const inner = document.createElement("div");
       inner.className = "min-w-0 max-w-sm overflow-y-auto overflow-x-hidden p-1";
       inner.style.cssText =
@@ -521,6 +509,7 @@ export function showContextMenuFallback<T extends string>(
 
         const button = document.createElement("button");
         button.type = "button";
+        button.dataset.contextMenuItemId = item.id;
         const isDisabled = item.disabled === true;
         button.disabled = isDisabled;
         button.tabIndex = -1;
@@ -624,7 +613,7 @@ export function showContextMenuFallback<T extends string>(
               const rect = button.getBoundingClientRect();
               const nextLeft = rect.right + 4;
               const nextTop = rect.top;
-              openMenu(item.children!, nextLeft, nextTop, level + 1, button);
+              openMenu(item.children!, nextLeft, nextTop, level + 1, button, item.id);
               button.setAttribute("aria-expanded", "true");
             }
 
@@ -753,6 +742,41 @@ export function showContextMenuFallback<T extends string>(
         inner.appendChild(button);
       }
 
+      return inner;
+    };
+
+    const openMenu = (
+      entries: readonly ContextMenuItem<T>[],
+      preferredLeft: number,
+      preferredTop: number,
+      level: number,
+      parentTrigger?: HTMLButtonElement,
+      parentItemId?: T,
+    ) => {
+      closeMenusFromLevel(level);
+
+      const menu = document.createElement("div");
+      menu.className =
+        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
+      menu.style.cssText =
+        "position:fixed;z-index:10000;min-width:8rem;max-width:min(24rem, calc(100vw - 0.5rem));overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
+      if (level === 0 && minWidth !== undefined) {
+        menu.style.minWidth = `min(${minWidth}px, calc(100vw - 0.5rem))`;
+      }
+      menu.style.left = `${preferredLeft}px`;
+      menu.style.top = `${preferredTop}px`;
+      menu.dataset.level = String(level);
+      menu.dataset.contextMenu = "true";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute(
+        "aria-label",
+        parentTrigger?.textContent ??
+          menuButton?.getAttribute("aria-label") ??
+          m(msg("Context menu")),
+      );
+      menu.tabIndex = -1;
+
+      const inner = buildMenuInner(menu, entries, level);
       menu.appendChild(inner);
 
       menu.addEventListener("mouseenter", () => {
@@ -776,28 +800,110 @@ export function showContextMenuFallback<T extends string>(
 
       ownerDocument.body.appendChild(menu);
       menuStack[level] = menu;
+      menuInnerStack[level] = inner;
       submenuTriggerStack[level] = parentTrigger;
+      submenuItemIdStack[level] = parentItemId;
       backWatchStack[level] = watchBack(() => closeMenu(level));
 
       requestAnimationFrame(() => {
-        if (!parentTrigger) {
+        if (isDisposed || menuStack[level] !== menu) {
+          return;
+        }
+        const trigger = submenuTriggerStack[level];
+        if (!trigger) {
           clampMenuPosition(menu, preferredLeft, preferredTop, view);
           return;
         }
         // A fixed menu near the right edge shrinks to the space left; measure its real width.
         menu.style.width = "max-content";
         const { width } = menu.getBoundingClientRect();
-        const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
+        const roomLeft = trigger.getBoundingClientRect().left - 4;
         const roomRight = view.innerWidth - preferredLeft;
         const flipLeft = width > roomRight && roomLeft > roomRight;
         clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop, view);
       });
     };
 
+    const updateItems = (nextItems: readonly ContextMenuItem<T>[]) => {
+      if (isDisposed) {
+        return;
+      }
+      currentItems = nextItems;
+      if (menuStack.length === 0) {
+        return;
+      }
+      stopSafePolygonFromLevel(0);
+      const activeElement = ownerDocument.activeElement;
+      const focusedLevel = menuStack.findIndex((menu) =>
+        isNodeWithinMenuStack(activeElement, [menu]),
+      );
+      const focusedItemId =
+        focusedLevel >= 0 && activeElement !== menuStack[focusedLevel]
+          ? (activeElement as HTMLElement | null)?.dataset?.contextMenuItemId
+          : undefined;
+
+      let entries: readonly ContextMenuItem<T>[] = currentItems;
+      for (let level = 0; level < menuStack.length; level += 1) {
+        const menu = menuStack[level]!;
+        if (level > 0) {
+          const parentItemId = submenuItemIdStack[level];
+          const parentItem = entries.find(
+            (item) => item.header !== true && item.id === parentItemId,
+          );
+          if (
+            !parentItem ||
+            parentItem.disabled === true ||
+            !Array.isArray(parentItem.children) ||
+            parentItem.children.length === 0
+          ) {
+            closeMenusFromLevel(level);
+            break;
+          }
+          entries = parentItem.children;
+          const parentTrigger = [
+            ...menuStack[level - 1]!.querySelectorAll<HTMLButtonElement>("button"),
+          ].find((button) => button.dataset.contextMenuItemId === parentItemId);
+          submenuTriggerStack[level] = parentTrigger;
+          parentTrigger?.setAttribute("aria-expanded", "true");
+          if (parentTrigger?.textContent) {
+            menu.setAttribute("aria-label", parentTrigger.textContent);
+          }
+        }
+        if (focusedLevel === level) {
+          menu.focus({ preventScroll: true });
+        }
+        const nextInner = buildMenuInner(menu, entries, level);
+        menuInnerStack[level]?.remove();
+        menu.appendChild(nextInner);
+        menuInnerStack[level] = nextInner;
+        clampMenuPosition(
+          menu,
+          Number.parseFloat(menu.style.left) || 0,
+          Number.parseFloat(menu.style.top) || 0,
+          view,
+        );
+        if (focusedLevel === level && focusedItemId !== undefined) {
+          const focusedButton = [...nextInner.querySelectorAll<HTMLButtonElement>("button")].find(
+            (button) => button.dataset.contextMenuItemId === focusedItemId && !button.disabled,
+          );
+          focusedButton?.focus({ preventScroll: true });
+        }
+      }
+    };
+
+    const maybeUnsubscribe = options?.subscribe?.(updateItems);
+    if (typeof maybeUnsubscribe === "function") {
+      if (isDisposed) {
+        maybeUnsubscribe();
+      } else {
+        unsubscribe = maybeUnsubscribe;
+      }
+    }
+
     ownerDocument.addEventListener("keydown", onKeyDown, true);
     ownerDocument.addEventListener("pointerdown", onPointerDown, true);
     ownerDocument.addEventListener("contextmenu", onContextMenu, true);
-    openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
+    openMenu(currentItems, position?.x ?? 0, position?.y ?? 0, 0);
     menuButton?.setAttribute("aria-expanded", "true");
     activeContextMenuDismiss = dismiss;
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.

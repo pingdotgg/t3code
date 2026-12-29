@@ -79,3 +79,59 @@ it("activates the focused action with Space or Enter", async () => {
   press("Enter");
   await expect(third).resolves.toBe("rename");
 });
+
+it("updates an open submenu in place, preserves sibling focus, and unsubscribes on close", async () => {
+  using _fixture = setup();
+  let pushItems: ((next: typeof items) => void) | null = null;
+  let unsubscribed = false;
+
+  const pendingItems = [
+    {
+      id: "copy",
+      label: "Copy",
+      children: [
+        { id: "path", label: "Path", disabled: true },
+        { id: "branch", label: "Branch" },
+      ],
+    },
+  ];
+  const resolvedItems = [
+    {
+      id: "copy",
+      label: "Copy",
+      children: [
+        { id: "path", label: "Path" },
+        { id: "branch", label: "Branch" },
+      ],
+    },
+  ];
+
+  const result = showContextMenuFallback(pendingItems, undefined, "keyboard", undefined, {
+    subscribe: (update) => {
+      pushItems = update;
+      return () => {
+        unsubscribed = true;
+      };
+    },
+  });
+
+  press("ArrowRight");
+  expect(label()).toBe("Branch");
+  const disabledPath = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Path",
+  );
+  expect(disabledPath?.disabled).toBe(true);
+
+  pushItems!(resolvedItems);
+  expect(label()).toBe("Branch");
+  const enabledPath = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "Path",
+  );
+  expect(enabledPath?.disabled).toBe(false);
+
+  press("ArrowUp");
+  expect(label()).toBe("Path");
+  press("Enter");
+  await expect(result).resolves.toBe("path");
+  expect(unsubscribed).toBe(true);
+});

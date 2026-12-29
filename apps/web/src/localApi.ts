@@ -1,6 +1,7 @@
 import type {
   ConfirmDialogOptions,
   ContextMenuItem,
+  ContextMenuShowOptions,
   ContextMenuSource,
   LocalApi,
 } from "@t3tools/contracts/ipc";
@@ -63,10 +64,10 @@ export function createLocalApi(): LocalApi {
         items: readonly ContextMenuItem<T>[],
         position?: { x: number; y: number },
         source?: ContextMenuSource,
-        options?: { minWidth: number },
+        options?: ContextMenuShowOptions<T>,
       ): Promise<T | null> => {
         const m = await getMessages();
-        return showContextMenuFallback(items, position, source, m, options?.minWidth);
+        return showContextMenuFallback(items, position, source, m, options);
       },
       close: async () => {
         dismissContextMenu();
