@@ -1,5 +1,6 @@
 import { act, render, type Screen } from "../../test/render";
-import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -105,6 +106,32 @@ describe("project action editor keybinding capture", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("project action editor icon picker", () => {
+  it("marks only the selected icon as pressed", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    const trigger = page.getByRole("button", { name: "Choose icon" });
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Play", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "Build", exact: true }).click();
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Play", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
   });
 });
 

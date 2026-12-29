@@ -6,12 +6,12 @@ import type { BulkThreadActionsPlan } from "@t3tools/client-runtime/state/thread
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { Platform } from "nitro-ui-core";
 import { Application, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
@@ -45,8 +45,8 @@ export function ThreadListSelectionBar(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
-  const bottomOffset = Platform.OS === "android" ? insets.bottom + 88 : insets.bottom + 12;
+  const insets = useSafeArea("left", "right");
+  const bottomOffset = useFloatingBottom(12);
   const clearance = bottomOffset + SELECTION_BAR_HEIGHT;
   const { onClearanceChange, onSnooze } = props;
   const onSnoozeRef = useRef(onSnooze);

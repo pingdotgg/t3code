@@ -1,8 +1,5 @@
-import {
-  CustomModelSetting,
-  makeBinaryPathSetting,
-  makeProviderSettingsSchema,
-} from "@t3tools/contracts";
+import { CustomModelSetting } from "@t3tools/contracts/model";
+import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -15,8 +12,8 @@ export const KiroSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("kiro-cli").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the Kiro CLI binary.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "kiro-cli", clearWhenEmpty: "omit" },
       }),
     ),

@@ -20,6 +20,22 @@ function press(...inputs: ReturnType<typeof key>[]) {
 }
 
 describe("makeAltMenuTap", () => {
+  it("treats a key still repeating after refocus as part of the chord", () => {
+    const open = vi.fn();
+    const tap = makeAltMenuTap(open);
+    tap.onKey(key("keyDown", "f", "KeyF"));
+    tap.reset();
+    tap.onKey(key("keyDown", "f", "KeyF", true));
+    tap.onKey(key("keyDown", "Alt", "AltLeft"));
+    tap.onKey(key("keyUp", "Alt", "AltLeft"));
+    expect(open).not.toHaveBeenCalled();
+
+    tap.onKey(key("keyUp", "f", "KeyF"));
+    tap.onKey(key("keyDown", "Alt", "AltLeft"));
+    tap.onKey(key("keyUp", "Alt", "AltLeft"));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it("opens the menu on a lone Alt tap, even after auto-repeat", () => {
     const open = press(
       key("keyDown", "Alt", "AltLeft"),

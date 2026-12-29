@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
   type RelayAgentActivityState,
@@ -195,13 +195,14 @@ export const reap = (
           }
           result = yield* Fiber.join(fiber);
         }
-        state.lastSweep = result;
-        if (expected !== undefined && !Match.partial(expected, result)) {
+        const released = yield* state.ctx.drainTunnelReleaseQueue().pipe(Effect.orDie);
+        state.lastSweep = { ...result, ...released };
+        if (expected !== undefined && !Match.partial(expected, state.lastSweep)) {
           return yield* Runner.failStep({
             label: "reaper sweep",
             message: "reaper sweep result did not match",
             expected: Match.summarize(expected),
-            actual: Match.summarize(result),
+            actual: Match.summarize(state.lastSweep),
           });
         }
       }),
@@ -355,6 +356,7 @@ export const User = {
     options?: {
       readonly signer?: Runner.HostRef;
       readonly tamperEnvironmentId?: string;
+      readonly hostClockOffsetSeconds?: number;
       readonly challenge?: string;
       readonly jti?: string;
       readonly notificationsEnabled?: boolean;
@@ -367,6 +369,7 @@ export const User = {
         readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
       };
       readonly registerResponder?: boolean;
+      readonly renewOnly?: boolean;
     },
   ): Runner.StoryStep =>
     step("user", `${user.userId} completes link for ${host.id}`, (state) =>
@@ -379,7 +382,7 @@ export const User = {
             message: "no link challenge available; call User.startLink first",
           });
         }
-        const now = yield* state.nowSeconds;
+        const now = (yield* state.nowSeconds) + (options?.hostClockOffsetSeconds ?? 0);
         let proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
@@ -413,6 +416,7 @@ export const User = {
             notificationsEnabled: options?.notificationsEnabled ?? true,
             liveActivitiesEnabled: options?.liveActivitiesEnabled ?? true,
             managedTunnelsEnabled: options?.managedTunnelsEnabled ?? true,
+            ...(options?.renewOnly === undefined ? {} : { renewOnly: options.renewOnly }),
           }),
         });
         if (res.status === 200) {
@@ -443,11 +447,16 @@ export const User = {
     ok(),
   ],
 
-  unlink: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
+  unlink: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly linkedAt: () => string },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} unlinks ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}`, {
+        const query = options ? `?linkedAt=${encodeURIComponent(options.linkedAt())}` : "";
+        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}${query}`, {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),
@@ -548,13 +557,18 @@ export const User = {
   connect: (
     user: Runner.UserRef,
     host: Runner.HostRef,
-    options?: { readonly dpop?: Runner.DpopRef },
+    options?: {
+      readonly dpop?: Runner.DpopRef;
+      readonly jti?: string;
+      readonly replayLast?: boolean;
+    },
   ): Runner.StoryStep =>
     step("user", `${user.userId} connects to ${host.id}`, (state) =>
       Effect.gen(function* () {
         const dpopRef = options?.dpop ?? DEFAULT_DPOP;
         const session = state.ensureDpop(dpopRef);
         yield* state.dpopHttp(user, dpopRef, "POST", `/v1/environments/${host.id}/connect`, {
+          ...options,
           body: { clientProofKeyThumbprint: session.key.thumbprint },
         });
       }),
@@ -836,6 +850,7 @@ export const Host = {
     options?: {
       readonly cloudUser?: Runner.UserRef;
       readonly origin?: RelayManagedEndpointOrigin;
+      readonly dnsMissing?: boolean;
     },
   ): Runner.StoryStep =>
     step("host", `${host.id} recovers managed tunnel`, (state) =>
@@ -851,6 +866,7 @@ export const Host = {
           nowSeconds: now,
           action: "recover",
           origin,
+          ...(options?.dnsMissing === undefined ? {} : { dnsMissing: options.dnsMissing }),
         });
         const res = yield* state.http("POST", `/v1/environments/${host.id}/tunnel`, {
           headers: {
@@ -880,51 +896,72 @@ export const Host = {
     options?: Partial<RelayAgentActivityState> & {
       readonly overrideBodyState?: RelayAgentActivityState;
       readonly jti?: string;
+      /** Publishes `null`, which removes the thread. */
+      readonly removed?: boolean;
+      /** How far the host's clock is from the relay's when it signs. */
+      readonly clockOffsetSeconds?: number;
+      /** Keeps this request under a name for `replayActivity`. */
+      readonly captureAs?: string;
     },
   ): Runner.StoryStep =>
     step(
       "host",
-      `${host.id} publishes ${options?.phase ?? "running"} activity on ${threadId}`,
+      `${host.id} publishes ${options?.removed ? "removed" : (options?.phase ?? "running")} activity on ${threadId}`,
       (state) =>
         Effect.gen(function* () {
           const hostIdentity = state.ensureHost(host);
           const linked = state.getLinkedHost(host);
           const nowMs = yield* Clock.currentTimeMillis;
           const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-          const { overrideBodyState, jti, ...stateOverrides } = options ?? {};
-          const activity = Crypto.makeActivityState(host.id, threadId, {
-            updatedAt: nowIso,
-            ...stateOverrides,
-          });
+          const {
+            overrideBodyState,
+            jti,
+            removed,
+            clockOffsetSeconds,
+            captureAs,
+            ...stateOverrides
+          } = options ?? {};
+          const activity = removed
+            ? null
+            : Crypto.makeActivityState(host.id, threadId, {
+                updatedAt: nowIso,
+                ...stateOverrides,
+              });
           const proof = yield* Crypto.signActivityPublishProof({
             host: hostIdentity,
             threadId,
             state: activity,
-            nowSeconds: Math.floor(nowMs / 1_000),
+            nowSeconds: Math.floor(nowMs / 1_000) + (clockOffsetSeconds ?? 0),
             ...(jti === undefined ? {} : { jti }),
           });
-          yield* state.http(
-            "POST",
-            `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
-            {
-              headers: {
-                authorization: `Bearer ${linked.environmentCredential}`,
-                "content-type": "application/json",
-              },
-              body: encodeJson({
-                state: overrideBodyState ?? activity,
-                proof,
-              }),
+          const request = {
+            url: `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
+            headers: {
+              authorization: `Bearer ${linked.environmentCredential}`,
+              "content-type": "application/json",
             },
-          );
+            body: encodeJson({ state: overrideBodyState ?? activity, proof }),
+          };
+          if (captureAs !== undefined) state.capturedPublishes.set(captureAs, request);
+          yield* state.http("POST", request.url, request);
         }),
     ),
+
+  /** Sends a request captured by `publishActivity` again, byte for byte. */
+  replayActivity: (name: string): Runner.StoryStep =>
+    step("host", `replays captured publish "${name}"`, (state) => {
+      const request = state.capturedPublishes.get(name);
+      return request === undefined
+        ? Effect.die(new Error(`No captured publish "${name}"`))
+        : state.http("POST", request.url, request).pipe(Effect.asVoid);
+    }),
 
   requestEnrollment: (
     host: Runner.HostRef,
     options?: {
       readonly address?: string;
       readonly ip?: string;
+      readonly hostName?: string;
       readonly rawProof?: string;
     },
   ): Runner.StoryStep =>
@@ -941,6 +978,7 @@ export const Host = {
               host: hostIdentity,
               nowSeconds: now,
               address: options?.address ?? "Owner@Example.Test",
+              ...(options?.hostName !== undefined ? { hostName: options.hostName } : {}),
             }));
           const res = yield* state.http("POST", "/v1/host-requests", {
             headers: {

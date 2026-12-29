@@ -1,4 +1,5 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
   RelayAccessTokenType,
   RelayMobileClientId,
@@ -35,6 +36,7 @@ const readFetchBody = (body: BodyInit | null | undefined): string | null => {
 export const TEST_RELAY_URL = "https://relay.example.test";
 
 export interface RecordedDpopProof {
+  readonly proof: string;
   readonly method: string;
   readonly url: string;
   readonly accessToken: string | undefined;
@@ -53,12 +55,14 @@ export const makeFakeDpopSigner = (thumbprint = "thumbprint-1"): FakeDpopSigner 
     thumbprint: Effect.succeed(thumbprint),
     createProof: (input) =>
       Effect.sync(() => {
+        const proof = `dpop-proof-${++counter}:${input.method}:${new URL(input.url).pathname}`;
         proofs.push({
+          proof,
           method: input.method,
           url: input.url,
           accessToken: input.accessToken,
         });
-        return `dpop-proof-${++counter}:${input.method}:${new URL(input.url).pathname}`;
+        return proof;
       }),
   });
   return {
@@ -92,6 +96,7 @@ export interface FakeRelay {
   readonly relayUrl: string;
   readonly origin: string;
   readonly environments: Map<EnvironmentId, LinkedRelayEnvironment>;
+  readonly bootstrapCredentials: Array<string>;
   readonly connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }>;
   readonly listCalls: Array<{ readonly atMillis: number }>;
   readonly statusCalls: Array<{ readonly environmentId: EnvironmentId }>;
@@ -107,8 +112,8 @@ export interface FakeRelay {
     },
   ) => LinkedRelayEnvironment;
   unlinkHost: (environmentId: EnvironmentId) => void;
-  /** Set a global gate/fault on `/v1/environments` list requests. */
-  setListGate: (gate: Deferred.Deferred<void> | null) => void;
+  /** Answers list requests with a server error while true. */
+  listFails: boolean;
   handleFetch: (url: URL, init: RequestInit) => Promise<Response>;
   readonly layerClient: Layer.Layer<
     ManagedRelay.ManagedRelayClient,
@@ -166,8 +171,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const listCalls: Array<{ readonly atMillis: number }> = [];
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
   let tokenSeq = 0;
-  let credentialSeq = 0;
-  let listGate: Deferred.Deferred<void> | null = null;
+  const bootstrapCredentials: Array<string> = [];
 
   const linkHost: FakeRelay["linkHost"] = (host, options) => {
     const httpBaseUrl = options?.httpBaseUrl ?? host.httpBaseUrl;
@@ -223,9 +227,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
 
       if (url.pathname === "/v1/environments") {
         listCalls.push({ atMillis: now });
-        if (listGate !== null) {
-          yield* Deferred.await(listGate);
-        }
+        if (relay.listFails) return new Response("Unavailable", { status: 503 });
         const records: Array<RelayClientEnvironmentRecord> = Array.from(environments.values()).map(
           (env) => ({
             environmentId: env.environmentId,
@@ -312,9 +314,10 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         const response: RelayEnvironmentConnectResponse = {
           environmentId: env.connectEnvironmentIdOverride ?? env.environmentId,
           endpoint: env.endpoint,
-          credential: `relay-bootstrap-${++credentialSeq}`,
+          credential: `relay-bootstrap-${bootstrapCredentials.length + 1}`,
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 300_000)),
         };
+        bootstrapCredentials.push(response.credential);
         return Response.json(response);
       }
 
@@ -329,15 +332,14 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     origin,
     environments,
     connectCalls,
+    bootstrapCredentials,
     listCalls,
     statusCalls,
     linkHost,
     unlinkHost: (environmentId) => {
       environments.delete(environmentId);
     },
-    setListGate: (gate) => {
-      listGate = gate;
-    },
+    listFails: false,
     handleFetch,
     layerClient: ManagedRelay.layer({
       relayUrl,
