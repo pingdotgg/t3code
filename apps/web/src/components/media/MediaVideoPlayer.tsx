@@ -7,6 +7,7 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import { focusFullscreenVideo } from "../../lib/videoFullscreenFocus";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -91,6 +92,10 @@ export function MediaVideoPlayer({
         ("webkitDisplayingFullscreen" in video && video.webkitDisplayingFullscreen === true);
       if (document.hidden && !shownOutsidePage) video.pause();
     };
+    const onFullscreenChange = () => {
+      pauseWhenHidden();
+      focusFullscreenVideo(video);
+    };
     // Chromium's "Back to tab" leaves picture-in-picture just before the tab counts as visible.
     let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     const pauseIfStillHidden = () => {
@@ -98,12 +103,12 @@ export function MediaVideoPlayer({
       leaveTimer = setTimeout(pauseWhenHidden, 500);
     };
     document.addEventListener("visibilitychange", pauseWhenHidden);
-    document.addEventListener("fullscreenchange", pauseWhenHidden);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
     video.addEventListener("leavepictureinpicture", pauseIfStillHidden);
     return () => {
       document.removeEventListener("visibilitychange", pauseWhenHidden);
-      document.removeEventListener("fullscreenchange", pauseWhenHidden);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
       video.removeEventListener("leavepictureinpicture", pauseIfStillHidden);
       clearTimeout(leaveTimer);

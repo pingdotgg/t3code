@@ -9,6 +9,15 @@ import * as DateTime from "effect/DateTime";
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
 
+  const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0]) =>
+    Story.emit(
+      Provider.userInputRequest(thread, {
+        id: "question",
+        responseMode: "message",
+        questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
+      }),
+    );
+
   const caller = Thread.ref("launcher");
   const launchNotice = (outcome: "completed" | "failed" | "cancelled") =>
     Thread.queue(caller, `launch ${outcome}`, {
@@ -150,6 +159,34 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect("[PR #67574] queues an answer to an async question while Stop is in flight", () => {
+    const stopping = Thread.ref("answer-question-stopping");
+    const held = Thread.ref("answer-question-held");
+    return story(
+      Story.runningTurn(stopping, "first"),
+      askQuestion(stopping),
+      Story.when(Thread.stop(stopping)),
+      Story.call(Provider.interruptTurn, { threadId: stopping }),
+      Story.when(Thread.respond(stopping, "question", { answers: { q: "Yes" } })),
+      Story.runs(stopping, ["running", "queued"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(stopping)),
+      Story.turnStarts(stopping, /Continue\?\nYes/),
+      Story.runs(stopping, ["interrupted", "running"]),
+
+      Story.runningTurn(held, "first"),
+      askQuestion(held),
+      Story.when(Thread.queue(held, "already queued")),
+      Story.when(Thread.stop(held)),
+      Story.call(Provider.interruptTurn, { threadId: held }),
+      Story.when(Thread.respond(held, "question", { answers: { q: "Yes" } })),
+      Story.runs(held, ["running", "queued:held", "queued:held"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(held)),
+      Story.runs(held, ["interrupted", "queued:held", "queued:held"]),
+    );
+  });
 
   it.effect("a failed run's unanswered steer does not block the next send", () => {
     const t1 = Thread.ref("failed-with-unanswered-steer");
@@ -713,6 +750,40 @@ describe("Spec: Thread Stop & Held Queues", () => {
           }),
       ),
 
+      Story.runs(t1, ["interrupted"]),
+    );
+  });
+
+  it.effect("keeps interrupting a turn that starts after Stop until it ends", () => {
+    const t1 = Thread.ref("stop-late-turn-refused");
+    const refused = Story.fail(
+      Provider.interruptTurn,
+      (call) =>
+        new ProviderAdapter.ProviderAdapterInterruptError({
+          driver: call.driver,
+          providerThreadId: call.providerThreadId,
+          providerTurnId: call.providerTurnId,
+          cause: "Provider is busy.",
+        }),
+    );
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "work")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "work" }),
+      Story.succeed(Provider.startTurn),
+      Story.when(Thread.stop(t1)),
+      Story.runs(t1, ["interrupted"]),
+
+      Story.emit(Provider.noWait(Provider.turnRunning(t1))),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      refused,
+      Story.advance("15 seconds"),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      refused,
+
+      // A turn that ends by itself is not asked again; an extra call fails the story.
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.advance("15 seconds"),
       Story.runs(t1, ["interrupted"]),
     );
   });

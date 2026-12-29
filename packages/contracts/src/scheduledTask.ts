@@ -26,6 +26,11 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 
+/** Older tasks can store intervals shorter than the scheduler allows. */
+export function scheduledTaskEffectiveIntervalMs(everyMs: number): number {
+  return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+}
+
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
 const ScheduledTaskIntervalSchedule = Schema.Struct({

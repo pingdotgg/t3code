@@ -441,6 +441,18 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ).toBe(true);
 
+        const beforeProgress = threadRecordReads.length;
+        const progress = yield* invoke("t3_thread_read", {
+          threadId: delegated.childThreadId,
+          limit: 1,
+        });
+        const progressPage = yield* decodeThreadRead(progress.structuredContent);
+        expect(progressPage.items.map((item) => item.runId)).toEqual([runningFollowup.runId]);
+        expect(
+          threadRecordReads
+            .slice(beforeProgress)
+            .some(({ fields }) => fields.includes("turnItems")),
+        ).toBe(false);
         const recordReadCountBefore = threadRecordReads.length;
         const pendingStatusCall = yield* invoke("task_status", {
           taskId: delegated.taskId,

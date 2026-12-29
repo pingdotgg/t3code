@@ -355,7 +355,9 @@ export const make = Effect.gen(function* () {
                   ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
                   : cause._tag === "VcsProcessExitError" && cause.failureKind === "authentication"
                     ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
-                    : "Forgejo CLI command failed.",
+                    : cause._tag === "VcsProcessTimeoutError"
+                      ? `Forgejo CLI command timed out after ${cause.timeoutMs}ms.`
+                      : "Forgejo CLI command failed.",
             }),
         ),
       );

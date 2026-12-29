@@ -2665,6 +2665,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const toolCallId = recordString(delta, "id");
               const toolName = recordString(delta, "toolName");
               if (!toolCallId || !toolName || toolName === "subagent") return;
+              // The tool row is published at once, so text still held for its flush would land below it.
+              for (let index = 0; index < contentIndex; index++) {
+                const item = turn.streamItems.get(streamItemId(turn, index));
+                if (item === undefined || item.completed || item.published) continue;
+                if (item.text.trim().length > 0) yield* emitStreamItem(turn, item, true);
+              }
               turn.streamToolBlocks.set(contentIndex, { toolCallId, toolName, partialJson: "" });
               turn.streamedToolCalls.set(toolCallId, toolName);
               yield* emitToolItem(turn, { toolCallId, toolName, args: {} }, "stream");
@@ -3263,12 +3269,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 );
               pendingWake = null;
               const interrupted = state?.activeTurn?.interrupted === true;
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+              const exitMessage =
+                error?._tag === "PiRpcError" && error.exitHint !== undefined
+                  ? error.exitHint
+                  : "Pi process exited unexpectedly.";
               if (state?.activeTurn != null) {
                 state.activeTurn.failure = interrupted
                   ? null
                   : makeProviderFailure({
                       cause,
-                      message: "Pi process exited unexpectedly.",
+                      message: exitMessage,
                       class: "transport_error",
                     });
                 yield* finalizeTurn(state, false);
@@ -3284,7 +3295,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               } else {
                 yield* updateProviderSession(
                   "error",
-                  interrupted ? "Pi process was stopped." : "Pi process exited unexpectedly.",
+                  interrupted ? "Pi process was stopped." : exitMessage,
                 );
                 yield* Queue.fail(
                   events,

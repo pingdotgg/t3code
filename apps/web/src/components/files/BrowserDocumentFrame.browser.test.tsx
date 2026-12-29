@@ -112,7 +112,7 @@ describe("HtmlRenderDocument", () => {
     await userEvent.keyboard("{Tab}");
     await expect.element(cite).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    expect(onCite).toHaveBeenCalledWith("Revenue");
+    expect(onCite).toHaveBeenCalledWith("Revenue", undefined);
     await expect.element(cite).not.toBeInTheDocument();
 
     await selectRevenue();
