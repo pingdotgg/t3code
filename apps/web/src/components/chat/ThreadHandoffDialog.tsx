@@ -200,7 +200,14 @@ function ThreadHandoffDialog({
                   kind={machines.get(threadRef.environmentId) ?? "server"}
                   className="size-3.5 shrink-0"
                 />
-                <span className="truncate">{gt`Now on ${{ machine: hostLabel }}`}</span>
+                <span className="truncate">
+                  <T>
+                    Now on{" "}
+                    <bdi>
+                      <Var>{hostLabel}</Var>
+                    </bdi>
+                  </T>
+                </span>
               </span>
               <EnvironmentConnectionStatus environmentId={threadRef.environmentId} />
             </div>
@@ -234,29 +241,30 @@ function ThreadHandoffDialog({
               value={chosen?.environmentId ?? ""}
               onValueChange={(value) => setPicked(value as EnvironmentId)}
             >
-              {options.map((option) => {
-                const { movable } = option;
-                return (
-                  <label
-                    key={option.environmentId}
-                    className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground"
-                  >
-                    <Radio className="mt-0.5" value={option.environmentId} disabled={!movable} />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                        <EnvironmentMachineIcon
-                          kind={machines.get(option.environmentId) ?? "server"}
-                          className="size-3.5 shrink-0"
-                        />
-                        <span className="truncate">
-                          <Var>{option.label}</Var>
-                        </span>
+              {options.map((option) => (
+                <label
+                  key={option.environmentId}
+                  className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground"
+                >
+                  <Radio
+                    className="mt-0.5"
+                    value={option.environmentId}
+                    disabled={!option.movable}
+                  />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                      <EnvironmentMachineIcon
+                        kind={machines.get(option.environmentId) ?? "server"}
+                        className="size-3.5 shrink-0"
+                      />
+                      <span className="truncate">
+                        <Var>{option.label}</Var>
                       </span>
-                      <ConnectionSummaryLine {...option.status} />
                     </span>
-                  </label>
-                );
-              })}
+                    <ConnectionSummaryLine {...option.status} />
+                  </span>
+                </label>
+              ))}
             </RadioGroup>
           )}
           {project.picker}

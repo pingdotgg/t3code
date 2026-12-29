@@ -1,6 +1,7 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { withoutPastedSecretFiles } from "@t3tools/client-runtime/secret-request";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
   type AttachmentAddition,
@@ -2011,7 +2012,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
     if (!source) return current;
     const moved = withComposerDraft(current, to, {
       ...destination,
-      text: source.text,
+      text: withoutPastedSecretFiles(source.text),
       attachments: source.attachments,
       ...(source.context === undefined ? {} : { context: source.context }),
     });

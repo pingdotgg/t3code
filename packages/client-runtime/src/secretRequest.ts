@@ -656,6 +656,10 @@ export function pastedSecretReferenceFiles(text: string) {
   }));
 }
 
+/** Draft text for another machine: a saved key keeps its name, since its file is not there. */
+export const withoutPastedSecretFiles = (text: string) =>
+  text.replace(PASTED_SECRET_REFERENCE_FILE, "$1");
+
 /** A protected paste points to a file that stays on the source machine. */
 export function machineSwitchDraftBlocker(text: string, resolve: M): string | null {
   return pastedSecretReferenceFiles(text).length > 0

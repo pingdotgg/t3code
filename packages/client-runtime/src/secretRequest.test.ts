@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   machineSwitchDraftBlocker,
   pastedSecretReference,
+  withoutPastedSecretFiles,
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
@@ -426,5 +427,6 @@ it("keeps saved key references on their machine without blocking ordinary drafts
   for (const dir of ["/home/test/secrets/files/", "C:\\test\\secrets\\files\\"]) {
     const reference = pastedSecretReference("TEST", dir + "0".repeat(32));
     expect(machineSwitchDraftBlocker("Use " + reference, mSource)).toContain("saved key");
+    expect(withoutPastedSecretFiles("Use " + reference)).toBe("Use TEST");
   }
 });

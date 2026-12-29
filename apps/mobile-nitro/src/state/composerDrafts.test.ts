@@ -1,3 +1,4 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import {
   EnvironmentId,
   MessageId,
@@ -319,7 +320,8 @@ it("moves the unsent review note with the draft to the other machine", async () 
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();
   try {
-    setComposerDraftText("env:thread", "Please fix this");
+    const secret = pastedSecretReference("API_KEY", `/home/me/secrets/files/${"0".repeat(32)}`);
+    setComposerDraftText("env:thread", `Please fix this with ${secret}`);
     const target = {
       sectionId: "git:working-tree",
       sectionTitle: "Working tree",
@@ -344,7 +346,7 @@ it("moves the unsent review note with the draft to the other machine", async () 
 
     appAtomRegistry.set(shell, { handoff: { state: "departed", ...to } });
     const text = readComposerDraft("destination:moved").text;
-    expect(text).toBe("Please fix this");
+    expect(text).toBe("Please fix this with API_KEY");
     const message = takeReviewComments(to, text);
     expect(message.context?.records).toEqual([note!.record]);
     expect(message.text).toContain(note!.reference);

@@ -7,6 +7,7 @@ import {
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { withoutPastedSecretFiles } from "@t3tools/client-runtime/secret-request";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -439,6 +440,7 @@ export function installMovedThreadDrafts(): () => void {
       Atom.batch(() => {
         if (source.text !== "" || source.records.length > 0) {
           moveComposerDraft(fromKey, toKey);
+          setComposerDraftText(toKey, withoutPastedSecretFiles(source.text));
         }
         moveDraftAttachments(fromKey, toKey, to.environmentId);
         moveReviewComments(from, to);
