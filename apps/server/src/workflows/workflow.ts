@@ -611,7 +611,9 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     name: `wait/${name}/open`,
     execute: Effect.gen(function* () {
       const timeout =
-        options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
+        options.timeout === undefined
+          ? undefined
+          : durationOf(`${kind}("${name}")'s timeout`, options.timeout);
       const deadline =
         timeout === undefined || !Duration.isFinite(timeout)
           ? null

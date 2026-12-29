@@ -45,6 +45,7 @@ describe("normalizeGitRemoteUrl", () => {
     );
     const hash = normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec#2026.git");
     expect(hash).toBe("code.example.test/team/spec%232026");
+    expect(normalizeGitRemoteUrl("git://code.example.test/team/spec#2026.git")).toBe(hash);
     expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec#2026.git")).toBe(hash);
     expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec%232026.git")).toBe(
       "code.example.test/team/spec%25232026",

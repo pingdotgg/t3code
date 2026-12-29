@@ -142,12 +142,16 @@ export function GroupedSection(props: {
 
 export const GroupedRow = memo(function GroupedRow(props: {
   readonly icon?: string;
+  /** Drawn in the icon column, for marks a symbol can't express. */
+  readonly leading?: ReactNode;
   readonly iconColor?: ColorValue;
   readonly title: string;
   readonly subtitle?: string;
   /** Lines the subtitle may take, 2 by default; 0 shows all of it. */
   readonly subtitleLines?: number;
+  readonly subtitleColor?: ColorValue;
   readonly detail?: string;
+  readonly detailColor?: ColorValue;
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
   readonly accessory?: ReactNode;
@@ -166,6 +170,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
     <>
+      {props.leading}
       {props.icon === undefined ? null : (
         <Icon
           name={props.icon}
@@ -195,8 +200,9 @@ export const GroupedRow = memo(function GroupedRow(props: {
           </Text>
           <Text
             fontSize={size("footnote")}
-            color={theme.muted}
+            color={props.subtitleColor ?? theme.muted}
             numberOfLines={props.subtitleLines ?? 2}
+            ellipsizeMode="tail"
           >
             {props.subtitle}
           </Text>
@@ -205,7 +211,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
       {props.detail === undefined ? null : (
         <Text
           fontSize={size("footnote")}
-          color={theme.muted}
+          color={props.detailColor ?? theme.muted}
           numberOfLines={1}
           ellipsizeMode="tail"
           layout={DETAIL_LAYOUT}
