@@ -18,7 +18,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { useThreadPopoutStore, type ThreadPopout } from "../threadPopoutStore";
+import { useThreadPopoutStore } from "../threadPopoutStore";
 import { isPageInView, subscribePageInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
@@ -122,14 +122,6 @@ function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number
   );
 }
 
-function readViewFlag(view: Window, read: (view: Window) => boolean): boolean {
-  try {
-    return !view.closed && read(view);
-  } catch {
-    return false;
-  }
-}
-
 function createActivityReport(
   environmentId: EnvironmentId,
   lastInteractionAtMs: number,
@@ -150,13 +142,13 @@ function createActivityReport(
       scopes.push(entry.scope);
     }
   }
-  const visible = views.some((view) => readViewFlag(view, isPageInView));
+  const visible = views.some((view) => !view.closed && isPageInView(view));
   return {
     environmentId,
     clientId: getClientId(),
     clientKind: resolveClientKind(),
     visible,
-    focused: views.some((view) => readViewFlag(view, (v) => v.document.hasFocus())),
+    focused: views.some((view) => !view.closed && view.document.hasFocus()),
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
     appState: visible ? "active" : "background",
     scopes,
@@ -259,15 +251,12 @@ export const layer = Layer.effectDiscard(
     const lookupInFlightByEnvironment = new Map<EnvironmentId, PendingStateLookup>();
     const pendingRetryByEnvironment = new Map<EnvironmentId, PendingRetry>();
     const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
-    const popoutCleanups = new Map<Window, () => void>();
-    const hiddenPopouts = new WeakSet<Window>();
+    const views = new Map<Window, () => void>();
     let nextAttemptSeq = 0;
     let disposed = false;
-    let stopWatchingView = () => {};
-    let stopWatchingPopouts = () => {};
 
-    const activeViews = (): ReadonlyArray<Window> => [window, ...popoutCleanups.keys()];
-    const isAnyViewInView = () => activeViews().some((v) => readViewFlag(v, isPageInView));
+    const isAnyViewInView = () =>
+      [...views.keys()].some((view) => !view.closed && isPageInView(view));
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -349,62 +338,41 @@ export const layer = Layer.effectDiscard(
         requestReport();
       }
     };
-    const passiveListenerOptions = { passive: true } as const;
-
-    const attachPopout = (popoutWin: Window): boolean => {
-      const cleanups: Array<() => void> = [];
-      const detach = () => {
-        for (const cleanup of cleanups) {
-          try {
-            cleanup();
-          } catch {}
-        }
+    const watchView = (view: Window) => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      // Distinct callback per view so removing a pop-out never drops main from pageListeners.
+      const stopPageInView = subscribePageInView(() => handleVisibilityChange(), view);
+      view.addEventListener("focus", requestReport, { signal });
+      view.addEventListener("blur", requestReport, { signal });
+      view.addEventListener("pointermove", recordInteraction, { signal });
+      view.addEventListener("keydown", recordInteraction, { signal });
+      view.addEventListener("wheel", recordInteraction, { passive: true, signal });
+      view.addEventListener("touchstart", recordInteraction, { passive: true, signal });
+      return () => {
+        stopPageInView();
+        controller.abort();
       };
-      const listen = (event: string, listener: () => void, options?: AddEventListenerOptions) => {
-        popoutWin.addEventListener(event, listener, options);
-        cleanups.push(() => popoutWin.removeEventListener(event, listener));
-      };
-      try {
-        // Distinct callback per pop-out so unsubscribing never drops main from pageListeners.
-        cleanups.push(subscribePageInView(() => handleVisibilityChange(), popoutWin));
-        listen("focus", requestReport);
-        listen("blur", requestReport);
-        listen("pointermove", recordInteraction);
-        listen("keydown", recordInteraction);
-        listen("wheel", recordInteraction, passiveListenerOptions);
-        listen("touchstart", recordInteraction, passiveListenerOptions);
-        listen("pagehide", () => {
-          hiddenPopouts.add(popoutWin);
-          if (popoutCleanups.delete(popoutWin)) detach();
-          handleVisibilityChange();
-        });
-      } catch {
-        detach();
-        return false;
-      }
-      popoutCleanups.set(popoutWin, detach);
-      return true;
     };
 
-    const syncPopouts = (popouts: ReadonlyArray<ThreadPopout>, notify = true) => {
-      if (disposed) return;
-      const openWindows = new Set<Window>();
-      for (const { window: win } of popouts) {
-        if (win !== window && !hiddenPopouts.has(win) && readViewFlag(win, () => true)) {
-          openWindows.add(win);
-        }
+    const syncViews = () => {
+      const next = new Set<Window>([window]);
+      for (const popout of useThreadPopoutStore.getState().popouts) {
+        if (!popout.window.closed) next.add(popout.window);
       }
       let changed = false;
-      for (const [popoutWin, cleanup] of popoutCleanups) {
-        if (openWindows.has(popoutWin)) continue;
-        popoutCleanups.delete(popoutWin);
-        cleanup();
+      for (const [view, stop] of views) {
+        if (next.has(view)) continue;
+        views.delete(view);
+        stop();
         changed = true;
       }
-      for (const popoutWin of openWindows) {
-        if (!popoutCleanups.has(popoutWin) && attachPopout(popoutWin)) changed = true;
+      for (const view of next) {
+        if (views.has(view)) continue;
+        views.set(view, watchView(view));
+        changed = true;
       }
-      if (changed && notify) handleVisibilityChange();
+      if (changed) handleVisibilityChange();
     };
 
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
@@ -558,12 +526,9 @@ export const layer = Layer.effectDiscard(
           const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
           const observedAtMs = yield* Clock.currentTimeMillis;
           const observedAtNanos = yield* Clock.monotonicTimeNanos;
-          const payload = createActivityReport(
-            environmentId,
-            lastInteractionAtMs,
-            observedAtMs,
-            activeViews(),
-          );
+          const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs, [
+            ...views.keys(),
+          ]);
           if (attemptIsRetry && !payload.visible) {
             return;
           }
@@ -679,18 +644,13 @@ export const layer = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         retainedScopeListeners.add(requestReport);
-        stopWatchingView = subscribePageInView(handleVisibilityChange, window);
-        stopWatchingPopouts = useThreadPopoutStore.subscribe((state) => syncPopouts(state.popouts));
-        syncPopouts(useThreadPopoutStore.getState().popouts, false);
-        window.addEventListener("focus", requestReport);
-        window.addEventListener("blur", requestReport);
+        syncViews();
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
-        window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-        window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        return useThreadPopoutStore.subscribe((state, prev) => {
+          if (state.popouts !== prev.popouts) syncViews();
+        });
       }),
-      () =>
+      (stopWatchingPopouts) =>
         Effect.sync(() => {
           disposed = true;
           cancelAllPendingRetries();
@@ -698,17 +658,10 @@ export const layer = Layer.effectDiscard(
             cancelPendingLookup(environmentId);
           }
           retainedScopeListeners.delete(requestReport);
-          stopWatchingView();
           stopWatchingPopouts();
-          for (const cleanup of popoutCleanups.values()) cleanup();
-          popoutCleanups.clear();
-          window.removeEventListener("focus", requestReport);
-          window.removeEventListener("blur", requestReport);
+          for (const stop of views.values()) stop();
+          views.clear();
           window.removeEventListener("online", handleOnline);
-          window.removeEventListener("pointermove", recordInteraction);
-          window.removeEventListener("keydown", recordInteraction);
-          window.removeEventListener("wheel", recordInteraction);
-          window.removeEventListener("touchstart", recordInteraction);
         }),
     );
 
