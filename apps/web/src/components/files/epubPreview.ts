@@ -1,3 +1,5 @@
+import { resolveEpubLocation } from "@t3tools/client-runtime/preview/epub-location";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
@@ -119,9 +121,9 @@ const formAttrs = [
 ];
 const svgAttrs = (
   "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio transform d points " +
-  "fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
-  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility color font-size " +
-  "font-family font-weight font-style text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
+  "fill fill-rule fill-opacity paint-order stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
+  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility overflow color font-size " +
+  "font-family font-weight font-style font-variant text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
   "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity clip-path " +
   "clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform startOffset " +
   "marker-start marker-mid marker-end markerWidth markerHeight markerUnits refX refY orient " +
@@ -133,7 +135,7 @@ const svgAttrs = (
 const mathAttrs = (
   "display displaystyle mathvariant mathsize mathcolor mathbackground accent accentunder columnalign " +
   "columnlines columnspacing rowalign rowlines rowspacing rowspan columnspan depth height width " +
-  "linethickness lspace rspace stretchy fence separator symmetric minsize maxsize movablelimits " +
+  "linethickness lspace rspace voffset stretchy fence separator symmetric minsize maxsize movablelimits " +
   "notation scriptlevel largeop form open close separators frame longdivstyle position shift length crossout"
 ).split(" ");
 
@@ -403,10 +405,11 @@ function labelText(node: XmlNode): string {
   const parts = node.children.map(navLabelText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
   // an operator it is left out, so $a \, + b$ reads a+b.
+  // A math letter such as 𝑥 is two code units, so read the neighbor as a whole character.
   const after: string[] = [];
   for (let index = parts.length - 1, next = ""; index >= 0; index--) {
     after[index] = next;
-    next = parts[index]!.trimStart().slice(0, 1) || next;
+    next = Array.from(parts[index]!.trimStart().slice(0, 2))[0] || next;
   }
   let before = "";
   parts.forEach((part, index) => {
@@ -418,7 +421,7 @@ function labelText(node: XmlNode): string {
       )
         parts[index] = "";
     }
-    before = part.trimEnd().slice(-1) || before;
+    before = Array.from(part.trimEnd().slice(-2)).at(-1) || before;
   });
   return parts.join("");
 }
@@ -520,6 +523,10 @@ async function readChapter(archive: JSZip, path: string, mime: string): Promise<
   };
 }
 
+const commentRest = /[\s\S]*?\*\//y;
+const doubleQuotedRest = /(?:\\[\s\S]|[^"\\])*"/y;
+const singleQuotedRest = /(?:\\[\s\S]|[^'\\])*'/y;
+
 function cssUnescape(value: string) {
   return value.replace(
     /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/gi,
@@ -560,7 +567,12 @@ function archiveEntryPath(archive: JSZip, base: string, href: string) {
 }
 
 function localPath(archive: JSZip, base: string, href: string) {
-  return archiveEntryPath(archive, base, href.trim());
+  // Nonbreaking spaces can belong to a filename. Only fall back to the
+  // more permissive trim when the literal name is missing.
+  return (
+    archiveEntryPath(archive, base, trimAsciiWhitespace(href)) ??
+    archiveEntryPath(archive, base, href.trim())
+  );
 }
 
 function dimensions(width: number, height: number) {
@@ -630,7 +642,10 @@ export async function openEpub(archive: JSZip) {
   const refs = spine ? find(spine, "itemref") : [];
   if (!refs.length || refs.length > 4096) throw new PreviewError({ code: "epub-chapter-count" });
 
-  const manifest = new Map(find(packageRoot, "item").map((item) => [item.attrs.id, item.attrs]));
+  // The XML parser keeps the whitespace around IDs and references, so both sides are trimmed.
+  const manifest = new Map(
+    find(packageRoot, "item").map((item) => [item.attrs.id?.trim(), item.attrs]),
+  );
   const media = new Map<string, string>();
   const spineSources = new Map<
     string,
@@ -645,7 +660,9 @@ export async function openEpub(archive: JSZip) {
         id &&
         (xhtmlTypes.has(mime) || mime === "image/svg+xml" || Object.values(images).includes(mime))
       ) {
-        const overlay = item["media-overlay"] ? manifest.get(item["media-overlay"]) : undefined;
+        const overlay = item["media-overlay"]
+          ? manifest.get(item["media-overlay"].trim())
+          : undefined;
         const narrationPath =
           overlay?.["media-type"] === "application/smil+xml"
             ? localPath(archive, rootfile, overlay.href ?? "")
@@ -664,7 +681,7 @@ export async function openEpub(archive: JSZip) {
         break;
       }
       visited.add(id);
-      id = manifest.get(id)?.fallback;
+      id = manifest.get(id)?.fallback?.trim();
     }
     for (const id of visited) spineSources.set(id, source);
     return source;
@@ -674,10 +691,11 @@ export async function openEpub(archive: JSZip) {
   );
   const fixed = layout ? text(layout).trim() === "pre-paginated" : false;
   const chapters = refs.flatMap(({ attrs }) => {
-    const source = resolveSpineSource(attrs.idref);
+    const idref = attrs.idref?.trim();
+    const source = resolveSpineSource(idref);
     if (!source) return [];
     const properties = attrs.properties?.split(/\s+/) ?? [];
-    const href = manifest.get(attrs.idref ?? "")?.href;
+    const href = manifest.get(idref ?? "")?.href;
     return [
       {
         ...source,
@@ -703,21 +721,9 @@ export async function openEpub(archive: JSZip) {
       if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
     }
   function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
-    const [path, fragment] = href.trim().split(/#(.*)/s);
-    const samePage = !path || path.startsWith("?");
-    const target = samePage ? base : localPath(archive, base, path);
-    const index =
-      samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
-    if (index === undefined) return;
-    let anchor = fragment;
-    if (anchor) {
-      try {
-        anchor = decodeURIComponent(anchor);
-      } catch {
-        // Some books use unescaped percent signs in IDs.
-      }
-    }
-    return { index, ...(anchor ? { anchor } : {}) };
+    return resolveEpubLocation(base, href, current, chapterIndex, (path) =>
+      archiveEntryPath(archive, base, path),
+    );
   }
 
   const chapterTitles: (string | undefined)[] = Array.from({ length: chapters.length });
@@ -743,7 +749,7 @@ export async function openEpub(archive: JSZip) {
     chapterTitles[location.index] ??= title;
   }
   const nav = [...manifest.values()].find((item) => item.properties?.split(/\s+/).includes("nav"));
-  const ncx = spine?.attrs.toc ? manifest.get(spine.attrs.toc) : undefined;
+  const ncx = spine?.attrs.toc ? manifest.get(spine.attrs.toc.trim()) : undefined;
   for (const item of [nav, ncx]) {
     const path = item && localPath(archive, rootfile, item.href ?? "");
     if (!path) continue;
@@ -989,14 +995,14 @@ export async function openEpub(archive: JSZip) {
       for (const par of find(overlay, "smil:par").slice(0, 4096)) {
         const audio = par.children.find((child) => child.name === "smil:audio");
         const target = par.children.find((child) => child.name === "smil:text")?.attrs.src;
-        const textPath = target?.split("#", 1)[0];
-        if (!textPath || localPath(archive, narrationPath, textPath) !== path || !audio) continue;
+        const location = target && resolve(narrationPath, target);
+        if (!location || chapters[location.index]?.path !== path || !audio) continue;
         const begin = mediaTime(audio.attrs.clipBegin) ?? 0;
         const end = mediaTime(audio.attrs.clipEnd);
         if (end !== undefined && end <= begin) continue;
         const src = await resource(localPath(archive, narrationPath, audio.attrs.src ?? ""));
         if (!src) continue;
-        const anchor = target && resolve(narrationPath, target)?.anchor;
+        const { anchor } = location;
         cues.push({
           src,
           begin,
@@ -1010,10 +1016,23 @@ export async function openEpub(archive: JSZip) {
     async function cssUrls(css: string, base: string) {
       let result = "";
       let end = 0;
-      for (const match of css.matchAll(
-        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi,
-      )) {
-        const raw = match[1] ?? match[2] ?? match[3];
+      // Once a comment or string has no end, no later one of its kind has one either. Searching again
+      // from each opener is quadratic.
+      const unclosed = new Set<string>();
+      const tokens =
+        /(\/\*|["'])|\burl\(\s*(?!\s)(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi;
+      for (let match = tokens.exec(css); match; match = tokens.exec(css)) {
+        const opener = match[1];
+        if (opener) {
+          if (unclosed.has(opener)) continue;
+          const rest =
+            opener === "/*" ? commentRest : opener === '"' ? doubleQuotedRest : singleQuotedRest;
+          rest.lastIndex = tokens.lastIndex;
+          if (rest.test(css)) tokens.lastIndex = rest.lastIndex;
+          else unclosed.add(opener);
+          continue;
+        }
+        const raw = match[2] ?? match[3] ?? match[4];
         if (raw === undefined) continue;
         const href = /^data:/i.test(raw) ? raw : cssUnescape(raw);
         if (href.startsWith("#")) continue;
@@ -1058,7 +1077,7 @@ export async function openEpub(archive: JSZip) {
       css = css.slice(layers.length);
       // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
-        /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
+        /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import(?=["'\s]|\/\*)\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*(?!\/\*)(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
       for (let match = prelude.exec(css); match; match = prelude.exec(css)) {
         css = css.slice(match[0].length);
         const target = localPath(
@@ -1164,7 +1183,7 @@ export async function openEpub(archive: JSZip) {
       if (tag === "object" && namespace === undefined) {
         const data = (node.attrs.data ?? "").trim();
         const embedded = /^data:/i.test(data);
-        const target = embedded ? null : localPath(archive, base, data);
+        const target = embedded ? null : localPath(archive, base, node.attrs.data ?? "");
         const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
         const imageType = !type || imageTypes.has(type);
@@ -1221,11 +1240,12 @@ export async function openEpub(archive: JSZip) {
       const imageControl = formTag && tag === "input" && node.attrs.type?.toLowerCase() === "image";
       const svgImage = namespace === "svg" && tag === "image";
       if (tag === "img" || imageControl || svgImage) {
-        const source = (node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "").trim();
+        const authored = node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "";
+        const source = authored.trim();
         const embedded = /^data:/i.test(source);
         const src = embedded
           ? embeddedAsset(source, "raster")
-          : await resource(localPath(archive, base, source));
+          : await resource(localPath(archive, base, authored));
         if (!src && !imageControl)
           return tag === "img" ? bounded(escape(node.attrs.alt ?? "")) : "";
         const fragment = embedded ? "" : urlFragment(source);
@@ -1243,7 +1263,7 @@ export async function openEpub(archive: JSZip) {
         const embedded = /^data:/i.test(href);
         const src = embedded
           ? embeddedAsset(href, "media")
-          : await resource(localPath(archive, base, href));
+          : await resource(localPath(archive, base, node.attrs.src ?? ""));
         if (tag === "source" && !src) return "";
         if (src) props += attr("src", src + mediaFragment(href));
         if (tag !== "source") props += " controls" + attr("preload", node.attrs.preload);
@@ -1255,7 +1275,7 @@ export async function openEpub(archive: JSZip) {
           const posterEmbedded = /^data:/i.test(posterHref);
           const poster = posterEmbedded
             ? embeddedAsset(posterHref, "raster")
-            : await resource(localPath(archive, base, posterHref));
+            : await resource(localPath(archive, base, node.attrs.poster ?? ""));
           if (poster)
             props += attr("poster", poster + (posterEmbedded ? "" : urlFragment(posterHref)));
         }

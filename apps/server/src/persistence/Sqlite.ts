@@ -22,7 +22,7 @@ import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
-const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+export const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
 export const SqliteClientLayer = Context.Reference<typeof NodeSqliteClient.layer>(
   "t3/persistence/Sqlite/SqliteClientLayer",
@@ -208,10 +208,7 @@ const makeLayerFromPath = <E, R>(
 
 export const layerFromPath = makeLayerFromPath(() => layerSetup);
 
-export const layerMemory = Layer.provideMerge(
-  layerSetup,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
-);
+export const layerMemory = NodeSqliteClient.layerMemory(layerSetup);
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,

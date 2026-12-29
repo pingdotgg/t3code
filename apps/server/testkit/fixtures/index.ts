@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { claudeBackgroundSubagentAfterRootInput } from "./claude_background_subagent_after_root/input.ts";
 import { assertClaudeBackgroundSubagentAfterRootOutput } from "./claude_background_subagent_after_root/output.ts";
@@ -12,6 +12,8 @@ import { assertClaudeBackgroundWakeBeforeQueuedPromptOutput } from "./claude_bac
 import { claudeBackgroundWakeBeforeQueuedPromptNoEchoInput } from "./claude_background_wake_before_queued_prompt_no_echo/input.ts";
 import { assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput } from "./claude_background_wake_before_queued_prompt_no_echo/output.ts";
 import { assertClaudeBackgroundTaskInterruptOutput } from "./claude_background_task_interrupt/output.ts";
+import { claudeBackgroundMcpTaskInput } from "./claude_background_mcp_task/input.ts";
+import { assertClaudeBackgroundMcpTaskOutput } from "./claude_background_mcp_task/output.ts";
 import { claudeBackgroundMonitorWakeInput } from "./claude_background_monitor_wake/input.ts";
 import { assertClaudeBackgroundMonitorWakeOutput } from "./claude_background_monitor_wake/output.ts";
 import { claudeBackgroundTaskWakeInput } from "./claude_background_task_wake/input.ts";
@@ -24,10 +26,14 @@ import { assertClaudeCompactAfterPeerTurnOutput } from "./claude_compact_after_p
 import { assertClaudeCompactAfterPeerTurnNoEchoOutput } from "./claude_compact_after_peer_turn_no_echo/output.ts";
 import { claudeCompactAfterResumeWakeInput } from "./claude_compact_after_resume_wake/input.ts";
 import { assertClaudeCompactAfterResumeWakeOutput } from "./claude_compact_after_resume_wake/output.ts";
+import { claudeCompactBetweenTurnsInput } from "./claude_compact_between_turns/input.ts";
+import { assertClaudeCompactBetweenTurnsOutput } from "./claude_compact_between_turns/output.ts";
 import { claudeIdleResumeInput } from "./claude_idle_resume/input.ts";
 import { assertClaudeIdleResumeOutput } from "./claude_idle_resume/output.ts";
 import { claudeAutoModeInput } from "./claude_auto_mode/input.ts";
 import { assertClaudeAutoModeOutput } from "./claude_auto_mode/output.ts";
+import { claudeAutoModeBlockedInput } from "./claude_auto_mode_blocked/input.ts";
+import { assertClaudeAutoModeBlockedOutput } from "./claude_auto_mode_blocked/output.ts";
 import { claudeAutoModeUnavailableInput } from "./claude_auto_mode_unavailable/input.ts";
 import { assertClaudeAutoModeUnavailableOutput } from "./claude_auto_mode_unavailable/output.ts";
 import { claudeLocalBashTaskInput } from "./claude_local_bash_task/input.ts";
@@ -379,6 +385,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
     ],
   },
   {
+    name: "claude_compact_between_turns",
+    buildInput: claudeCompactBetweenTurnsInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_compact_between_turns/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeCompactBetweenTurnsOutput,
+      },
+    ],
+  },
+  {
     name: "claude_compact_after_peer_turn_no_echo",
     buildInput: claudeCompactAfterPeerTurnNoEchoInput,
     providers: [
@@ -390,6 +411,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeCompactAfterPeerTurnNoEchoOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_background_mcp_task",
+    buildInput: claudeBackgroundMcpTaskInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_background_mcp_task/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeBackgroundMcpTaskOutput,
       },
     ],
   },
@@ -432,6 +468,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./claude_auto_mode/claude_transcript.ndjson", import.meta.url),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeAutoModeOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_auto_mode_blocked",
+    buildInput: claudeAutoModeBlockedInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_auto_mode_blocked/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeAutoModeBlockedOutput,
       },
     ],
   },

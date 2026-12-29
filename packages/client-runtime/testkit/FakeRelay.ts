@@ -1,4 +1,5 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
   RelayAccessTokenType,
   RelayMobileClientId,
@@ -111,8 +112,8 @@ export interface FakeRelay {
     },
   ) => LinkedRelayEnvironment;
   unlinkHost: (environmentId: EnvironmentId) => void;
-  /** Set a global gate/fault on `/v1/environments` list requests. */
-  setListGate: (gate: Deferred.Deferred<void> | null) => void;
+  /** Answers list requests with a server error while true. */
+  listFails: boolean;
   handleFetch: (url: URL, init: RequestInit) => Promise<Response>;
   readonly layerClient: Layer.Layer<
     ManagedRelay.ManagedRelayClient,
@@ -171,7 +172,6 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
   let tokenSeq = 0;
   const bootstrapCredentials: Array<string> = [];
-  let listGate: Deferred.Deferred<void> | null = null;
 
   const linkHost: FakeRelay["linkHost"] = (host, options) => {
     const httpBaseUrl = options?.httpBaseUrl ?? host.httpBaseUrl;
@@ -227,9 +227,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
 
       if (url.pathname === "/v1/environments") {
         listCalls.push({ atMillis: now });
-        if (listGate !== null) {
-          yield* Deferred.await(listGate);
-        }
+        if (relay.listFails) return new Response("Unavailable", { status: 503 });
         const records: Array<RelayClientEnvironmentRecord> = Array.from(environments.values()).map(
           (env) => ({
             environmentId: env.environmentId,
@@ -341,9 +339,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     unlinkHost: (environmentId) => {
       environments.delete(environmentId);
     },
-    setListGate: (gate) => {
-      listGate = gate;
-    },
+    listFails: false,
     handleFetch,
     layerClient: ManagedRelay.layer({
       relayUrl,

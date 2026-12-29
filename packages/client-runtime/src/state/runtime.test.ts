@@ -1,18 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EnvironmentId,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type PreviewEvent,
-  type ServerConfig,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
   type TerminalSummary,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +25,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -35,6 +36,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
@@ -112,6 +114,16 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly rpcSession?: RpcSession.RpcSession;
   } = {},
 ) {
+  const environmentEntries = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(
+    new Map([
+      [
+        QUERY_ENVIRONMENT.environmentId,
+        { target: QUERY_ENVIRONMENT, profile: Option.none(), enabled: true },
+      ],
+    ]),
+  );
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
   const supervisorSession = yield* SubscriptionRef.make(
     // A test session names no capability unless it brings its own config, as an older server does.
@@ -146,6 +158,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
       ),
     );
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+    entries: environmentEntries,
     run,
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
@@ -2175,7 +2188,10 @@ describe("environment query lifecycle", () => {
         stage: null,
         attempt: 0,
       }),
-      expectedFailure: null,
+      expected: new EnvironmentRpcUnavailableError({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        message: "Environment Query environment is not connected.",
+      }),
     },
     {
       condition: "while the environment is offline",
@@ -2185,9 +2201,9 @@ describe("environment query lifecycle", () => {
         stage: null,
         lastFailure: OFFLINE_QUERY_FAILURE,
       }),
-      expectedFailure: OFFLINE_QUERY_FAILURE,
+      expected: OFFLINE_QUERY_FAILURE,
     },
-  ] as const)("settles as unavailable $condition", ({ state, expectedFailure }) =>
+  ] as const)("settles as unavailable $condition", ({ state, expected }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"));
       const registry = yield* mountEnvironmentQuery(harness.atom);
@@ -2204,8 +2220,11 @@ describe("environment query lifecycle", () => {
       const result = registry.get(harness.atom);
       expect(AsyncResult.isFailure(result)).toBe(true);
       expect(result.waiting).toBe(false);
-      if (AsyncResult.isFailure(result) && expectedFailure !== null) {
-        expect(Cause.squash(result.cause)).toBe(expectedFailure);
+      if (AsyncResult.isFailure(result)) {
+        expect(Cause.squash(result.cause)).toMatchObject({
+          _tag: expected._tag,
+          message: expected.message,
+        });
       }
     }),
   );

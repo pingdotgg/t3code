@@ -40,9 +40,11 @@ import type {
   PullRequestUpdateMethod,
   PullRequestViewerPermissions,
   PullRequestVisibility,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { SourceControlProviderKind as SourceControlProviderKindSchema } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import {
+  type SourceControlProviderKind,
+  SourceControlProviderKind as SourceControlProviderKindSchema,
+} from "@t3tools/contracts/sourceControl";
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",
@@ -77,6 +79,8 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
 export interface ProviderChangeRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  /** A retry outside the page of check IDs can leave the status unchanged. */
+  readonly checksTruncated?: boolean;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
 }
@@ -171,6 +175,8 @@ export interface ProviderChangeRequestPage {
    * rows above it closing between reads.
    */
   readonly resumeAfter?: string;
+  /** The provider dropped rows of a slice that can be resumed, so a short page is not the end. */
+  readonly thinned?: boolean;
   readonly continues: boolean;
 }
 
@@ -289,6 +295,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly behindBy?: number;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+  readonly unresolvedThreadsBlockMerge?: boolean;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
@@ -401,13 +408,18 @@ export interface PullRequestProviderApi {
   readonly capabilities: PullRequestCapabilities;
   /**
    * What a reader is told when this host cannot be read on the server: `missing` for no tool or
-   * credential, `unauthenticated` for one the host refused (absent: the provider error's own
-   * detail). No `unavailableRequirement` at all means a generic sentence.
+   * credential, `unauthenticated` for one the host refused (either absent: the provider error's
+   * own detail). No `unavailableRequirement` at all means a generic sentence.
    */
   readonly unavailableRequirement?: {
-    readonly missing: string;
+    readonly missing?: string;
     readonly unauthenticated?: string;
   };
+  /**
+   * Anyone who can read a change request here may comment on it, so `comment` is sent without a
+   * permission read. It must still refuse a number that is not a change request.
+   */
+  readonly readersMayComment?: true;
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
   readonly repositoryKey?: (input: { readonly canonicalKey: string }) => string;
@@ -452,6 +464,8 @@ export interface PullRequestProviderApi {
       readonly cursor?: ProviderListCursor | undefined;
       /** The caller applies any filters the host ignores. */
       readonly filters?: PullRequestListFilters | undefined;
+      /** The caller shows no mergeability, labels or review requests, so the host may omit them. */
+      readonly brief?: boolean | undefined;
     },
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
@@ -470,6 +484,7 @@ export interface PullRequestProviderApi {
     readonly query?: string | undefined;
     readonly cursor?: ProviderAcrossListCursor | undefined;
     readonly filters?: PullRequestListFilters | undefined;
+    readonly brief?: boolean | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
   /**
@@ -574,10 +589,16 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
+      /** The review thread about to be written to, for a host that can check it in this read. */
+      readonly threadId?: string;
     },
   ) => Effect.Effect<
-    /** `headSha` is the head in this same read, from a host whose answer includes it. */
-    PullRequestViewerPermissions & { readonly headSha?: string | null | undefined },
+    PullRequestViewerPermissions & {
+      /** The head in this same read, from a host whose answer includes it. */
+      readonly headSha?: string | null | undefined;
+      /** This read found `threadId` on this change request; it fails for a thread on another. */
+      readonly threadVerified?: boolean | undefined;
+    },
     PullRequestProviderError
   >;
 
@@ -765,6 +786,8 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly threadId: string;
+      /** From `getViewerPermissions`. Without it, the host checks the thread before writing. */
+      readonly threadVerified?: boolean | undefined;
       readonly body: string;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
@@ -783,6 +806,8 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly threadId: string;
+      /** From `getViewerPermissions`. Without it, the host checks the thread before writing. */
+      readonly threadVerified?: boolean | undefined;
       readonly resolved: boolean;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;

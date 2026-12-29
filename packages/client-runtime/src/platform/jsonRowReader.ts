@@ -3,10 +3,10 @@ import {
   NonBlankString,
   NonNegativeInt,
   PositiveInt,
-  ProviderDriverKind,
   TrimmedNonEmptyString,
-  isProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DynamicToolInput } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
@@ -60,6 +60,8 @@ const readers = new Map<SchemaAST.AST, Read | undefined>([
   [NonNegativeInt.ast, readInt(0)],
   [PositiveInt.ast, readInt(1)],
   [Schema.DateTimeUtcFromString.ast, readUtc],
+  // Only a missing key needs the codec's default.
+  [OrchestrationV2DynamicToolInput.ast, (value) => value],
 ]);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>

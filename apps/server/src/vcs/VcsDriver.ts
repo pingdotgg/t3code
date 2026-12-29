@@ -2,14 +2,14 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import type { VcsInitInput } from "@t3tools/contracts/git";
 import type {
   VcsError,
-  VcsInitInput,
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
   VcsRepositoryIdentity,
-} from "@t3tools/contracts";
-import { CheckpointRef } from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
@@ -23,6 +23,8 @@ export interface VcsCaptureCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
   readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
+  /** Saves the folder whatever it adds, for a snapshot that must not be lost. */
+  readonly anySize?: true;
 }
 
 /**
@@ -55,12 +57,28 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly seenAt?: number;
 }
 
+export interface VcsPrepareRestoreInput {
+  readonly cwd: string;
+  readonly checkpointRef: CheckpointRef;
+  /** Folders below `cwd` the restore leaves as they are, as in a capture. */
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
+/** Opaque pre-restore workspace probe produced by `prepareRestore` and consumed by `restoreCheckpoint`. */
+export interface VcsPreparedRestore {
+  readonly _brand: "VcsPreparedRestore";
+}
+
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Checkpoint ref just captured from the workspace under the same lock, for diff-based restore. */
+  readonly currentCheckpointRef?: CheckpointRef;
+  /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
+  readonly prepared?: VcsPreparedRestore;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -110,6 +128,15 @@ export interface VcsCheckpointOps {
   readonly captureHeadCheckpoint: (
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
+  /**
+   * Names some checkpoint saved next to `checkpointRef` `markRef` too. Only the name means anything,
+   * so this stores nothing and works before a first commit. Does nothing when none is saved.
+   */
+  readonly markCheckpointScope: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    readonly markRef: CheckpointRef;
+  }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
@@ -132,6 +159,11 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  readonly prepareRestore?: (
+    input: VcsPrepareRestoreInput,
+  ) => Effect.Effect<VcsPreparedRestore | undefined>;
+  /** True when another process holds the folder's Git index lock. */
+  readonly isIndexLocked?: (cwd: string) => Effect.Effect<boolean>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
