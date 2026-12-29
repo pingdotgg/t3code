@@ -10,51 +10,50 @@ import {
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
 } from "./settings-scoped-server";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { useSettingsSave } from "./useSettingsWriter";
 
-/** What the Settings filter selects, how each setting stands on it, and a save to all of it. */
+/** What the Settings filter selects, as the environments or checkouts a server setting is saved to. */
 export function useScopedSettingsTargets() {
   const gt = useGT();
   const m = useMessages();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const writeSettings = useSettingsWriter();
-  const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const checkouts =
-    selectedProjectKey === null
-      ? null
-      : (projectGroups
-          .find((group) => group.key === selectedProjectKey)
-          ?.members.map((member) => member.project) ?? []);
-  const projectSelected = checkouts !== null;
+  const save = useSettingsSave();
+  const filter = useSettingsEnvironmentFilter();
+  const { selectedTargets, projectGroups, selectedProjectKey } = filter;
+  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const projectSelected = selectedProjectKey !== null;
+  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const checkouts = projectSelected
+    ? (selectedProject?.members.map((member) => member.project) ?? [])
+    : null;
   const targets = resolveMobileSettingsTargets(selectedTargets, checkouts);
   const access: SettingAccess = {
     checkouts,
-    canWrite: (environmentId) => writable.has(environmentId),
+    canWrite: (environmentId) => writableEnvironments.has(environmentId),
   };
   const availability = (keys: ReadonlyArray<string>) =>
     settingAvailability(targets, keys, access, m);
   return {
-    targets,
+    ...filter,
+    selectedProject,
     projectSelected,
+    targets,
+    writableEnvironments,
+    canWriteSettings:
+      targets.length > 0 &&
+      targets.every((target) => writableEnvironments.has(target.environment.environmentId)),
     access,
     availability,
     /** Saves `patch` to `among`, or wherever it can change, and resolves whether all of those have it. */
     write: async (patch: ServerSettingsPatch, among?: typeof targets): Promise<boolean> => {
       const to = among ?? availability(Object.keys(patch)).targets;
-      if (to.length === 0) {
-        Dialog.alert(
-          gt`Could not save settings`,
-          gt`The environment is not connected. Reconnect it and try again.`,
-        );
-        return false;
-      }
-      const outcome = await writeSettings(to, (current) =>
-        planMobileScopedSettingsPatch(current, projectSelected, patch),
-      );
-      if (outcome === "interrupted") {
-        Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);
-      }
-      return outcome === "saved";
+      const failure =
+        to.length === 0
+          ? gt`The environment is not connected. Reconnect it and try again.`
+          : await save(to, (current) =>
+              planMobileScopedSettingsPatch(current, projectSelected, patch),
+            );
+      if (failure !== null) Dialog.alert(gt`Could not save settings`, failure);
+      return failure === null;
     },
   };
 }

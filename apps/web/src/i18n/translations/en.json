@@ -248,7 +248,6 @@
   "a5d0450a81e31cfa": "Paste the secret",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
-  "e7431ee50141e23a": "Select All projects to change",
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],
@@ -10322,7 +10321,6 @@
   "4b3db949f2222922": "Reset review guide instructions to default",
   "4d26c41ab19b17bb": "Review guide instructions",
   "e9ac4ff71923dfa0": "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.",
-  "9b0330fdb23be18a": ["Model unavailable on ", ["environments"], "."],
   "a1cdf339b1317c22": "Use the repository's pull request template when it has one.",
   "851cfdd5c0526192": "Reset pull request templates to default",
   "1bc708752a0c225c": "Follow pull request templates",
@@ -12642,5 +12640,12 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Base folder",
+  "eff7084a512aa140": ["Add project starts in this folder. Leave empty to use ", ["path"], "."],
+  "f40146e8bbf3761e": "None",
+  "3eb70b43b74b6b09": "Custom",
+  "20a81e67862a0c7b": "Title instructions",
+  "e7431ee50141e23a": "Select All projects to change",
+  "9b0330fdb23be18a": ["Model unavailable on ", ["environments"], "."]
 }

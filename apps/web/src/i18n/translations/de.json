@@ -254,7 +254,6 @@
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
-  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],
@@ -11100,7 +11099,6 @@
   "4b3db949f2222922": "Anweisungen für Review-Leitfäden auf Standard zurücksetzen",
   "4d26c41ab19b17bb": "Anweisungen für Review-Leitfäden",
   "e9ac4ff71923dfa0": "Service-Schnittstellen vor Implementierungen zeigen. Testdateien überspringen, außer sie ändern Verhalten. Zusammenfassungen auf zwei Sätze beschränken.",
-  "9b0330fdb23be18a": ["Modell auf ", ["environments"], " nicht verfügbar."],
   "a1cdf339b1317c22": "Die Pull-Request-Vorlage des Repositorys verwenden, wenn es eine gibt.",
   "851cfdd5c0526192": "Pull-Request-Vorlagen auf Standard zurücksetzen",
   "1bc708752a0c225c": "Pull-Request-Vorlagen befolgen",
@@ -13430,5 +13428,12 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Basisordner",
+  "eff7084a512aa140": ["„Projekt hinzufügen“ startet in diesem Ordner. Leer lassen für ", ["path"], "."],
+  "f40146e8bbf3761e": "Keine",
+  "3eb70b43b74b6b09": "Benutzerdefiniert",
+  "20a81e67862a0c7b": "Titelanweisungen",
+  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
+  "9b0330fdb23be18a": ["Modell auf ", ["environments"], " nicht verfügbar."]
 }

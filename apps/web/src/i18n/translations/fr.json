@@ -254,7 +254,6 @@
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
-  "e7431ee50141e23a": "Choisissez Tous les projets",
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
@@ -10909,7 +10908,6 @@
   "4b3db949f2222922": "Réinitialiser les instructions des guides de revue à la valeur par défaut",
   "4d26c41ab19b17bb": "Instructions des guides de revue",
   "e9ac4ff71923dfa0": "Montrer les interfaces de service avant les implémentations. Ignorer les fichiers de test sauf s’ils changent le comportement. Limiter les résumés à deux phrases.",
-  "9b0330fdb23be18a": ["Modèle indisponible sur ", ["environments"], "."],
   "a1cdf339b1317c22": "Utilise le modèle de pull request du dépôt quand il en a un.",
   "851cfdd5c0526192": "Réinitialiser les modèles de pull request à la valeur par défaut",
   "1bc708752a0c225c": "Suivre les modèles de pull request",
@@ -13235,5 +13233,12 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "679d363a6d7ea46a": "Dossier de base",
+  "eff7084a512aa140": ["Ajouter un projet s’ouvre dans ce dossier. Laissez vide pour utiliser ", ["path"], "."],
+  "f40146e8bbf3761e": "Aucune",
+  "3eb70b43b74b6b09": "Personnalisées",
+  "20a81e67862a0c7b": "Instructions de titre",
+  "e7431ee50141e23a": "Choisissez Tous les projets",
+  "9b0330fdb23be18a": ["Modèle indisponible sur ", ["environments"], "."]
 }

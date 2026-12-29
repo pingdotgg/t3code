@@ -248,7 +248,6 @@
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
-  "e7431ee50141e23a": "Välj Alla projekt för att ändra",
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],
@@ -10594,7 +10593,6 @@
   "4b3db949f2222922": "Återställ instruktioner för granskningsguider till standard",
   "4d26c41ab19b17bb": "Instruktioner för granskningsguider",
   "e9ac4ff71923dfa0": "Visa tjänstegränssnitt före implementationer. Hoppa över testfiler om de inte ändrar beteende. Håll sammanfattningar till två meningar.",
-  "9b0330fdb23be18a": ["Modellen är inte tillgänglig på ", ["environments"], "."],
   "a1cdf339b1317c22": "Använd repots mall för pull requests när det har en.",
   "851cfdd5c0526192": "Återställ mallar för pull requests till standard",
   "1bc708752a0c225c": "Följ mallar för pull requests",
@@ -12916,5 +12914,12 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Basmapp",
+  "eff7084a512aa140": ["Lägg till projekt börjar i den här mappen. Lämna tomt för att använda ", ["path"], "."],
+  "f40146e8bbf3761e": "Inga",
+  "3eb70b43b74b6b09": "Anpassade",
+  "20a81e67862a0c7b": "Titelinstruktioner",
+  "e7431ee50141e23a": "Välj Alla projekt för att ändra",
+  "9b0330fdb23be18a": ["Modellen är inte tillgänglig på ", ["environments"], "."]
 }

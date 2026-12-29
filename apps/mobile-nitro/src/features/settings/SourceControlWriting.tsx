@@ -36,7 +36,7 @@ import {
   SettingsPage,
   ValueRow,
 } from "./controls.tsx";
-import { saveSettingsWrites } from "./saveSettingsWrites.ts";
+import { saveSettingsWrites } from "./settingsWrites.ts";
 import { planMobileScopedSettingsPatch, uniformMobileSetting } from "./scopedServerSettings.ts";
 import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
@@ -231,7 +231,6 @@ function ModelRow(props: {
                 environmentId: target.environment.environmentId,
                 projectId: target.projectId,
                 selection: mixed ? null : selection,
-                runtimeMode: null,
                 offersProvider: (provider) => providerFitsModelSetting(setting, provider),
                 onSelectModel: pick,
               });
@@ -282,7 +281,7 @@ export function WritingInstructionsScreen() {
     );
     setSaving(false);
     if (failure === null) leave();
-    else setProblem(failure);
+    else setProblem(failure.message);
   };
   return (
     <View layout={{ flex: 1 }}>

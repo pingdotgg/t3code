@@ -3,6 +3,15 @@ import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/set
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
+import { msg } from "gt-i18n";
+
+import {
+  type EnvironmentWriteOutcome,
+  type WrittenEnvironment,
+  writeToEnvironments,
+} from "./environmentMatrix.ts";
+import { replanScopedWrite } from "./scopedSettings.ts";
+import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
 
@@ -123,5 +132,50 @@ export function droppedSettingKeys(
     )
       ? [key]
       : [];
+  });
+}
+
+/** Saves what `plan` makes of the targets, planned again from the newest settings when its turn comes. */
+export function saveScopedWrites<
+  Target extends {
+    readonly environment: WrittenEnvironment & {
+      readonly serverConfig: { readonly settings: ServerSettings };
+    };
+  },
+>(
+  targets: readonly Target[],
+  plan: (targets: readonly Target[]) => ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly patch: ServerSettingsPatch;
+  }>,
+  queue: ReturnType<typeof createSettingsSaveQueue>,
+  persist: (
+    environmentId: EnvironmentId,
+    patch: ServerSettingsPatch,
+  ) => Promise<AtomCommandResult<ServerSettings, unknown>>,
+): Promise<EnvironmentWriteOutcome<WrittenEnvironment>> {
+  const environments = plan(targets).map((write) => ({
+    environmentId: write.environmentId,
+    label:
+      targets.find(({ environment }) => environment.environmentId === write.environmentId)
+        ?.environment.label ?? write.environmentId,
+    write,
+  }));
+  return writeToEnvironments(environments, async ({ environmentId, write }) => {
+    let sent: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
+    const result = await queue(
+      environmentId,
+      (settings) => {
+        const patch = replanScopedWrite(targets, plan, write, settings);
+        sent = settings && { patch, previous: settings };
+        return patch;
+      },
+      (patch) => persist(environmentId, patch),
+    );
+    return result._tag === "Success" &&
+      sent !== null &&
+      droppedSettingKeys(sent, result.value).length > 0
+      ? { refused: msg("This environment does not support this setting. Update T3 Code on it.") }
+      : result;
   });
 }
