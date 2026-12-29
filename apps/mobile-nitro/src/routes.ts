@@ -1,6 +1,7 @@
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
@@ -391,6 +392,15 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
+  TextSetting: {
+    readonly setting: TextSettingKey;
+    readonly draft?: {
+      readonly text: string;
+      readonly opened: { readonly keys: ReadonlyArray<string>; readonly saved: string | null };
+      readonly tried: boolean;
+    };
+  };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

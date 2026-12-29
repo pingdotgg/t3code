@@ -1125,6 +1125,12 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a token read by a command",
+      input: "GH_TOKEN=$(gh auth token --user work) gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",
       input:
         'gh pr create --title "x" --body "$(cat <<\'EOF\'\nA 5" margin; see gh pr status\nuses gh api\nEOF\n)"',
