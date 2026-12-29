@@ -294,8 +294,8 @@ export function clearQuestionAttachmentDraft(
 
 /**
  * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
- * ids that arrived. One the destination has no room for, or already holds a copy of, is
- * released, and a toast names the ones without room. Thread chips stay behind: an answer
+ * ids that arrived. One the destination has no room for, or already holds, is released, and
+ * a toast names the ones without room. Thread chips stay behind: an answer
  * restored with undo still references them.
  */
 export function moveDraftAttachments(
@@ -310,7 +310,7 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  restoreDraftAttachments(to, images, files);
+  restoreDraftAttachments(to, images, files, { keepLookalikeFiles: true });
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),

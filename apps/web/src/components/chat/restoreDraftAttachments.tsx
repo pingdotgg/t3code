@@ -26,13 +26,15 @@ function ToastMessage({ message }: { readonly message: string | Msg }) {
 
 /**
  * Returns attachments to a draft. A chip of one the draft already holds points to the held one, and
- * a file that only looks like a held one is kept beside it when the text has its chip.
+ * a file that only looks like a held one is kept beside it when the text has its chip, or always
+ * with `keepLookalikeFiles`.
  * Any past the per-message limit lose their chips and are named in a toast.
  */
 export function restoreDraftAttachments(
   target: ComposerThreadTarget,
   images: ComposerImageAttachment[],
   files: ComposerFileAttachment[],
+  options?: { readonly keepLookalikeFiles?: boolean },
 ): void {
   const store = useComposerDraftStore.getState();
   const dropped: Array<{ readonly id: string; readonly name: string; readonly contextId: string }> =
@@ -67,7 +69,7 @@ export function restoreDraftAttachments(
     }
     for (const file of skippedFiles) {
       const { contextId } = fileContextReference(file);
-      if (!chips.has(contextId)) continue;
+      if (!chips.has(contextId) && !options?.keepLookalikeFiles) continue;
       const held = store
         .getComposerDraft(target)
         ?.files.find((other) => isSameAttachmentFile(other, file));

@@ -77,7 +77,7 @@ export function appendUnsentQuestionAttachments(
   attachments: Parameters<typeof appendComposerDraftAttachments>[1],
   options?: Pick<
     NonNullable<Parameters<typeof appendComposerDraftAttachments>[2]>,
-    "addition" | "allOrNothing" | "uncapped"
+    "addition" | "allOrNothing" | "keepLookalikeFiles" | "uncapped"
   >,
 ): number {
   const { text } = getComposerDraftSnapshot(threadKey);
@@ -96,8 +96,11 @@ export function appendUnsentQuestionAttachments(
 export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
   const { attachments } = getComposerDraftSnapshot(key);
   if (attachments.length === 0) return true;
-  if (appendUnsentQuestionAttachments(threadKey, attachments, { allOrNothing: true }) > 0)
-    return false;
+  const rejected = appendUnsentQuestionAttachments(threadKey, attachments, {
+    allOrNothing: true,
+    keepLookalikeFiles: true,
+  });
+  if (rejected > 0) return false;
   clearComposerDraft(key);
   return true;
 }

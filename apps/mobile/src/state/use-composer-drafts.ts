@@ -5,6 +5,7 @@ import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
   type AttachmentAddition,
   insertInAddedOrder,
+  isSameAttachmentFile,
 } from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -1680,6 +1681,12 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }
 
+function isLookalikeFile(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
+  return (
+    a.type === "file" && b.type === "file" && a.fileUri !== b.fileUri && !isSameAttachmentFile(a, b)
+  );
+}
+
 /**
  * Restore puts back attachments after failed sends, so it skips the duplicate check and the caps.
  * Returns how many attachments the caps rejected.
@@ -1697,6 +1704,8 @@ export function appendComposerDraftAttachments(
     readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
+    /** Keeps a file that matches a held one only by name, type and size: it can be an edited copy. */
+    readonly keepLookalikeFiles?: boolean;
     /** The work that prepared them, when it took time: keeps them in the order they were added. */
     readonly addition?: AttachmentAddition;
   },
@@ -1721,7 +1730,15 @@ export function appendComposerDraftAttachments(
       const unique = options?.restore
         ? incoming
         : incoming.filter((attachment) => {
-            if (seen.some((other) => isSameAttachment(other, attachment))) return false;
+            if (
+              seen.some(
+                (other) =>
+                  isSameAttachment(other, attachment) &&
+                  !(options?.keepLookalikeFiles && isLookalikeFile(other, attachment)),
+              )
+            ) {
+              return false;
+            }
             seen.push(attachment);
             return true;
           });

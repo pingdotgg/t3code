@@ -773,6 +773,23 @@ describe("mobile composer drafts", () => {
     expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
     expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
+
+    // Same name, type and size, but another file: dropping it as a repeat would lose an edit.
+    const [original, edited] = ["original", "edited"].map((id) => ({
+      id,
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      fileUri: `file:///${id}-notes.txt`,
+    }));
+    const holdingKey = "environment-1:holding-thread";
+    appendComposerDraftAttachments(holdingKey, [original!]);
+    appendComposerDraftAttachments(questionKey, [edited!]);
+    expect(moveQuestionAttachmentsToThread(questionKey, holdingKey)).toBe(true);
+    expect(getComposerDraftSnapshot(holdingKey).attachments).toEqual([original, edited]);
+    await releaseUnusedComposerAttachmentFiles([edited!]);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
   });
 
   it("releases a selected file when replaced by attachment", async () => {

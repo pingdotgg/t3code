@@ -453,8 +453,8 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
   });
 });
 
-it.each(["the same file", "a same-size edit"] as const)(
-  "an option that sets aside an answer with %s as the composer keeps its chip on its own bytes, until undo",
+it.each(["the same file", "a same-size edit", "a same-size edit without a chip"] as const)(
+  "an option that sets aside an answer with %s as the composer keeps every file and chip, until undo",
   async (kind) => {
     using _timers = fakeTimers();
     const environmentId = EnvironmentId.make(`shared-file-environment-${kind}`);
@@ -476,7 +476,9 @@ it.each(["the same file", "a same-size edit"] as const)(
         ? { ...held, id: "attached-to-answer" }
         : notes("attached-to-answer", "edits");
     const kept = kind === "the same file" ? [held] : [held, attached];
-    const answer = `Also ${chip(attached)}`;
+    const suffix = (file: ReturnType<typeof notes>) =>
+      kind === "a same-size edit without a chip" ? "this" : chip(file);
+    const answer = `Also ${suffix(attached)}`;
     await using _screen = await render(
       <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
     );
@@ -492,7 +494,7 @@ it.each(["the same file", "a same-size edit"] as const)(
     await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
     const draft = store.getComposerDraft(threadDraft);
     expect(draft?.files.map(({ id }) => id)).toEqual(kept.map(({ id }) => id));
-    expect(draft?.prompt).toBe(`See ${chip(held)}\n\nAlso ${chip(kept.at(-1)!)}`);
+    expect(draft?.prompt).toBe(`See ${chip(held)}\n\nAlso ${suffix(kept.at(-1)!)}`);
 
     await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
     expect(store.getComposerDraft(threadDraft)?.prompt).toBe(`See ${chip(held)}`);
