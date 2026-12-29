@@ -10,32 +10,42 @@ const directory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const appRoot = NodePath.join(directory, "..");
 const sourcePath = NodePath.join(appRoot, "src", "preview", "Annotation.css");
 const preloadPath = NodePath.join(appRoot, "src", "preview", "PickPreload.ts");
+const drawingPath = NodePath.join(appRoot, "src", "preview", "AnnotationDrawing.ts");
 const outputPath = NodePath.join(appRoot, "src", "preview", "AnnotationStyles.generated.ts");
 const require = NodeModule.createRequire(import.meta.url);
 const tailwindRoot = NodePath.dirname(require.resolve("tailwindcss/package.json"));
 
-const [annotationSource, preloadSource, themeSource, preflightSource] = await Promise.all([
-  NodeFSP.readFile(sourcePath, "utf8"),
-  NodeFSP.readFile(preloadPath, "utf8"),
-  NodeFSP.readFile(NodePath.join(tailwindRoot, "theme.css"), "utf8"),
-  NodeFSP.readFile(NodePath.join(tailwindRoot, "preflight.css"), "utf8"),
-]);
+const [annotationSource, preloadSource, drawingSource, themeSource, preflightSource] =
+  await Promise.all([
+    NodeFSP.readFile(sourcePath, "utf8"),
+    NodeFSP.readFile(preloadPath, "utf8"),
+    NodeFSP.readFile(drawingPath, "utf8"),
+    NodeFSP.readFile(NodePath.join(tailwindRoot, "theme.css"), "utf8"),
+    NodeFSP.readFile(NodePath.join(tailwindRoot, "preflight.css"), "utf8"),
+  ]);
 
-const parsedPreload = parseSync(preloadPath, preloadSource);
-if (parsedPreload.errors.length > 0) {
-  throw new Error(`Could not parse ${preloadPath}: ${parsedPreload.errors[0].message}`);
-}
-// Comments are prose; scanning them turns words like "underline" into rules in the tracked output.
-let preloadCode = "";
-let codeStart = 0;
-for (const comment of parsedPreload.comments) {
-  preloadCode += `${preloadSource.slice(codeStart, comment.start)} `;
-  codeStart = comment.end;
-}
-preloadCode += preloadSource.slice(codeStart);
+function withoutComments(path, source) {
+  const parsed = parseSync(path, source);
+  if (parsed.errors.length > 0) {
+    throw new Error(`Could not parse ${path}: ${parsed.errors[0].message}`);
+  }
+  // Comments are prose; scanning them turns words like "underline" into rules in the tracked output.
+  let code = "";
+  let codeStart = 0;
+  for (const comment of parsed.comments) {
+    code += `${source.slice(codeStart, comment.start)} `;
+    codeStart = comment.end;
+  }
+  code += source.slice(codeStart);
 
+  return code;
+}
+const code = [
+  withoutComments(preloadPath, preloadSource),
+  withoutComments(drawingPath, drawingSource),
+].join("\n");
 const candidates = new Set(
-  Array.from(preloadCode.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g), (match) => match[0]),
+  Array.from(code.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g), (match) => match[0]),
 );
 const compilerInput = [
   themeSource,
