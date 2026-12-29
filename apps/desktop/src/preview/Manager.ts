@@ -1741,6 +1741,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (Option.isNone(keys)) return;
       const forwarded = findForwardedShortcut(keys.value);
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
+      if (forwarded.command === "preview.find") {
+        // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
+        host.focus();
+      }
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
     yield* Scope.addFinalizer(

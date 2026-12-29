@@ -911,9 +911,10 @@ describe("PreviewManager", () => {
           Effect.gen(function* () {
             const preview = makeFaviconWebContents();
             const send = vi.fn();
+            const focus = vi.fn();
             const mainFrame = { processId: 1, routingId: 1 };
             Object.assign(preview.webContents, {
-              hostWebContents: { isDestroyed: () => false, send },
+              hostWebContents: { isDestroyed: () => false, send, focus },
               mainFrame,
               focusedFrame: mainFrame,
             });
@@ -964,6 +965,21 @@ describe("PreviewManager", () => {
             pageUnhandledShortcut(
               {},
               {
+                key: "=",
+                code: "Equal",
+                metaKey: usesMeta,
+                ctrlKey: !usesMeta,
+                shiftKey: false,
+                altKey: false,
+              },
+            );
+            expect(focus).not.toHaveBeenCalled();
+            expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", "preview.zoomIn");
+            send.mockClear();
+
+            pageUnhandledShortcut(
+              {},
+              {
                 key: "f",
                 code: "KeyF",
                 metaKey: usesMeta,
@@ -972,7 +988,11 @@ describe("PreviewManager", () => {
                 altKey: false,
               },
             );
+            expect(focus).toHaveBeenCalledOnce();
             expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", "preview.find");
+            expect(focus.mock.invocationCallOrder[0]).toBeLessThan(
+              send.mock.invocationCallOrder[0]!,
+            );
 
             Object.assign(preview.webContents, { focusedFrame: { processId: 1, routingId: 2 } });
             beforeInput(
