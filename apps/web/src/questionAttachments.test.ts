@@ -22,8 +22,11 @@ import { restoreComposerDraft } from "./components/chat/chatViewSend";
 import { toastManager } from "./components/ui/toast";
 import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { threadContextReference } from "./lib/composerContextRecords";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { fileContextReference, threadContextReference } from "./lib/composerContextRecords";
 import {
   createPendingUserInputVoicePersistentDraft,
   questionAttachmentDraftId,
@@ -321,6 +324,41 @@ it.each(["failed send", "stopped question"] as const)(
     expect(dropped.length === 0 || visible.length > 0).toBe(true);
   },
 );
+
+it("stopping a question with the same file on two answers leaves no chip without an attachment", () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const request = RuntimeRequestId.make("stopped-duplicate");
+  const attach = (questionId: string) => {
+    const file = {
+      type: "file" as const,
+      id: `notes-${questionId}`,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+    };
+    store.addFiles(questionAttachmentDraftId(environmentId, threadId, request, questionId), [file]);
+    return formatInlineContextReference(fileContextReference(file));
+  };
+  usePendingUserInputAnswers.setState({
+    [userInputDraftKey(environmentId, threadId, request)]: {
+      first: { customAnswer: `Like ${attach("first")}` },
+      second: { customAnswer: `Also ${attach("second")}` },
+    },
+  });
+
+  makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+  )([{ id: request, status: "cancelled" }]);
+
+  const draft = store.getComposerDraft(thread);
+  const attached = draft?.files.map((file) => fileContextReference(file).contextId) ?? [];
+  const chips = collectInlineContextIds(draft?.prompt ?? "");
+  expect(attached).toHaveLength(1);
+  expect(chips.filter((contextId) => !attached.includes(contextId))).toEqual([]);
+});
 
 it("persists question voice drafts while pending and stops writing once resolved", () => {
   const request = RuntimeRequestId.make("voice-question");
