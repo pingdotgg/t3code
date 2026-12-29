@@ -204,6 +204,7 @@ export function PullRequestsScreen() {
     searchField.setText(next);
     setQuery(next);
   };
+  // The author picker rewrites the query from its own screen; only `setText` reaches the native field.
   useEffect(() => {
     if (query === syncedQueryRef.current) return;
     syncedQueryRef.current = query;
