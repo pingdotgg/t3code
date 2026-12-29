@@ -269,6 +269,10 @@ export const layer = (api: WebExtensionApi) => {
           );
         }
       }),
+      // A page's own dialogs are answered as they open, so nothing waits for one.
+      untilDialog: Effect.fnUntraced(function* (_tabId, effect) {
+        yield* effect;
+      }),
       adopt: Effect.fnUntraced(function* (tabId) {
         yield* install(tabId, false);
       }),

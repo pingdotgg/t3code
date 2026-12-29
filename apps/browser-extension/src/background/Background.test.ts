@@ -569,6 +569,16 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
         { id: EXTENSION_ID, ...(tab === undefined ? {} : { tab }) },
       );
 
+    // Still running when the user gets the tab: it waits for their answer about a new site.
+    const running = request(socket, {
+      threadId: "thread-a",
+      tabId,
+      operation: "navigate",
+      input: { url: "https://other.example/" },
+      autoAllowOrigins: false,
+    });
+    yield* nextMessage(socket, "state", (message) => message.pendingApprovals.length === 1);
+
     const first = handoff();
     const waiting = yield* nextMessage(socket, "state", (message) =>
       message.tabs.some((known) => known.controller === "you"),
@@ -576,7 +586,11 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
     assert.strictEqual(waiting.tabs[0]?.handoffReason, "Sign in to Example.");
     const shown = worker.browser.hud.findLast((drawn) => drawn.command.kind === "show");
     assert.strictEqual(shown?.command.kind === "show" && shown.command.state.owner, "you");
+    assert.include((yield* responseTo(socket, running)).error?.message, "The user has this tab");
     assert.include((yield* navigate()).error?.message, "The user has this tab");
+    const close = request(socket, { threadId: "thread-a", tabId, operation: "close", input: {} });
+    assert.include((yield* responseTo(socket, close)).error?.message, "The user has this tab");
+    assert.lengthOf(worker.browser.tabs(), 1);
 
     // The request answers before it would time out, and the tab stays the user's.
     yield* TestClock.adjust("12 seconds");
@@ -691,6 +705,42 @@ it.effect("holds a new site until the user answers, then goes or refuses", () =>
       worker.browser.tabs().map((tab) => tab.url),
       ["https://example.com/"],
     );
+  }),
+);
+
+it.effect("an answer about a site counts for the next request when none waited for it", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    /** Asks for a page and answers only once the request has given up. */
+    const openThenAnswer = (origin: string, decision: "allow-thread" | "deny") =>
+      Effect.gen(function* () {
+        const open = () =>
+          request(socket, {
+            threadId: "thread-a",
+            operation: "open",
+            input: { url: `${origin}/` },
+            autoAllowOrigins: false,
+          });
+        const first = open();
+        const asked = yield* nextMessage(socket, "state", (message) =>
+          message.pendingApprovals.some((approval) => approval.origin === origin),
+        );
+        yield* TestClock.adjust("12 seconds");
+        const unanswered = yield* responseTo(socket, first);
+        assert.include(unanswered.error?.message, `Still waiting for the user to allow ${origin}`);
+        socket.serverSend({
+          type: "originDecision",
+          approvalId: asked.pendingApprovals.find((a) => a.origin === origin)?.approvalId ?? "",
+          decision,
+        });
+        return yield* responseTo(socket, open());
+      });
+
+    const refused = yield* openThenAnswer("https://refused.example", "deny");
+    assert.include(refused.error?.message, "The user did not allow https://refused.example");
+    assert.deepStrictEqual(worker.browser.tabs(), []);
+    assert.isTrue((yield* openThenAnswer("https://example.com", "allow-thread")).ok);
   }),
 );
 

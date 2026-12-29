@@ -57,7 +57,7 @@ To let an agent work in a page you already have open, with what you have typed a
 
 ## Approve sites
 
-On a supervised thread, the first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
+On a supervised thread, the first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk. If the agent stopped waiting before you answered, your answer counts the next time it tries that site.
 
 A thread with full access is not asked about: its agent opens public sites in your browser without asking. Your local network still follows the switch below.
 
@@ -87,7 +87,7 @@ Safari has neither protection, so it serves an environment only while the switch
 - A paired browser that is closed shows as **Paired · not running**. Agents asked to use it tell you to open it rather than start it themselves.
 - Safari support is in beta. Safari puts the extension to sleep when it is idle, and it reconnects about once a minute, so an agent's first step in Safari can wait up to a minute.
 - Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
-- In Safari a snapshot has no picture: Safari can capture only whatever tab is in front, which may be one of yours. The agent still gets the page's text and structure.
+- In Safari a snapshot has a picture only while the agent's tab is in front of its window. Otherwise the agent still gets the page's text and structure.
 - In Firefox and Safari, an agent tab shows no `alert`, `confirm` or `prompt` dialog: the page gets the agent's answer, or a dismissal, at once, and the agent sees what was asked. While the agent has handed you the tab, dialogs appear as usual.
 - In Chromium browsers, a page size or color scheme the agent sets keeps the "started debugging" bar on the tab until the agent resets it. Your window keeps its size.
 - An environment you connect to over SSH or T3 Connect cannot be paired yet. Connect to it at an address the browser can reach, such as its Tailscale address.
