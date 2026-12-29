@@ -71,7 +71,9 @@ const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // neither the arguments nor the working directory belong in a user-facing detail.
 function describeProcessTimeout(command: "fj" | "gt", timeoutMs: number): string {
   const cli = command === "fj" ? "Forgejo CLI (`fj`)" : "Gitea CLI (`gt`)";
-  return `${cli} timed out after ${Math.round(timeoutMs / 1000)} seconds.`;
+  // No rounding: a caller can set a sub-second budget, and "0 seconds" would name a
+  // budget nobody configured.
+  return `${cli} timed out after ${timeoutMs / 1000} seconds.`;
 }
 
 export class ForgejoCliError extends Schema.TaggedError<ForgejoCliError>()("ForgejoCliError", {

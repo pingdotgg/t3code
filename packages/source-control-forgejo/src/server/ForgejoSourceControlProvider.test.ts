@@ -1743,6 +1743,9 @@ it.effect("names the CLI and its timeout instead of the generic CLI failure", ()
     assert.isUndefined(gt.reason);
     const fj = yield* runTimedOut({ command: "fj", timeoutMs: 5_000 });
     assert.strictEqual(fj.detail, "Forgejo CLI (`fj`) timed out after 5 seconds.");
+    // A caller can set a budget under a second; the detail must not round it to none.
+    const subSecond = yield* runTimedOut({ command: "gt", timeoutMs: 250 });
+    assert.strictEqual(subSecond.detail, "Gitea CLI (`gt`) timed out after 0.25 seconds.");
   });
 });
 
