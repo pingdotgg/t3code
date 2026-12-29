@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CommandId,
   EnvironmentId,
   GitRefName,
   ProjectId,
@@ -54,6 +55,7 @@ import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequest
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as TaskFolderStore from "../../../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
@@ -1649,15 +1651,62 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    const opened = (title: string) => ({
+      status: "created" as const,
+      url: "https://github.com/t3tools/t3code/pull/43",
+      number: 43,
+      baseBranch: "main",
+      headBranch: "tools",
+      title,
+    });
+
+    it.effect("opens a PR for a shared branch when the caller retries with a listed path", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const projects = yield* ProjectService.ProjectService;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-multiple-" });
+        const project = yield* projects.create({
+          commandId: CommandId.make("create-plain-project"),
+          projectId: ProjectId.make("plain-project"),
+          title: "Shop",
+          workspaceRoot: root,
+        });
+        const site = path.join("packages", "site");
+        for (const name of ["api", site]) {
+          const cwd = path.join(root, name);
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          for (const args of [
+            ["init", "-b", "tools"],
+            ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+          ]) {
+            yield* git.execute({ operation: "test.setupRepo", cwd, args });
+          }
+        }
+        const attempts: Array<[string, string | undefined]> = [];
+        const harness = yield* makeHarness({
+          project,
+          thread: { ...makeThread([]), projectId: project.id },
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => {
+                attempts.push([input.cwd, input.headBranch]);
+                return opened(input.title);
+              }),
+          },
+        });
+        const args = { title: "Add tools", body: "Adds tools.", head: "tools" };
+        const error = yield* Effect.flip(harness.call("pull_request_create", args));
+        expect(error.message).toContain("api");
+        expect(error.message).toContain(site);
+        expect(attempts).toEqual([]);
+        yield* harness.call("pull_request_create", { ...args, repositoryPath: site });
+        expect(attempts).toEqual([[path.join(project.workspaceRoot, site), "tools"]]);
+      }).pipe(Effect.scoped),
+    );
+
     describe("pull_request_create and the repository's push hooks", () => {
-      const opened = (title: string) => ({
-        status: "created" as const,
-        url: "https://github.com/t3tools/t3code/pull/43",
-        number: 43,
-        baseBranch: "main",
-        headBranch: "tools",
-        title,
-      });
       type PushHooks = Parameters<
         GitManager.GitManager["Service"]["createPullRequest"]
       >[0]["pushHooks"];
