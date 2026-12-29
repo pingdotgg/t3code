@@ -336,6 +336,7 @@ const SETTINGS_ROWS = [
       msg("Checkouts"),
       msg("Archive"),
       msg({ context: "verb, archives a project" })`Archive`,
+      msg("Unarchive"),
       msg("Pin"),
       msg("Pinned projects come first in project pickers."),
       msg("Remove project"),

@@ -1,5 +1,6 @@
 import {
   type CustomModelSetting,
+  type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   MODEL_SLUG_ALIASES_BY_PROVIDER,
@@ -348,6 +349,16 @@ export function getProviderOptionCurrentLabel(
         ? "Unknown"
         : undefined)
   );
+}
+
+/** Custom model presets store translated labels. Providers can also give a named tier their own id. */
+export function serviceTierSpeed(
+  option: ProviderOptionChoice | undefined,
+): "fast" | "ultrafast" | null {
+  if (!option || option.id === "default") return null;
+  if (option.id === "ultrafast") return "ultrafast";
+  if (option.id === "fast" || option.id === "priority") return "fast";
+  return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
 export function buildProviderOptionSelectionsFromDescriptors(
