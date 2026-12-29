@@ -25,6 +25,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { maskBroadcastText } from "~/hooks/useBroadcastMode";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
@@ -1406,4 +1407,63 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
   });
 
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
+
+// regression: Broadcast mode marked the paragraph holding masked text, the editor redrew the marked
+// paragraph, and the redraw was marked again until the window froze
+describe.each([true, false])("Broadcast mode (CSS highlights: %s)", (highlights) => {
+  it.each([
+    { name: "pasted", text: "Open http://127.0.0.1:3000", masked: ["127.0.0.1"] },
+    { name: "pasted", text: "Total $25", masked: ["$25"] },
+    { name: "pasted", text: "Server\n127.0.0.1", masked: ["127.0.0.1"] },
+    { name: "pasted", text: "Build 10\nUSD rates", masked: [] },
+    { name: "reopened", text: "Mail demo@example.org", masked: ["demo@example.org"] },
+  ])("masks $text once when it is $name", async ({ name, text, masked }) => {
+    const reopened = name === "reopened";
+    using _highlights = highlights ? undefined : vi.spyOn(CSS, "highlights", "get");
+    _highlights?.mockReturnValue(undefined as never);
+    const stop = maskBroadcastText(document);
+    let mutations = 0;
+    // Stops masking after a runaway, so a regression fails here instead of freezing the page.
+    const watch = new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        if (target instanceof Element && target.closest(".ProseMirror")) mutations++;
+      }
+      if (mutations > 100) stop?.();
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    using _mask = {
+      [Symbol.dispose]: () => {
+        watch.disconnect();
+        stop?.();
+      },
+    };
+
+    await using screen = await mountEditor(reopened ? text : "");
+    const { editor } = screen;
+    if (!reopened) {
+      await act(async () => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", text);
+        editor.view.dom.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+        );
+      });
+    }
+
+    expect(mutations).toBeLessThan(50);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(text);
+    if (highlights) {
+      const ranges = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
+        range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
+      );
+      expect(ranges).toEqual(masked);
+      return;
+    }
+    const { dom } = editor.view;
+    expect(getComputedStyle(dom).opacity).toBe(masked.length ? "0" : "1");
+    const box = dom.getBoundingClientRect();
+    const pressed = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    expect(dom.contains(pressed)).toBe(true);
+  });
 });
