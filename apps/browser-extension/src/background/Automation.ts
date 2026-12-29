@@ -111,7 +111,16 @@ const TAKEN_BACK = "The user took this tab back. Open a new tab if you still nee
 
 const CLOSED = "The agent's tab was closed.";
 // A request that waits for the user answers this long before it would time out.
-const HANDOFF_ANSWER_MARGIN_MS = 3_000;
+const USER_ANSWER_MARGIN_MS = 3_000;
+
+/** How long a request that times out after `timeoutMs` waits for the user. */
+const userWaitMs = (timeoutMs: number) =>
+  Math.max(Math.min(1_000, timeoutMs / 2), timeoutMs - USER_ANSWER_MARGIN_MS);
+
+const withUserFailure = (reason: string) =>
+  executionFailure(`The user has this tab, to: ${reason} Repeat the handoff to wait for them.`);
+
+const notAllowed = (origin: string) => executionFailure(`The user did not allow ${origin}.`);
 
 const decodeHudMessage = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -248,7 +257,14 @@ export const layer = Layer.effect(
     const pageMessages = yield* PageMessages;
     const scope = yield* Effect.scope;
     /** Requests waiting on an answer. An approval outlives them, so a retry finds the answer. */
-    const waiting = new Map<string, Deferred.Deferred<ExternalBrowserOriginDecision>>();
+    const waiting = new Map<
+      string,
+      { readonly answer: Deferred.Deferred<ExternalBrowserOriginDecision>; requests: number }
+    >();
+    /** Refusals no request was waiting for: the next one for that site hears it, once. */
+    const unheardDenials = new Set<string>();
+    const siteKey = (environmentId: EnvironmentId, threadId: ThreadId, origin: string) =>
+      JSON.stringify([environmentId, threadId, origin]);
 
     // One set of rules names every protected tab, so each change rewrites the set, in turn.
     const rulesLock = yield* Semaphore.make(1);
@@ -304,9 +320,14 @@ export const layer = Layer.effect(
     const handBacks = new Map<string, Deferred.Deferred<void>>();
     /** Ends what is still running in a tab once the user takes it back, or it closes. */
     const leaving = new Map<string, Deferred.Deferred<never, AutomationFailure>>();
-    const leavingOf = (tabId: string) => {
-      const known = leaving.get(tabId) ?? Deferred.makeUnsafe<never, AutomationFailure>();
-      leaving.set(tabId, known);
+    /** Ends what is still running in a tab once the agent hands it to the user. */
+    const handingOff = new Map<string, Deferred.Deferred<never, AutomationFailure>>();
+    const endingOf = (
+      endings: Map<string, Deferred.Deferred<never, AutomationFailure>>,
+      tabId: string,
+    ) => {
+      const known = endings.get(tabId) ?? Deferred.makeUnsafe<never, AutomationFailure>();
+      endings.set(tabId, known);
       return known;
     };
 
@@ -360,7 +381,14 @@ export const layer = Layer.effect(
       request: PreviewAutomationRequest,
       effect: Effect.Effect<A, AutomationFailure>,
     ) {
-      const held = Effect.raceFirst(effect, Deferred.await(leavingOf(tabId)));
+      const handedOff = Deferred.await(endingOf(handingOff, tabId));
+      const held = Effect.raceFirst(
+        request.operation === "handoff"
+          ? effect
+          : // Checked again here: the user may have got the tab since the request was let in.
+            Effect.raceFirst(Effect.andThen(unlessWithUser(tabId), effect), handedOff),
+        Deferred.await(endingOf(leaving, tabId)),
+      );
       const activity = activityOf(request);
       if (activity === undefined) return yield* held;
       activities.set(tabId, activity);
@@ -384,6 +412,7 @@ export const layer = Layer.effect(
       handBacks.delete(tabId);
       const left = leaving.get(tabId);
       leaving.delete(tabId);
+      handingOff.delete(tabId);
       yield* state.update((current) => withoutTab(current, tabId));
       // What still runs there, or waits for the user, hears why the tab is gone.
       if (left !== undefined) yield* Deferred.fail(left, executionFailure(why));
@@ -550,7 +579,8 @@ export const layer = Layer.effect(
         url,
         requestedAt: DateTime.formatIso(yield* DateTime.now),
       };
-      const approval = yield* state.modify((current) => {
+      const site = siteKey(environmentId, threadId, origin);
+      const approval = yield* state.modify<PendingApproval | "denied" | undefined>((current) => {
         const allowed =
           current.environments
             .find((paired) => paired.environmentId === environmentId)
@@ -562,6 +592,7 @@ export const layer = Layer.effect(
               allowance.origin === origin,
           );
         if (allowed) return [undefined, current] as const;
+        if (unheardDenials.has(site)) return ["denied", current] as const;
         const asked = current.approvals.find(
           (pending) =>
             pending.environmentId === environmentId &&
@@ -573,12 +604,35 @@ export const layer = Layer.effect(
           : ([asked, current] as const);
       });
       if (approval === undefined) return origin;
-      const answer =
-        waiting.get(approval.approvalId) ?? (yield* Deferred.make<ExternalBrowserOriginDecision>());
-      waiting.set(approval.approvalId, answer);
-      if ((yield* Deferred.await(answer)) === "deny") {
-        return yield* executionFailure(`The user did not allow ${origin}.`);
+      if (approval === "denied") {
+        unheardDenials.delete(site);
+        return yield* notAllowed(origin);
       }
+      const { approvalId } = approval;
+      const asked = waiting.get(approvalId) ?? {
+        answer: yield* Deferred.make<ExternalBrowserOriginDecision>(),
+        requests: 0,
+      };
+      waiting.set(approvalId, asked);
+      asked.requests += 1;
+      const decision = yield* Deferred.await(asked.answer).pipe(
+        Effect.timeoutOrElse({
+          duration: userWaitMs(request.timeoutMs),
+          orElse: () =>
+            Effect.fail(
+              executionFailure(
+                `Still waiting for the user to allow ${origin}, so nothing was done. They can answer in T3 Code or in the extension's popup. Repeat this call to keep waiting; an answer given in between counts.`,
+              ),
+            ),
+        }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            asked.requests -= 1;
+            if (asked.requests === 0) waiting.delete(approvalId);
+          }),
+        ),
+      );
+      if (decision === "deny") return yield* notAllowed(origin);
       return origin;
     });
 
@@ -593,7 +647,7 @@ export const layer = Layer.effect(
             pending.approvalId === approvalId &&
             (from === undefined || pending.environmentId === from),
         );
-        if (approval === undefined) return [false, current] as const;
+        if (approval === undefined) return [undefined, current] as const;
         const { environmentId, threadId, origin } = approval;
         const next = {
           ...current,
@@ -611,12 +665,15 @@ export const layer = Layer.effect(
                 )
               : current.environments,
         };
-        return [true, next] as const;
+        return [approval, next] as const;
       });
-      if (!decided) return;
-      const answer = waiting.get(approvalId);
+      if (decided === undefined) return;
+      const asked = waiting.get(approvalId);
       waiting.delete(approvalId);
-      if (answer !== undefined) yield* Deferred.succeed(answer, decision);
+      if (asked !== undefined) yield* Deferred.succeed(asked.answer, decision);
+      else if (decision === "deny") {
+        unheardDenials.add(siteKey(decided.environmentId, decided.threadId, decided.origin));
+      }
     });
 
     /** Sends a tab to `url`, and with `waitForLoad` returns once the page has loaded. */
@@ -814,8 +871,13 @@ export const layer = Layer.effect(
       const existing =
         input.reuseExistingTab === false ? undefined : yield* findTab(environment, request);
       if (existing !== undefined) {
-        if (input.url !== undefined)
-          yield* navigate(environment, request, existing, input.url, true);
+        if (input.url !== undefined) {
+          yield* working(
+            existing,
+            request,
+            navigate(environment, request, existing, input.url, true),
+          );
+        }
         if (show) yield* focusTab(existing.tabId);
         return existing;
       }
@@ -866,7 +928,7 @@ export const layer = Layer.effect(
         Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.void }),
         Effect.ignore,
       );
-      if (url !== BLANK_PAGE) yield* load(browserTabId, url, true);
+      if (url !== BLANK_PAGE) yield* working(tab, request, load(browserTabId, url, true));
       yield* unlessStopped(tabId);
       return tab;
     });
@@ -916,9 +978,7 @@ export const layer = Layer.effect(
       const tab = (yield* state.get).tabs.find((candidate) => candidate.tabId === tabId);
       if (tab?.handoff === undefined) return;
       if (!tab.handoff.returned) {
-        return yield* executionFailure(
-          `The user has this tab, to: ${tab.handoff.reason} Repeat the handoff to wait for them.`,
-        );
+        return yield* withUserFailure(tab.handoff.reason);
       }
       yield* endHandoff(tab);
     });
@@ -934,13 +994,16 @@ export const layer = Layer.effect(
           ...current,
           handoff: { reason, returned: false },
         }));
+        const running = handingOff.get(tab.tabId);
+        handingOff.delete(tab.tabId);
+        if (running !== undefined) yield* Deferred.fail(running, withUserFailure(reason));
         yield* drawHud(tab.tabId);
         // Shown once: a user who went elsewhere meanwhile is not pulled back by each repeat.
         if (known?.handoff === undefined) yield* focusTab(tab.tabId);
         resumed = yield* Deferred.await(waiting).pipe(
           Effect.as(true),
           Effect.timeoutOrElse({
-            duration: Math.max(1_000, timeoutMs - HANDOFF_ANSWER_MARGIN_MS),
+            duration: userWaitMs(timeoutMs),
             orElse: () => Effect.succeed(false),
           }),
         );
@@ -1273,7 +1336,10 @@ export const layer = Layer.effect(
         }
         case "close": {
           const tab = yield* findTab(environment, request);
-          if (tab !== undefined) yield* closeTab(tab.tabId);
+          if (tab === undefined) return { result: {} };
+          // A stopped tab shows a blank page, so nothing of the user's is lost with it.
+          if (tab.stopped === undefined) yield* unlessWithUser(tab.tabId);
+          yield* closeTab(tab.tabId);
           return { result: {} };
         }
         case "handoff": {
