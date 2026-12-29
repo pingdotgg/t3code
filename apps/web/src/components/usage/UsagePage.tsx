@@ -317,7 +317,7 @@ export function UsagePage() {
     }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
-    if (!metricOption && !periodOption) return;
+    if (!metricOption && (!periodOption || showingLimits)) return;
 
     event.preventDefault();
     event.stopPropagation();
