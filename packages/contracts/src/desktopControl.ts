@@ -184,7 +184,7 @@ export type DesktopStepResult = typeof DesktopStepResult.Type;
 
 export const TandemSpeakReplyInput = Schema.Struct({
   text: Schema.String.annotate({
-    description: "1 to 240 characters.",
+    description: "1 to 600 characters.",
   }),
   aloud: Schema.optional(
     Schema.Boolean.annotate({
