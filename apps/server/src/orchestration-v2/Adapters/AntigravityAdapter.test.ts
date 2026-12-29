@@ -311,46 +311,47 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
-  const writePlannerStep = (
-    index: number,
-    options?: { readonly status?: number; readonly withToolCall?: boolean },
-  ) =>
+  const field = (n: number, body: Uint8Array) => {
+    const varint = (v: number) => {
+      const bytes: number[] = [];
+      let rem = v;
+      do {
+        let b = rem & 0x7f;
+        rem >>>= 7;
+        if (rem > 0) b |= 0x80;
+        bytes.push(b);
+      } while (rem > 0);
+      return Buffer.from(bytes);
+    };
+    return Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+  };
+  const writeStep = (index: number, type: number, status: number, payload: Uint8Array) =>
     Effect.sync(() => {
-      const varint = (v: number) => {
-        const bytes: number[] = [];
-        let rem = v;
-        do {
-          let b = rem & 0x7f;
-          rem >>>= 7;
-          if (rem > 0) b |= 0x80;
-          bytes.push(b);
-        } while (rem > 0);
-        return Buffer.from(bytes);
-      };
-      const field = (n: number, body: Uint8Array) =>
-        Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
-      const body = options?.withToolCall
-        ? Buffer.concat([
-            field(1, Buffer.from("Running tool.")),
-            field(7, field(1, Buffer.from("call_1"))),
-          ])
-        : field(1, Buffer.from("Recovered reply."));
       const db = new NodeSqlite.DatabaseSync(dbPath);
       try {
         db.exec(
           "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
         );
-        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(
-          index,
-          15,
-          options?.status ?? 3,
-          0,
-          field(20, body),
-        );
+        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(index, type, status, 0, payload);
       } finally {
         db.close();
       }
     });
+  const writePlannerStep = (
+    index: number,
+    options?: { readonly status?: number; readonly withToolCall?: boolean },
+  ) => {
+    const body = options?.withToolCall
+      ? Buffer.concat([
+          field(1, Buffer.from("Running tool.")),
+          field(7, field(1, Buffer.from("call_1"))),
+        ])
+      : field(1, Buffer.from("Recovered reply."));
+    return writeStep(index, 15, options?.status ?? 3, field(20, body));
+  };
+  /** agy 1.6.4's `run_command` step: metadata{4: tool call{1: id}}; its task id is `task-<index>`. */
+  const writeCommandStep = (index: number, toolCallId: string) =>
+    writeStep(index, 132, 6, field(5, field(4, field(1, Buffer.from(toolCallId)))));
   return {
     dir,
     dbPath,
@@ -363,6 +364,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     seedSwarmWorker,
     appendStep,
     writePlannerStep,
+    writeCommandStep,
   };
 });
 
@@ -2023,6 +2025,34 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.include(agy.harness.assistantText(turn), "All 34 tests passed.");
       assert.lengthOf(agy.offers, 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #49150 a wake an earlier turn left unread holds every later turn for two minutes
+  it.effect("ends a turn at once when an unread inbox wake predates its prompt", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-orphan-");
+      yield* profile.writeJson(SESSION_ID, "messages", "orphan.json", {
+        id: "orphan",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        sender: `${SESSION_ID}/task-2297`,
+        timestamp: "1969-12-31T00:00:00.000Z",
+      });
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: (_payload, _options, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.msg("OK"))
+              .pipe(Effect.andThen(ctrl.emitSessionUpdate(AGY_USAGE)), Effect.as(END_TURN)),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("reply with OK");
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      assert.equal(outcome, "completed");
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -3853,6 +3883,128 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
         );
       assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #68248 a later turn could not wait on a command an earlier turn left running
+  it.effect("waits on a running command from an earlier turn by its native task ID", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-later-wait-");
+      const endFollowUp = yield* Deferred.make<void>();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          onFollowUpPrompt: ({ send }) =>
+            send(u.msg("Waiting on it now.")).pipe(
+              Effect.andThen(Deferred.await(endFollowUp)),
+              Effect.andThen(send(AGY_USAGE)),
+              Effect.as(END_TURN),
+            ),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      yield* TestClock.adjust("3 hours");
+      yield* profile.writeCommandStep(1, "call_finished");
+      yield* profile.writeCommandStep(2, agy.command.toolCallId);
+
+      const turn2 = yield* agy.thread.startTurn("wait for the command");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Waiting on it now.",
+      );
+      const taskIds = [`${SESSION_ID}/task-2`];
+      assert.deepEqual(
+        (yield* agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds: [`${SESSION_ID}/task-1`, ...taskIds],
+          awaited: true,
+        })).matched,
+        taskIds,
+      );
+      yield* Deferred.succeed(endFollowUp, undefined);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+      const pending = agy.harness.eventsOf("provider_thread.updated").at(-1)
+        ?.providerThread.pendingBackgroundTasks;
+      assert.deepEqual(
+        pending?.map(({ taskId, awaited }) => ({ taskId, awaited })),
+        [{ taskId: agy.command.toolCallId, awaited: true }],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { last: "waits again on", awaited: true },
+    { last: "releases", awaited: false },
+  ])("from a later turn, $last only the released command it names", ({ awaited }) =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-later-stale-");
+      const endFollowUp = yield* Deferred.make<void>();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          onFollowUpPrompt: ({ send }) =>
+            send(u.msg("On it.")).pipe(
+              Effect.andThen(Deferred.await(endFollowUp)),
+              Effect.andThen(send(AGY_USAGE)),
+              Effect.as(END_TURN),
+            ),
+        },
+      );
+      const wait = (taskId: string, awaited: boolean) =>
+        agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds: [taskId],
+          awaited,
+        }).pipe(Effect.map(({ matched }) => matched));
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      assert.deepEqual(yield* wait("task-2", false), ["task-2"]);
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+      yield* profile.writeCommandStep(1, "call_finished");
+      yield* profile.writeCommandStep(2, agy.command.toolCallId);
+
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "On it.",
+      );
+      assert.deepEqual(yield* wait("task-1", true), []);
+      assert.deepEqual(yield* wait("task-2", true), ["task-2"]);
+      assert.deepEqual(yield* wait("task-1", false), []);
+      if (!awaited) assert.deepEqual(yield* wait("task-2", false), ["task-2"]);
+      yield* Deferred.succeed(endFollowUp, undefined);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+      const pending = agy.harness.eventsOf("provider_thread.updated").at(-1)
+        ?.providerThread.pendingBackgroundTasks;
+      assert.deepEqual(
+        (pending ?? []).map((task) => task.taskId),
+        awaited ? [agy.command.toolCallId] : [],
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 

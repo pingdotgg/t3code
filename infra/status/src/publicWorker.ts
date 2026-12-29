@@ -1,10 +1,10 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { CacheStorage } from "@cloudflare/workers-types";
+import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as Incidents from "./Incidents.ts";
+import * as PageCache from "./PageCache.ts";
 import * as PublicSite from "./publicSite.ts";
 import * as Resources from "./resources.ts";
 import * as Uptime from "./Uptime.ts";
@@ -24,16 +24,13 @@ export const layer = PublicWorker.make(
     const database = yield* Cloudflare.D1.QueryDatabase(yield* Resources.Database);
     const { adminDomain } = yield* Resources.StatusDeployment;
     const runtime = Layer.mergeAll(Incidents.layer, Uptime.layer).pipe(
-      Layer.provide(Layer.effect(Incidents.Database, database.raw)),
+      Layer.provide(SQL.D1Layer(database)),
+      Layer.merge(PageCache.layer),
     );
     return {
-      fetch: Effect.gen(function* () {
-        const request = yield* Cloudflare.Workers.Request;
-        const cache = (globalThis.caches as unknown as CacheStorage).default as unknown as Cache;
-        return HttpServerResponse.fromWeb(
-          yield* PublicSite.handle(request, { cache, adminUrl: `https://${adminDomain}/` }),
-        );
-      }).pipe(Effect.provide(runtime)),
+      fetch: PublicSite.handle({ adminUrl: `https://${adminDomain}/` }).pipe(
+        Effect.provide(runtime),
+      ),
     };
   }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),
 );

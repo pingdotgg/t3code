@@ -32,7 +32,10 @@ import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   findProjectByPath,
+  getBrowseLeafPathSegment,
   getBrowseParentPath,
+  hasTrailingPathSeparator,
+  hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
@@ -217,8 +220,12 @@ function knownProviderKind(
 }
 
 export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
-  const trimmed = input.trim();
-  if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
+  // Commands with options, a target folder or a local path stay as typed.
+  const trimmed = input
+    .trim()
+    .replace(/^git\s+clone\s+(?=(?:https?:\/\/|ssh:\/\/|git@)[^\s"'&;|]+$)/, "");
+  const shorthand = /^gh\s+repo\s+clone\s+(\S+)$/.exec(trimmed)?.[1] ?? trimmed;
+  if (REPOSITORY_SHORTHAND.test(shorthand)) return defaultHostCloneUrl(shorthand) ?? trimmed;
   return (
     sourceControlClients.repositoryUrlFromPage(
       trimmed,
@@ -464,11 +471,18 @@ export function getCloneDestinationForPickedFolder(input: {
   }
   return getCloneDestinationBrowsePath({
     browseDirectoryPath: parentPath,
-    selectedDirectoryName: inferProjectTitleFromPath(input.pickedPath),
+    // Untrimmed: `/srv/demo ` is not `/srv/demo`.
+    selectedDirectoryName: getBrowseLeafPathSegment(
+      hasTrailingPathSeparator(input.pickedPath) ? input.pickedPath.slice(0, -1) : input.pickedPath,
+    ),
     cloneDirectoryName: input.cloneDirectoryName,
     caseSensitive: input.caseSensitive,
   });
 }
+
+export const projectPathWhitespaceMessage = msg(
+  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+);
 
 export function resolveAddProjectPath(
   input: {
@@ -481,6 +495,9 @@ export function resolveAddProjectPath(
   const rawPath = input.rawPath.trim();
   if (rawPath.length === 0) {
     return { ok: false, error: resolve(msg("Enter a project path.")) };
+  }
+  if (hasUnrepresentableProjectPathWhitespace(rawPath, input.platform, input.currentProjectCwd)) {
+    return { ok: false, error: resolve(projectPathWhitespaceMessage) };
   }
   if (isUnsupportedWindowsProjectPath(rawPath, input.platform)) {
     return {
