@@ -669,6 +669,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var pendingIconUris = Set<String>()
   private var tokensNeedRebuild = false
   private var chipsNeedMeasuredWidth = false
+  private var chipsLineWidth: CGFloat = 0
   private var hasDeferredForcedRebuild = false
   private var pendingContentOffset: CGPoint?
   private var needsSelectionReveal = false
@@ -839,7 +840,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     super.layoutSubviews()
     let previousSize = textView.bounds.size
     textView.frame = bounds
-    if chipsNeedMeasuredWidth, bounds.width > 0 {
+    if bounds.width > 0, chipsNeedMeasuredWidth || chipsOverflowNarrowedLine() {
       chipsNeedMeasuredWidth = false
       applyControlledDocument(force: true)
     }
@@ -1328,9 +1329,13 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     if availableWidth <= 0 {
       chipsNeedMeasuredWidth = true
     }
-    let maximumLabelWidth = max(font.pointSize * 3, availableWidth - padding * 2 - iconSlot)
-    let labelWidth = min(attributedLabel.size().width, maximumLabelWidth)
-    let width = ceil(padding * 2 + iconSlot + labelWidth)
+    chipsLineWidth = textView.textContainer.size.width
+    let chrome = padding * 2 + iconSlot
+    // Whole points under the line: a chip rounded up past a fractional line width breaks the
+    // line's layout, and taps then miss the chip until the composer widens.
+    let maximumWidth = max(ceil(chrome + font.pointSize * 3), floor(availableWidth))
+    let width = min(ceil(chrome + attributedLabel.size().width), maximumWidth)
+    let labelWidth = min(attributedLabel.size().width, width - chrome)
     let format = UIGraphicsImageRendererFormat.preferred()
     format.opaque = false
     let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
@@ -1528,6 +1533,22 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     if sourceSelection() != previousSelection {
       selectionBeforeFocusingTap = nil
     }
+  }
+
+  /// A chip drawn for a wider editor, such as a draft restored before the one-line slot settles,
+  /// no longer fits its line and breaks the layout taps rely on.
+  private func chipsOverflowNarrowedLine() -> Bool {
+    let lineWidth = textView.textContainer.size.width
+    guard lineWidth != chipsLineWidth else { return false }
+    let available = floor(lineWidth - textView.textContainer.lineFragmentPadding * 2)
+    var overflows = false
+    textView.textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textView.textStorage.length)) { value, _, stop in
+      if let attachment = value as? ComposerTextAttachment, attachment.bounds.width > available {
+        overflows = true
+        stop.pointee = true
+      }
+    }
+    return overflows
   }
 
   private func draftOverflowsBounds() -> Bool {

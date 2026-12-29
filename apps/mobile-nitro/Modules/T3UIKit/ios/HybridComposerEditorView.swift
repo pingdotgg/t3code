@@ -636,6 +636,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
   private var needsSelectionReveal = false
   private var chipsNeedMeasuredWidth = false
+  private var chipsLineWidth: CGFloat = 0
   /// Chips that arrived during an IME composition; applied once it commits.
   private var deferredChips: (text: String, chips: [ComposerChip])?
 
@@ -934,9 +935,13 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       ? textView.textContainer.size.width - textView.textContainer.lineFragmentPadding * 2
       : (window?.bounds.width ?? bounds.width)
     if available <= 0 { chipsNeedMeasuredWidth = true }
-    let maximumLabelWidth = max(font.pointSize * 3, available - padding * 2 - iconSlot)
-    let labelWidth = min(ceil(label.size().width), maximumLabelWidth)
-    let width = ceil(padding * 2 + iconSlot + labelWidth)
+    chipsLineWidth = textView.textContainer.size.width
+    let chrome = padding * 2 + iconSlot
+    // Whole points under the line: a chip rounded up past a fractional line width breaks the
+    // line's layout, and taps then miss the chip until the composer widens.
+    let maximumWidth = max(ceil(chrome + font.pointSize * 3), floor(available))
+    let width = min(ceil(chrome + ceil(label.size().width)), maximumWidth)
+    let labelWidth = min(ceil(label.size().width), width - chrome)
     let format = UIGraphicsImageRendererFormat.preferred()
     format.opaque = false
     return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
@@ -1140,6 +1145,25 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     onChipPress?.callAndForget(attachment.token.source, Double(start), Double(start + length))
   }
 
+  /// A chip drawn for a wider editor, such as a draft restored before the one-line slot settles,
+  /// no longer fits its line and breaks the layout taps rely on.
+  private func chipsOverflowNarrowedLine() -> Bool {
+    let lineWidth = textView.textContainer.size.width
+    // Rebuilding tears down an IME composition; a later layout redraws once it commits.
+    guard lineWidth != chipsLineWidth, textView.markedTextRange == nil else { return false }
+    let available = floor(lineWidth - textView.textContainer.lineFragmentPadding * 2)
+    var overflows = false
+    textView.textStorage.enumerateAttribute(
+      .attachment, in: NSRange(location: 0, length: textView.textStorage.length)
+    ) { value, _, stop in
+      if let attachment = value as? ComposerTextAttachment, attachment.bounds.width > available {
+        overflows = true
+        stop.pointee = true
+      }
+    }
+    return overflows
+  }
+
   private func chipAttachment(at point: CGPoint) -> (Int, ComposerTextAttachment)? {
     let containerPoint = CGPoint(
       x: point.x - textView.textContainerInset.left, y: point.y - textView.textContainerInset.top)
@@ -1203,7 +1227,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     super.layoutSubviews()
     let previousSize = textView.bounds.size
     textView.frame = bounds
-    if chipsNeedMeasuredWidth, bounds.width > 0 {
+    if bounds.width > 0, chipsNeedMeasuredWidth || chipsOverflowNarrowedLine() {
       chipsNeedMeasuredWidth = false
       rebuild()
     }
