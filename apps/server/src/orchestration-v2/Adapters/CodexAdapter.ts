@@ -105,6 +105,7 @@ import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations"
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { makeCodexBrowserAccessHost } from "../../provider/CodexBrowserAccessHost.ts";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -2704,13 +2705,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
+        const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
+        const browserAccess = yield* makeCodexBrowserAccessHost((turnId) =>
+          Effect.gen(function* () {
+            const turn = (yield* Ref.get(activeTurns)).get(turnId);
+            if (turn === undefined) return false;
+            const session = yield* mcpSessions.read(rootCodexTurn(turn).owner.input.threadId);
+            return session?.browserAccessAllowed ? yield* session.browserAccessAllowed : false;
+          }),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Codex sessions cannot use the browser plugin.", { cause }).pipe(
+              Effect.as({}),
+            ),
+          ),
+        );
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          environment: {
+            ...(resolvedRuntime?.environment ?? adapterOptions.environment),
+            ...browserAccess,
+          },
         });
         const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
@@ -2975,7 +2995,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const limitedTurnItems = yield* Ref.make(
           new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
         );
-        const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // By native thread. An ended load stays until the next one, so late reports find it ended.
