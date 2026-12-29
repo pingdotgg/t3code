@@ -56,31 +56,28 @@ it("restores evicted input modes for a remounted view and a rebuilt native termi
   const [data, reset] = remountedWrite.mock.calls[0]!;
   expect(reset).toBe(true);
   expect(data.startsWith("\u001b[?1049;1002;1006;2004h")).toBe(true);
-  // Native buffers keep this many bytes, so a longer reset would lose its leading modes again.
-  expect(data.length).toBeLessThanOrEqual(DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
   expect(writer.replay()).toBe(data);
 });
 
-it("replays the first retained row after a cut through a color sequence", async () => {
+it("replays the whole retained output after a cut, with evicted modes on top", async () => {
   const chunk = 16 * 1024;
-  const row = "JOB1234";
-  const bytes = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
-  for (const setModes of ["", "\u001b[?1049h\u001b[?1002h\u001b[?2004h"]) {
-    // The cut leaves the color's final byte, then resets the restored modes can displace.
-    const resets = setModes === "" ? "" : "\u001b[0m".repeat(16);
-    const retained = `m${resets}${row}`.padEnd(bytes, "x");
-    const output = `${setModes}\u001b[31${retained}`;
+  const retained = "JOB1234\r".padEnd(DEFAULT_MAX_TERMINAL_BUFFER_BYTES, "\u001b[2;1H000001");
+  for (const { evicted, clipped, replayed } of [
+    { evicted: "\u001b[31", clipped: "m", replayed: "" },
+    {
+      evicted: "\u001b[?1049h\u001b[?1002h\u001b[?2004h",
+      clipped: "",
+      replayed: "\u001b[?1049;1002;2004h",
+    },
+  ]) {
+    const kept = clipped + retained.slice(0, retained.length - clipped.length);
+    const output = evicted + kept;
     let state = EMPTY_TERMINAL_BUFFER_STATE;
     for (let start = 0; start < output.length; start += chunk) {
       state = append(state, output.slice(start, start + chunk));
     }
-    expect(state.output.retainedBytes).toBe(bytes);
-
     const write = vi.fn(async (_data: string, _reset: boolean) => {});
     await createTerminalOutputWriter(write).write(state.output);
-    const [data] = write.mock.calls[0]!;
-    expect(data.length).toBeLessThanOrEqual(bytes);
-    expect(data.endsWith(retained.slice(retained.indexOf(row)))).toBe(true);
-    if (setModes === "") expect(data).toBe(retained.slice(1));
+    expect(write.mock.calls[0]![0] === replayed + kept.slice(clipped.length)).toBe(true);
   }
 });

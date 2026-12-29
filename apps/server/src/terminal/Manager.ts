@@ -15,6 +15,8 @@ import {
   TERMINAL_SEQUENCE_GROUND,
   TERMINAL_BRACKETED_PASTE_END,
   TERMINAL_BRACKETED_PASTE_START,
+  mayChangeTerminalModes,
+  TERMINAL_MODE_PARAMETERS,
   terminalModeSequence,
   terminalModeSnapshot,
   terminalReplayStateAfter,
@@ -1211,6 +1213,7 @@ interface TerminalHistoryChunk {
   data: string;
   byteLength: number;
   lineBreaks: number;
+  mayChangeModes: boolean;
   /** The terminal's state before this chunk, once an attach has needed it. */
   prefixState?: TerminalReplayState;
 }
@@ -1227,6 +1230,12 @@ function countLineBreaks(data: string): number {
     lineBreaks += 1;
   }
   return lineBreaks;
+}
+
+function outsideSequence(state: TerminalReplayState): TerminalReplayState {
+  return state.sequenceState === TERMINAL_SEQUENCE_GROUND
+    ? state
+    : { ...state, sequenceState: TERMINAL_SEQUENCE_GROUND, modePrefix: undefined };
 }
 
 export class BoundedTerminalHistory {
@@ -1250,7 +1259,8 @@ export class BoundedTerminalHistory {
     this.append(initial);
   }
 
-  append(text: string): void {
+  /** Pass `mayChangeModes` false only for whole sequences that leave the replayed modes alone. */
+  append(text: string, mayChangeModes = true): void {
     if (text.length === 0) return;
     this.appendedLength += text.length;
     this.cachedValue = null;
@@ -1258,7 +1268,7 @@ export class BoundedTerminalHistory {
       const keepNewline = this.maxBytes > 0 && text.endsWith("\n");
       const end = keepNewline ? text.length - 1 : text.length;
       this.clear(terminalReplayStateAfter(this.stateBefore(this.chunks.length), text, 0, end));
-      if (keepNewline) this.appendChunk("\n");
+      if (keepNewline) this.appendChunk("\n", false);
       return;
     }
 
@@ -1298,13 +1308,14 @@ export class BoundedTerminalHistory {
         text.length > MAX_HISTORY_CHUNK_LENGTH
           ? Buffer.from(data, "utf16le").toString("utf16le")
           : data,
+        mayChangeModes,
       );
       this.trim();
       offset = end;
     }
   }
 
-  private appendChunk(data: string): void {
+  private appendChunk(data: string, mayChangeModes: boolean): void {
     const byteLength = Buffer.byteLength(data);
     const lineBreaks = countLineBreaks(data);
     const previous = this.chunks.at(-1);
@@ -1312,8 +1323,9 @@ export class BoundedTerminalHistory {
       previous.data += data;
       previous.byteLength += byteLength;
       previous.lineBreaks += lineBreaks;
+      previous.mayChangeModes ||= mayChangeModes;
     } else {
-      this.chunks.push({ data, byteLength, lineBreaks });
+      this.chunks.push({ data, byteLength, lineBreaks, mayChangeModes });
     }
     this.byteLength += byteLength;
     this.lineBreaks += lineBreaks;
@@ -1335,7 +1347,7 @@ export class BoundedTerminalHistory {
       this.discardChunk();
       return;
     }
-    this.startState = terminalReplayStateAfter(this.startState, first.data, 0, offset);
+    this.startState = this.stateAfter(this.startState, first, offset);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
     first.lineBreaks -= lineBreaks;
@@ -1464,16 +1476,37 @@ export class BoundedTerminalHistory {
     };
   }
 
-  /** Scans only what follows the nearest known state, so streaming output never waits for it. */
+  /** Only chunks that may change a mode are read whole; for the rest, the last sequence decides. */
+  private stateAfter(
+    state: TerminalReplayState,
+    { data, mayChangeModes }: TerminalHistoryChunk,
+    end = data.length,
+  ): TerminalReplayState {
+    if (mayChangeModes || state.sequenceState !== TERMINAL_SEQUENCE_GROUND) {
+      return terminalReplayStateAfter(state, data, 0, end);
+    }
+    const escape = end > 0 ? data.lastIndexOf("\u001b", end - 1) : -1;
+    return escape < 0 ? state : terminalReplayStateAfter(state, data, escape, end);
+  }
+
   private stateBefore(end: number): TerminalReplayState {
     let index = end;
     while (index > this.start && this.chunks[index]?.prefixState === undefined) index -= 1;
     let state = index > this.start ? this.chunks[index]!.prefixState! : this.startState;
+    // The last ESC before `end` alone decides the sequence state there, so of the chunks
+    // before it only those that may change a mode are read.
+    let lastEscape = end - 1;
+    while (lastEscape > index && !this.chunks[lastEscape]!.data.includes("\u001b")) lastEscape -= 1;
     for (; index < end; index += 1) {
-      state = terminalReplayStateAfter(state, this.chunks[index]!.data);
-      const next = this.chunks[index + 1];
-      if (next) next.prefixState = state;
+      const chunk = this.chunks[index]!;
+      if (index < lastEscape && !chunk.mayChangeModes) {
+        state = outsideSequence(state);
+      } else {
+        state = this.stateAfter(state, chunk);
+      }
     }
+    const next = this.chunks[end];
+    if (next) next.prefixState = state;
     return state;
   }
 
@@ -1711,8 +1744,10 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
 
 // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
 // Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
-// passes through as it came.
-const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
+// and that changes no replayed mode passes through as it came.
+const UNKEPT_SEQUENCE_START = new RegExp(
+  String.raw`\x1b(?!\[(?!${TERMINAL_MODE_PARAMETERS})[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))`,
+);
 
 // Clients keep this much output and drop a sequence their trim cuts through, so none of them
 // could replay a longer string or CSI whole.
@@ -1859,15 +1894,32 @@ class HeldString {
 /** Held text of an unfinished sequence. A `HeldString` passed in is reused for the result. */
 export type PendingHistorySequence = string | HeldString;
 
+interface SanitizedHistoryChunk {
+  visibleText: string;
+  pendingControlSequence: PendingHistorySequence;
+  mayChangeModes?: true;
+}
+
 /** `omitted` collects the complete control sequences history leaves out, such as queries. */
 export function sanitizeTerminalHistoryChunk(
   pending: PendingHistorySequence,
   data: string,
   omitted?: string[],
-): { visibleText: string; pendingControlSequence: PendingHistorySequence } {
+): SanitizedHistoryChunk {
   if (pending.length === 0 && !UNKEPT_SEQUENCE_START.test(data)) {
     return { visibleText: data, pendingControlSequence: "" };
   }
+  const scanned = scanTerminalHistoryChunk(pending, data, omitted);
+  return mayChangeTerminalModes(scanned.visibleText)
+    ? { ...scanned, mayChangeModes: true }
+    : scanned;
+}
+
+function scanTerminalHistoryChunk(
+  pending: PendingHistorySequence,
+  data: string,
+  omitted?: string[],
+): SanitizedHistoryChunk {
   const heldString = HeldString.append(pending, data);
   if (heldString) return { visibleText: "", pendingControlSequence: heldString };
   const pendingControlSequence = String(pending);
@@ -3481,7 +3533,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           );
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
-            session.history.append(sanitized.visibleText);
+            session.history.append(sanitized.visibleText, sanitized.mayChangeModes ?? false);
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
@@ -5177,7 +5229,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               event.data,
             );
             session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
-            replay = terminalReplayStateAfter(replay, sanitized.visibleText);
+            if (sanitized.mayChangeModes) {
+              replay = terminalReplayStateAfter(replay, sanitized.visibleText);
+            }
           }
         }
         // Controls embedded in an unfinished CSI have already run before the clear.

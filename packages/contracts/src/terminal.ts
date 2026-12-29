@@ -230,6 +230,19 @@ function nextTerminalSequenceState(
   return mode;
 }
 
+/** What follows `ESC [` in a command that changes a mode a replay restores. */
+export const TERMINAL_MODE_PARAMETERS = String.raw`\?(?:[\d;]*;)?0*(?:${REPLAY_MODES.join("|")})[;hlsr]`;
+
+// A control inside the sequence could hide a mode number, so any of those counts.
+const TERMINAL_MODE_CHANGE = new RegExp(
+  String.raw`\x1b(?:[=>c\0-\x1a\x1c-\x1f\x7f]|\[(?:!|${TERMINAL_MODE_PARAMETERS}|[\x20-\x3f]*[\0-\x1a\x1c-\x1f\x7f]))`,
+);
+
+/** False only when whole sequences in `text` leave every mode a replay restores as it was. */
+export function mayChangeTerminalModes(text: string): boolean {
+  return TERMINAL_MODE_CHANGE.test(text);
+}
+
 // The starts that can change a mode. A terminal ignores most C0 controls between these bytes.
 const MODE_SEQUENCE_START =
   /\x1b[\0-\x17\x19\x1c-\x1f\x7f]*(?:[=>c]|\[[\0-\x17\x19\x1c-\x1f\x7f]*[?!])/g;

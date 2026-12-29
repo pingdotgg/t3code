@@ -2,7 +2,8 @@ package expo.modules.t3terminal
 
 import java.util.ArrayDeque
 
-private const val REPLAY_LIMIT = 512 * 1024
+// A reset is 512 KiB of output plus the commands that restore its input modes.
+private const val REPLAY_LIMIT = 516 * 1024
 private const val REPLAY_CHUNK_SIZE = 16 * 1024
 
 // Keep only replay history for intentional terminal recreation.

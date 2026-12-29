@@ -1,4 +1,5 @@
 import {
+  hasEvictedModes,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   type TerminalOutputState,
@@ -46,7 +47,8 @@ export function createTerminalOutputWriter(
 
   return {
     replay() {
-      if (delivered === null) return undefined;
+      // Without evicted modes, what the native view buffered replays the same.
+      if (delivered === null || !hasEvictedModes(delivered)) return undefined;
       const reset = readTerminalOutputUpdate(delivered, INITIAL_TERMINAL_OUTPUT_CURSOR);
       if (reset.type !== "reset") return undefined;
       // A new emulator never saw an unfinished sequence that the old one entered.

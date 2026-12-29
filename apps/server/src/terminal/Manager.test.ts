@@ -437,6 +437,18 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
+it("keeps modes that sanitized output set before an attach window", () => {
+  const history = new TerminalManager.BoundedTerminalHistory(5_000, "");
+  const filler = "\u001b[31mrow\u001b[?25l".repeat(4_096);
+  for (const data of ["\u001b[?1049;1002h", "\u001b[?20", "04h", filler, "\u001b[?1002l", filler]) {
+    const pending = data === "04h" ? "\u001b[?20" : "";
+    const sanitized = TerminalManager.sanitizeTerminalHistoryChunk(pending, data);
+    expect(sanitized.mayChangeModes ?? false).toBe(data !== filler && data !== "\u001b[?20");
+    history.append(sanitized.visibleText, sanitized.mayChangeModes ?? false);
+  }
+  expect(history.tail(64).prefixState.modes).toEqual([1049, 2004]);
+});
+
 it("resends a stripped query without the controls history already ran", () => {
   const omitted: string[] = [];
   expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({
@@ -531,7 +543,7 @@ it("stops holding a control sequence that outgrows its limit", () => {
 
   // A completed escape sequence stays when another ESC follows it at once.
   for (const kept of ["OLD\u001bc\u001b[31mNEW", "abc\u001b7\u001b[2;5HB\u001b8Z"]) {
-    expect(TerminalManager.sanitizeTerminalHistoryChunk("", kept)).toEqual({
+    expect(TerminalManager.sanitizeTerminalHistoryChunk("", kept)).toMatchObject({
       visibleText: kept,
       pendingControlSequence: "",
     });

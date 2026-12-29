@@ -1,5 +1,4 @@
 import {
-  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   INITIAL_TERMINAL_REPLAY_STATE,
   retainTerminalSnapshotHistory,
   skipTerminalSnapshotContinuation,
@@ -487,30 +486,25 @@ export function withoutTerminalQueries(output: TerminalOutputState): TerminalOut
 }
 
 function replayOutput(output: TerminalOutputState) {
-  let text = output.chunks.map((chunk) => chunk.data).join("");
-  let { replayState: state, retainedBytes: byteLength } = output;
-  const drop = (length: number, bytes: number) => {
-    state = terminalReplayStateAfter(state, text, 0, length);
-    text = text.slice(length);
-    byteLength -= bytes;
+  const text = output.chunks.map((chunk) => chunk.data).join("");
+  // A fresh emulator never entered the sequence that the cut went through.
+  const start = terminalSequenceEnd(output.replayState.sequenceState, text);
+  const state = terminalReplayStateAfter(output.replayState, text, 0, start);
+  // The modes come on top of the retained output, which already fills its budget. Native
+  // buffers (TerminalOutputBuffer) leave room for them.
+  return {
+    data: terminalModeSequence(state) + text.slice(start),
+    sequenceState: state.sequenceState,
+    modePrefix: state.modePrefix,
   };
-  for (;;) {
-    // A fresh emulator never entered the sequence that the cut went through.
-    const clipped = terminalSequenceEnd(state.sequenceState, text);
-    if (clipped > 0) drop(clipped, utf8ByteLengthFast(text.slice(0, clipped)));
-    const modes = terminalModeSequence(state);
-    // Native buffers cap a reset too, so the modes displace the oldest output they do not fit beside.
-    const overflow = modes.length + byteLength - DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
-    if (overflow <= 0 || text.length === 0) {
-      return {
-        data: modes + text,
-        sequenceState: state.sequenceState,
-        modePrefix: state.modePrefix,
-      };
-    }
-    const kept = trimOutputChunkStart({ startOffset: 0, data: text, byteLength }, overflow);
-    drop(kept.startOffset, byteLength - kept.byteLength);
-  }
+}
+
+/** Whether modes set before the retained output are missing from it. */
+export function hasEvictedModes({ replayState }: TerminalOutputState): boolean {
+  return (
+    replayState.sequenceState !== TERMINAL_SEQUENCE_GROUND ||
+    terminalModeSequence(replayState) !== ""
+  );
 }
 
 /** Everything a fresh emulator replays, including input modes set before retained output. */
