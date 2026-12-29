@@ -805,6 +805,13 @@ describe("CLIProxyAPI built-in management API", () => {
             status_message: "Invalid authentication credentials",
           },
           {
+            id: "openai-reused.json",
+            auth_index: "or",
+            provider: "codex",
+            status: "error",
+            status_message: "Your refresh token has already been used.",
+          },
+          {
             id: "status-unauth.json",
             auth_index: "su",
             provider: "claude",
@@ -880,6 +887,7 @@ describe("CLIProxyAPI built-in management API", () => {
         expect(callsFor("sr")).toBe(0);
         expect(callsFor("se")).toBe(0);
         expect(callsFor("pc")).toBe(0);
+        expect(callsFor("or")).toBe(0);
         expect(callsFor("su")).toBe(0);
         // Direct HTTP 429 from /v0/management/api-call honors Retry-After: 3600.
         expect(callsFor("d429")).toBe(1);

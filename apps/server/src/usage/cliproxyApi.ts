@@ -225,7 +225,7 @@ const AUTH_ERROR_STATUSES = new Set([
 ]);
 
 const AUTH_ERROR_MESSAGE_PATTERN =
-  /\b(?:unauthori[sz]ed|unauthenticated|invalid grant|invalid (?:(?:authentication|oauth|refresh|access) )?(?:token|credentials?)|(?:(?:refresh|access|oauth|auth(?:entication)?) )?token\b[^.\n]{0,30}\b(?:invalid(?:ated)?|expired|revoked|reused|rejected)|(?:expired|revoked|reused|invalidated) (?:(?:refresh|access|oauth|auth(?:entication)?) )?token|re ?auth(?:enticate|orize|entication)?|auth(?:entication)? (?:failed|error)|(?:http|status(?: code)?|code)[\s:=]+401)\b/;
+  /\b(?:unauthori[sz]ed|unauthenticated|invalid grant|invalid api key|invalid (?:(?:authentication|oauth|refresh|access) )?(?:token|credentials?)|credentials? (?:invalid(?:ated)?|expired|revoked|rejected)|(?:(?:refresh|access|oauth|auth(?:entication)?) )?token\b[^.\n]{0,30}\b(?:invalid(?:ated)?|expired|revoked|reused|rejected|already been used)|(?:expired|revoked|reused|invalidated) (?:(?:refresh|access|oauth|auth(?:entication)?) )?token|re ?auth(?:enticate|orize|entication)?|auth(?:entication)? (?:failed|error)|(?:http|status(?: code)?|code)[\s:=]+401)\b/;
 
 const HTTP_MONTHS: Readonly<Record<string, number>> = {
   Jan: 0,
