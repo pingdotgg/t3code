@@ -1659,6 +1659,7 @@ function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
   run: OrchestrationV2Run,
   now: DateTime.Utc,
+  endedAt?: DateTime.Utc | null,
 ): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
   const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
   const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
@@ -1670,7 +1671,7 @@ function queuedRunCancellationEvents(
       ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
-      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: endedAt ?? now },
     },
   ];
   if (attempt !== undefined && rootNode !== undefined) {
@@ -3305,7 +3306,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isStalePullRequestWatchWake(projection, storedQueuedRun)
       ) {
         yield* writeSystemEvents(
-          queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
+          queuedRunCancellationEvents(
+            projection,
+            storedQueuedRun,
+            yield* DateTime.now,
+            // It never ran, so the turn that ended before it stays the thread's latest.
+            latestExecutedRun(projection.runs)?.completedAt,
+          ),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = nextQueuedRun(projection);
