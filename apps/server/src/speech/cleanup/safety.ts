@@ -184,41 +184,12 @@ function numberKind(word: string) {
 }
 
 const MAX_REPEATED_WORDS = 4;
-const CLAUSE_ADVERBS = [
-  "actually",
-  "anyway",
-  "apparently",
-  "basically",
-  "clearly",
-  "definitely",
-  "exactly",
-  "honestly",
-  "hopefully",
-  "kinda",
-  "literally",
-  "maybe",
-  "mostly",
-  "obviously",
-  "ok",
-  "okay",
-  "probably",
-  "really",
-  "right",
-  "seriously",
-  "sure",
-  "technically",
-  "though",
-  "totally",
-  "whatever",
-  "yeah",
-  "yes",
-];
 
 /**
  * "I mean" closing the filler run before `first`, correcting the kept word `before` ("the
  * header, I mean the footer"), never opening a clause ("On the server, I mean the logs are
- * empty"). The replacement is a number for a number, a name for a name, one new word ending
- * the clause, alone or after repeated words, or new words leading back to the rejected one.
+ * empty"). A word must be replaced before the clause ends: a number by a number, a name by
+ * a name, or a new word among words repeated from before ("the test database").
  */
 function correctingIMean(
   words: ReadonlyArray<string>,
@@ -242,19 +213,17 @@ function correctingIMean(
   const rejected = words[before]!;
   const replacement = words[first]!;
   if (norm(rejected) === "" || sameWord(rejected, replacement)) return false;
-  const kind = numberKind(rejected);
-  if (kind !== undefined && kind === numberKind(replacement)) return true;
-  if (before === 0 || endsTerminal(words[before - 1]!)) return false;
-  if (
-    (startsUppercaseLetter(rejected) && startsUppercaseLetter(replacement)) ||
-    (surfaceLocked(rejected) && surfaceLocked(replacement))
-  )
-    return apostrophe(replacement).split("'")[0] !== "i";
   const kept = (at: number) => at < words.length && actions[at] === "keep";
   const endsClause = (at: number) => at + 1 === words.length || !endsWord(words[at]!);
-  if (endsClause(first)) return !CLAUSE_ADVERBS.includes(norm(replacement));
-  if (kept(first + 1) && sameWord(rejected, words[first + 1]!))
-    return !sameWord(words[before - 1]!, replacement);
+  const kind = numberKind(rejected);
+  if (kind !== undefined && kind === numberKind(replacement))
+    return endsClause(first) || (kept(first + 1) && endsClause(first + 1));
+  if (before === 0 || endsTerminal(words[before - 1]!)) return false;
+  if (endsClause(first))
+    return (
+      (startsUppercaseLetter(rejected) && startsUppercaseLetter(replacement)) ||
+      (surfaceLocked(rejected) && surfaceLocked(replacement))
+    );
   for (let back = 1; back <= MAX_REPEATED_WORDS; back += 1) {
     const from = before - back;
     if (from < 0 || actions[from] !== "keep" || !endsWord(words[from]!)) return false;
@@ -273,7 +242,7 @@ function correctingIMean(
     if (at === last || !kept(last)) continue;
     let open = at;
     while (open < last && endsWord(words[open]!)) open += 1;
-    if (open === last && sameWord(rejected, words[last]!)) return true;
+    if (open === last && endsClause(last) && sameWord(rejected, words[last]!)) return true;
   }
   return false;
 }
