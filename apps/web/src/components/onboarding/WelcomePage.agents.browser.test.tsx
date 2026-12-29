@@ -336,6 +336,7 @@ it("starts with three closed rows, then installs every agent at once and opens t
   await using _screen = await mountWelcome();
 
   expect(pageText()).toContain("Set up your agents. Install, sign in, paste a code.");
+  expect(pageText()).toContain("A provider is the tool that runs an agent");
   const names = [...document.querySelectorAll("span.font-medium")].map((node) => node.textContent);
   expect(names.slice(0, 3)).toEqual(["Claude Code", "Codex", "Antigravity"]);
   // Projects wait for an agent.

@@ -123,6 +123,7 @@ export function SidebarMessagingHeader({
       clearAriaLabel={gt`Clear Ping search`}
       actions={
         <SidebarHeaderIconButton
+          variant="action"
           label={gt`New message`}
           disabled={!connected}
           onClick={() => openDialog("dm")}

@@ -1,4 +1,9 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import {
+  THREAD_STATUS_GROUP_LABELS,
+  THREAD_STATUS_GROUPS,
+  type ThreadStatusGroup,
+} from "@t3tools/client-runtime/state/thread-status-groups";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
@@ -53,6 +58,8 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly selectedStatusGroup: ThreadStatusGroup | null;
+    readonly onStatusGroupChange: (group: ThreadStatusGroup | null) => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = mSource,
@@ -68,6 +75,24 @@ export function buildHomeListFilterMenuItems(
           },
         ]
       : []),
+    {
+      id: "status",
+      title: resolve(msg({ context: "filter menu heading" })`Status`),
+      items: [
+        {
+          id: "status:all",
+          title: resolve(msg("Any status")),
+          selected: props.selectedStatusGroup === null,
+          onPress: () => props.onStatusGroupChange(null),
+        },
+        ...THREAD_STATUS_GROUPS.map((group) => ({
+          id: `status:${group}`,
+          title: resolve(THREAD_STATUS_GROUP_LABELS[group]),
+          selected: props.selectedStatusGroup === group,
+          onPress: () => props.onStatusGroupChange(group),
+        })),
+      ],
+    },
     {
       id: "environment",
       title: resolve(msg({ context: "filter menu heading" })`Environment`),

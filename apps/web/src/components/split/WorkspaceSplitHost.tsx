@@ -199,6 +199,9 @@ export function WorkspaceSplitHost({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps browser URL synced to the focused pane's canonical route
   useEffect(() => {
     if (background || focusedTargetHref === null) return;
+    // The address turns to Settings a commit before the page does. Over a page no pane shows, this
+    // host first mounts in that commit, and would put its own pane's address back.
+    if (isUnsplitModalRoute) return;
     // Direction 1 above may have just synced the route into the store during the same commit,
     // making the render-time `focusedTargetHref` stale; bail out if live store already moved.
     const liveFocused = selectFocusedPane(useSplitViewStore.getState());
@@ -217,7 +220,7 @@ export function WorkspaceSplitHost({
     void router.navigate({ href: focusedTargetHref, replace: true }).finally(() => {
       selfNavigatingCountRef.current = Math.max(0, selfNavigatingCountRef.current - 1);
     });
-  }, [background, defaultEnvironmentId, focusedTargetHref, routeHref, router]);
+  }, [background, defaultEnvironmentId, focusedTargetHref, isUnsplitModalRoute, routeHref, router]);
 
   // The first Code thread pane's right panel decides how many columns fit.
   const primaryCodePaneId =

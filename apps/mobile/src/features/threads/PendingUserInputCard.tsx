@@ -294,6 +294,14 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
+        {props.pendingUserInput.askingTurnStopped ? (
+          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+            <T>
+              A server restart stopped the turn that asked this. You can still answer, and your
+              answer starts a new turn.
+            </T>
+          </Text>
+        ) : null}
         {props.pendingUserInput.questions.map((question, index) => {
           const draft = props.drafts[question.id];
           return (

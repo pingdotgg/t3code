@@ -1,7 +1,7 @@
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   memo,
   use,
@@ -323,17 +323,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
           <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
             <ComposerBanner.Scroll className="flex flex-col">
-              <ComposerBanner.Body
-                id={questionTextId}
-                className="ps-6 pe-4 wrap-anywhere sm:ps-5.5"
-              >
-                <ChatMarkdown
-                  text={activeQuestion.question}
-                  cwd={cwd}
-                  threadRef={threadRef}
-                  lineBreaks
-                  className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
-                />
+              <ComposerBanner.Body className="ps-6 pe-4 wrap-anywhere sm:ps-5.5">
+                {prompt.askingTurnStopped ? (
+                  <p className="pt-0.5 pb-1.5 text-muted-foreground text-xs">
+                    <T>
+                      A server restart stopped the turn that asked this. You can still answer, and
+                      your answer starts a new turn.
+                    </T>
+                  </p>
+                ) : null}
+                <div id={questionTextId}>
+                  <ChatMarkdown
+                    text={activeQuestion.question}
+                    cwd={cwd}
+                    threadRef={threadRef}
+                    lineBreaks
+                    className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
+                  />
+                </div>
               </ComposerBanner.Body>
             </ComposerBanner.Scroll>
           </div>

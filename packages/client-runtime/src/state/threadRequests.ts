@@ -349,6 +349,8 @@ export interface ThreadPendingUserInput {
   readonly questions: ReadonlyArray<ThreadUserInputQuestion>;
   readonly responseCapability: OrchestrationV2RuntimeRequest["responseCapability"]["type"];
   readonly responseMode?: "message";
+  /** A server restart ended the turn that asked; the answer starts a new one. */
+  readonly askingTurnStopped?: true;
   readonly dismissible: boolean;
 }
 
@@ -570,6 +572,10 @@ export function derivePendingThreadRequests(
         dismissible: item.responseMode === "message" || responseCapability === "message",
         ...(item.responseMode === "message" || responseCapability === "message"
           ? { responseMode: "message" as const }
+          : {}),
+        // Asked as a live request, then made answerable by message when its turn was lost.
+        ...(responseCapability === "message" && item.responseMode !== "message"
+          ? { askingTurnStopped: true as const }
           : {}),
       });
       continue;

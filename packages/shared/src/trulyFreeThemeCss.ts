@@ -9,21 +9,13 @@ const TRULY_FREE_MARK_PATH =
 
 const LIGHT_WATERMARK = svgDataUri(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 407 407">
-    <path fill-rule="evenodd" clip-rule="evenodd" d="${TRULY_FREE_MARK_PATH}" fill="#006CD8" opacity=".085"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="${TRULY_FREE_MARK_PATH}" fill="#006CD8" opacity=".045"/>
   </svg>`,
 );
 
 const DARK_WATERMARK = svgDataUri(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 407 407">
-    <defs>
-      <filter id="h" x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="10"/>
-      </filter>
-    </defs>
-    <g opacity=".17">
-      <path fill-rule="evenodd" clip-rule="evenodd" d="${TRULY_FREE_MARK_PATH}" fill="#006CD8" filter="url(#h)" opacity=".5"/>
-      <path fill-rule="evenodd" clip-rule="evenodd" d="${TRULY_FREE_MARK_PATH}" fill="#3898FF"/>
-    </g>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="${TRULY_FREE_MARK_PATH}" fill="#3898FF" opacity=".06"/>
   </svg>`,
 );
 
@@ -181,10 +173,13 @@ export const TRULY_FREE_THEME_CSS = [
   // The bot pane spans both gutters and the details card. Paint one scene across it.
   `[data-bot-pane] [data-chat-workspace], [data-bot-pane] [data-workspace-area="conversation"] { background-color: transparent !important; }`,
   `[data-bot-pane], [data-workspace-area="conversation"]:not([data-bot-pane] *) { background-image: var(--tf-wm), var(--tf-lighthouse), var(--tf-bay), var(--tf-dunes), var(--tf-sky) !important; background-repeat: no-repeat !important; background-position: center 42%, right 5% bottom 0, left 4% bottom 24px, center bottom, center bottom !important; background-size: min(290px, 44%) auto, auto 152px, auto 108px, 100% 132px, 100% 100% !important; }`,
+  // Omit the center watermark once messages are visible so it never competes with text or tables.
+  `[data-bot-pane]:has([data-assistant-citation-viewport]), [data-workspace-area="conversation"]:not([data-bot-pane] *):has([data-assistant-citation-viewport]) { background-image: var(--tf-lighthouse), var(--tf-bay), var(--tf-dunes), var(--tf-sky) !important; background-position: right 5% bottom 0, left 4% bottom 24px, center bottom, center bottom !important; background-size: auto 152px, auto 108px, 100% 132px, 100% 100% !important; }`,
   `.dark .chat-markdown a { color: #66B2FF; }`,
   `:root:not(.dark) .chat-markdown a { color: #0056B3; }`,
-  `.dark [data-slot="sidebar-inner"] { background-color: #1A1E24 !important; background-image: linear-gradient(90deg, #001E57, #006CD8 45%, #4BA3FF 68%, #20C997 88%, #006CD8) !important; background-repeat: no-repeat !important; background-position: top left !important; background-size: 100% 2px !important; }`,
-  `:root:not(.dark) [data-slot="sidebar-inner"] { background-color: #F1F5F9 !important; background-image: linear-gradient(90deg, #001E57, #006CD8 55%, #097969) !important; background-repeat: no-repeat !important; background-position: top left !important; background-size: 100% 2px !important; }`,
+  `[data-hub-rail] { background-image: linear-gradient(90deg, #001E57, #006CD8) !important; background-repeat: no-repeat !important; background-position: top left !important; background-size: 100% 2px !important; }`,
+  `.dark [data-slot="sidebar-inner"] { background-color: #1A1E24 !important; background-image: linear-gradient(90deg, #006CD8, #4BA3FF 50%, #20C997 82%, #006CD8) !important; background-repeat: no-repeat !important; background-position: top left !important; background-size: 100% 2px !important; }`,
+  `:root:not(.dark) [data-slot="sidebar-inner"] { background-color: #F1F5F9 !important; background-image: linear-gradient(90deg, #006CD8, #097969) !important; background-repeat: no-repeat !important; background-position: top left !important; background-size: 100% 2px !important; }`,
   `span:has(> svg[aria-label="T3"]) { display: inline-block !important; width: 112px !important; height: 19px !important; flex: none !important; -webkit-mask: var(--tf-logo) center / contain no-repeat; mask: var(--tf-logo) center / contain no-repeat; }`,
   `.dark span:has(> svg[aria-label="T3"]) { background: linear-gradient(100deg, #FFFFFF 45%, #8CC8FF) !important; }`,
   `:root:not(.dark) span:has(> svg[aria-label="T3"]) { background: linear-gradient(100deg, #001E57 20%, #006CD8 85%) !important; }`,
@@ -200,6 +195,8 @@ export const TRULY_FREE_THEME_CSS = [
   `:root:not(.dark) [data-slot="composer-host"] { background-color: #FFFFFF !important; border-color: #C8D9EC !important; box-shadow: 0 1px 2px rgba(0,30,87,.05), 0 4px 14px rgba(0,108,216,.07); }`,
   `.dark [data-thread-details-card] { background-color: #1D2128 !important; }`,
   `:root:not(.dark) [data-thread-details-card] { background-color: #FFFFFF !important; }`,
+  `.dark [data-bot-message-bubble] { background-color: #1D2128 !important; }`,
+  `:root:not(.dark) [data-bot-message-bubble] { background-color: #F4F7FB !important; }`,
   `.dark [data-user-message-bubble] { background-color: #1C3557 !important; color: #F4F8FE !important; box-shadow: inset 0 0 0 1px rgba(75,163,255,.32); }`,
   `:root:not(.dark) [data-user-message-bubble] { background-color: #E3EFFC !important; color: #062047 !important; box-shadow: inset 0 0 0 1px rgba(0,108,216,.14); }`,
   `[data-chat-composer-form] button[type="submit"] { background: #006CD8 !important; background-image: none !important; color: #FFFFFF !important; border-color: #006CD8 !important; opacity: 1 !important; }`,

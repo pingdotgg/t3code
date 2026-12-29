@@ -539,28 +539,42 @@ function BotHubBody({
   return (
     <div {...workspaceAreaProps("chat", 1)} className="flex min-h-0 flex-1 flex-col bg-background">
       <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <BotAvatar
             {...botAvatarProps(bot, environmentId)}
             state={botState}
-            size="lg"
-            className="size-11 max-h-(--workspace-topbar-height)"
+            size="sm"
+            className="size-[min(2rem,calc(var(--workspace-topbar-height)-0.75rem))]"
             interactive
           />
-          <WorkspaceBreadcrumb ariaLabel={gt`Bot breadcrumb`}>
-            <WorkspaceBreadcrumbItem current>
-              <div className="min-w-0">
-                <h1 className="truncate text-lg leading-5 font-semibold tracking-tight">
-                  {bot.name}
-                </h1>
-                <p
+          <WorkspaceBreadcrumb ariaLabel={gt`Bot breadcrumb`} className="flex-1">
+            <WorkspaceBreadcrumbItem current className="min-w-0 flex-1">
+              <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                <h1
+                  dir="auto"
                   className={cn(
-                    "mt-0.5 truncate text-sm leading-4 font-normal",
-                    needsYou ? "text-warning-foreground" : "text-muted-foreground",
+                    "truncate text-sm font-semibold tracking-tight",
+                    activity ? "max-w-[70%] shrink-0" : "min-w-0",
                   )}
                 >
-                  {activity}
-                </p>
+                  {bot.name}
+                </h1>
+                {activity ? (
+                  <>
+                    <span aria-hidden className="shrink-0 text-muted-foreground/50">
+                      ·
+                    </span>
+                    <p
+                      dir="auto"
+                      className={cn(
+                        "min-w-0 truncate text-xs font-normal",
+                        needsYou ? "text-warning-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {activity}
+                    </p>
+                  </>
+                ) : null}
               </div>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>

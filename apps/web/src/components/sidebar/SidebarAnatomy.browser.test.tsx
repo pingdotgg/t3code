@@ -10,7 +10,6 @@ import { useSidebarModeStore } from "../../sidebarModeStore";
 import { AppSidebarLayout } from "../AppSidebarLayout";
 import { CommsLayout } from "../comms/CommsPage";
 import { TeamRelayChat } from "../teamRelay/TeamRelayChatPage";
-import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "../threadSidebarWidth";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarMessagingNav } from "./SidebarMessagingNav";
 import {
@@ -141,7 +140,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
     },
   );
 
-  it("keeps Zone 2 switcher and Zone 3 search at identical top/height across Code, Messaging, and Bots (D-01, D-02, D-07)", async () => {
+  it("keeps the rail and Zone 3 search at identical top/height across Threads, Ping, and Bots (D-01, D-02, D-07)", async () => {
     // Even when signed out (so MessagingSignInPrompt appears), fixed chrome must not jump; signed-out
     // Messaging has nothing to search, so its Zone 3 is gone rather than disabled.
     const thread = makeTestThreadShell(1, "Drafting the weekly report");
@@ -176,25 +175,18 @@ describe("SidebarAnatomy (Stream S1)", () => {
 
     const switcherBox = () => {
       const switcher = screen.container.querySelector<HTMLElement>(
-        '[data-sidebar-zone="switcher"]',
+        '[data-hub-rail] [role="group"]',
       );
       expect(switcher).not.toBeNull();
       const rect = switcher!.getBoundingClientRect();
       return { switcherTop: Math.round(rect.top), switcherHeight: Math.round(rect.height) };
     };
     const measure = () => {
-      const switcher = screen.container.querySelector<HTMLElement>(
-        '[data-sidebar-zone="switcher"]',
-      );
       const search = screen.container.querySelector<HTMLElement>('[data-sidebar-zone="search"]');
-      expect(switcher).not.toBeNull();
       expect(search).not.toBeNull();
-      const sRect = switcher!.getBoundingClientRect();
       const qRect = search!.getBoundingClientRect();
-      expect(sRect.bottom).toBeLessThanOrEqual(qRect.top + 1);
       return {
-        switcherTop: Math.round(sRect.top),
-        switcherHeight: Math.round(sRect.height),
+        ...switcherBox(),
         searchTop: Math.round(qRect.top),
         searchHeight: Math.round(qRect.height),
       };
@@ -431,9 +423,8 @@ describe("SidebarAnatomy (Stream S1)", () => {
     expect(screen.getByRole("heading", { name: "Ping", level: 1 }).elements()).toHaveLength(0);
   });
 
-  it("renders equal-width centered mode switcher tabs aligned to the search row inset across sidebar widths and collapsed state", async () => {
+  it("renders equal-width centered mode switcher tabs aligned to the search row inset on phones", async () => {
     const viewport = { width: window.innerWidth, height: window.innerHeight };
-    await page.viewport(1280, 800);
     await using _restoreViewport = {
       [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
     };
@@ -445,12 +436,12 @@ describe("SidebarAnatomy (Stream S1)", () => {
       ),
     };
 
-    for (const width of [208, 256, 420]) {
+    for (const width of [320, 390, 430]) {
+      await page.viewport(width, 800);
       using env = setup({
         overview: overviewWithUnreads,
         relayBots: [makeTestRelayBot()],
       });
-      localStorage.setItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, String(width));
 
       await using screen = await render(
         <RegistryContext value={env.registry}>
@@ -461,15 +452,21 @@ describe("SidebarAnatomy (Stream S1)", () => {
         { router: `/${TEST_ENV_ID}/${ThreadId.make("thread-1")}` },
       );
 
-      const sidebar = screen.container.querySelector<HTMLElement>(
-        '[data-slot="sidebar-container"]',
-      );
-      const toggleGroup = screen.container.querySelector<HTMLElement>(
+      await userEvent.click(screen.getByRole("button", { name: "Toggle main sidebar" }).first());
+      await expect
+        .poll(
+          () =>
+            document
+              .querySelector('[data-sidebar-zone="switcher"] [data-slot="toggle-group"]')
+              ?.getBoundingClientRect().left ?? 0,
+        )
+        .toBeGreaterThan(0);
+      await Promise.all(document.getAnimations().map((animation) => animation.finished));
+      const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"][data-mobile]');
+      const toggleGroup = document.querySelector<HTMLElement>(
         '[data-sidebar-zone="switcher"] [data-slot="toggle-group"]',
       );
-      const searchZone = screen.container.querySelector<HTMLElement>(
-        '[data-sidebar-zone="search"]',
-      );
+      const searchZone = document.querySelector<HTMLElement>('[data-sidebar-zone="search"]');
       expect(sidebar).not.toBeNull();
       expect(toggleGroup).not.toBeNull();
       expect(searchZone).not.toBeNull();
@@ -538,7 +535,8 @@ describe("SidebarAnatomy (Stream S1)", () => {
       }
     }
 
-    // Collapsed sidebar keeps the switcher offscreen without leaking into the viewport.
+    // On wide screens a collapsed sidebar moves offscreen while the rail stays.
+    await page.viewport(1280, 800);
     using collapsedEnv = setup({
       overview: overviewWithUnreads,
       relayBots: [makeTestRelayBot()],
@@ -555,11 +553,11 @@ describe("SidebarAnatomy (Stream S1)", () => {
     const collapsedWrapper = collapsedScreen.container.querySelector<HTMLElement>(
       '[data-slot="sidebar-wrapper"]',
     );
-    const collapsedSwitcher = collapsedScreen.container.querySelector<HTMLElement>(
-      '[data-sidebar-zone="switcher"] [data-slot="toggle-group"]',
+    const collapsedSidebar = collapsedScreen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-container"]',
     );
     expect(collapsedWrapper?.getAttribute("data-sidebar-state")).toBe("collapsed");
-    expect(collapsedSwitcher).not.toBeNull();
-    expect(collapsedSwitcher!.getBoundingClientRect().right).toBeLessThanOrEqual(1);
+    expect(collapsedSidebar!.getBoundingClientRect().right).toBeLessThanOrEqual(0);
+    await expect.element(collapsedScreen.getByRole("button", { name: /^Threads/ })).toBeVisible();
   });
 });

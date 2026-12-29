@@ -498,7 +498,7 @@ function BotsRow() {
         ) : settings.botsEnabled ? (
           <T>
             Named bots that answer messages as threads on this server. Open the{" "}
-            <Link to="/bots">Bots</Link> workspace from the sidebar switcher.
+            <Link to="/bots">Bots</Link> workspace from the main navigation.
           </T>
         ) : (
           gt`Named bots that answer messages as threads on this server. Turning bots off stops all calls and wakes but keeps your bots.`

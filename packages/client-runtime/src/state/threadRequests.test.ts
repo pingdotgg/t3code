@@ -330,6 +330,18 @@ describe("pending v2 questions", () => {
       },
     ]);
   });
+
+  it("marks a live question whose turn a restart ended, not one asked by message", () => {
+    const [asked] = derivePendingThreadRequests(projection).userInputs;
+    expect(asked?.askingTurnStopped).toBeUndefined();
+    const turnItems = projection.turnItems.map((item) => {
+      if (item.type !== "user_input_request") return item;
+      const { responseMode: _, ...rest } = item;
+      return rest;
+    });
+    const [recovered] = derivePendingThreadRequests({ ...projection, turnItems }).userInputs;
+    expect(recovered).toMatchObject({ askingTurnStopped: true, responseCapability: "message" });
+  });
 });
 
 type QuestionItem = Extract<

@@ -51,8 +51,11 @@ export function SidebarSearchRow({
   const hasQuery = value.trim().length > 0;
 
   return (
-    <div data-sidebar-zone="search" className="isolate mt-1.5 flex h-8 shrink-0 items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+    <div
+      data-sidebar-zone="search"
+      className="isolate mt-1.5 flex h-8 shrink-0 items-center gap-1.5 md:mb-1"
+    >
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-card px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground ring-1 ring-inset ring-sidebar-border hover:text-sidebar-foreground hover:ring-sidebar-foreground/20 focus-within:text-sidebar-foreground focus-within:ring-2 focus-within:ring-ring motion-safe:transition-[box-shadow,color] dark:bg-sidebar-control-surface">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
           ref={inputRef}

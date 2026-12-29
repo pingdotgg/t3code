@@ -1,3 +1,9 @@
+import {
+  filterThreadsByStatusGroup,
+  THREAD_STATUS_GROUP_LABELS,
+  THREAD_STATUS_GROUPS,
+  type ThreadStatusGroup,
+} from "@t3tools/client-runtime/state/thread-status-groups";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
@@ -761,8 +767,22 @@ function ChatsContent() {
     [],
   );
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
+  // Not saved: a forgotten filter must not hide threads on the next launch.
+  const [statusFilter, setStatusFilter] = useState<ThreadStatusGroup | "all">("all");
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
+      filterGroup<ThreadStatusGroup | "all">(
+        m(msg({ context: "filter menu heading" })`Status`),
+        [
+          { value: "all", label: m(msg("Any status")) },
+          ...THREAD_STATUS_GROUPS.map((group) => ({
+            value: group,
+            label: m(THREAD_STATUS_GROUP_LABELS[group]),
+          })),
+        ],
+        statusFilter,
+        setStatusFilter,
+      ),
       filterGroup(
         m(msg({ context: "filter menu heading" })`Environment`),
         [
@@ -796,6 +816,7 @@ function ChatsContent() {
     projectFilter,
     projectOptions,
     saveFilters,
+    statusFilter,
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
@@ -884,7 +905,7 @@ function ChatsContent() {
 
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
-  const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}`;
+  const settledResetKey = `${environmentFilter}:${projectFilter}:${statusFilter}:${searchQuery}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -1015,7 +1036,7 @@ function ChatsContent() {
     () =>
       buildThreadListItems({
         pendingOrder,
-        threads,
+        threads: filterThreadsByStatusGroup(threads, statusFilter === "all" ? null : statusFilter),
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
         searchQuery: query,
@@ -1036,11 +1057,13 @@ function ChatsContent() {
         selectedThreadKey,
         toggledGroupKeys,
         isListedSettled,
-        unloadedSettledCount,
+        // Unloaded threads have no known status, so a status filter leaves them out.
+        unloadedSettledCount: statusFilter === "all" ? unloadedSettledCount : 0,
       }),
     [
       pendingOrder,
       threads,
+      statusFilter,
       environmentFilter,
       projectRefs,
       query,
@@ -1424,23 +1447,28 @@ function ChatsContent() {
               title: m(msg("No results")),
               detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
             }
-          : projectScope !== null
+          : statusFilter !== "all"
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
-                detail: m(msg("Choose another project or create a new task.")),
+                title: m(msg("No threads match this filter")),
+                detail: m(msg("Choose another status to see more threads.")),
               }
-            : environmentFilter !== "all"
+            : projectScope !== null
               ? {
-                  title:
-                    selectedEnvironmentLabel === null
-                      ? m(msg("No threads in this environment"))
-                      : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
-                  detail: m(msg("Choose another environment or create a new task.")),
+                  title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                  detail: m(msg("Choose another project or create a new task.")),
                 }
-              : {
-                  title: m(msg("No threads yet")),
-                  detail: m(msg("Create a task to start a new coding session.")),
-                };
+              : environmentFilter !== "all"
+                ? {
+                    title:
+                      selectedEnvironmentLabel === null
+                        ? m(msg("No threads in this environment"))
+                        : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
+                    detail: m(msg("Choose another environment or create a new task.")),
+                  }
+                : {
+                    title: m(msg("No threads yet")),
+                    detail: m(msg("Create a task to start a new coding session.")),
+                  };
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
