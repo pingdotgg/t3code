@@ -1725,7 +1725,11 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
-const HoldFeedRowContext = createContext<() => void>(() => {});
+const FeedRowHoldContext = createContext<{
+  /** Keeps the row in place through the next size change. */
+  readonly hold: () => void;
+  readonly reserveLeadingSpace: (change: number) => void;
+} | null>(null);
 
 function MarkdownDetailsFold(props: {
   readonly summary: string;
@@ -1733,7 +1737,16 @@ function MarkdownDetailsFold(props: {
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
-  const holdFeedRow = useContext(HoldFeedRowContext);
+  const [toggled, setToggled] = useState(false);
+  const feedRow = useContext(FeedRowHoldContext);
+  const reserveLeadingSpace = feedRow?.reserveLeadingSpace;
+  // Runs before the list measures the taller row, so the row's top stays where it is.
+  const reserveBodySpace = (body: { getBoundingClientRect: () => { height: number } } | null) => {
+    if (!body) return;
+    const height = body.getBoundingClientRect().height;
+    reserveLeadingSpace?.(height);
+    return () => reserveLeadingSpace?.(-height);
+  };
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1745,7 +1758,8 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
-          holdFeedRow();
+          feedRow?.hold();
+          setToggled(true);
           setExpanded((value) => !value);
         }}
       >
@@ -1759,7 +1773,11 @@ function MarkdownDetailsFold(props: {
           {props.summary}
         </Text>
       </Pressable>
-      {expanded ? <View className="pb-3 pl-5">{props.children}</View> : null}
+      {expanded ? (
+        <View ref={toggled ? reserveBodySpace : undefined} className="pb-3 pl-5">
+          {props.children}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -3629,8 +3647,8 @@ type DisclosureLayout = {
 };
 const DISCLOSURE_DETAIL_DELAY_MS = 135;
 const DISCLOSURE_DETAIL_FADE_MS = 70;
-/** A details row that has not resized for this long has finished opening or closing. */
-const DETAILS_SETTLE_MS = 100;
+/** After a details toggle, by when its row has its new size. */
+const DETAILS_SETTLE_MS = 300;
 const unsubscribeNothing = () => {};
 
 function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | undefined {
@@ -3648,10 +3666,11 @@ function DisclosureRow(props: {
   layout: DisclosureLayout | null;
   dimmed: boolean;
   onHold: (itemKey: string) => void;
+  reserveLeadingSpace: (change: number) => void;
   children: ReactNode;
 }) {
-  const { itemKey, layout, onHold } = props;
-  const holdRow = () => onHold(itemKey);
+  const { itemKey, layout, onHold, reserveLeadingSpace } = props;
+  const rowHold = { hold: () => onHold(itemKey), reserveLeadingSpace };
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -3707,7 +3726,7 @@ function DisclosureRow(props: {
             : undefined
       }
     >
-      <HoldFeedRowContext value={holdRow}>{props.children}</HoldFeedRowContext>
+      <FeedRowHoldContext value={rowHold}>{props.children}</FeedRowHoldContext>
     </Animated.View>
   );
 }
@@ -3790,9 +3809,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
-  // The details row that paused end follow, until follow resumes.
-  const pausedFollowRowRef = useRef<string | null>(null);
-  const pausedRowSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Set while a details block pauses end follow.
+  const followPausedRef = useRef(false);
+  const followPausedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disclosureSettleFrameRef = useRef<number | null>(null);
   const disclosureSettleSecondFrameRef = useRef<number | null>(null);
@@ -5117,7 +5136,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         cancelAnimationFrame(disclosureSettleSecondFrameRef.current);
       }
       if (reflowFrameRef.current !== null) cancelAnimationFrame(reflowFrameRef.current);
-      clearTimeout(pausedRowSettleRef.current);
+      clearTimeout(followPausedTimerRef.current);
     },
     [],
   );
@@ -5160,7 +5179,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
       list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey, keepLeadingSpace: !animateRows });
+      list.anchorVisibleContent({ key: anchorKey });
     }
     if (!animateRows && disclosureMotionRef.current) {
       if (disclosureMotionTimer.current !== null) clearTimeout(disclosureMotionTimer.current);
@@ -5207,22 +5226,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
   // A details block shows its whole body at once, so rows sliding below would cross over it.
   const holdFeedRow = useStableCallback((rowId: string) => {
-    if (listRef.current?.getState().isFollowingEnd || pausedFollowRowRef.current) {
-      pausedFollowRowRef.current = rowId;
-    }
-    captureDisclosurePosition(rowId, true, false);
-  });
-
-  const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
-    if (info.itemKey === pausedFollowRowRef.current) {
-      clearTimeout(pausedRowSettleRef.current);
-      pausedRowSettleRef.current = setTimeout(() => {
+    if (listRef.current?.getState().isFollowingEnd || followPausedRef.current) {
+      followPausedRef.current = true;
+      clearTimeout(followPausedTimerRef.current);
+      followPausedTimerRef.current = setTimeout(() => {
         const list = listRef.current;
         if (!list?.getState().isAtEnd) return;
-        pausedFollowRowRef.current = null;
+        followPausedRef.current = false;
         void list.scrollToEnd({ animated: false });
       }, DETAILS_SETTLE_MS);
     }
+    captureDisclosurePosition(rowId, true, false);
+  });
+  const reserveLeadingSpace = useStableCallback((change: number) =>
+    listRef.current?.reserveLeadingSpace(change),
+  );
+
+  const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
     if (!working && disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
@@ -5490,6 +5510,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       index={info.index}
       layout={disclosureLayout}
       onHold={holdFeedRow}
+      reserveLeadingSpace={reserveLeadingSpace}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&
