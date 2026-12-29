@@ -113,7 +113,6 @@ vi.mock("./environmentSections", () => ({
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
-  pairingLinksAllowed: () => __DEV__,
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   setPendingConnectionError: (message: string | null) => {
@@ -168,6 +167,64 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("prefills Address and Code from a pairing link in release builds without connecting until confirmed", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.connectPress.mockReset();
+  harness.connectPress.mockResolvedValue({ ok: true, error: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: "https://host.example.ts.net/pair#token=secret-code",
+              mode: "direct",
+            },
+          }}
+        />,
+      ),
+    );
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
+    const submit = container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!;
+
+    expect(address.value).toBe("https://host.example.ts.net");
+    expect(code.value).toBe("secret-code");
+    expect(submit.disabled).toBe(false);
+    expect(harness.connectPress).not.toHaveBeenCalled();
+
+    await act(async () => {
+      submit.click();
+    });
+    expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
+      "https://host.example.ts.net/#token=secret-code",
+      undefined,
+    );
+
+    // Repeated query keys arrive as arrays from React Navigation and must not throw.
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: ["https://a.example/pair#token=1", "https://b.example/pair#token=2"],
+            } as unknown as { readonly pairingUrl?: string },
+          }}
+        />,
+      ),
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "",
+    );
   } finally {
     act(() => root.unmount());
   }

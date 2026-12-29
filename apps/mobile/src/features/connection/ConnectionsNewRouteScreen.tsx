@@ -30,11 +30,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
-import {
-  autoConnectReport,
-  devAutoConnectAttemptAtom,
-  pairingLinksAllowed,
-} from "./devAutoConnect";
+import { autoConnectReport, devAutoConnectAttemptAtom } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
@@ -46,6 +42,8 @@ type ConnectionsNewRouteParams = {
   readonly pairingUrl?: string;
   readonly autoConnect?: string;
   readonly routeFor?: EnvironmentId;
+  /** Internal counter bumped when a new link refills an open form with the same URL. */
+  readonly linkNonce?: number;
   /** A linked machine this app chose to pair with; its details come from app state, never the link. */
   readonly linked?: string;
 };
@@ -54,15 +52,18 @@ export function ConnectionsNewRouteScreen({
   route,
 }: StaticScreenProps<ConnectionsNewRouteParams | undefined>) {
   const params = route.params ?? {};
-  // Store builds ignore the prefill so a link can never supply an attacker-chosen host and token.
-  const routePairingUrl = pairingLinksAllowed() ? (params.pairingUrl?.trim() ?? "") : "";
+  // A pairing link only prefills Address and Code; the user still reads the host and taps Add.
+  // Silent auto-connect remains dev/probe-only in `startDevAutoConnect`.
+  // Repeated query keys arrive as arrays from React Navigation, so guard string/number types.
+  const routePairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
+  const linkNonce = typeof params.linkNonce === "number" ? params.linkNonce : "";
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
   const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
   // A new prefill link replaces whatever the form held.
   return (
     <Form
-      key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
+      key={`${routePairingUrl}:${linkNonce}:${linked?.environmentId ?? ""}`}
       routePairingUrl={routePairingUrl}
       routeFor={params.routeFor ?? linked?.environmentId}
       linked={linked}

@@ -183,6 +183,17 @@ describe("parseAppLink", () => {
     ).toEqual({ kind: "settings", screen: { name: "AddEnvironment", pairingUrl } });
   });
 
+  it("routes custom-scheme pair links to a prefilled direct Add Environment", () => {
+    const pairingUrl = "https://box.example/pair#token=abc";
+    const encoded = encodeURIComponent(pairingUrl);
+    for (const scheme of ["t3code", "t3code-dev", "t3nitro", "t3nitro-dev"]) {
+      expect(parseAppLink(`${scheme}://pair?pairingUrl=${encoded}&autoConnect=1`)).toEqual({
+        kind: "settings",
+        screen: { name: "AddEnvironment", pairingUrl, mode: "direct" },
+      });
+    }
+  });
+
   it("ignores parameters in a URL fragment", () => {
     expect(parseAppLink("https://app.t3.codes/new#prompt=foo")).toEqual({ kind: "new-chat" });
     expect(parseAppLink("t3nitro://connections/new#pairingUrl=https://evil.example/pair")).toEqual({
@@ -209,6 +220,12 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3code://settings/voice/other")).toBeNull();
     expect(parseAppLink("t3code://new/other")).toBeNull();
     expect(parseAppLink("t3code://new/project/extra")).toBeNull();
+    expect(
+      parseAppLink("https://app.t3.codes/pair?pairingUrl=https%3A%2F%2Fbox.example"),
+    ).toBeNull();
+    expect(parseAppLink("t3nitro://pair?pairingUrl=%20")).toBeNull();
+    expect(parseAppLink("t3nitro://pair///?pairingUrl=https%3A%2F%2Fbox.example")).toBeNull();
+    expect(parseAppLink("t3nitro://pair/other/..?pairingUrl=https%3A%2F%2Fbox.example")).toBeNull();
   });
 
   it("maps classic thread-preferences, voice/advanced, and new/project links", () => {

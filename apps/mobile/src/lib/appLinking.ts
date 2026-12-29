@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { readPairingAppLinkPath } from "@t3tools/shared/remote";
 
 /**
  * The Expo dev client launches the app via
@@ -15,6 +16,17 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
     !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
+}
+
+/**
+ * Rewrites `t3code://pair?pairingUrl=…` to the Add Environment form with only `pairingUrl`
+ * and `mode=direct`, never forwarding `autoConnect` or `routeFor`.
+ */
+export function pairingAppLinkPath(path: string): string {
+  const pairingUrl = readPairingAppLinkPath(path);
+  return pairingUrl
+    ? `connections/new?${new URLSearchParams({ pairingUrl, mode: "direct" })}`
+    : path;
 }
 
 /**

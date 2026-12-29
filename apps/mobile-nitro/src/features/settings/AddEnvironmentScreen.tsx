@@ -43,6 +43,27 @@ function firstError(cause: Cause.Cause<unknown>): string {
 }
 
 export function AddEnvironmentScreen() {
+  // A pairing link (`t3code://pair?pairingUrl=…` or `t3nitro://connections/new?pairingUrl=…`)
+  // fills the form; it never connects. Keying on the link delivery remounts the form cleanly so
+  // repeated deliveries refill after edits and an in-flight submit cannot affect a newer link.
+  const params = useRoute().params as SettingsRoutes["AddEnvironment"];
+  const linkedPairingUrl = params?.pairingUrl ?? "";
+  return (
+    <AddEnvironmentForm
+      key={`${linkedPairingUrl}:${params?.linkNonce ?? 0}:${params?.routeFor ?? ""}`}
+      params={params}
+      linkedPairingUrl={linkedPairingUrl}
+    />
+  );
+}
+
+function AddEnvironmentForm({
+  params,
+  linkedPairingUrl,
+}: {
+  readonly params: SettingsRoutes["AddEnvironment"];
+  readonly linkedPairingUrl: string;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -53,10 +74,6 @@ export function AddEnvironmentScreen() {
       mountedRef.current = false;
     };
   }, []);
-  // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
-  const params = useRoute().params as SettingsRoutes["AddEnvironment"];
-  const linkedPairingUrl = params?.pairingUrl ?? "";
-  const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -78,14 +95,6 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
-  // A second link over the open form replaces its params; refill from it.
-  if (linkedPairingUrl !== prefilledFrom) {
-    setPrefilledFrom(linkedPairingUrl);
-    if (linkedPairingUrl !== "") {
-      fill(parsePairingUrl(linkedPairingUrl));
-      setError(null);
-    }
-  }
 
   // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:
   // refilling remounts the fields, which would end typing mid-link.

@@ -345,6 +345,8 @@ export type SettingsRoutes = {
     | {
         readonly pairingUrl?: string;
         readonly mode?: "direct";
+        /** Internal counter bumped when a link refills an already-open form. */
+        readonly linkNonce?: number;
         /** The saved environment this adds a route to; any other machine is refused. */
         readonly routeFor?: EnvironmentId;
       }

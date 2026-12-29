@@ -66,6 +66,9 @@ const selectedSplitDetailsAtom = Atom.make<
 
 const NULL_DETAIL_ATOM = Atom.make<SelectedSplitDetail | null>(null).pipe(Atom.keepAlive);
 
+// Monotonic counter stamped on link refills so opening the same pairing link twice still remounts the form.
+let pairingLinkDeliverySeq = 0;
+
 function sameSelectedDetail(
   left: SelectedSplitDetail | null,
   right: SelectedSplitDetail | null,
@@ -653,8 +656,16 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         container.dispatch({
           type: "SET_PARAMS",
-          // A link names its own machine, so it is no longer about the one a route was added to.
-          payload: { params: { ...params, routeFor: undefined } },
+          // A link names its own machine and clears any earlier route target, pairingUrl, or mode.
+          payload: {
+            params: {
+              pairingUrl: undefined,
+              mode: undefined,
+              ...params,
+              routeFor: undefined,
+              linkNonce: ++pairingLinkDeliverySeq,
+            },
+          },
           source: top.key,
           target: stack.key,
         });

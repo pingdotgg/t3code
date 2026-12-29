@@ -1,4 +1,5 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
+import { readPairingAppLinkPath } from "@t3tools/shared/remote";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
@@ -94,7 +95,7 @@ export type SettingsLinkScreen =
       readonly clientKey: string;
       readonly everywhere?: boolean;
     }
-  | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
+  | { readonly name: "AddEnvironment"; readonly pairingUrl?: string; readonly mode?: "direct" }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
   | {
@@ -237,8 +238,9 @@ export function parseAppLink(href: string): AppLink | null {
   const routeOnly = trimmed.split(/[?#]/)[0] ?? "";
   if (IGNORED_LIFECYCLE_LINK.test(routeOnly)) return null;
 
+  const isCustomScheme = APP_SCHEME.test(trimmed);
   let rest: string;
-  if (APP_SCHEME.test(trimmed)) {
+  if (isCustomScheme) {
     rest = trimmed.replace(APP_SCHEME, "");
   } else if (HOSTED_UNIVERSAL_LINK.test(trimmed)) {
     rest = trimmed.replace(/^https:\/\/app\.t3\.codes\/?/i, "");
@@ -363,6 +365,13 @@ export function parseAppLink(href: string): AppLink | null {
         { kind: "issue" as const, environmentId, projectId, tracker, scope, issueKey },
         host,
       );
+    }
+    case "pair": {
+      // Only the custom-scheme pair link that `t3 pair` prints; app.t3.codes/pair is the web page.
+      const pairingUrl = isCustomScheme ? readPairingAppLinkPath(rest) : null;
+      return pairingUrl
+        ? { kind: "settings", screen: { name: "AddEnvironment", pairingUrl, mode: "direct" } }
+        : null;
     }
     case "connect-onboarding":
       return segments.length === 1
