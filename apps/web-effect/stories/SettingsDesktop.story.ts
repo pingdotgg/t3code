@@ -437,6 +437,47 @@ it.effect(
 );
 
 it.effect(
+  "a pairing link with no QR code says to turn on Network access while it is off, as apps/web (#68009)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          Locator.text("Create link", { exact: false }),
+        ),
+      );
+      yield* play
+        .expect(
+          Locator.text(
+            "Network access is off, so this link has no QR code. To pair over your local network, turn on Network access in Sharing & access. After T3 Code restarts, create a new link.",
+            { exact: false },
+          ),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        // The desktop app's own backend serves its page from loopback, which no other device can open.
+        desktopApp(
+          "/settings/access",
+          {
+            getServerExposureState: async () => ({
+              mode: "local-only",
+              endpointUrl: null,
+              advertisedHost: null,
+              tailscaleServeEnabled: false,
+              tailscaleServePort: 443,
+            }),
+            getAdvertisedEndpoints: async () => [],
+          },
+          { primary: { origin: "http://127.0.0.1:3773" } },
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "the desktop's General settings turn T3 Connect join request notifications off, as apps/web (#61647)",
   () =>
     Effect.gen(function* () {
