@@ -511,11 +511,7 @@ export interface ThreadFeedHistoryControls {
   readonly hasDeferredTurnWork: boolean;
 }
 
-/** `openComment` opens the new quote's comment, as desktop does for reply text but not previews. */
-export type CiteAssistantText = (
-  citation: AssistantCitation,
-  options?: { readonly openComment?: boolean },
-) => boolean;
+export type CiteAssistantText = (citation: AssistantCitation) => boolean;
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
@@ -1569,15 +1565,12 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const cite = ({ selector }: (typeof quoteChoices)[number]) => {
     if (!props.citationSource || !props.onCiteAssistantText) return;
     setQuoteSelection(null);
-    props.onCiteAssistantText(
-      {
-        version: 1,
-        environmentId: props.environmentId,
-        ...props.citationSource,
-        ...selector,
-      },
-      { openComment: true },
-    );
+    props.onCiteAssistantText({
+      version: 1,
+      environmentId: props.environmentId,
+      ...props.citationSource,
+      ...selector,
+    });
   };
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);

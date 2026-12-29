@@ -167,13 +167,18 @@ import {
   rememberComposerDraftSelection,
   setComposerDraftText,
   setFreshSessionPending,
-  insertComposerCitation,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
-import { freshCitationSource, freshCitationStart, type FreshCitation } from "./freshCitation";
+import {
+  citeInDraft,
+  freshCitationAtom,
+  freshCitationSource,
+  freshCitationStart,
+  type FreshCitation,
+} from "./freshCitation";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -1720,7 +1725,11 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
-  const [freshCitation, setFreshCitation] = useState<FreshCitation | null>(null);
+  const bodyIsFocused = useIsFocused();
+  const latestCitation = useAtomValue(freshCitationAtom);
+  // A full-screen preview cites before it closes, and a sheet can only open on the screen in front.
+  const freshCitation =
+    bodyIsFocused && latestCitation?.draftKey === props.composerDraftKey ? latestCitation : null;
   const canCiteInThread =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1729,22 +1738,14 @@ function ThreadDetailBody(
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = useStableCallback<Parameters<CiteAssistantText>, boolean>(
-    (citation, options) => {
+    (citation) => {
       if (!canCiteAssistantText || props.composerDraftKey === null) return false;
-      const inserted = insertComposerCitation(props.composerDraftKey, citation);
-      if (!inserted) {
-        Dialog.alert(
-          gt`Could not add quote`,
-          gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
-        );
-        return false;
-      }
-      if (options?.openComment) {
-        setFreshCitation({ draftKey: props.composerDraftKey, citation, ...inserted });
-      } else {
-        composerEditorRef.current?.focus();
-      }
-      return true;
+      if (citeInDraft(props.composerDraftKey, citation)) return true;
+      Dialog.alert(
+        gt`Could not add quote`,
+        gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+      );
+      return false;
     },
   );
 
@@ -1769,7 +1770,7 @@ function ThreadDetailBody(
   };
 
   const closeFreshCitation = () => {
-    setFreshCitation(null);
+    appAtomRegistry.set(freshCitationAtom, null);
     composerEditorRef.current?.focus();
   };
 

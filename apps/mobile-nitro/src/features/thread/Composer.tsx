@@ -595,15 +595,7 @@ const draftLoaders = new Map<
     readonly editor: RefObject<ComposerEditorHandle | null>;
   }
 >();
-interface CitationInsertOptions {
-  /** Opens the new chip's comment, as desktop does when citing reply text. */
-  readonly openComment?: boolean;
-}
-
-const citationInserters = new Map<
-  string,
-  (citation: AssistantCitation, options?: CitationInsertOptions) => boolean
->();
+const citationInserters = new Map<string, (citation: AssistantCitation) => boolean>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
@@ -639,16 +631,12 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
-/** Inserts an assistant citation chip into the thread's composer and focuses it. */
-export function insertComposerCitation(
-  ref: ScopedThreadRef,
-  citation: AssistantCitation,
-  options?: CitationInsertOptions,
-): boolean {
+/** Inserts an assistant citation chip into the thread's composer and opens its comment. */
+export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
   const inserter = citationInserters.get(key);
-  if (inserter) return inserter(citation, options);
+  if (inserter) return inserter(citation);
   const current = readComposerDraft(key).text;
   const prefix = leadingBoundary(current, current.length);
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
@@ -1825,7 +1813,7 @@ export const Composer = memo(function Composer(props: {
     }
   };
 
-  const insertCitation = (citation: AssistantCitation, options?: CitationInsertOptions) => {
+  const insertCitation = (citation: AssistantCitation) => {
     if (!editable) {
       void showAlert(m(msg("Could not add quote")), m(msg("Try again in a moment.")));
       return false;
@@ -1848,13 +1836,8 @@ export const Composer = memo(function Composer(props: {
       return false;
     }
     replaceDraft(next, range.start + inserted.length);
-    // As on desktop, citing reply text goes straight to the quote's comment.
-    if (options?.openComment) {
-      const start = range.start + prefix.length;
-      openChip(source, start, start + source.length, { justCited: true });
-    } else {
-      editor.current?.focus();
-    }
+    const start = range.start + prefix.length;
+    openChip(source, start, start + source.length, { justCited: true });
     return true;
   };
   const latestInsertCitation = useRef(insertCitation);
@@ -1989,9 +1972,7 @@ export const Composer = memo(function Composer(props: {
       ref={(view) => {
         if (view === null) return;
         draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
-        citationInserters.set(composerKey, (citation, options) =>
-          latestInsertCitation.current(citation, options),
-        );
+        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);

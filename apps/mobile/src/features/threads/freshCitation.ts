@@ -3,6 +3,10 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import * as Atom from "effect/reactivity/Atom";
+
+import { appAtomRegistry } from "../../state/atom-registry";
+import { insertComposerCitation } from "../../state/use-composer-drafts";
 
 /** A citation just inserted by Cite, located by where its chip landed in the draft. */
 export interface FreshCitation {
@@ -10,6 +14,20 @@ export interface FreshCitation {
   readonly citation: AssistantCitation;
   readonly source: string;
   readonly start: number;
+}
+
+/** The quote whose comment is open. Shared, so a full-screen preview can open it on the thread behind. */
+export const freshCitationAtom = Atom.make<FreshCitation | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:fresh-citation"),
+);
+
+/** Adds the quote to the draft and opens its comment; false when it would not fit. */
+export function citeInDraft(draftKey: string, citation: AssistantCitation): boolean {
+  const inserted = insertComposerCitation(draftKey, citation);
+  if (!inserted) return false;
+  appAtomRegistry.set(freshCitationAtom, { draftKey, citation, ...inserted });
+  return true;
 }
 
 export const freshCitationSource = (fresh: FreshCitation, comment: string) =>
