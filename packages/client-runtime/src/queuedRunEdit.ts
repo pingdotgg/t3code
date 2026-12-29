@@ -8,6 +8,7 @@ import type { M } from "gt-i18n";
  */
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -63,6 +64,18 @@ export function resolveQueuedEditExit(input: {
 }): "kept" | "discarded" | "clean" {
   if (!input.editChanged) return "clean";
   return input.threadDraftEmpty ? "kept" : "discarded";
+}
+
+/**
+ * The model an edited queued message is pinned to: the pick made while editing, else its own.
+ * Undefined while it follows the thread, so saving other changes leaves it following.
+ */
+export function pinnedQueuedEditModel(edit: {
+  readonly modelSelection: ModelSelection;
+  readonly followsThreadSelection: boolean;
+  readonly pickedModel?: ModelSelection;
+}): ModelSelection | undefined {
+  return edit.pickedModel ?? (edit.followsThreadSelection ? undefined : edit.modelSelection);
 }
 
 /**

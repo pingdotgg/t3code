@@ -1,4 +1,5 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";
@@ -29,9 +30,15 @@ import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
+import { DiffsScreen } from "./DiffsScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
+import { EnvironmentDiagnosisScreen } from "./EnvironmentDiagnosisScreen.tsx";
+import { EnvironmentRouteScreen } from "./EnvironmentRouteScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { LinkedEnvironmentsScreen } from "./LinkedEnvironmentsScreen.tsx";
+import { LinkEnvironmentScreen } from "./LinkEnvironmentScreen.tsx";
+import { PullRequestRoutingScreen } from "./PullRequestRoutingScreen.tsx";
 import {
   TextGeneratorFormScreen,
   TextGeneratorModelsScreen,
@@ -70,7 +77,15 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import {
+  IssueTrackerOverviewScreen,
+  IssueTrackerScreen,
+  SourceControlHostScreen,
+  SourceControlProviderScreen,
+} from "./SourceControlScreens.tsx";
+import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
+import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
+import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -97,7 +112,9 @@ function standardSettings<P extends object>(Component: ComponentType<P>): Compon
   };
 }
 
-const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
+const StandardEnvironmentDiagnosisScreen = standardSettings(EnvironmentDiagnosisScreen);
+const StandardLinkedEnvironmentsScreen = standardSettings(LinkedEnvironmentsScreen);
+const StandardPullRequestRoutingScreen = standardSettings(PullRequestRoutingScreen);
 const StandardNotificationsScreen = standardSettings(NotificationsScreen);
 const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
@@ -110,7 +127,9 @@ const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
+const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
+const StandardIssueTrackerOverviewScreen = standardSettings(IssueTrackerOverviewScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
@@ -121,6 +140,7 @@ const StandardAboutScreen = standardSettings(AboutScreen);
 const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
+const StandardDiffsScreen = standardSettings(DiffsScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
@@ -146,8 +166,29 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Environment"
-        component={StandardEnvironmentScreen}
-        options={{ title: m(msg("Environment")) }}
+        component={EnvironmentScreen}
+        // The machine itself is the page's headline.
+        options={{ title: "" }}
+      />
+      <SettingsStack.Screen
+        name="EnvironmentRoute"
+        component={EnvironmentRouteScreen}
+        options={{ title: m(msg({ context: "a way to reach a machine" })`Route`) }}
+      />
+      <SettingsStack.Screen
+        name="EnvironmentDiagnosis"
+        component={StandardEnvironmentDiagnosisScreen}
+        options={{ title: m(msg("What went wrong")) }}
+      />
+      <SettingsStack.Screen
+        name="LinkedEnvironments"
+        component={StandardLinkedEnvironmentsScreen}
+        options={{ title: m(msg("Linked environments")) }}
+      />
+      <SettingsStack.Screen
+        name="PullRequestRouting"
+        component={StandardPullRequestRoutingScreen}
+        options={{ title: m(msg("Pull request routing")) }}
       />
       <SettingsStack.Screen
         name="Access"
@@ -170,10 +211,19 @@ export function SettingsTab() {
         options={{ title: m(msg("New pairing link")) }}
       />
       <SettingsStack.Screen
+        name="LinkEnvironment"
+        component={LinkEnvironmentScreen}
+        options={{ title: m(msg("Link an environment")) }}
+      />
+      <SettingsStack.Screen
         name="AddEnvironment"
         component={AddEnvironmentScreen}
         getId={() => "AddEnvironment"}
-        options={{ title: m(msg("Add Environment")) }}
+        options={({ route }) => ({
+          title: m(
+            route.params?.routeFor === undefined ? msg("Add Environment") : msg("Add route"),
+          ),
+        })}
       />
       <SettingsStack.Screen
         name="Notifications"
@@ -375,13 +425,40 @@ export function SettingsTab() {
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
       />
       <SettingsStack.Screen
+        name="Diffs"
+        component={StandardDiffsScreen}
+        getId={() => "Diffs"}
+        options={{ title: m(msg("Diffs")) }}
+      />
+      <SettingsStack.Screen
+        name="WritingInstructions"
+        component={WritingInstructionsScreen}
+        options={{ title: m(msg("Instructions")) }}
+      />
+      <SettingsStack.Screen
+        name="TextSetting"
+        component={TextSettingScreen}
+        options={({ route }) => ({ title: m(TEXT_SETTINGS[route.params.setting].title) })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlHost"
+        component={StandardSourceControlHostScreen}
+        options={({ route }) => ({ title: sourceControlProviderName(route.params.kind) })}
+      />
+      <SettingsStack.Screen
         name="SourceControlProvider"
         component={StandardSourceControlProviderScreen}
-        options={({ route }) => ({
-          title:
-            sourceControlClients.find(route.params.kind)?.label ??
-            m(msg({ context: "settings page of one source control provider" })`Provider`),
-        })}
+        options={({ route }) => ({ title: sourceControlProviderName(route.params.kind) })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlCredential"
+        component={SourceControlCredentialScreen}
+        options={{ title: m(msg("Credentials")) }}
+      />
+      <SettingsStack.Screen
+        name="IssueTrackerOverview"
+        component={StandardIssueTrackerOverviewScreen}
+        options={({ route }) => ({ title: route.params.name })}
       />
       <SettingsStack.Screen
         name="IssueTracker"

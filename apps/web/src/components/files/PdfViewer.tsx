@@ -16,6 +16,7 @@ import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { findBarStepFromKey } from "~/keybindings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -821,7 +822,16 @@ export default function PdfViewer(props: {
       ) : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {ready && findOpen ? (
-          <div className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]">
+          <div
+            className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]"
+            onKeyDown={(event) => {
+              const direction = findBarStepFromKey(event.nativeEvent, find.current);
+              if (direction === null) return;
+              event.preventDefault();
+              event.stopPropagation();
+              moveMatch(direction);
+            }}
+          >
             <InputGroup variant="popover" size="lg" role="search" aria-label={gt`Find in PDF`}>
               <InputGroupInput
                 ref={find}
@@ -839,17 +849,6 @@ export default function PdfViewer(props: {
                   setMatches([]);
                   setFindError(null);
                   setFinding(next.trim().length > 0);
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== "Enter" ||
-                    event.nativeEvent.isComposing ||
-                    event.keyCode === 229
-                  )
-                    return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
