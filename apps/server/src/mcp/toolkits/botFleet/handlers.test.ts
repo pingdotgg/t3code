@@ -861,7 +861,7 @@ it.effect("t3_bot_message_owner wakes the bot's main chat from a proactive check
     expect(ownerWakes).toHaveLength(1);
     expect(ownerWakes[0]?.botId).toBe(BOT_ALPHA_ID);
     expect(ownerWakes[0]?.text).toBe(
-      "[Action requested from proactive check]:\n\nThe release notes are ready.\n\nRespond or take action directly for your owner here.",
+      "[Action requested from proactive check]:\n\nThe release notes are ready.\n\nTake action if needed and update your owner with send_to_user if it warrants their attention.",
     );
     expect(ownerWakes[0]?.wakeId).toMatch(/^owner-msg:[0-9a-f-]{36}$/u);
 
@@ -884,7 +884,7 @@ it.effect("t3_bot_message_owner refuses the main chat, deep hops, and non-bot th
     expect(selfLoop).toMatchObject({
       code: "invalid_request",
       message:
-        "You are already in your main chat with your owner. Reply directly here instead of calling t3_bot_message_owner.",
+        "You are already in your main chat with your owner. Call send_to_user instead of t3_bot_message_owner.",
     });
 
     const deep = yield* messageOwnerFrom({

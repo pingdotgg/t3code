@@ -143,6 +143,13 @@ export const canRunUnfenced = (kind: BotKind, asker: BotAsker | undefined) =>
     (asker?.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true));
 
 /**
+ * Like `canRunUnfenced`, but requires a direct request from the owner rather than a scheduled
+ * routine or proactive check (`AUTOMATED_OWNER_ASKER`).
+ */
+export const isDirectPersonalOwnerTurn = (kind: BotKind, asker: BotAsker | undefined) =>
+  canRunUnfenced(kind, asker) && asker?.automated !== true;
+
+/**
  * Whether the owner started the chain this asker stands for: the owner in T3 Code, the owner's
  * verified relay DM, or a bot-channel asker the server marked as sent from such a turn by one of
  * the owner's personal bots. A routine or proactive check acts as the owner but was not asked by
@@ -242,6 +249,8 @@ export interface BotThreadPolicy {
   readonly gatewayManaged?: boolean;
   /** The bot's own brain folder, when its threads run there rather than in a project. */
   readonly brainPath?: string;
+  /** True for interactive owner chats in The Hub UI (not routines, proactive checks, or external channels). */
+  readonly ownerChat?: boolean;
 }
 
 export class BotThreadsReadError extends Schema.TaggedError<BotThreadsReadError>()(
@@ -534,12 +543,15 @@ const make = Effect.gen(function* () {
       const brainPath = brainPathOf(row.workspace_strategy_json);
       const kind = row.kind ?? "personal";
       const managed = managedGatewayOf(row);
+      const ownerChat =
+        row.channel === BOT_T3_CHANNEL && !row.conversation_key.startsWith("routine:");
       // A deleted bot's threads stay bot threads that can no longer run.
       return {
         botId: BotId.make(row.bot_id),
         name: row.name ?? "",
         kind,
         enabled: row.enabled === 1,
+        ownerChat,
         toolPolicy:
           row.tool_policy_json === null
             ? NOTHING_ALLOWED
@@ -547,7 +559,7 @@ const make = Effect.gen(function* () {
                 yield* decodeToolPolicy(row.tool_policy_json),
                 kind,
                 managed !== undefined,
-                row.channel === BOT_T3_CHANNEL && !row.conversation_key.startsWith("routine:"),
+                ownerChat,
               ),
         instructions: row.instructions ?? "",
         rulesRev: row.rules_rev ?? 0,

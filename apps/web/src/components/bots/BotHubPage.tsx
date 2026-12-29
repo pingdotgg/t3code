@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { botFailure } from "@t3tools/client-runtime/state/bots";
+import { botAllowsSendToUser, botFailure } from "@t3tools/client-runtime/state/bots";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -22,7 +22,7 @@ import { type Bot, type BotUpsertInput } from "@t3tools/contracts/bots";
 import { type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { PanelRightIcon, SquareMenuIcon, XIcon } from "lucide-react";
+import { EyeIcon, PanelRightIcon, SquareMenuIcon, XIcon } from "lucide-react";
 import { lazy, Suspense, useContext, useState } from "react";
 
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
@@ -257,7 +257,9 @@ function BotHubBody({
     update();
     return observeResize(row, update);
   };
+  const canFilterBotChat = botAllowsSendToUser(bot.toolPolicy);
   const [detailsPinnedWhilePanelOpen, setDetailsPinnedWhilePanelOpen] = useState(false);
+  const [showBotWorkForThreadId, setShowBotWorkForThreadId] = useState<ThreadId | null>(null);
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [chatOverride, setChatOverride] = useState<
     { readonly mode: "new" } | { readonly mode: "thread"; readonly threadId: ThreadId } | null
@@ -284,6 +286,8 @@ function BotHubBody({
 
   const activeThreadId =
     chatOverride?.mode === "new" ? null : (chatOverride?.threadId ?? bot.latestThreadId ?? null);
+  const showBotWork = activeThreadId !== null && showBotWorkForThreadId === activeThreadId;
+  const setShowBotWork = (show: boolean) => setShowBotWorkForThreadId(show ? activeThreadId : null);
   const activeThreadRef =
     activeThreadId === null ? null : scopeThreadRef(environmentId, activeThreadId);
   const panelRef = activeThreadRef ?? scopeThreadRef(environmentId, ThreadId.make(`bot:${bot.id}`));
@@ -612,6 +616,23 @@ function BotHubBody({
               side="bottom"
             />
           ) : null}
+          {canFilterBotChat && activeThreadId !== null ? (
+            <SharedTooltipTrigger
+              render={
+                <Toggle
+                  pressed={showBotWork}
+                  onPressedChange={setShowBotWork}
+                  aria-label={gt`Show work`}
+                  variant="ghost"
+                  size="sm"
+                >
+                  <EyeIcon aria-hidden className="size-4" />
+                </Toggle>
+              }
+              label={showBotWork ? gt`Hide work` : gt`Show work`}
+              side="bottom"
+            />
+          ) : null}
           <SharedTooltipTrigger
             render={
               <Toggle
@@ -669,6 +690,8 @@ function BotHubBody({
                 activeThreadId={activeThreadId}
                 latestRunId={activeThreadShell?.latestRun?.runId ?? null}
                 canOperate={canOperate}
+                botChatOnly={canFilterBotChat && !showBotWork}
+                botShowWork={canFilterBotChat && showBotWork}
                 onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
                 onResumeLatest={
                   chatOverride?.mode === "new" && bot.latestThreadId
@@ -695,10 +718,12 @@ function BotHubBody({
                 onOpenSection={(section) => setDrawerSection(section)}
                 onOpenBrowser={() => void openBotBrowser()}
                 onOpenSubagents={openBotSubagents}
+                {...(canFilterBotChat
+                  ? { showWork: showBotWork, onToggleShowWork: setShowBotWork }
+                  : {})}
                 onNewChat={() => {
                   setCompactDetailsOpen(false);
-                  setDetailsOpen(false);
-                  setDetailsPinnedWhilePanelOpen(false);
+                  setShowBotWork(false);
                   setChatOverride({ mode: "new" });
                 }}
               />
@@ -847,6 +872,8 @@ function BotChatCanvas({
   activeThreadId,
   latestRunId,
   canOperate,
+  botChatOnly,
+  botShowWork,
   onStartedThread,
   onResumeLatest,
 }: {
@@ -856,6 +883,8 @@ function BotChatCanvas({
   readonly activeThreadId: ThreadId | null;
   readonly latestRunId: string | null;
   readonly canOperate: boolean;
+  readonly botChatOnly: boolean;
+  readonly botShowWork: boolean;
   readonly onStartedThread: (threadId: ThreadId) => void;
   readonly onResumeLatest?: (() => void) | undefined;
 }) {
@@ -907,6 +936,8 @@ function BotChatCanvas({
               embedded={panel}
               hideModelPicker
               botConversation={bot}
+              botChatOnly={botChatOnly}
+              botShowWork={botShowWork}
               composerBanner={
                 <BotSecretRequestCards
                   environmentId={environmentId}

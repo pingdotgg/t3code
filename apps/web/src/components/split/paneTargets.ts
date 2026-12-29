@@ -269,10 +269,12 @@ export function hrefToPaneTarget(
     segments[1] === "trusphere" &&
     segments[3] === "computer"
   ) {
-    return { kind: "bot-computer", botId: BotId.make(safeDecode(segments[2]!)) };
+    const botId = safeDecode(segments[2]!).trim();
+    return botId === "" ? null : { kind: "bot-computer", botId: BotId.make(botId) };
   }
   if (segments.length === 3 && segments[0] === "bots" && segments[1] === "trusphere") {
-    return { kind: "bot-hub", scope: "trusphere", botId: BotId.make(safeDecode(segments[2]!)) };
+    const botId = safeDecode(segments[2]!).trim();
+    return botId === "" ? null : { kind: "bot-hub", scope: "trusphere", botId: BotId.make(botId) };
   }
   if (
     segments.length === 3 &&
@@ -281,20 +283,24 @@ export function hrefToPaneTarget(
     segments[1] !== "org" &&
     segments[1] !== "trusphere"
   ) {
+    const environmentId = safeDecode(segments[1]!).trim();
+    const botId = safeDecode(segments[2]!).trim();
+    if (environmentId === "" || botId === "") return null;
     const tab = parseBotDrawerTab(params.get("tab"));
     const chat = params.get("chat");
     return {
       kind: "bot-hub",
       scope: "local",
-      environmentId: EnvironmentId.make(safeDecode(segments[1]!)),
-      botId: BotId.make(safeDecode(segments[2]!)),
+      environmentId: EnvironmentId.make(environmentId),
+      botId: BotId.make(botId),
       ...(tab !== null ? { tab } : {}),
       ...(chat ? { chat } : {}),
     };
   }
 
   if (segments.length === 2 && segments[0] === "draft") {
-    return { kind: "draft", draftId: safeDecode(segments[1]!) as DraftId };
+    const draftId = safeDecode(segments[1]!).trim();
+    return draftId === "" ? null : { kind: "draft", draftId: draftId as DraftId };
   }
 
   if (segments[0] === "settings") {
@@ -327,10 +333,13 @@ export function hrefToPaneTarget(
   }
 
   if (segments.length === 2 && !RESERVED_TOP_LEVEL_SEGMENTS.has(segments[0]!)) {
+    const environmentId = safeDecode(segments[0]!).trim();
+    const threadId = safeDecode(segments[1]!).trim();
+    if (environmentId === "" || threadId === "") return null;
     return {
       kind: "thread",
-      environmentId: EnvironmentId.make(safeDecode(segments[0]!)),
-      threadId: ThreadId.make(safeDecode(segments[1]!)),
+      environmentId: EnvironmentId.make(environmentId),
+      threadId: ThreadId.make(threadId),
     };
   }
 

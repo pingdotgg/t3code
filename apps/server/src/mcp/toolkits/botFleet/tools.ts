@@ -154,7 +154,7 @@ const BotMessageTool = Tool.make(BOT_MESSAGE_TOOL, {
 
 const BotMessageOwnerTool = Tool.make(BOT_MESSAGE_OWNER_TOOL, {
   description:
-    "From a bot thread outside your main chat with your owner (a bot-to-bot message, routine, or proactive check), post a message or request into that main chat. It wakes you there with your full history and tools, and your owner sees it. Don't call it from the main chat itself; reply there directly.",
+    "From a bot thread outside your main chat with your owner (a bot-to-bot message, routine, or proactive check), post a message or request into that main chat. It wakes you there with your full history and tools. Don't call it from the main chat itself; use `send_to_user` there instead.",
   parameters: Schema.Struct({
     text: TrimmedNonEmptyString.check(Schema.isMaxLength(10_000)),
   }),

@@ -47,6 +47,18 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
+import {
+  botAllowsSendToUser,
+  botConversationStatus,
+  isBotChatOnboardingUserMessage,
+  isBotChatVisibleUserMessage,
+} from "@t3tools/client-runtime/state/bots";
+import {
+  homeWidgetIdFromToolItem,
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -77,7 +89,9 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { botsEnvironment } from "../messaging/messagingState.ts";
 import { msg, part, plural } from "gt-i18n";
 import {
   memo,
@@ -481,6 +495,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   return checkingIn && shown;
 }
 
+const NULL_BOT_LIST_ATOM = Atom.make<null>(null);
+
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const bottomInset = useBottomInset();
@@ -488,6 +504,21 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
+  const [showBotWork, setShowBotWork] = useState(false);
+  const botListResult = useAtomValue(
+    routeParams.botId && !props?.inspectorPreview
+      ? botsEnvironment.list({ environmentId: routeParams.environmentId, input: {} })
+      : NULL_BOT_LIST_ATOM,
+  );
+  const activeBot =
+    routeParams.botId && botListResult !== null
+      ? AsyncResult.getOrElse(botListResult, () => null)?.bots.find(
+          (candidate) => candidate.id === routeParams.botId,
+        )
+      : undefined;
+  const canFilterBotChat =
+    Boolean(routeParams.botId && !props?.inspectorPreview) &&
+    (activeBot === undefined || botAllowsSendToUser(activeBot.toolPolicy));
   const inspectorPreview = props?.inspectorPreview;
   const params = inspectorPreview ?? routeParams;
   const { environmentId, threadId } = params;
@@ -1375,6 +1406,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ],
   );
 
+  const botSubtitle =
+    activeBot !== undefined
+      ? botConversationStatus(activeBot, shell, m).label
+      : routeParams.subtitle;
+
   return (
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
@@ -1384,11 +1420,27 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         {routeParams.botId && !inspectorPreview ? (
           <NavigationBar
-            title={{ text: routeParams.title, subtitle: routeParams.subtitle }}
+            title={{ text: activeBot?.name ?? routeParams.title, subtitle: botSubtitle }}
             actions={{
-              items: [{ id: "settings", title: m(msg`Bot settings`), systemImage: "gearshape" }],
-              onSelect: () =>
-                navigation.push("BotDetail", { environmentId, botId: routeParams.botId! }),
+              items: [
+                ...(canFilterBotChat
+                  ? [
+                      {
+                        id: "toggle-work",
+                        title: showBotWork ? m(msg`Hide work`) : m(msg`Show work`),
+                        systemImage: showBotWork ? "eye.slash" : "eye",
+                      },
+                    ]
+                  : []),
+                { id: "settings", title: m(msg`Bot settings`), systemImage: "gearshape" },
+              ],
+              onSelect: (id) => {
+                if (id === "toggle-work") {
+                  setShowBotWork((current) => !current);
+                  return;
+                }
+                navigation.push("BotDetail", { environmentId, botId: routeParams.botId! });
+              },
             }}
           />
         ) : (
@@ -1467,6 +1519,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
+          botChatOnly={canFilterBotChat && !showBotWork}
+          botShowWork={canFilterBotChat && showBotWork}
+          runningSubagentCount={shell?.runningSubagentCount ?? 0}
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
         />
@@ -1563,6 +1618,9 @@ interface ThreadTimelinePaneProps {
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
   readonly openAgents: () => void;
+  readonly botChatOnly: boolean;
+  readonly botShowWork: boolean;
+  readonly runningSubagentCount: number;
   readonly contentSidesLeft: number;
   readonly contentSidesRight: number;
 }
@@ -1587,6 +1645,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     cwd,
     canQuoteBase,
     openAgents,
+    botChatOnly,
+    botShowWork,
+    runningSubagentCount,
     contentSidesLeft,
     contentSidesRight,
   } = props;
@@ -1777,6 +1838,72 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     readonly entries: ReadonlyMap<string, string>;
   } | null>(null);
 
+  const botBackfillRef = useRef(0);
+  const hasVisibleBotRow = useMemo(() => {
+    if (!botChatOnly) return items.length > 0;
+    let sawOnboarding = false;
+    for (const row of items) {
+      const { item } = row;
+      if (item.type === "user_message") {
+        if (
+          isBotChatVisibleUserMessage({
+            id: item.messageId,
+            text: item.text,
+            createdBy: item.createdBy,
+            creationSource: item.creationSource,
+            senderThreadId: item.senderThreadId,
+            linkedSender: item.linkedSender,
+            scheduledTaskId: item.scheduledTaskId,
+            idleCompaction: item.idleCompaction,
+          })
+        ) {
+          return true;
+        }
+        if (isBotChatOnboardingUserMessage({ id: item.messageId })) {
+          sawOnboarding = true;
+        }
+        continue;
+      }
+      if (item.type === "assistant_message") {
+        const trimmed = item.text.trim();
+        if (
+          sawOnboarding &&
+          !item.streaming &&
+          trimmed.length > 0 &&
+          !/^NO_ACTION(?:\s*:.*)?$/iu.test(trimmed)
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (item.type === "dynamic_tool") {
+        if (item.status === "completed") {
+          if (
+            sentMessageFromToolItem(item) !== undefined ||
+            htmlRenderFromToolItem(item) !== undefined ||
+            homeWidgetIdFromToolItem(item) !== undefined
+          ) {
+            return true;
+          }
+        }
+        if (mcpAppFromToolItem(item) !== undefined) return true;
+        continue;
+      }
+      if (
+        item.type === "error" ||
+        item.type === "run_interrupt_result" ||
+        (item.type === "system_notice" && item.level !== "info") ||
+        (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
+        (row.visibility === "local" &&
+          item.type === "secret_request" &&
+          item.secretStatus === "pending")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [botChatOnly, items]);
+
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
     const feed = buildThreadFeed(items, {
@@ -1797,6 +1924,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       {
         toolCallVisibility,
         foldBackgroundUpdates,
+        ...(botChatOnly ? { botChatOnly: true } : {}),
+        ...(botShowWork ? { botShowWork: true } : {}),
+        ...(runningSubagentCount > 0 ? { runningSubagentCount } : {}),
         revealedMessageId,
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
@@ -1807,6 +1937,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       m,
       locale,
     );
+    const presentedHasContent = presented.some(
+      (entry) =>
+        entry.type === "message" ||
+        entry.type === "sent-message" ||
+        entry.type === "html-render" ||
+        entry.type === "home-widget" ||
+        entry.type === "mcp-app",
+    );
+    if (
+      botChatOnly &&
+      !presentedHasContent &&
+      hasMoreHistory &&
+      !historyLoading &&
+      historyError === null &&
+      botBackfillRef.current < 3
+    ) {
+      botBackfillRef.current += 1;
+      void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+        environmentId,
+        input: { threadId },
+      });
+    }
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun, feedCache);
@@ -2155,6 +2307,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadRef,
     toolCallVisibility,
     foldBackgroundUpdates,
+    botChatOnly,
+    botShowWork,
+    runningSubagentCount,
     windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
@@ -2245,10 +2400,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   const showEmptyPlaceholder =
     projection !== null &&
-    items.length === 0 &&
+    !hasVisibleBotRow &&
     !preparingWorktree &&
     worktreeSetupProps === null &&
     activeWorkStartedAt === null &&
+    runningSubagentCount === 0 &&
     pendingGuestMessages.length === 0 &&
     pendingEntry === null &&
     !historyLoading &&
@@ -2267,10 +2423,16 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       ) : null}
       {showEmptyPlaceholder ? (
         <ThreadPlaceholder
-          title={m(msg("No conversation yet"))}
-          detail={m(
-            msg("Ask the agent to inspect the repo, run a command, or continue the active thread."),
-          )}
+          title={botChatOnly ? m(msg("Start a conversation")) : m(msg("No conversation yet"))}
+          detail={
+            botChatOnly
+              ? m(msg("Send a message to get started."))
+              : m(
+                  msg(
+                    "Ask the agent to inspect the repo, run a command, or continue the active thread.",
+                  ),
+                )
+          }
           left={contentSidesLeft}
           right={contentSidesRight}
         />

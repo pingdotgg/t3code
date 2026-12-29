@@ -9,8 +9,11 @@ import {
   botGroups,
   botKillSwitchRows,
   botKillSwitchSettled,
+  botAllowsSendToUser,
   botSecretRequestFailure,
   botSecretRequestsFor,
+  isBotChatVisibleUserMessage,
+  selectBotChatFallbackEntries,
 } from "./bots.ts";
 
 const base: BotKillSwitchResult = {
@@ -184,5 +187,149 @@ describe("botGroups", () => {
     expect(botGroups([], overview, "alpha").empty).toBe(false);
     expect(botGroups(lists, null, "Local").team).toEqual([]);
     expect(botGroups([], null, "").empty).toBe(true);
+  });
+});
+
+describe("isBotChatVisibleUserMessage", () => {
+  it("keeps human messages and hides synthetic bot wakes and agent dispatches", () => {
+    expect(isBotChatVisibleUserMessage({ id: "msg-1", createdBy: "user" })).toBe(true);
+    expect(isBotChatVisibleUserMessage({ id: "bot-wake:bot-1:event-42", createdBy: "user" })).toBe(
+      true,
+    );
+    expect(isBotChatVisibleUserMessage({ id: "msg-2", createdBy: "agent" })).toBe(false);
+    expect(isBotChatVisibleUserMessage({ id: "msg-3", senderThreadId: "thread-2" })).toBe(false);
+    expect(isBotChatVisibleUserMessage({ id: "msg-4", scheduledTaskId: "task-1" })).toBe(false);
+    expect(isBotChatVisibleUserMessage({ id: "bot-wake:bot-1:onboarding" })).toBe(false);
+    expect(isBotChatVisibleUserMessage({ id: "bot-wake:bot:abc-123:onboarding" })).toBe(false);
+    expect(isBotChatVisibleUserMessage({ id: "bot-wake:bot:abc-123:owner-msg:123" })).toBe(false);
+    expect(isBotChatVisibleUserMessage({ id: "bot-wake:bot:abc-123:behaviour:proactive:1" })).toBe(
+      false,
+    );
+    expect(isBotChatVisibleUserMessage({ id: "bot-wake:bot:abc-123:routine-proposal:1" })).toBe(
+      false,
+    );
+    expect(
+      isBotChatVisibleUserMessage({
+        id: "msg-5",
+        creationSource: "server",
+        text: "[Action requested from background thread]:\n\nCheck status.",
+      }),
+    ).toBe(false);
+    expect(
+      isBotChatVisibleUserMessage({
+        id: "msg-6",
+        creationSource: "server",
+        text: "[Reply from OpsBot (bot:ops)]:\n\nDone.",
+      }),
+    ).toBe(false);
+    // Human-authored text that happens to start with a bracket prefix must stay visible.
+    expect(
+      isBotChatVisibleUserMessage({
+        id: "msg-7",
+        createdBy: "user",
+        creationSource: "web",
+        text: "[Reply from OpsBot]: why did it say this?",
+      }),
+    ).toBe(true);
+  });
+
+  it("checks whether a bot's tool policy allows send_to_user", () => {
+    expect(botAllowsSendToUser({ deny: [] })).toBe(true);
+    expect(botAllowsSendToUser({ deny: ["Bash"] })).toBe(true);
+    expect(botAllowsSendToUser({ deny: ["mcp__t3-code__send_to_user"] })).toBe(false);
+    expect(botAllowsSendToUser({ deny: ["mcp__t3-code__*"] })).toBe(false);
+  });
+});
+
+describe("selectBotChatFallbackEntries (Option A)", () => {
+  const at = "2026-06-20T00:00:00.000Z";
+
+  it("falls back to the last non-empty assistant text on settled human and onboarding turns without send_to_user", () => {
+    const result = selectBotChatFallbackEntries({
+      entries: [
+        { id: "bot-wake:bot:1:onboarding", runId: "r0", createdAt: at, kind: "user-onboarding" },
+        { id: "a0", runId: "r0", createdAt: at, kind: "assistant", text: "Welcome!" },
+        { id: "u1", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "a1-draft", runId: "r1", createdAt: at, kind: "assistant", text: "Checking..." },
+        { id: "a1-final", runId: "r1", createdAt: at, kind: "assistant", text: "All good." },
+      ],
+      activeRunId: null,
+      isWorking: false,
+    });
+    expect([...result.fallbackAssistantIds]).toEqual(["a0", "a1-final"]);
+    expect(result.emptyReplyAnchors.size).toBe(0);
+  });
+
+  it("skips fallback when send_to_user ran, while running, or on automated background wakes", () => {
+    const result = selectBotChatFallbackEntries({
+      entries: [
+        { id: "u1", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "s1", runId: "r1", createdAt: at, kind: "sent-message" },
+        { id: "a1", runId: "r1", createdAt: at, kind: "assistant", text: "Internal notes." },
+        { id: "wake", runId: "r2", createdAt: at, kind: "user-internal" },
+        { id: "a2", runId: "r2", createdAt: at, kind: "assistant", text: "Silent check notes." },
+        { id: "u3", runId: "r3", createdAt: at, kind: "user-human" },
+        { id: "a3", runId: "r3", createdAt: at, kind: "assistant", text: "Still thinking..." },
+      ],
+      activeRunId: "r3",
+      isWorking: true,
+    });
+    expect(result.fallbackAssistantIds.size).toBe(0);
+    expect(result.emptyReplyAnchors.size).toBe(0);
+  });
+
+  it("records an empty reply anchor when a settled human turn finishes with NO_ACTION or no text", () => {
+    const result = selectBotChatFallbackEntries({
+      entries: [
+        { id: "u1", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "t1", runId: "r1", createdAt: at, kind: "other" },
+        { id: "a1", runId: "r1", createdAt: at, kind: "assistant", text: "NO_ACTION: nothing new" },
+      ],
+      activeRunId: null,
+      isWorking: false,
+    });
+    expect(result.fallbackAssistantIds.size).toBe(0);
+    expect([...result.emptyReplyAnchors.keys()]).toEqual(["u1"]);
+  });
+
+  it("keeps same-run steers in the same segment so internal notes and false no-reply rows never appear", () => {
+    const withInternalNote = selectBotChatFallbackEntries({
+      entries: [
+        { id: "u1", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "a1", runId: "r1", createdAt: at, kind: "assistant", text: "Internal note." },
+        { id: "u2", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "s1", runId: "r1", createdAt: at, kind: "sent-message" },
+      ],
+      activeRunId: null,
+      isWorking: false,
+    });
+    expect(withInternalNote.fallbackAssistantIds.size).toBe(0);
+    expect(withInternalNote.emptyReplyAnchors.size).toBe(0);
+
+    const withToolSteer = selectBotChatFallbackEntries({
+      entries: [
+        { id: "u1", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "t1", runId: "r1", createdAt: at, kind: "other" },
+        { id: "u2", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "s1", runId: "r1", createdAt: at, kind: "sent-message" },
+      ],
+      activeRunId: null,
+      isWorking: false,
+    });
+    expect(withToolSteer.fallbackAssistantIds.size).toBe(0);
+    expect(withToolSteer.emptyReplyAnchors.size).toBe(0);
+
+    const withInternalMessageAndPlainAnswer = selectBotChatFallbackEntries({
+      entries: [
+        { id: "u1", runId: "r1", createdAt: at, kind: "user-human" },
+        { id: "t1", runId: "r1", createdAt: at, kind: "other" },
+        { id: "w1", runId: "r1", createdAt: at, kind: "user-internal" },
+        { id: "a1", runId: "r1", createdAt: at, kind: "assistant", text: "Plain final answer." },
+      ],
+      activeRunId: null,
+      isWorking: false,
+    });
+    expect([...withInternalMessageAndPlainAnswer.fallbackAssistantIds]).toEqual(["a1"]);
+    expect(withInternalMessageAndPlainAnswer.emptyReplyAnchors.size).toBe(0);
   });
 });

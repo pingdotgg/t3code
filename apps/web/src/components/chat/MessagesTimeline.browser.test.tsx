@@ -1295,6 +1295,7 @@ describe("MessagesTimeline messages", () => {
       {
         kind: "sent-message",
         id: "update",
+        itemId: TurnItemId.make("update"),
         text: "I checked.",
         runId: null,
         createdAt: CREATED_AT,

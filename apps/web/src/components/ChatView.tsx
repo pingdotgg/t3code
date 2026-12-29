@@ -549,6 +549,10 @@ type ChatViewProps =
       /** Hides the composer model picker when the model is owned externally (e.g. a bot). */
       hideModelPicker?: boolean;
       botConversation?: BotConversation;
+      /** Hide internal work and normal assistant replies, showing only `send_to_user` messages. */
+      botChatOnly?: boolean;
+      /** Show work enabled on a tool-only bot chat: style internal notes distinctly from sent messages. */
+      botShowWork?: boolean;
       /** Rises out of the prompt input, e.g. a bot's request for a secret. Not inside its form. */
       composerBanner?: ReactNode;
       routeKind: "server";
@@ -4419,6 +4423,9 @@ export default function ChatView(props: ChatViewProps) {
                       botConversation={
                         props.routeKind === "server" ? props.botConversation : undefined
                       }
+                      botChatOnly={props.routeKind === "server" && props.botChatOnly === true}
+                      botShowWork={props.routeKind === "server" && props.botShowWork === true}
+                      runningSubagentCount={activeThreadShell?.runningSubagentCount ?? 0}
                       turnNavigationRef={turnNavigationRef}
                       pendingApprovals={pendingApprovals}
                       heldApprovalRequestIds={heldApprovalRequestIds}

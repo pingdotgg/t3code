@@ -466,6 +466,30 @@ it("gives the owner's MCP gateway only to turns the owner started, or the owner'
   );
 });
 
+it("limits direct personal owner turns to non-automated owner requests", () => {
+  assert.isTrue(BotThreads.isDirectPersonalOwnerTurn("personal", BotThreads.T3_OWNER_ASKER));
+  assert.isTrue(
+    BotThreads.isDirectPersonalOwnerTurn("personal", {
+      channel: "team-relay",
+      id: "p1",
+      displayName: "Owner",
+      verifiedOwnerDm: true,
+    }),
+  );
+  assert.isFalse(
+    BotThreads.isDirectPersonalOwnerTurn("personal", BotThreads.AUTOMATED_OWNER_ASKER),
+  );
+  assert.isFalse(BotThreads.isDirectPersonalOwnerTurn("team", BotThreads.T3_OWNER_ASKER));
+  assert.isFalse(
+    BotThreads.isDirectPersonalOwnerTurn("personal", {
+      channel: BotThreads.BOT_CHANNEL,
+      id: BotThreads.formatBotAskerId("bot:chief", 1),
+      displayName: "Chief of Staff",
+      ownerRooted: true,
+    }),
+  );
+});
+
 it.effect(
   "revokes personal bot Messaging DM memory access mid-turn when live owner verification is lost, while preserving local owner and team bot memory",
   () =>

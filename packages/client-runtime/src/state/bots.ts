@@ -583,6 +583,250 @@ export function botGroups<T extends Pick<Bot, "id" | "name">>(
   return { own, team, empty: !own.length && !team.length };
 }
 
+export interface BotChatUserMessageShape {
+  readonly id: string;
+  readonly text?: string | undefined;
+  readonly createdBy?: string | undefined;
+  readonly creationSource?: string | undefined;
+  readonly senderThreadId?: string | undefined;
+  readonly linkedSender?: unknown;
+  readonly scheduledTaskId?: string | undefined;
+  readonly idleCompaction?: unknown;
+}
+
+const INTERNAL_BOT_WAKE_ID_PATTERN =
+  /^bot-wake:.+:(?:onboarding|owner-msg:|behaviour:|routine-proposal:)/u;
+const ONBOARDING_BOT_WAKE_ID_PATTERN = /^bot-wake:.+:onboarding(?::|$)/u;
+const INTERNAL_BOT_WAKE_TEXT_PATTERN = /^\[(?:Action requested|Reply from) [^\]]+\]:/u;
+const BOT_NO_ACTION_TEXT_PATTERN = /^NO_ACTION(?:\s*:.*)?$/iu;
+const BOT_SEND_TO_USER_TOOL = "mcp__t3-code__send_to_user";
+
+function toolGlobMatches(glob: string, name: string): boolean {
+  const pattern = new RegExp(
+    `^${glob
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*")}$`,
+  );
+  return pattern.test(name);
+}
+
+/** Whether a bot's tool policy permits `send_to_user` (allowed unless a deny glob matches it). */
+export function botAllowsSendToUser(toolPolicy: Pick<Bot["toolPolicy"], "deny">): boolean {
+  return !toolPolicy.deny.some((glob) => toolGlobMatches(glob, BOT_SEND_TO_USER_TOOL));
+}
+
+/** Whether a user-role message is a bot onboarding prompt whose reply should be visible to the owner. */
+export function isBotChatOnboardingUserMessage(
+  message: Pick<BotChatUserMessageShape, "id">,
+): boolean {
+  return ONBOARDING_BOT_WAKE_ID_PATTERN.test(message.id);
+}
+
+/** Whether assistant text is an explicit `NO_ACTION` sentinel rather than a user-facing reply. */
+function isBotChatNoActionText(text: string): boolean {
+  return BOT_NO_ACTION_TEXT_PATTERN.test(text.trim());
+}
+
+/**
+ * Whether a user-role message in a bot thread came from a human and belongs in the clean bot chat
+ * (hiding onboarding prompts, proactive wakes, scheduled routines, and agent-to-agent replies).
+ */
+export function isBotChatVisibleUserMessage(message: BotChatUserMessageShape): boolean {
+  if (message.createdBy === "agent") return false;
+  if (
+    message.senderThreadId !== undefined ||
+    message.linkedSender !== undefined ||
+    message.scheduledTaskId !== undefined ||
+    message.idleCompaction !== undefined
+  ) {
+    return false;
+  }
+  if (INTERNAL_BOT_WAKE_ID_PATTERN.test(message.id)) return false;
+  const serverOriginated =
+    message.creationSource === "server" || message.id.startsWith("bot-wake:");
+  if (
+    serverOriginated &&
+    message.text !== undefined &&
+    INTERNAL_BOT_WAKE_TEXT_PATTERN.test(message.text.trimStart())
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export interface BotChatFallbackScanEntry {
+  readonly id: string;
+  readonly runId: string | null;
+  readonly createdAt: string;
+  readonly kind:
+    | "user-human"
+    | "user-onboarding"
+    | "user-internal"
+    | "assistant"
+    | "sent-message"
+    | "rich-output"
+    | "terminal-outcome"
+    | "other";
+  readonly text?: string | undefined;
+  readonly streaming?: boolean | undefined;
+}
+
+export interface BotChatEmptyReplyAnchor {
+  readonly id: string;
+  readonly runId: string | null;
+  readonly createdAt: string;
+}
+
+export interface BotChatFallbackSelection {
+  /** Assistant entry IDs to surface as fallback replies on settled turns with no `send_to_user`. */
+  readonly fallbackAssistantIds: ReadonlySet<string>;
+  /**
+   * Human user message IDs whose settled turn completed with neither a visible reply nor an
+   * error/stop outcome, so the UI can show a quiet "Finished without a reply" line.
+   */
+  readonly emptyReplyAnchors: ReadonlyMap<string, BotChatEmptyReplyAnchor>;
+}
+
+/**
+ * Option A fallback for clean Bot Chat: on settled human (and onboarding) turns that never called
+ * `send_to_user` or produced a rich embed/error/interrupt, surface the last non-empty assistant
+ * message (skipping `NO_ACTION`) so legacy threads and model slips remain readable without ever
+ * leaking silent automated wakes.
+ */
+export function selectBotChatFallbackEntries(input: {
+  readonly entries: ReadonlyArray<BotChatFallbackScanEntry>;
+  readonly activeRunId: string | null;
+  readonly isWorking: boolean;
+  readonly completedRunIds?: ReadonlySet<string> | undefined;
+}): BotChatFallbackSelection {
+  interface TurnSegment {
+    runId: string | null;
+    expectsReply: boolean;
+    isHumanTurn: boolean;
+    lastHumanUserEntry: BotChatEmptyReplyAnchor | null;
+    hasSentOrRichReply: boolean;
+    hasTerminalOutcome: boolean;
+    hasNonUserActivity: boolean;
+    hasStreamingAssistant: boolean;
+    lastNonEmptyAssistantId: string | null;
+  }
+
+  const segments: TurnSegment[] = [];
+  let current: TurnSegment | null = null;
+
+  const createSegment = (runId: string | null): TurnSegment => {
+    const next: TurnSegment = {
+      runId,
+      expectsReply: false,
+      isHumanTurn: false,
+      lastHumanUserEntry: null,
+      hasSentOrRichReply: false,
+      hasTerminalOutcome: false,
+      hasNonUserActivity: false,
+      hasStreamingAssistant: false,
+      lastNonEmptyAssistantId: null,
+    };
+    segments.push(next);
+    return next;
+  };
+
+  for (const entry of input.entries) {
+    const isUser =
+      entry.kind === "user-human" ||
+      entry.kind === "user-onboarding" ||
+      entry.kind === "user-internal";
+    if (isUser) {
+      const sameActiveRun =
+        current !== null &&
+        current.runId !== null &&
+        entry.runId !== null &&
+        current.runId === entry.runId;
+      const startsNewTurn =
+        current === null ||
+        (!sameActiveRun &&
+          (current.hasNonUserActivity ||
+            (current.runId !== null && entry.runId !== null && current.runId !== entry.runId)));
+      if (startsNewTurn || current === null) {
+        current = createSegment(entry.runId);
+      }
+      const segment = current;
+      if (segment.runId === null && entry.runId !== null) segment.runId = entry.runId;
+      if (entry.kind === "user-human") {
+        segment.expectsReply = true;
+        segment.isHumanTurn = true;
+        segment.lastHumanUserEntry = {
+          id: entry.id,
+          runId: entry.runId,
+          createdAt: entry.createdAt,
+        };
+      } else if (entry.kind === "user-onboarding") {
+        segment.expectsReply = true;
+      }
+      continue;
+    }
+
+    const startsNewRun =
+      current === null ||
+      (current.runId !== null && entry.runId !== null && current.runId !== entry.runId);
+    if (startsNewRun || current === null) {
+      current = createSegment(entry.runId);
+    }
+    const segment = current;
+    if (segment.runId === null && entry.runId !== null) segment.runId = entry.runId;
+    segment.hasNonUserActivity = true;
+
+    if (entry.kind === "sent-message" || entry.kind === "rich-output") {
+      segment.hasSentOrRichReply = true;
+    } else if (entry.kind === "terminal-outcome") {
+      segment.hasTerminalOutcome = true;
+    } else if (entry.kind === "assistant") {
+      if (entry.streaming === true) {
+        segment.hasStreamingAssistant = true;
+      }
+      const trimmed = entry.text?.trim() ?? "";
+      if (trimmed.length > 0 && !isBotChatNoActionText(trimmed)) {
+        segment.lastNonEmptyAssistantId = entry.id;
+      }
+    }
+  }
+
+  const fallbackAssistantIds = new Set<string>();
+  const emptyReplyAnchors = new Map<string, BotChatEmptyReplyAnchor>();
+
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!;
+    const isLastSegment = index === segments.length - 1;
+    const isUnsettled =
+      segment.hasStreamingAssistant ||
+      (segment.runId !== null && segment.runId === input.activeRunId) ||
+      (isLastSegment &&
+        input.isWorking &&
+        (input.activeRunId === null ||
+          segment.runId === null ||
+          segment.runId === input.activeRunId));
+    if (
+      isUnsettled ||
+      !segment.expectsReply ||
+      segment.hasSentOrRichReply ||
+      segment.hasTerminalOutcome
+    ) {
+      continue;
+    }
+    if (segment.lastNonEmptyAssistantId !== null) {
+      fallbackAssistantIds.add(segment.lastNonEmptyAssistantId);
+    } else if (segment.isHumanTurn && segment.lastHumanUserEntry !== null) {
+      const runCompleted =
+        segment.runId !== null && input.completedRunIds?.has(segment.runId) === true;
+      if (segment.hasNonUserActivity || runCompleted) {
+        emptyReplyAnchors.set(segment.lastHumanUserEntry.id, segment.lastHumanUserEntry);
+      }
+    }
+  }
+
+  return { fallbackAssistantIds, emptyReplyAnchors };
+}
+
 export function createBotDirectory(
   connected: Atom.Atom<readonly EnvironmentId[]>,
   messaging: Atom.Atom<EnvironmentId | null>,

@@ -5,7 +5,6 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,6 +17,8 @@ import { parseSilentRoutineReply } from "../scheduledTasks/ScheduledTaskService.
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as BotThreads from "./BotThreads.ts";
+import { extractBotRunReply } from "./botReply.ts";
+import { BOT_SEND_TO_USER_TOOL, botToolAllowed } from "./toolPolicy.ts";
 
 /**
  * Keeps a bot thread's title on what the bot is doing, so the Bots sidebar shows it: a short status
@@ -86,6 +87,7 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run,
     phase: Phase,
     claim: number,
+    toolOnlyComms: boolean,
   ) {
     const { thread, messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
       messageIds: [run.userMessageId],
@@ -93,14 +95,22 @@ const make = Effect.gen(function* () {
     const request = messages[0]?.text.trim() ?? "";
     let message = clip(request, REQUEST_MAX_CHARS);
     if (phase === "finish") {
-      const replies = yield* projections.getThreadRecords(threadId, ["messages"], {
+      const replies = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"], {
         messageRunIds: [run.id],
         messageRoles: ["assistant"],
+        turnItemRunId: run.id,
+        turnItemTypes: ["dynamic_tool"],
       });
-      const reply = replies.messages
-        .filter((candidate) => !candidate.streaming && candidate.text.trim() !== "")
-        .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
-        .at(-1)?.text;
+      const trigger = messages[0];
+      const automatedWake =
+        trigger?.scheduledTaskId !== undefined ||
+        (run.userMessageId.startsWith("bot-wake:") &&
+          !/^bot-wake:.+:onboarding(?::|$)/u.test(run.userMessageId));
+      const reply = extractBotRunReply({
+        turnItems: replies.turnItems,
+        messages: replies.messages,
+        allowAssistantFallback: !(toolOnlyComms && automatedWake),
+      })?.text;
       // Nothing said, or a routine that chose to stay quiet: the start status stays.
       if (reply === undefined || parseSilentRoutineReply(reply).silent) return;
       message = `Request:\n${message}\n\nThe bot's reply (excerpt):\n${clip(reply.trim(), REPLY_MAX_CHARS)}`;
@@ -152,14 +162,17 @@ const make = Effect.gen(function* () {
       // Most updates repeat a status already claimed; they stop here, before any lookup.
       const seen = (yield* Ref.get(latest)).get(event.threadId);
       if (seen !== undefined && seen >= claim) return;
-      if ((yield* botThreads.forThread(event.threadId)) === undefined) return;
+      const policy = yield* botThreads.forThread(event.threadId);
+      if (policy === undefined) return;
       const claimed = yield* Ref.modify(latest, (current) => {
         const previous = current.get(event.threadId);
         if (previous !== undefined && previous >= claim) return [false, current];
         return [true, new Map(current).set(event.threadId, claim)];
       });
       if (!claimed) return;
-      yield* describe(event.threadId, run, phase, claim);
+      const toolOnlyComms =
+        policy.ownerChat === true && botToolAllowed(policy.toolPolicy, BOT_SEND_TO_USER_TOOL);
+      yield* describe(event.threadId, run, phase, claim, toolOnlyComms);
     },
     (effect, event) =>
       effect.pipe(

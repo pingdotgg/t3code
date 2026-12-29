@@ -631,7 +631,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
-        yield* assertBotPersonalOwnerAccess(scope);
+        yield* assertBotPersonalOwnerAccess(
+          scope,
+          name === "t3_thread_launch" || name === "t3_thread_send"
+            ? { requireDirectOwnerTurn: true }
+            : undefined,
+        );
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {

@@ -4222,3 +4222,157 @@ it("holds back a run-less reply's footer only while run-less work is active", ()
   );
   expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
 });
+
+it("botChatOnly keeps human prompts, send_to_user replies, and working state while hiding internal work", () => {
+  const at = "2026-06-20T00:00:01.000Z";
+  const sendItem: OrchestrationV2TurnItem = {
+    ...base("sent-1", at, 2),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__send_to_user",
+    input: { message: "All clear — both tasks finished." },
+    output: { sentMessage: "All clear — both tasks finished." },
+  };
+  const feed = buildThreadFeed([
+    projected({ ...userMessage(at), messageId: MessageId.make("bot-wake:bot-1:onboarding") }, 0),
+    projected({ ...userMessage(at), messageId: MessageId.make("human-1"), text: "Status?" }, 1),
+    projected(command(at), 2),
+    projected(sendItem, 3),
+    projected({ ...assistantMessage(at), text: "Internal notes for next turn." }, 4),
+  ]);
+
+  const settled = deriveThreadFeedPresentation(
+    feed,
+    null,
+    new Set(),
+    new Set(),
+    null,
+    false,
+    undefined,
+    {
+      toolCallVisibility: "showAll",
+      botChatOnly: true,
+      revealedMessageId: null,
+    },
+  );
+  expect(settled.map((entry) => entry.type)).toEqual(["message", "sent-message"]);
+  expect(settled[0]).toMatchObject({ type: "message", id: "human-1" });
+  expect(settled[1]).toMatchObject({
+    type: "sent-message",
+    text: "All clear — both tasks finished.",
+  });
+
+  const working = deriveThreadFeedPresentation(
+    feed,
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", botChatOnly: true, revealedMessageId: null },
+  );
+  expect(working.at(-1)).toMatchObject({ type: "thinking" });
+
+  const errorItem: OrchestrationV2TurnItem = {
+    ...base("err-1", at, 5),
+    type: "error",
+    status: "failed",
+    failure: {
+      class: "usage_limit",
+      message: "Provider quota exceeded",
+      code: null,
+      retryable: false,
+    },
+  };
+  const interruptItem: OrchestrationV2TurnItem = {
+    ...base("int-1", at, 6),
+    type: "run_interrupt_result",
+    message: "Stopped by user",
+  };
+  const withErrors = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected({ ...userMessage(at), messageId: MessageId.make("human-2"), text: "Run it" }, 0),
+      projected(command(at), 1),
+      projected(errorItem, 2),
+      projected(interruptItem, 3),
+    ]),
+    null,
+    new Set(),
+    new Set(),
+    null,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", botChatOnly: true, revealedMessageId: null },
+  );
+  const keptTypes = withErrors.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.map((activity) => activity.projectedItem.item.type)
+      : [entry.type],
+  );
+  expect(keptTypes).toEqual(["message", "error", "run_interrupt_result"]);
+
+  const fallbackTurn = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(
+        {
+          ...userMessage(at),
+          runId: RunId.make("run-legacy"),
+          messageId: MessageId.make("human-legacy"),
+          text: "Legacy question",
+        },
+        0,
+      ),
+      projected(
+        {
+          ...assistantMessage(at),
+          runId: RunId.make("run-legacy"),
+          messageId: MessageId.make("assistant-legacy"),
+          text: "Legacy reply without send_to_user",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...userMessage(at),
+          runId: RunId.make("run-empty"),
+          messageId: MessageId.make("human-empty"),
+          text: "Silent turn",
+        },
+        2,
+      ),
+      projected({ ...command(at), runId: RunId.make("run-empty") }, 3),
+    ]),
+    null,
+    new Set(),
+    new Set(),
+    null,
+    false,
+    undefined,
+    {
+      toolCallVisibility: "showAll",
+      botChatOnly: true,
+      runningSubagentCount: 2,
+      revealedMessageId: null,
+    },
+  );
+  expect(fallbackTurn.map((entry) => entry.type)).toEqual([
+    "message",
+    "message",
+    "message",
+    "bot-no-reply",
+    "thinking",
+  ]);
+  expect(fallbackTurn[1]).toMatchObject({
+    type: "message",
+    id: "assistant-legacy",
+  });
+  expect(fallbackTurn[3]).toMatchObject({
+    type: "bot-no-reply",
+    label: "Finished without a reply",
+  });
+  expect(fallbackTurn[4]).toMatchObject({
+    type: "thinking",
+    waitingOnSubagents: true,
+    label: "Waiting on 2 subagents",
+  });
+});

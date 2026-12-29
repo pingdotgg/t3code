@@ -301,6 +301,10 @@ export interface ThreadDetailScreenProps {
   readonly contentPresentation: ThreadContentPresentation;
   /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
   readonly syncing?: boolean;
+  /** Hide internal work and normal assistant replies, showing only `send_to_user` messages. */
+  readonly botChatOnly?: boolean;
+  /** Bot chat with Show work enabled: distinguish internal assistant notes from sent messages. */
+  readonly botShowWork?: boolean;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -1831,6 +1835,9 @@ function ThreadDetailBody(
   const feedProps = {
     toolCallVisibility,
     foldBackgroundUpdates,
+    ...(props.botChatOnly ? { botChatOnly: true } : {}),
+    ...(props.botShowWork ? { botShowWork: true } : {}),
+    runningSubagentCount: props.selectedThread.runningSubagentCount ?? 0,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,

@@ -6,6 +6,7 @@ import {
   LEGACY_BOT_OWNER_GATEWAY,
 } from "@t3tools/contracts/bots";
 import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 
 export const supportsBotToolPolicy = (capabilities: OrchestrationV2ProviderCapabilities) =>
   capabilities.toolPolicy.enforcement === "native";
@@ -29,9 +30,9 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
   "RemoteTrigger",
   "SendMessage",
   ...[
-    "t3_thread_launch",
-    // `t3_thread_send` is not here: a personal bot may send on its owner's own turn (see
-    // BOT_THREAD_SEND_TOOL). Attachments stay closed: they would hand the bot's files over.
+    // `t3_thread_send`, `t3_thread_launch`, and `create_threads` are not here: a personal bot may
+    // message or launch Code threads on its owner's own turn (see BOT_OWNER_THREAD_TOOLS).
+    // Attachments stay closed: they would hand the bot's files over.
     "t3_thread_send_attachments",
     "t3_thread_transfer",
     "t3_thread_handoff",
@@ -41,7 +42,6 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
     // Workflow runs start agents elsewhere and answer their questions; an import starts a run.
     "t3_workflow",
     "t3_thread_import",
-    "create_threads",
     // An owner's lever: a stranger must not prompt a team bot into stopping a bot.
     "t3_bot_kill_switch",
     // Messaging acts as the owner's own person: a bot has its own relay identity and must not
@@ -88,6 +88,9 @@ export function mcpToolName(server: string, tool: string): string {
 /** Every bot may propose a skill: a proposal changes nothing until the bot's owner accepts it. */
 export const BOT_SKILL_PROPOSE_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_skill_propose");
 
+/** Every bot may send a chat message to the user in its current thread, unless denied. */
+export const BOT_SEND_TO_USER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, SEND_TO_USER_TOOL_NAME);
+
 /** Every bot may write to its owner's main chat with it, unless its policy denies that. */
 export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_message_owner");
 
@@ -95,11 +98,18 @@ export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_me
 export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
 
 /**
- * A personal bot may message its owner's other threads, only on a turn the owner asked for (in
- * T3 Code or a verified DM). Every other turn denies it, so the model never sees it; the MCP
- * server checks the bot, asker and target again when it is called.
+ * A personal bot may message or launch top-level Code threads only on a turn the owner asked for
+ * (in T3 Code or a verified DM). Every other turn denies them, so the model never sees them; the
+ * MCP server and handlers check the bot, asker, and target again when called.
  */
 export const BOT_THREAD_SEND_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_send");
+export const BOT_THREAD_LAUNCH_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_launch");
+export const BOT_CREATE_THREADS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "create_threads");
+export const BOT_OWNER_THREAD_TOOLS: ReadonlyArray<string> = [
+  BOT_THREAD_SEND_TOOL,
+  BOT_THREAD_LAUNCH_TOOL,
+  BOT_CREATE_THREADS_TOOL,
+];
 
 /** Every bot may read its own current standing instructions, unless denied. */
 export const BOT_INSTRUCTIONS_READ_TOOL = mcpToolName(
@@ -246,8 +256,11 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (
+    toolName === BOT_SEND_TO_USER_TOOL ||
     toolName === BOT_MESSAGE_OWNER_TOOL ||
     toolName === BOT_THREAD_SEND_TOOL ||
+    toolName === BOT_THREAD_LAUNCH_TOOL ||
+    toolName === BOT_CREATE_THREADS_TOOL ||
     toolName === BOT_REQUEST_SECRET_TOOL ||
     toolName === BOT_SECRETS_TOOL ||
     toolName === BOT_INSTRUCTIONS_READ_TOOL
@@ -281,14 +294,14 @@ export function botTurnToolPolicy(
   input: {
     readonly ownerTurn: boolean;
     readonly operator?: boolean;
-    /** A personal bot's turn its owner asked for: it may message the owner's threads. */
+    /** A personal bot's turn its owner asked for: it may message or launch Code threads. */
     readonly threadSend?: boolean;
   },
 ): BotToolPolicy {
   const turn = turnPolicyFor(policy, input);
-  return input.threadSend === true || turn.deny.includes(BOT_THREAD_SEND_TOOL)
-    ? turn
-    : { ...turn, deny: [...turn.deny, BOT_THREAD_SEND_TOOL] };
+  if (input.threadSend === true) return turn;
+  const missing = BOT_OWNER_THREAD_TOOLS.filter((tool) => !turn.deny.includes(tool));
+  return missing.length === 0 ? turn : { ...turn, deny: [...turn.deny, ...missing] };
 }
 
 function turnPolicyFor(

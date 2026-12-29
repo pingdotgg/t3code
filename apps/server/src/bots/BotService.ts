@@ -85,6 +85,7 @@ import { scrubSecretsText } from "@t3tools/shared/telemetryScrub";
 import * as BotAccessList from "./BotAccess.ts";
 import * as BotActivity from "./BotActivity.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
+import { extractBotRunReply } from "./botReply.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
 import * as BotSecretUse from "./BotSecretUse.ts";
@@ -1860,18 +1861,21 @@ const make = Effect.gen(function* () {
     if (conversation === undefined || conversation.channel === BOT_T3_CHANNEL) return;
     const channel = channels.get(conversation.channel);
     if (channel === undefined && conversation.channel !== BotThreads.BOT_CHANNEL) return;
-    const { runs, messages } = yield* projections.getThreadRecords(threadId, ["runs", "messages"], {
-      runIds: [runId],
-      messageRunIds: [runId],
-      messageRoles: ["assistant"],
-    });
+    const { runs, messages, turnItems } = yield* projections.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems"],
+      {
+        runIds: [runId],
+        messageRunIds: [runId],
+        messageRoles: ["assistant"],
+        turnItemRunId: runId,
+        turnItemTypes: ["dynamic_tool"],
+      },
+    );
     const run = runs.find((candidate) => candidate.id === runId);
     if (run?.status !== "completed") return;
     if (messages.some((message) => message.streaming)) return;
-    const answer = messages
-      .filter((message) => message.text.trim() !== "")
-      .toSorted((left, right) => DateTime.Order(left.createdAt, right.createdAt))
-      .at(-1);
+    const answer = extractBotRunReply({ turnItems, messages, prefer: "assistant" });
     if (answer === undefined) return;
     const botId = BotId.make(conversation.bot_id);
     if (channel === undefined) {

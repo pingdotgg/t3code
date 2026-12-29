@@ -1,4 +1,10 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import {
+  isBotChatOnboardingUserMessage,
+  isBotChatVisibleUserMessage,
+  selectBotChatFallbackEntries,
+  type BotChatFallbackScanEntry,
+} from "../state/bots.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -250,6 +256,7 @@ type RawThreadFeedEntry = (
 export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly continuesWorkLog?: boolean;
   readonly historyEndOrdinal?: number | undefined;
+  readonly internalBotNote?: boolean;
 };
 
 export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
@@ -338,6 +345,13 @@ type ThreadFeedEntryContent =
       /** The starting provider's driver, whose logo replaces the thinking icon. */
       readonly providerStartingDriver?: string;
       readonly streamingSource?: ThreadFeedStreamingTextSource;
+    }
+  | {
+      readonly type: "bot-no-reply";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly label: string;
     };
 
 export interface ThreadFeedLatestRun {
@@ -2020,7 +2034,7 @@ const trailingReasoningGroups = new WeakMap<ThreadFeedActivityGroup, ThreadFeedA
 function settleSupersededReasoning(
   entry: Exclude<
     ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" | "bot-no-reply" }
   >,
   tail: boolean,
 ) {
@@ -2134,6 +2148,8 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.foldBackgroundUpdates !== display.foldBackgroundUpdates ||
+    previous.display.botChatOnly !== display.botChatOnly ||
+    previous.display.botShowWork !== display.botShowWork ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
@@ -2406,6 +2422,12 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   /** Labs: a brief background update folds once a newer reply replaces it. */
   readonly foldBackgroundUpdates?: boolean;
+  /** Bot chat view: hide internal work and normal assistant replies, showing only `send_to_user` messages. */
+  readonly botChatOnly?: boolean;
+  /** Bot chat with Show work enabled: mark non-fallback assistant commentary as internal notes. */
+  readonly botShowWork?: boolean;
+  /** Number of running subagents (from shells) so Bot Chat keeps a presence row after the parent turn ends. */
+  readonly runningSubagentCount?: number;
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
@@ -2500,6 +2522,208 @@ export function deriveThreadFeedPresentation(
     feed.findLastIndex((entry) => entry.type !== "message" || !isPendingSteer(entry.message)) + 1;
   const pendingSteers = pendingStart < feed.length ? feed.slice(pendingStart) : [];
   if (pendingSteers.length > 0) feed = feed.slice(0, pendingStart);
+  const scanBotFeed = () => {
+    const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
+    const activeRunId = unsettledRunId(latestRun);
+    const completedRunIds =
+      latestRun?.status === "completed" ? new Set<string>([latestRun.runId]) : undefined;
+    const scanEntries: BotChatFallbackScanEntry[] = [];
+    let liveSubagentCount = 0;
+    for (const entry of feed) {
+      if (entry.type === "message") {
+        if (entry.message.role === "user") {
+          const kind = isBotChatVisibleUserMessage(entry.message)
+            ? "user-human"
+            : isBotChatOnboardingUserMessage(entry.message)
+              ? "user-onboarding"
+              : "user-internal";
+          scanEntries.push({
+            id: entry.id,
+            runId: entry.message.runId,
+            createdAt: entry.createdAt,
+            kind,
+          });
+        } else {
+          scanEntries.push({
+            id: entry.id,
+            runId: entry.message.runId,
+            createdAt: entry.createdAt,
+            kind: "assistant",
+            text: entry.message.text,
+            streaming: entry.message.streaming,
+          });
+        }
+        continue;
+      }
+      if (entry.type === "sent-message") {
+        scanEntries.push({
+          id: entry.id,
+          runId: entry.runId,
+          createdAt: entry.createdAt,
+          kind: "sent-message",
+        });
+        continue;
+      }
+      if (
+        entry.type === "html-render" ||
+        entry.type === "home-widget" ||
+        entry.type === "mcp-app"
+      ) {
+        scanEntries.push({
+          id: entry.id,
+          runId: entry.runId,
+          createdAt: entry.createdAt,
+          kind: "rich-output",
+        });
+        continue;
+      }
+      if (entry.type === "activity-group") {
+        let hasTerminalOutcome = false;
+        for (const activity of entry.activities) {
+          const item = activity.projectedItem.item;
+          if (isLiveSubagentTurnItem(item)) liveSubagentCount += 1;
+          if (
+            item.type === "error" ||
+            item.type === "run_interrupt_result" ||
+            (activity.projectedItem.visibility === "local" &&
+              item.type === "secret_request" &&
+              item.secretStatus === "pending")
+          ) {
+            hasTerminalOutcome = true;
+          }
+        }
+        scanEntries.push({
+          id: entry.id,
+          runId: entry.runId,
+          createdAt: entry.createdAt,
+          kind: hasTerminalOutcome ? "terminal-outcome" : "other",
+        });
+      }
+    }
+    const selection = selectBotChatFallbackEntries({
+      entries: scanEntries,
+      activeRunId,
+      isWorking,
+      completedRunIds,
+    });
+    return { ...selection, isWorking, activeRunId, liveSubagentCount };
+  };
+
+  if (display.botChatOnly === true) {
+    const { fallbackAssistantIds, emptyReplyAnchors, isWorking, activeRunId, liveSubagentCount } =
+      scanBotFeed();
+    const botRows: ThreadFeedEntry[] = [];
+    const botPendingSecrets: ThreadFeedEntry[] = [];
+    for (const entry of feed) {
+      if (entry.type === "message") {
+        if (entry.message.role === "user" && isBotChatVisibleUserMessage(entry.message)) {
+          botRows.push(entry);
+          const emptyAnchor = emptyReplyAnchors.get(entry.id);
+          if (emptyAnchor !== undefined) {
+            botRows.push({
+              type: "bot-no-reply",
+              id: `bot-no-reply:${emptyAnchor.id}`,
+              createdAt: emptyAnchor.createdAt,
+              runId: emptyAnchor.runId as RunId | null,
+              label: resolve(msg("Finished without a reply")),
+            });
+          }
+        } else if (entry.message.role === "assistant" && fallbackAssistantIds.has(entry.id)) {
+          botRows.push(entry);
+        }
+        continue;
+      }
+      if (
+        entry.type === "sent-message" ||
+        entry.type === "html-render" ||
+        entry.type === "home-widget" ||
+        entry.type === "mcp-app"
+      ) {
+        botRows.push(entry);
+        continue;
+      }
+      if (entry.type === "activity-group") {
+        const card = entry.activities[0]?.projectedItem;
+        if (
+          card?.visibility === "local" &&
+          card.item.type === "secret_request" &&
+          card.item.secretStatus === "pending"
+        ) {
+          botPendingSecrets.push(entry);
+          continue;
+        }
+        const visibleActivities = entry.activities.filter((activity) => {
+          const item = activity.projectedItem.item;
+          return (
+            item.type === "error" ||
+            item.type === "run_interrupt_result" ||
+            (item.type === "system_notice" && item.level !== "info") ||
+            (item.type === "user_input_request" && activity.workEntry.questionAnswer !== undefined)
+          );
+        });
+        if (visibleActivities.length > 0) {
+          botRows.push(
+            visibleActivities.length === entry.activities.length
+              ? entry
+              : { ...entry, activities: visibleActivities },
+          );
+        }
+      }
+    }
+    const runningSubagents = Math.max(liveSubagentCount, display.runningSubagentCount ?? 0);
+    if (isWorking && activeWorkStartedAt !== null && latestRun?.turnEnded !== true) {
+      const providerStartingLabel =
+        latestRun?.providerStartingLabelMsg === undefined
+          ? latestRun?.providerStartingLabel
+          : resolve(latestRun.providerStartingLabelMsg);
+      botRows.push(
+        thinkingRow(
+          activeWorkStartedAt,
+          activeRunId,
+          runningSubagents > 0 ? waitingOnSubagentsLabel(runningSubagents, resolve) : null,
+          runningSubagents > 0,
+          providerStartingLabel,
+          latestRun?.providerStarting?.driver,
+          undefined,
+        ),
+      );
+    } else if (runningSubagents > 0) {
+      const subagentStartedAt =
+        activeWorkStartedAt ?? latestRun?.startedAt ?? botRows.at(-1)?.createdAt ?? "";
+      botRows.push(
+        thinkingRow(
+          subagentStartedAt,
+          activeRunId,
+          waitingOnSubagentsLabel(runningSubagents, resolve),
+          true,
+          undefined,
+          undefined,
+          undefined,
+        ),
+      );
+    }
+    const visiblePendingSteers = pendingSteers.filter(
+      (entry) => entry.type === "message" && isBotChatVisibleUserMessage(entry.message),
+    );
+    botRows.push(...botPendingSecrets, ...visiblePendingSteers);
+    if (cache) {
+      cache.presentation = {
+        feed,
+        latestRun,
+        expandedRunIds,
+        expandedWorkGroupIds,
+        activeWorkStartedAt,
+        runlessWorkActive,
+        display,
+        locale,
+        rows: botRows,
+        restarts: [],
+        firstEntryByRun: new Map(),
+        failedRunIds: failedFeedRunIds(feed, latestRun, cache),
+      };
+    }
+    return botRows;
+  }
   const previous = cache?.presentation ?? null;
   const restart = presentationRestart(
     previous,
@@ -2529,7 +2753,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeed: Array<
     Exclude<
       ThreadFeedEntry,
-      { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+      { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" | "bot-no-reply" }
     >
   > = [];
   const retainedFeedIndices: number[] = [];
@@ -2586,7 +2810,8 @@ export function deriveThreadFeedPresentation(
       entry.type === "run-fold" ||
       entry.type === "work-toggle" ||
       entry.type === "thinking" ||
-      entry.type === "viewed-images"
+      entry.type === "viewed-images" ||
+      entry.type === "bot-no-reply"
     )
       continue;
     const runId = feedEntryRunId(entry);
@@ -2944,6 +3169,19 @@ export function deriveThreadFeedPresentation(
     });
   }
   result.push(...pendingSecrets, ...pendingSteers);
+  if (display.botShowWork === true) {
+    const { fallbackAssistantIds } = scanBotFeed();
+    for (let index = 0; index < result.length; index += 1) {
+      const row = result[index]!;
+      if (
+        row.type === "message" &&
+        row.message.role === "assistant" &&
+        !fallbackAssistantIds.has(row.id)
+      ) {
+        result[index] = { ...row, internalBotNote: true };
+      }
+    }
+  }
   // Reused rows are final: the user message after them never continues a work log.
   for (let index = tailStart; index < result.length; index += 1) {
     const row = result[index]!;
@@ -3099,7 +3337,7 @@ function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
   entry: Exclude<
     ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" | "bot-no-reply" }
   >,
   expandedWorkGroupIds: ReadonlySet<string>,
   activeRunId: RunId | null,

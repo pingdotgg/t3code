@@ -379,6 +379,7 @@ type BotPersonalOwnerAccess =
  */
 export const resolveBotPersonalOwnerAccess = Effect.fnUntraced(function* (
   scope: McpInvocationScope,
+  options?: { readonly requireDirectOwnerTurn?: boolean },
 ): Effect.fn.Return<BotPersonalOwnerAccess> {
   const caller = scope.thread;
   if (caller === undefined) return { status: "not_bot" };
@@ -446,13 +447,24 @@ export const resolveBotPersonalOwnerAccess = Effect.fnUntraced(function* (
         "Only the owner of a personal bot can access local projects or linked machines. Guests, sibling bots, and team bots are not allowed.",
     };
   }
+  if (
+    options?.requireDirectOwnerTurn === true &&
+    !BotThreads.isDirectPersonalOwnerTurn(bot.kind, asker)
+  ) {
+    return {
+      status: "denied",
+      reason:
+        "Automated routines and proactive checks cannot launch, create, or send to Code threads; this requires a direct request from the owner.",
+    };
+  }
   return { status: "allowed", bot, asker };
 });
 
 export const assertBotPersonalOwnerAccess = Effect.fnUntraced(function* (
   scope: McpInvocationScope,
+  options?: { readonly requireDirectOwnerTurn?: boolean },
 ) {
-  const access = yield* resolveBotPersonalOwnerAccess(scope);
+  const access = yield* resolveBotPersonalOwnerAccess(scope, options);
   if (access.status === "denied") {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
@@ -470,7 +482,7 @@ export const assertBotMaySendTo = Effect.fnUntraced(function* (
   scope: McpInvocationScope,
   threadId: ThreadId,
 ) {
-  const access = yield* resolveBotPersonalOwnerAccess(scope);
+  const access = yield* resolveBotPersonalOwnerAccess(scope, { requireDirectOwnerTurn: true });
   if (access.status === "not_bot") return;
   if (access.status === "denied") {
     return yield* new OrchestratorMcpFailure({

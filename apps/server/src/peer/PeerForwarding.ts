@@ -310,7 +310,12 @@ const make = Effect.gen(function* () {
   });
 
   const validateRemoteBotProjectId = Effect.fn("PeerForwarding.validateRemoteBotProjectId")(
-    function* (scope: Scope, environmentId: EnvironmentId, projectId: ProjectId) {
+    function* (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      existingWorktreePath?: string,
+    ) {
       const project = yield* forwardDirect<Project>(
         scope,
         RemoteProjectReadTool.name,
@@ -323,6 +328,12 @@ const make = Effect.gen(function* () {
       const remoteBrainRoots = yield* loadRemoteBrainRoots(scope, environmentId);
       if (remoteBrainRoots.length > 0) {
         yield* assertRemoteBotProjectAllowed(project, remoteBrainRoots);
+      }
+      if (existingWorktreePath !== undefined) {
+        yield* assertRemoteBotProjectAllowed(
+          { ...project, workspaceRoot: existingWorktreePath },
+          remoteBrainRoots,
+        );
       }
     },
   );
@@ -347,7 +358,23 @@ const make = Effect.gen(function* () {
       (toolName === "t3_thread_launch" || toolName === "orchestrator_capabilities") &&
       typeof args.projectId === "string"
     ) {
-      yield* validateRemoteBotProjectId(scope, environmentId, ProjectId.make(args.projectId));
+      const strategy = args.workspaceStrategy;
+      const existingWorktreePath =
+        toolName === "t3_thread_launch" &&
+        typeof strategy === "object" &&
+        strategy !== null &&
+        "type" in strategy &&
+        strategy.type === "existing_worktree" &&
+        "worktreePath" in strategy &&
+        typeof strategy.worktreePath === "string"
+          ? strategy.worktreePath
+          : undefined;
+      yield* validateRemoteBotProjectId(
+        scope,
+        environmentId,
+        ProjectId.make(args.projectId),
+        existingWorktreePath,
+      );
     }
     return yield* peers.call({
       environmentId,

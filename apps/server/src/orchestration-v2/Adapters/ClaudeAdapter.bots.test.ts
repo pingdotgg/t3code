@@ -70,6 +70,10 @@ describe("Claude turns for a bot", () => {
       assert.include(
         [
           "mcp__t3-code__t3_thread_read",
+          "mcp__t3-code__send_to_user",
+          "mcp__t3-code__t3_thread_send",
+          "mcp__t3-code__t3_thread_launch",
+          "mcp__t3-code__create_threads",
           "mcp__t3-code__t3_bot_skill_propose",
           "mcp__t3-code__t3_bot_message_owner",
           "mcp__t3-code__bot_secrets",
@@ -78,7 +82,7 @@ describe("Claude turns for a bot", () => {
       );
     }
     assert.include(overrides.disallowedTools ?? [], "mcp__tracker__delete_item");
-    assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_thread_launch");
+    assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_workflow");
   });
 
   it("ignores the user's launch arguments and settings files, and adds the bot's instructions", () => {

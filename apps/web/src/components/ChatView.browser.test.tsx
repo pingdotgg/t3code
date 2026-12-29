@@ -1376,7 +1376,34 @@ it("a delegated thread names its source by the environment's current name in bot
 
 describe("a bot's secret request", () => {
   const botId = BotId.make("helper");
-  const chat = threadWithHistory("bot-chat", 30);
+  const baseChat = threadWithHistory("bot-chat", 30);
+  const chat = {
+    ...baseChat,
+    items: baseChat.items.map((item) =>
+      item.type === "assistant_message"
+        ? {
+            id: item.id,
+            threadId: item.threadId,
+            runId: item.runId,
+            nodeId: item.nodeId,
+            providerThreadId: item.providerThreadId,
+            providerTurnId: item.providerTurnId,
+            nativeItemRef: item.nativeItemRef,
+            parentItemId: item.parentItemId,
+            ordinal: item.ordinal,
+            status: "completed" as const,
+            title: null,
+            startedAt: item.startedAt,
+            completedAt: item.completedAt,
+            updatedAt: item.updatedAt,
+            type: "dynamic_tool" as const,
+            toolName: "mcp__t3-code__send_to_user",
+            input: { message: item.text },
+            output: { sentMessage: item.text },
+          }
+        : item,
+    ),
+  };
   const bot: Bot = {
     id: botId,
     name: "Helper",
