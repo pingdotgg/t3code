@@ -28,16 +28,16 @@ function threadMessageReference(message: PromptMessage): string {
         : IdAllocator.derive.userTurnItem({ messageId: message.id }),
     maxCharsPerItem: 20_000,
   };
-  return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
+  return `Read this turn's message with t3_thread_read ${JSON.stringify(read)} and handle it.`;
 }
 
 /**
- * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
- * and skill mentions get no sender note and must reach the provider as sent.
+ * Another thread's message, unless it opens the conversation: that one is its task. Commands and
+ * skill mentions get no sender note and must reach the provider as sent.
  */
-function isThreadMessage(message: PromptMessage, opensThread: boolean) {
+function isThreadMessage(message: PromptMessage, opensConversation: boolean) {
   return (
-    !opensThread &&
+    !opensConversation &&
     // t3_thread_read returns the stored text without attached composer records.
     !message.context?.records.length &&
     message.createdBy === "agent" &&
@@ -49,13 +49,13 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
-  opensThread: boolean,
+  opensConversation: boolean,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
-  if (!isThreadMessage(message, opensThread)) return message;
+  if (!isThreadMessage(message, opensConversation)) return message;
   const text = threadMessageReference(message);
   return text.length < message.text.length ? { ...message, text } : message;
 }
