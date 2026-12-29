@@ -424,9 +424,36 @@ export function firstActiveUsageDay(
 ): string {
   let earliest: string | null = null;
   for (const entry of daily) {
-    if ((entry.totalTokens > 0 || (entry.costUsd ?? 0) > 0) && (earliest === null || entry.day < earliest)) {
+    if (
+      (entry.totalTokens > 0 || (entry.costUsd ?? 0) > 0) &&
+      (earliest === null || entry.day < earliest)
+    ) {
       earliest = entry.day;
     }
   }
   return earliest ?? fallbackDay;
+}
+
+/**
+ * Returns the start day for an all-time chart: the earliest active day, or at least
+ * `minDays` days ending at `untilDay` so 1-2 day histories still render a readable chart.
+ */
+export function allTimeChartSinceDay(
+  daily: ReadonlyArray<{
+    readonly day: string;
+    readonly totalTokens: number;
+    readonly costUsd?: number;
+  }>,
+  untilDay: string,
+  minDays = 7,
+): string {
+  const earliest = firstActiveUsageDay(daily, untilDay);
+  if (minDays <= 1) return earliest;
+  const [year = 0, month = 1, dayOfMonth = 1] = untilDay
+    .split("-")
+    .map((part) => Number.parseInt(part, 10));
+  const minStart = new Date(Date.UTC(year, month - 1, dayOfMonth - (minDays - 1)))
+    .toISOString()
+    .slice(0, 10);
+  return earliest < minStart ? earliest : minStart;
 }

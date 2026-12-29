@@ -2,7 +2,7 @@ import { View } from "react-native";
 
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
-import { buildChartDays, type UsageChartMetric } from "./usageChartData";
+import { buildChartDays, bucketChartDays, type UsageChartMetric } from "./usageChartData";
 import { useProviderColors } from "./usageProviders";
 
 export interface UsageDailyChartProps {
@@ -12,9 +12,11 @@ export interface UsageDailyChartProps {
   readonly height: number;
 }
 
+const MAX_BARS = 90;
+
 export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
   const colors = useProviderColors();
-  const chartDays = buildChartDays(days, daily, metric);
+  const chartDays = bucketChartDays(buildChartDays(days, daily, metric), MAX_BARS);
   const max = chartDays.reduce((peak, day) => Math.max(peak, day.total), 0);
 
   return (

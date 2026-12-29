@@ -51,9 +51,9 @@ import { useUsage } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   ALL_TIME_SINCE_DAY,
+  allTimeChartSinceDay,
   enumerateDays,
   enumerateHourStarts,
-  firstActiveUsageDay,
   formatCount,
   formatDateTimeShort,
   formatDayShort,
@@ -381,7 +381,7 @@ export function UsagePage() {
 
   const chartSinceDay =
     shownWindow.sinceDay === ALL_TIME_SINCE_DAY
-      ? firstActiveUsageDay(merged.daily, shownWindow.untilDay)
+      ? allTimeChartSinceDay(merged.daily, shownWindow.untilDay)
       : shownWindow.sinceDay;
   const days = enumerateDays(chartSinceDay, shownWindow.untilDay);
   const hours =

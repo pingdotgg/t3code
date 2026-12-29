@@ -6,9 +6,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   ALL_TIME_SINCE_DAY,
+  allTimeChartSinceDay,
   enumerateDays,
   enumerateHourStarts,
-  firstActiveUsageDay,
   formatCount,
   formatDayShort,
   formatHourShort,
@@ -206,7 +206,7 @@ export function UsageScreen() {
     window === null
       ? ""
       : window.sinceDay === ALL_TIME_SINCE_DAY
-        ? firstActiveUsageDay(merged.daily, window.untilDay)
+        ? allTimeChartSinceDay(merged.daily, window.untilDay)
         : window.sinceDay;
   const chartDays =
     window === null
@@ -630,10 +630,11 @@ function ChartCard(props: {
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const spansYears = props.sinceDay.slice(0, 4) !== props.untilDay.slice(0, 4);
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
-      : formatDayShort(day, locale);
+      : formatDayShort(day, locale, spansYears);
 
   const chartDays = buildChartDays(props.days, props.daily, props.metric);
   const scrubbed =
