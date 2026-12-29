@@ -45,7 +45,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceMenuRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   SettingsFilterBar,
@@ -344,24 +344,18 @@ function BranchNamingSettings(props: {
   );
 
   return (
-    <GroupedSection
-      title={
-        props.mode === null
-          ? `${m(msg("Worktree branch naming"))} · ${m(msg("Mixed"))}`
-          : m(msg("Worktree branch naming"))
-      }
-      {...(props.footer === undefined ? {} : { footer: props.footer })}
-    >
-      {BranchNamingMode.literals.map((mode) => (
-        <ChoiceRow
-          key={mode}
-          title={m(BRANCH_NAMING_MODES[mode].title)}
-          description={m(BRANCH_NAMING_MODES[mode].description)}
-          selected={props.mode === mode}
-          disabled={props.disabled.mode}
-          onPress={() => props.onChange({ branchNamingMode: mode })}
-        />
-      ))}
+    <GroupedSection {...(props.footer === undefined ? {} : { footer: props.footer })}>
+      <ChoiceMenuRow
+        label={m(msg("Worktree branch naming"))}
+        options={BranchNamingMode.literals.map((mode) => ({
+          id: mode,
+          ...BRANCH_NAMING_MODES[mode],
+        }))}
+        selected={props.mode}
+        unselected={m(msg("Mixed"))}
+        disabled={props.disabled.mode}
+        onSelect={(branchNamingMode) => props.onChange({ branchNamingMode })}
+      />
       {props.mode === "static" ? (
         <View
           key={`prefix:${props.prefix ?? "mixed"}`}
@@ -627,21 +621,23 @@ export function ServerSettingsScreen() {
     const mixed = !pending && (nullable ? isMixed(key) : uniform(key) === null);
     const filtered =
       nullable && projectSelected ? options.filter((o) => o.value !== null) : options;
+    const chosen =
+      nullable && isMixed(key)
+        ? undefined
+        : filtered.find((option) => option.value === uniform(key));
     return (
-      <GroupedSection
-        title={mixed ? `${title} · ${m(msg("Mixed"))}` : title}
-        {...footerOf(managed(key))}
-      >
-        {filtered.map((option) => (
-          <ChoiceRow
-            key={String(option.value)}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
-            disabled={disabledFor(key)}
-            onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
-          />
-        ))}
+      <GroupedSection {...footerOf(managed(key))}>
+        <ChoiceMenuRow
+          label={title}
+          options={filtered.map((option) => ({ ...option, id: String(option.value) }))}
+          selected={chosen === undefined ? null : String(chosen.value)}
+          {...(mixed ? { unselected: m(msg("Mixed")) } : {})}
+          disabled={disabledFor(key)}
+          onSelect={(id) => {
+            const option = filtered.find(({ value }) => String(value) === id);
+            if (option) write({ [key]: option.value } as ServerSettingsPatch);
+          }}
+        />
       </GroupedSection>
     );
   };
@@ -1081,30 +1077,23 @@ function AgentFeedbackSection(props: {
   const mode = environment.serverConfig.settings.agentFeedback.mode;
   return (
     <GroupedSection
-      title={
-        props.single
-          ? m(msg("Agent feedback"))
-          : m(msg`Agent feedback · ${{ label: environment.label }}`)
-      }
+      {...(props.single ? {} : { title: environment.label })}
       {...(managed
         ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
         : {})}
     >
-      {AGENT_FEEDBACK_CHOICES.map((choice) => (
-        <ChoiceRow
-          key={choice.mode}
-          title={m(choice.title)}
-          description={m(choice.description)}
-          selected={mode === choice.mode}
-          disabled={managed || !writable}
-          onPress={() =>
-            void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-              environmentId: environment.environmentId,
-              input: { patch: { agentFeedback: { mode: choice.mode } } },
-            })
-          }
-        />
-      ))}
+      <ChoiceMenuRow
+        label={m(msg("Agent feedback"))}
+        options={AGENT_FEEDBACK_CHOICES.map(({ mode: id, ...choice }) => ({ id, ...choice }))}
+        selected={mode}
+        disabled={managed || !writable}
+        onSelect={(chosen) =>
+          void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+            environmentId: environment.environmentId,
+            input: { patch: { agentFeedback: { mode: chosen } } },
+          })
+        }
+      />
     </GroupedSection>
   );
 }

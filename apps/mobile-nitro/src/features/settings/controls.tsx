@@ -1,5 +1,5 @@
 import { Platform } from "nitro-ui-core";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
@@ -10,6 +10,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
@@ -124,7 +125,24 @@ function RowBody(props: {
   );
 }
 
-/** One option of a single-choice section; the selected one carries a checkmark. */
+/** Marks a row of a list where several can be picked. */
+export function PickedCircle(props: { readonly picked: boolean; readonly dimmed?: boolean }) {
+  const theme = useTheme();
+  return (
+    <Icon
+      name={props.picked ? "checkmark.circle.fill" : "circle"}
+      size={20}
+      color={
+        props.dimmed === true ? theme.tertiary : props.picked ? theme.primaryText : theme.iconMuted
+      }
+    />
+  );
+}
+
+/**
+ * One option of a list on the page. Picking one shows a checkmark, picking several (`multiple`)
+ * circles. A short fixed choice is a `ChoiceMenuRow` instead.
+ */
 export function ChoiceRow(props: {
   readonly icon?: string;
   readonly leading?: ReactNode;
@@ -134,18 +152,24 @@ export function ChoiceRow(props: {
   readonly disabled?: boolean;
   /** Drawn as disabled while it can still be pressed. */
   readonly dimmed?: boolean;
+  readonly multiple?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const dimmed = props.disabled === true || props.dimmed === true;
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       leading={props.leading}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      disabled={props.disabled === true || props.dimmed === true}
+      disabled={dimmed}
       trailing={
-        props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
+        props.multiple === true ? (
+          <PickedCircle picked={props.selected} dimmed={dimmed} />
+        ) : props.selected ? (
+          <Icon name="checkmark" size={17} color={theme.primaryText} />
+        ) : undefined
       }
     />
   );
@@ -464,8 +488,8 @@ export function FieldRow(props: {
           alignItems: "center",
           paddingLeft: 18,
           paddingRight: 18,
-          paddingTop: 6,
-          paddingBottom: 6,
+          paddingTop: multiline ? 12 : 6,
+          paddingBottom: multiline ? 12 : 6,
         }}
       >
         <View layout={{ flex: 1 }}>{input}</View>
@@ -647,7 +671,7 @@ export function TextBlock(props: {
 export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
-  readonly chevron: "down" | "right";
+  readonly chevron: "menu" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
@@ -679,11 +703,11 @@ export function ValueRow(props: {
       >
         {props.value}
       </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
+      {props.chevron === "menu" ? (
+        <MenuChevron />
+      ) : (
+        <Icon name="chevron.right" size={14} color={theme.chevron} />
+      )}
       {disabled ? null : props.menu}
     </View>
   );
@@ -691,5 +715,48 @@ export function ValueRow(props: {
     content
   ) : (
     <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
+}
+
+/** A short fixed choice as a row with its value; the menu explains each option in a second line. */
+export function ChoiceMenuRow<Id extends string>(props: {
+  readonly label: string;
+  readonly options: ReadonlyArray<{
+    readonly id: Id;
+    readonly title: string | Msg;
+    readonly description?: string | Msg;
+  }>;
+  /** `null` when no option applies; the row then shows `unselected`. */
+  readonly selected: Id | null;
+  readonly unselected?: string;
+  readonly disabled?: boolean;
+  /** Also called for the current option: a project that inherits a value can pick it to keep it. */
+  readonly onSelect: (id: Id) => void;
+}) {
+  const m = useMessages();
+  const value = props.options.find(({ id }) => id === props.selected);
+  return (
+    <ValueRow
+      label={props.label}
+      value={value === undefined ? (props.unselected ?? "") : m(value.title)}
+      chevron="menu"
+      disabled={props.disabled === true}
+      menu={
+        <MenuOverlay
+          accessibilityTitle={props.label}
+          items={props.options.map((option) => ({
+            id: option.id,
+            title: m(option.title),
+            subtitle: option.description === undefined ? "" : m(option.description),
+            group: "",
+            on: option.id === props.selected,
+          }))}
+          onSelect={(chosen) => {
+            const option = props.options.find(({ id }) => id === chosen);
+            if (option) props.onSelect(option.id);
+          }}
+        />
+      }
+    />
   );
 }
