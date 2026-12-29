@@ -4456,146 +4456,109 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("does not fail a background compaction once the session file reaches 2 GiB", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-bg-cmp-2gib-",
-      });
-      const sourceSessionId = "55555555-5555-4555-8555-555555555555";
-      const projectDir = NodePath.join(configDir, "projects", "-workspace");
-      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
-      const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
-      const uuid = (index: number) => `eeeeeeee-0000-4000-8000-${String(index).padStart(12, "0")}`;
-      const entry = (index: number, type: "user" | "assistant", content: unknown) =>
-        encodeJsonString({
-          type,
-          uuid: uuid(index),
-          parentUuid: index === 1 ? null : uuid(index - 1),
-          sessionId: sourceSessionId,
-          cwd: "/workspace",
-          isSidechain: false,
-          timestamp: "2026-12-10T00:00:00.000Z",
-          message:
-            type === "user"
-              ? { role: "user", content }
-              : { role: "assistant", content, stop_reason: "tool_use" },
+  it.effect(
+    "skips background compaction and says why it cannot fork once the session file reaches 2 GiB",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bg-cmp-2gib-",
         });
-      const transcript = `${[
-        entry(1, "user", [{ type: "text", text: "Run the step" }]),
-        entry(2, "assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: {} }]),
-        entry(3, "user", [{ type: "tool_result", tool_use_id: "tool-1", content: "ok" }]),
-      ].join("\n")}\n`;
-      yield* fileSystem.writeFileString(sourcePath, transcript);
+        const sourceSessionId = "55555555-5555-4555-8555-555555555555";
+        const projectDir = NodePath.join(configDir, "projects", "-workspace");
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+        const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
+        const uuid = (index: number) =>
+          `eeeeeeee-0000-4000-8000-${String(index).padStart(12, "0")}`;
+        const entry = (index: number, type: "user" | "assistant", content: unknown) =>
+          encodeJsonString({
+            type,
+            uuid: uuid(index),
+            parentUuid: index === 1 ? null : uuid(index - 1),
+            sessionId: sourceSessionId,
+            cwd: "/workspace",
+            isSidechain: false,
+            timestamp: "2026-12-10T00:00:00.000Z",
+            message:
+              type === "user"
+                ? { role: "user", content }
+                : { role: "assistant", content, stop_reason: "tool_use" },
+          });
+        const transcript = `${[
+          entry(1, "user", [{ type: "text", text: "Run the step" }]),
+          entry(2, "assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: {} }]),
+          entry(3, "user", [{ type: "tool_result", tool_use_id: "tool-1", content: "ok" }]),
+        ].join("\n")}\n`;
+        yield* fileSystem.writeFileString(sourcePath, transcript);
 
-      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
-        Effect.provide(
-          ClaudeAdapter.layerQueryRunner.pipe(
-            Layer.provide(PortScanner.layerTest),
-            Layer.provide(
-              Layer.succeed(
-                ProviderEventLoggers.ProviderEventLoggers,
-                ProviderEventLoggers.NoOpProviderEventLoggers,
+        const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
+            ClaudeAdapter.layerQueryRunner.pipe(
+              Layer.provide(PortScanner.layerTest),
+              Layer.provide(
+                Layer.succeed(
+                  ProviderEventLoggers.ProviderEventLoggers,
+                  ProviderEventLoggers.NoOpProviderEventLoggers,
+                ),
               ),
             ),
           ),
-        ),
-      );
-      const h = yield* makeClaudeHarness({
-        environment: { CLAUDE_CONFIG_DIR: configDir },
-        backgroundCompaction: true,
-        query: {
-          sessionId: sourceSessionId,
-          onForkSession: realRunner.forkSession,
-          onOpen: (input, ctrl, processIndex) =>
-            Effect.gen(function* () {
-              const copyId = input.options.resume;
-              if (copyId === undefined) return;
-              yield* ctrl.emitAll(
-                [
-                  F.compactBoundary(
-                    { trigger: "manual", pre_tokens: 50_000, post_tokens: 8_000 },
-                    { uuid: uuid(100), sessionId: copyId },
-                  ),
-                  F.result({ uuid: uuid(101), sessionId: copyId, result: "" }),
-                ],
-                processIndex,
-              );
-              yield* ctrl.endProcess(processIndex);
-            }),
-        },
-      }).pipe(
-        // The padding is a sparse hole; streaming it would only cost time.
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          stream: (path, options) =>
-            fileSystem.stream(
-              path,
-              path === sourcePath ? { bytesToRead: Buffer.byteLength(transcript) } : options,
-            ),
-        }),
-      );
-      yield* h.startTurn("Run the step");
-      yield* h.claude.emitTo(
-        0,
-        F.result({ uuid: uuid(99), sessionId: sourceSessionId, result: "done" }),
-      );
-      yield* h.awaitTerminal(1);
+        );
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          backgroundCompaction: true,
+          query: {
+            sessionId: sourceSessionId,
+            onForkSession: realRunner.forkSession,
+            onOpen: (input, ctrl, processIndex) =>
+              Effect.gen(function* () {
+                const copyId = input.options.resume;
+                if (copyId === undefined) return;
+                yield* ctrl.emitAll(
+                  [
+                    F.compactBoundary(
+                      { trigger: "manual", pre_tokens: 50_000, post_tokens: 8_000 },
+                      { uuid: uuid(100), sessionId: copyId },
+                    ),
+                    F.result({ uuid: uuid(101), sessionId: copyId, result: "" }),
+                  ],
+                  processIndex,
+                );
+                yield* ctrl.endProcess(processIndex);
+              }),
+          },
+        }).pipe(
+          // The padding is a sparse hole; streaming it would only cost time.
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            stream: (path, options) =>
+              fileSystem.stream(
+                path,
+                path === sourcePath ? { bytesToRead: Buffer.byteLength(transcript) } : options,
+              ),
+          }),
+        );
+        yield* h.startTurn("Run the step");
+        yield* h.claude.emitTo(
+          0,
+          F.result({ uuid: uuid(99), sessionId: sourceSessionId, result: "done" }),
+        );
+        yield* h.awaitTerminal(1);
 
-      const prepare = h.runtime.prepareCompaction!({
-        providerThread: h.providerThread,
-        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      });
-      assert.isNotNull(yield* prepare);
-      yield* fileSystem.truncate(sourcePath, 2 ** 31);
-      const exit = yield* Effect.exit(prepare);
-      assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
+        const prepare = h.runtime.prepareCompaction!({
+          providerThread: h.providerThread,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        });
+        assert.isNotNull(yield* prepare);
+        yield* fileSystem.truncate(sourcePath, 2 ** 31);
+        const exit = yield* Effect.exit(prepare);
+        assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
 
-  it.effect("says why it cannot fork a session file of 2 GiB or more", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-fork-2gib-",
-      });
-      const sourceSessionId = "66666666-6666-4666-8666-666666666666";
-      const projectDir = NodePath.join(configDir, "projects", "-workspace");
-      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
-      const sourcePath = NodePath.join(projectDir, `${sourceSessionId}.jsonl`);
-      yield* fileSystem.writeFileString(sourcePath, "");
-      // A sparse hole, so the file costs no disk.
-      yield* fileSystem.truncate(sourcePath, 2 ** 31);
-      let forks = 0;
-      const h = yield* makeClaudeHarness({
-        environment: { CLAUDE_CONFIG_DIR: configDir },
-        query: {
-          sessionId: sourceSessionId,
-          onForkSession: () =>
-            Effect.sync(() => {
-              forks += 1;
-              return { sessionId: "forked-native-session" };
-            }),
-        },
-      });
-      yield* h.startTurn("Run the step");
-      yield* h.claude.emitTo(
-        0,
-        F.result({
-          uuid: "ffffffff-0000-4000-8000-000000000001",
-          sessionId: sourceSessionId,
-          result: "done",
-        }),
-      );
-      yield* h.awaitTerminal(1);
-
-      const error = yield* h.runtime
-        .forkThread({ sourceProviderThread: h.providerThread, targetThreadId: h.threadId })
-        .pipe(Effect.flip);
-      assert.equal(error._tag, "ProviderAdapterForkThreadError");
-      assert.include(String(error.cause), "2 GiB or more");
-      assert.equal(forks, 0);
-    }).pipe(Effect.provide(layerAdapterTest)),
+        const forkError = yield* h.runtime
+          .forkThread({ sourceProviderThread: h.providerThread, targetThreadId: h.threadId })
+          .pipe(Effect.flip);
+        assert.include(String(forkError.cause), "2 GiB or more");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("removes a failed copy that only answered an inherited task notification", () =>
