@@ -1214,7 +1214,7 @@ export const make = Effect.gen(function* () {
                 (instance) =>
                   instance.stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT }),
                 { concurrency: "unbounded" },
-              ),
+              ).pipe(Effect.ensuring(pool.awaitClosing)),
               sshEnvironment.closeAllTunnels,
             ],
             { concurrency: "unbounded" },

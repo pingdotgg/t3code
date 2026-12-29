@@ -205,6 +205,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
           }),
           list: Effect.succeed(stub.backends ?? []),
+          awaitClosing: Effect.void,
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Effect.provideService(DesktopServerExposure.DesktopServerExposure, {
           configureFromSettings: () => Effect.succeed({ mode: "local-only" }),

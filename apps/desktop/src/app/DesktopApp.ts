@@ -174,7 +174,7 @@ const stopAllPoolInstances = Effect.fn("desktop.app.stopAllPoolInstances")(
       instances,
       (instance) => instance.stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT }),
       { concurrency: "unbounded" },
-    );
+    ).pipe(Effect.ensuring(pool.awaitClosing));
   },
 );
 

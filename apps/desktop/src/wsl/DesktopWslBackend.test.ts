@@ -128,6 +128,7 @@ describe("DesktopWslBackend", () => {
         Effect.sync(() => {
           registeredWsl = undefined;
         }),
+      awaitClosing: Effect.void,
     } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
 
     return Effect.gen(function* () {
