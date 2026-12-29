@@ -197,7 +197,10 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
     return yield* new ExternalBrowserInstallError({ target, reason: "folderInUse", directory });
   });
 
-  /** What the browser reports as its own version: Chromium's `version_name`, else `version`. */
+  /**
+   * The full version of the build. Only Chromium's manifest has room for it, so the others, which
+   * come from the same build, are told apart by that one: their own is the same for each nightly.
+   */
   const shippedVersion = Effect.fn("ExternalBrowserInstaller.shippedVersion")(function* (
     target: ExternalBrowserTarget,
     source: string,
@@ -206,7 +209,15 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
     if (Option.isNone(manifest)) {
       return yield* new ExternalBrowserInstallError({ target, reason: "notBundled" });
     }
-    return manifest.value.version_name ?? manifest.value.version;
+    const chromium = yield* locate("chromium").pipe(
+      Effect.flatMap(({ directory }) => readManifest(directory)),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    return (
+      manifest.value.version_name ??
+      Option.getOrUndefined(chromium)?.version_name ??
+      manifest.value.version
+    );
   });
 
   // "Load unpacked" keeps the folder's path, so the new build is assembled beside it and renamed
