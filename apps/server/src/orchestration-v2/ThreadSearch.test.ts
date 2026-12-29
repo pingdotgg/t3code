@@ -795,6 +795,18 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["lodz 部署", "dien 部署"]) {
           assert.deepEqual(yield* threadIds(query), [strokes], query);
         }
+        const plain = "Review the Soren account migration";
+        const original = "Review the Søren account migration";
+        yield* projections.apply(message(threadId, "plain-name", "user", plain));
+        yield* projections.apply(message(strokes, "stroked-name", "user", original));
+        for (const query of ["Søren", '"Søren"', '"Søren account"']) {
+          const result = yield* search.search({ query });
+          assert.sameMembers(
+            result.matches.map((match) => match.snippet),
+            [plain, original],
+            query,
+          );
+        }
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(

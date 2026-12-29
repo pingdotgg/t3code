@@ -34,6 +34,7 @@ import {
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
+  foldWords,
   rankMessageMatches,
   rankSearchItems,
   messageMatcher,
@@ -230,15 +231,23 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   const narrowing = short.filter(isLatinSubstringToken);
-  const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const expression = (phrases: string) => (near === null ? phrases : `NEAR(${phrases}, ${near})`);
+  let match = null;
+  if (indexed) {
+    const phrases = quoted(long);
+    match = expression(phrases);
+    // SQLite keeps strokes such as ø that the message matcher folds to o.
+    const folded = quoted(long.map(foldWords));
+    if (folded !== phrases) match += ` OR ${expression(folded)}`;
+  }
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    match,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
