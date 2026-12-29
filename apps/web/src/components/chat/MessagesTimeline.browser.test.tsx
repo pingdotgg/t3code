@@ -514,7 +514,7 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
-  it("keeps the bottom disclosure in place when pauseLiveFollow is requested", async () => {
+  it("follows the end again once a work group at the bottom collapses", async () => {
     const runId = RunId.make("anchor-run");
     const props = { ...baseProps(), isWorking: true, runningRunId: runId };
     const subagent = (id: string) =>
@@ -535,56 +535,51 @@ describe("MessagesTimeline work rows", () => {
           result: null,
         }),
       }) as Entry;
-    const entries = [
-      ...Array.from({ length: 12 }, (_, index) =>
-        message(`Earlier ${index}`, {}, `earlier-${index}`),
-      ),
-      subagent("anchor-a"),
-      subagent("anchor-b"),
-      subagent("anchor-c"),
-      subagent("anchor-d"),
-    ];
-    await using screen = await renderElement(
-      <div style={{ height: 420, width: 900 }}>
-        <MessagesTimeline {...props} timelineEntries={entries} />
-      </div>,
+    const earlier = Array.from({ length: 12 }, (_, index) =>
+      message(`Earlier ${index}`, {}, `earlier-${index}`),
     );
-    const viewport = props.listRef.current!.getScrollableNode()!;
+    const timeline = (agentCount: number) => (
+      <div style={{ height: 420, width: 900 }}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[
+            ...earlier,
+            ...Array.from({ length: agentCount }, (_, index) => subagent(`agent-${index}`)),
+          ]}
+        />
+      </div>
+    );
+    await using screen = await renderElement(timeline(4));
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    const expectFollowing = () =>
+      vi.waitFor(() => {
+        expect(distanceFromEnd()).toBeLessThan(2);
+        expect(list.getState().isFollowingEnd).toBe(true);
+      });
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     const disclosure = screen.getByRole("button", { name: /Working/ });
-    await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
     await disclosure.click();
     await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
-    await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(true));
-    await screen.rerender(
-      <div style={{ height: 420, width: 900 }}>
-        <MessagesTimeline {...props} timelineEntries={[...entries, subagent("anchor-e")]} />
-      </div>,
-    );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await expectFollowing();
+
     using _timers = fakeTimers();
     await disclosure.click();
     await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
     await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(2));
-    const disclosureTop = (disclosure.element() as HTMLElement).getBoundingClientRect().top;
+    const disclosureTop = () => disclosure.element().getBoundingClientRect().top;
+    const openedTop = disclosureTop();
     await act(() => vi.advanceTimersByTimeAsync(600));
-    expect(props.listRef.current!.getState().isFollowingEnd).toBe(false);
-    await screen.rerender(
-      <div style={{ height: 420, width: 900 }}>
-        <MessagesTimeline
-          {...props}
-          timelineEntries={[...entries, subagent("anchor-e"), subagent("anchor-f")]}
-        />
-      </div>,
-    );
+    await screen.rerender(timeline(6));
     await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(distanceFromEnd()).toBeGreaterThan(2);
-    expect(
-      Math.abs((disclosure.element() as HTMLElement).getBoundingClientRect().top - disclosureTop),
-    ).toBeLessThanOrEqual(1);
+    expect(list.getState().isFollowingEnd).toBe(false);
+    expect(Math.abs(disclosureTop() - openedTop)).toBeLessThanOrEqual(1);
+
+    await disclosure.click();
+    await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expectFollowing();
   });
 
   it("keeps a turn the reader expanded open when the next run starts", async () => {

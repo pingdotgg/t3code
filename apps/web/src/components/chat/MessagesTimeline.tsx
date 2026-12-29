@@ -594,102 +594,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
-  const heldRowRef = useRef<{
-    readonly identity: string;
-    readonly key: string;
-  } | null>(null);
-  const [heldRowAnchor, setHeldRowAnchor] = useState<{
-    readonly identity: string;
-    readonly key: string;
-  } | null>(null);
-  const heldRowSettleFrameRef = useRef<number | null>(null);
-  const releaseHeldRow = useStableCallback(() => {
-    if (heldRowSettleFrameRef.current !== null) {
-      cancelAnimationFrame(heldRowSettleFrameRef.current);
-      heldRowSettleFrameRef.current = null;
-    }
-    if (heldRowRef.current === null) return;
-    heldRowRef.current = null;
-    setHeldRowAnchor(null);
-  });
-  const releaseSettledHeldRow = useStableCallback((forceClear = false) => {
-    const held = heldRowRef.current;
-    const list = listRef.current;
-    if (held !== null && list !== null && held.identity === listIdentityKey) {
-      if (forceClear || list.getState().distanceFromEnd <= 1) list.cancelScroll();
-    }
-    releaseHeldRow();
-  });
-  const scheduleHeldRowSettle = useStableCallback(() => {
-    if (heldRowRef.current === null) return;
-    if (heldRowSettleFrameRef.current !== null) {
-      cancelAnimationFrame(heldRowSettleFrameRef.current);
-    }
-    let quietFrames = 0;
-    const settle = () => {
-      heldRowSettleFrameRef.current = null;
-      const held = heldRowRef.current;
-      const list = listRef.current;
-      if (held === null || list === null || held.identity !== listIdentityKey) {
-        releaseHeldRow();
-        return;
-      }
-      const state = list.getState();
-      if (state.indexByKey(held.key) === undefined) {
-        releaseSettledHeldRow(true);
-        return;
-      }
-      quietFrames += 1;
-      if (quietFrames >= 2) {
-        // An expanded row owns the viewport until navigation; clearing its anchor would re-arm end follow.
-        if (state.distanceFromEnd > 1) return;
-        releaseSettledHeldRow();
-        return;
-      }
-      heldRowSettleFrameRef.current = requestAnimationFrame(settle);
-    };
-    heldRowSettleFrameRef.current = requestAnimationFrame(settle);
-  });
-  const holdOpenedRow = useStableCallback((anchorKey: string, pauseLiveFollow = false) => {
-    const list = listRef.current;
-    if (!list) {
-      releaseHeldRow();
-      return;
-    }
-    const state = list.getState();
-    if (!pauseLiveFollow && isWorking && state.isFollowingEnd) {
-      releaseHeldRow();
-      return;
-    }
-    if (state.indexByKey(anchorKey) === undefined) {
-      releaseSettledHeldRow(true);
-      return;
-    }
-    releaseHeldRow();
-    list.cancelScroll();
-    list.anchorVisibleContent({ key: anchorKey });
-    heldRowRef.current = { identity: listIdentityKey, key: anchorKey };
-    setHeldRowAnchor({ identity: listIdentityKey, key: anchorKey });
-    scheduleHeldRowSettle();
-  });
   const preserveDisclosurePosition = useStableCallback(
     (anchorKey: string, pauseLiveFollow = false) => {
-      holdOpenedRow(anchorKey, pauseLiveFollow);
+      const list = listRef.current;
+      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+      list.cancelScroll();
+      list.anchorVisibleContent({ key: anchorKey, releaseAtEnd: true });
     },
   );
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
-    holdOpenedRow(anchorKey, true);
+    preserveDisclosurePosition(anchorKey, true);
   });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the disclosure hold and its LegendList anchor when the timeline identity changes
-  useLayoutEffect(() => {
-    const identity = listIdentityKey;
-    return () => {
-      if (heldRowRef.current?.identity !== identity) return;
-      listRef.current?.cancelScroll();
-      releaseHeldRow();
-    };
-  }, [listIdentityKey, listRef, releaseHeldRow]);
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
@@ -1159,19 +1074,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onSizeChanged: handleAnchorSizeChanged,
       }
     : undefined;
-  const heldRowKey =
-    heldRowAnchor !== null &&
-    heldRowAnchor.identity === listIdentityKey &&
-    rows.some((row) => row.id === heldRowAnchor.key)
-      ? heldRowAnchor.key
-      : null;
-  const shouldRestoreVisibleContentPosition = useStableCallback(
-    (row: MessagesTimelineRow) => heldRowKey === null || row.id === heldRowKey,
-  );
   const maintainVisibleContentPosition = {
     data: true,
     size: true,
-    shouldRestorePosition: shouldRestoreVisibleContentPosition,
   };
 
   const refreshMinimap = useStableCallback(() => {
@@ -1508,7 +1413,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         dispatchHistoryAutoLoad("layout-settled");
       }
     }
-    scheduleHeldRowSettle();
     handleScroll();
   });
   const maintainScrollAtEnd =
@@ -1547,7 +1451,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const pinEndOnResize = useStableCallback((previousHeight?: number) => {
-    scheduleHeldRowSettle();
     if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH) return;
     const list = listRef.current;
     if (!list) return;
@@ -1574,13 +1477,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       listViewportSizeRef.current = { width, height };
       if (previous === null || (previous.width === width && previous.height === height)) return;
       markLayoutResized();
-      scheduleHeldRowSettle();
       pinEndOnResize(previous.height);
     },
   );
   const handleItemSizeChanged = useStableCallback(() => {
     scheduleMinimapRefresh();
-    scheduleHeldRowSettle();
     if (layoutResizedRef.current) pinEndOnResize();
   });
   // The content lane only moves or changes width with the viewport, the chat
@@ -1598,7 +1499,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         laneWidthRef.current = laneWidth;
         if (previousLaneWidth !== null && previousLaneWidth !== laneWidth) {
           markLayoutResized();
-          scheduleHeldRowSettle();
         }
       }
       const widths = `${frame.clientWidth}:${laneWidth}`;
@@ -1614,7 +1514,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopObserving = observeResize(viewportElement, () => {
       measureTimelineGutter(viewportElement);
       scheduleMinimapRefresh();
-      scheduleHeldRowSettle();
     });
     return () => {
       stopObserving();
@@ -1785,7 +1684,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const viewport = scrollNode
       ? attachTimelineViewport(scrollNode, (frame) => {
           const rowId = frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-          if (rowId) holdOpenedRow(rowId, true);
+          if (rowId && list) {
+            list.cancelScroll();
+            list.anchorVisibleContent({ key: rowId, releaseAtEnd: true });
+          }
         })
       : null;
     viewportRef.current = viewport;
@@ -1793,27 +1695,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
-    // LegendList's public state omits this listener name even though the runtime exposes it.
-    const listenToScrollActive = list?.getState().listen as unknown as (
-      listenerType: "isScrollActive",
-      callback: (active: boolean) => void,
-    ) => () => void;
-    const stopListeningToScrollActive = list
-      ? listenToScrollActive("isScrollActive", (active) => {
-          if (active) releaseHeldRow();
-        })
-      : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
-      if (
-        heldRowRef.current !== null &&
-        !(navigation.source === "pointer" && !navigation.onScrollbar)
-      ) {
-        if (navigation.source === "command") {
-          releaseHeldRow();
-        } else {
-          releaseSettledHeldRow();
-        }
-      }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&
@@ -1851,7 +1733,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return () => {
       stopListeningToContentSize?.();
       stopListeningToHeaderSize?.();
-      stopListeningToScrollActive?.();
       stopListeningToViewportNavigation?.();
       stopPreservingReadingPosition?.();
       stopRememberingRelease?.();
@@ -1870,7 +1751,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         cancelAnimationFrame(layoutResizeResetFrameRef.current);
         layoutResizeResetFrameRef.current = null;
       }
-      releaseHeldRow();
       listViewportSizeRef.current = null;
       laneWidthRef.current = null;
       layoutResizedRef.current = false;
