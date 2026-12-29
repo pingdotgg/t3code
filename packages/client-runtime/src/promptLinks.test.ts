@@ -324,6 +324,11 @@ describe("findPromptLinkProjects", () => {
         webUrl: `https://${host}:3000/git/me/app`,
       };
       expect(copied(ported).url).toBe(`https://${host}:3000/git/me/app`);
+      const standard = checkout({ origin: ssh("me/app") });
+      const overHttps = checkout({ origin: https("me/app") });
+      expect(findPromptLinkProjects([standard, ported], copied(ported))).toEqual([ported]);
+      expect(findPromptLinkProjects([ported, standard], copied(standard))).toEqual([standard]);
+      expect(findPromptLinkProjects([ported, overHttps], copied(standard))).toEqual([overHttps]);
       expect(copied(checkout({ origin: ssh("me/app"), login: false })).url).toBe(
         `https://${host}/me/app`,
       );

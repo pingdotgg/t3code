@@ -160,7 +160,7 @@ function mountedRepositoryOf(identity: RepositoryIdentity) {
     return null;
   }
   const path = [...mount, ...(identity.origin ? own : upstream)].join("/");
-  return { host, path, url: `${web.origin}/${path}` };
+  return { host, authority: web.host.toLowerCase(), path, url: `${web.origin}/${path}` };
 }
 
 /** The repository a link to work in this checkout names, or null when no link can name it. */
@@ -206,11 +206,17 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
+  const authority = parseUrl(repository.url)?.host.toLowerCase();
   const exact = projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
     if (archivedAt != null || identity == null) return false;
     if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return true;
     const mounted = mountedRepositoryOf(identity);
-    return mounted !== null && keys.has(repositoryKey(`${mounted.host}/${mounted.path}`));
+    // A known web address names its port, and another port is another server.
+    return (
+      mounted !== null &&
+      mounted.authority === authority &&
+      keys.has(repositoryKey(`${mounted.host}/${mounted.path}`))
+    );
   });
   // Only a login on the checkout's machine tells a Forgejo server's path, so without one an SSH
   // checkout stands for its repository below any path. Elsewhere a longer path is another
