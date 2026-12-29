@@ -8218,13 +8218,7 @@
   "ee7d53813ea9aa39": "Otwórz komentarz na hoście",
   "bc8ccbc339c3b31e": [["count", "plural", { "few": [["count"], " odpowiedzi"], "many": [["count"], " odpowiedzi"], "one": [["count"], " odpowiedź"], "other": [["count"], " odpowiedzi"] }]],
   "801cd3f59a6edbbd": "Napraw",
-  "0887eae742bd79c9": [
-    [
-      "count",
-      "plural",
-      { "few": ["Pokaż ", ["shown"], " starsze rozmowy (", ["count"], " ukryte)"], "many": ["Pokaż ", ["shown"], " starszych rozmów (", ["count"], " ukrytych)"], "one": ["Pokaż ", ["shown"], " starszą rozmowę (", ["count"], " ukryta)"], "other": ["Pokaż ", ["shown"], " starszych rozmów (", ["count"], " ukrytych)"] }
-    ]
-  ],
+  "0887eae742bd79c9": ["Pokaż ", ["shown"], " ", ["shown", "plural", { "few": "starsze rozmowy", "many": "starszych rozmów", "one": "starszą rozmowę", "other": "starszych rozmów" }], " (", ["count"], " ", ["count", "plural", { "few": "ukryte", "many": "ukrytych", "one": "ukryta", "other": "ukrytych" }], ")"],
   "b834492b2dc4da77": "Odrzucono przegląd",
   "71bd2e95345758b0": "Recenzenci",
   "cc01216ec16e1229": ["Opis ", ["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }]],
