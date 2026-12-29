@@ -279,7 +279,8 @@ export function ChatMarkdownImage(props: {
       src,
       name: props.alt.trim() || "image",
       actionsSource: props.actionsSource,
-      ...(mimeType ? { mimeType } : {}),
+      // Only a type the URL cannot show: the gallery may swap in a linked original of another type.
+      ...(props.mimeType ? { mimeType: props.mimeType } : {}),
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
     });
     return cancelDetachedImage(image);

@@ -873,8 +873,14 @@ function InlineResolvedMarkdown(props: {
     () => (directTiffs.size === 0 ? signedByHref : new Map([...directTiffs, ...signedByHref])),
     [directTiffs, signedByHref],
   );
-  const converted = useConvertedImageUrls([...urlByHref.values()]);
+  const convertible = Platform.OS === "android";
+  const converted = useConvertedImageUrls(convertible ? [...urlByHref.values()] : NO_URLS);
   const { rewrittenText, sourceByDrawn } = useMemo(() => {
+    if (!convertible)
+      return {
+        rewrittenText: rewriteInlineMarkdownImageUrls(props.text, urlByHref),
+        sourceByDrawn: NO_DIRECT_TIFFS,
+      };
     const drawnByHref = new Map<string, string>();
     // A tap reports the URL the view drew; previews and sharing need the file's own.
     const sources = new Map<string, string>();
@@ -889,7 +895,7 @@ function InlineResolvedMarkdown(props: {
       rewrittenText: rewriteInlineMarkdownImageUrls(props.text, drawnByHref),
       sourceByDrawn: sources,
     };
-  }, [props.text, urlByHref, converted]);
+  }, [convertible, props.text, urlByHref, converted]);
   const { onImagePress } = props;
   const openImage = useCallback(
     (url: string) => onImagePress(sourceByDrawn.get(url) ?? url),
@@ -952,6 +958,7 @@ interface MessageMarkdownProps {
 }
 
 const NO_DIRECT_TIFFS: ReadonlyMap<string, string> = new Map();
+const NO_URLS: ReadonlyArray<string> = [];
 
 const EMPTY_MEDIA_STATE = {
   gallery: { items: [], indexByUrl: new Map<string, number>() } as MessageImageGallery,
