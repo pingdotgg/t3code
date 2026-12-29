@@ -153,6 +153,15 @@ describe("add project shared logic", () => {
         "https://forgejo.example.test/git/owner/wiki",
         "https://forgejo.example.test/git/owner/wiki",
       ],
+      [
+        "https://forgejo.example.test/git/owner/repo/pulls/12/files",
+        "https://forgejo.example.test/git/owner/repo",
+      ],
+      // The mount path itself contains a page route.
+      [
+        "https://forgejo.example.test/a/b/raw/branch/mount/team/repo",
+        "https://forgejo.example.test/a/b/raw/branch/mount/team/repo",
+      ],
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }

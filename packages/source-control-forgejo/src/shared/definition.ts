@@ -28,10 +28,11 @@ const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const SOURCE_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
-// Below a mount, a route name alone can be the repository name. Require a number, SHA or ref.
-// The first route wins: a branch or file path contains route names more often than a mount does.
+// `/a/b/raw/branch/c/d` is a file, or a repository whose server is mounted at `/a/b/raw/branch`, so raw,
+// blame and history pages stay as pasted. `pulls` and `issues` are reserved owner names, so a path
+// ending in one of their numbers is always a page.
 const MOUNTED_PAGE_PATH =
-  /^\/([^/]+(?:\/[^/]+)*?\/(?!-\/)[^/]+)\/(?:(?:pulls|issues)\/\d+(?:\/|$)|commit\/[0-9a-fA-F]+\/?$|(?:src|raw|blame|commits)\/(?:branch|tag|commit)\/[^/])/u;
+  /^\/([^/]+(?:\/[^/]+)*?\/(?!-\/)[^/]+)\/(?:src\/(?:branch|tag|commit)\/[^/]|(?:issues\/\d+|pulls\/\d+(?:\/(?:commits|files)(?:\/[^/]+)?)?|commit\/[0-9a-fA-F]{7,})\/?$)/u;
 // These public servers have no mount path, so a repository is exactly two segments here.
 const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
 // An owner's own boards are at `/owner/-/projects`, which names no repository.
