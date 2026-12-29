@@ -120,6 +120,8 @@ interface RefreshRequest {
   readonly backfill?: boolean;
   /** Checks only the thread's tracked repositories, not its own branch. */
   readonly repositoriesOnly?: boolean;
+  /** Set when the thread's turn just ended: its agent may have switched the project folder's branch. */
+  readonly turnStartedAt?: DateTime.Utc | null;
 }
 
 export const make = Effect.gen(function* () {
@@ -237,6 +239,50 @@ export const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_LOOKUP_CONCURRENCY, discard: true },
     );
   });
+
+  // Worktree threads follow WorktreeBranchSync. A return to the default branch keeps the thread's
+  // finished pull request. When an unrelated thread ran in the folder during the turn, either one
+  // may have switched it, so the branch stays.
+  const followProjectFolderBranch = Effect.fn(
+    "ThreadPullRequestServiceV2.followProjectFolderBranch",
+  )(
+    function* (threadId: ThreadId, turnStartedAt: DateTime.Utc) {
+      const { threads } = yield* orchestrator.getPullRequestSnapshot({ threadId });
+      const thread = threads[0];
+      if (thread === undefined || thread.archivedAt !== null || thread.worktreePath !== null)
+        return;
+      const project = yield* projectStore.getShell(thread.projectId);
+      if (Option.isNone(project)) return;
+      const branch = yield* git.readNonDefaultBranch(project.value.workspaceRoot);
+      if (branch === null || branch === thread.branch) return;
+      const shared = yield* orchestrator.hasOtherProjectFolderRun({
+        projectId: thread.projectId,
+        rootThreadId: thread.lineage.rootThreadId,
+        since: turnStartedAt,
+      });
+      if (shared) return;
+      const uuid = yield* random.uuidV4();
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`server:thread-project-folder-branch:${threadId}:${uuid}`),
+        threadId,
+        branch,
+        expectedBranch: thread.branch,
+        expectedWorktreePath: null,
+      });
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("project folder branch update failed", {
+              threadId,
+              cause: Cause.pretty(cause),
+            }),
+        ),
+      ),
+  );
 
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
@@ -528,13 +574,22 @@ export const make = Effect.gen(function* () {
   // A request after that lookup starts queues another, so later host changes are still read.
   const queuedThreadRequests = new Map<
     ThreadId,
-    { threadId: ThreadId; refresh: boolean; repositoriesOnly: boolean }
+    {
+      threadId: ThreadId;
+      refresh: boolean;
+      repositoriesOnly: boolean;
+      turnStartedAt: DateTime.Utc | null;
+    }
   >();
 
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
       if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
-      return synchronize(request);
+      const follow =
+        request.threadId !== null && request.turnStartedAt != null
+          ? followProjectFolderBranch(request.threadId, request.turnStartedAt)
+          : Effect.void;
+      return Effect.andThen(follow, synchronize(request));
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
       Effect.provideService(VcsProcess.Background, true),
@@ -548,15 +603,23 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const enqueueThread = (threadId: ThreadId, refresh: boolean, repositoriesOnly = false) =>
+  const enqueueThread = (
+    threadId: ThreadId,
+    refresh: boolean,
+    {
+      repositoriesOnly = false,
+      turnStartedAt = null,
+    }: { repositoriesOnly?: boolean; turnStartedAt?: DateTime.Utc | null } = {},
+  ) =>
     Effect.suspend(() => {
       const queued = queuedThreadRequests.get(threadId);
       if (queued !== undefined) {
         queued.refresh ||= refresh;
         queued.repositoriesOnly &&= repositoriesOnly;
+        queued.turnStartedAt ??= turnStartedAt;
         return Effect.void;
       }
-      const request = { threadId, refresh, repositoriesOnly };
+      const request = { threadId, refresh, repositoriesOnly, turnStartedAt };
       queuedThreadRequests.set(threadId, request);
       return worker.enqueue(request);
     });
@@ -595,7 +658,7 @@ export const make = Effect.gen(function* () {
       case "checkpoint-scope.created":
         // Capture records a tracked repository after the run's own lookup could have read it.
         if (typeof event.payload.repositoryPath === "string") {
-          return enqueueThread(event.threadId, true, true);
+          return enqueueThread(event.threadId, true, { repositoriesOnly: true });
         }
         break;
       case "run.updated":
@@ -615,7 +678,12 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.void;
           }
-          return enqueueThread(event.threadId, true);
+          // A delegated task can update a captured run long after its turn, when the folder may have moved.
+          const turnEnded =
+            event.payload.checkpointId === null || event.payload.delegatedCompletion === undefined;
+          return enqueueThread(event.threadId, true, {
+            turnStartedAt: turnEnded ? event.payload.startedAt : null,
+          });
         }
         break;
     }

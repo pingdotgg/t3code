@@ -1012,6 +1012,12 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
+  /** Whether a thread of another family ran in the project folder itself at or after `since`. */
+  readonly hasOtherProjectFolderRun: (input: {
+    readonly projectId: ProjectId;
+    readonly rootThreadId: ThreadId;
+    readonly since: DateTime.Utc;
+  }) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getAgentAwarenessSnapshot: (
     threadId?: ThreadId,
     options?: {
@@ -14635,6 +14641,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
     }, Effect.mapError(shellSnapshotReadError));
 
+    const hasOtherProjectFolderRun: ProjectionStoreV2Shape["hasOtherProjectFolderRun"] = (input) =>
+      sql<{ readonly found: number }>`
+        SELECT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          WHERE t.project_id = ${input.projectId}
+            AND t.deleted_at IS NULL
+            AND json_extract(t.payload_json, '$.worktreePath') IS NULL
+            AND json_extract(t.payload_json, '$.lineage.rootThreadId') <> ${input.rootThreadId}
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.thread_id = t.thread_id
+                AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
+                AND (r.completed_at IS NULL OR r.completed_at >= ${DateTime.formatIso(input.since)})
+            )
+        ) AS found
+      `.pipe(
+        Effect.map((rows) => rows[0]?.found === 1),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
     // The planner otherwise scans the whole (thread_id, type, status) index for this list.
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
@@ -15418,6 +15444,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getShellSnapshot: readOnReader(getShellSnapshot),
       getLiveSessionCwds: readOnReader(getLiveSessionCwds),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
+      hasOtherProjectFolderRun: readOnReader(hasOtherProjectFolderRun),
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),

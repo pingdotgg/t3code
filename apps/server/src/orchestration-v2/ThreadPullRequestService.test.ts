@@ -179,6 +179,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   interface HarnessOptions {
     readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
     readonly threads?: ReadonlyArray<OrchestrationV2AppThread>;
+    readonly events?: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly checkpointScopes?: ReadonlyArray<OrchestrationV2CheckpointScope>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly gitManager?: Partial<GitManager.GitManager["Service"]>;
@@ -254,6 +255,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             ],
           });
         }
+        if (options.events !== undefined) yield* eventSink.write({ events: options.events });
         for (const scope of options.checkpointScopes ?? []) {
           yield* eventSink.write({
             events: [
@@ -847,6 +849,115 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           .map((id) => [id, reference] as const);
 
         expect(sortedActual).toEqual(sortedExpected);
+      }),
+  );
+
+  it.effect.each([
+    { name: "a switched project folder", worktreePath: null, folder: "feature/b", follows: true },
+    { name: "the default branch", worktreePath: null, folder: null, follows: false },
+    { name: "a worktree", worktreePath: "/worktrees/a", folder: "feature/b", follows: false },
+    {
+      name: "a folder moved before a late delegated update",
+      worktreePath: null,
+      folder: "feature/b",
+      late: true,
+      follows: false,
+    },
+    {
+      name: "a folder another thread was also running in",
+      worktreePath: null,
+      folder: "feature/b",
+      otherEndedAt: NOW,
+      follows: false,
+    },
+    {
+      name: "a folder another thread had already finished in",
+      worktreePath: null,
+      folder: "feature/b",
+      otherEndedAt: DateTime.subtract(NOW, { minutes: 1 }),
+      follows: true,
+    },
+  ])(
+    "a turn ending on $name saves that branch and its pull request together: $follows",
+    ({ worktreePath, folder, late, otherEndedAt, follows }) =>
+      Effect.gen(function* () {
+        const thread = makeThread("project-folder-thread", { branch: "feature/a", worktreePath });
+        const other = makeThread("other-thread");
+        const project = defaultProject({ id: thread.projectId });
+        const activation = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const snapshots = yield* Queue.unbounded<void>();
+        const lookups = yield* Queue.unbounded<string>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads: [thread, other],
+          events:
+            otherEndedAt === undefined
+              ? []
+              : [runCompletedEvent(other, null, { completedAt: otherEndedAt })],
+          domainEvents: Stream.fromQueue(domainEvents),
+          onPullRequestSnapshot: () => Queue.offer(snapshots, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: {
+            readNonDefaultBranch: () => Effect.succeed(folder),
+            branchPullRequest: ({ branch }) =>
+              Queue.offer(lookups, branch).pipe(
+                Effect.as(
+                  branch === "feature/b"
+                    ? {
+                        number: 8,
+                        title: "B",
+                        url: "https://github.com/acme/project/pull/8",
+                        baseRef: "main",
+                        headRef: branch,
+                        state: "open" as const,
+                        repositoryKey: "github.com/acme/project",
+                        updatedAt: null,
+                      }
+                    : null,
+                ),
+              ),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.take(snapshots);
+          yield* service.drain;
+          yield* Queue.takeAll(lookups);
+          expect(commands).toEqual([]);
+
+          yield* Queue.offer(
+            domainEvents,
+            late
+              ? runCompletedEvent(thread, CheckpointId.make("checkpoint-1"), {
+                  delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
+                })
+              : runCompletedEvent(thread),
+          );
+          expect(yield* Queue.take(lookups)).toBe(follows ? "feature/b" : "feature/a");
+          yield* service.drain;
+          expect(commands).toMatchObject(
+            follows
+              ? [
+                  {
+                    type: "thread.metadata.update",
+                    threadId: thread.id,
+                    branch: "feature/b",
+                    expectedBranch: "feature/a",
+                    expectedWorktreePath: null,
+                  },
+                  { type: "thread.pull-request.sync", branchPullRequest: { number: 8 } },
+                ]
+              : [],
+          );
+        }).pipe(Effect.provide(dependencies));
       }),
   );
 
