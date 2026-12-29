@@ -4142,6 +4142,7 @@ it.effect.each([
           ],
         };
         const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const laterRunId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const itemId = idAllocator.derive.turnItemFromProviderItem({
           driver: CODEX_DRIVER,
           nativeItemId: `call-${slug}`,
@@ -4163,6 +4164,31 @@ it.effect.each([
                 modelSelection,
                 providerThreadId: providerThread.id,
                 userMessageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            // A later run takes the recovery note; the item's run still owns the work.
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: laterRunId,
+              occurredAt: now,
+              payload: {
+                id: laterRunId,
+                threadId,
+                ordinal: 2,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: yield* idAllocator.allocate.message({ threadId, ordinal: 2 }),
                 rootNodeId: null,
                 activeAttemptId: null,
                 status: "completed",
@@ -4255,12 +4281,13 @@ it.effect.each([
         const event = yield* Fiber.join(workCancelled);
         assert.isTrue(Option.isSome(event));
         const projection = yield* projectionStore.getThreadProjection(threadId);
-        assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+        assert.deepEqual(projection.runs[1]?.restartCancelledBackgroundWork, [
           {
             kind: expectedKind,
             label: `Background work (id bg-task-${slug})`,
             id: `bg-task-${slug}`,
             awaited: expectedAwaited,
+            runId,
           },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);

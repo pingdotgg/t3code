@@ -1856,6 +1856,10 @@ export const layerWithOptions = (
               coveredRosterEntries.get(String(item.id)) ??
               (nativeId != null ? coveredRosterEntries.get(nativeId) : undefined);
             if (coveredEntry !== undefined) {
+              // The note goes on the latest run, so the entry has to keep naming the run that waits.
+              if (work?.runId !== undefined && coveredEntry.work.runId === undefined) {
+                coveredEntry.work = { ...coveredEntry.work, runId: work.runId };
+              }
               if (work !== undefined && isAwaitedWork(work) && !isAwaitedWork(coveredEntry.work)) {
                 coveredEntry.work = { ...coveredEntry.work, awaited: true as const };
               }
