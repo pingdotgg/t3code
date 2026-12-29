@@ -17,6 +17,9 @@ import type * as NodeStream from "node:stream";
 
 import { decodeFrame, encodeFrame, encodeJsonFrame, encodeWindowFrame } from "./tunnelFrames.ts";
 
+/** Twice what the relay allows, as it can count a stream closed a moment before this side does. */
+export const MAX_STREAMS = 256;
+
 type HeaderList = ReadonlyArray<readonly [string, string]>;
 
 interface TunnelStream {
@@ -49,11 +52,8 @@ const requestHeaders = (open: TunnelOpen): ReadonlyArray<string> => {
   const headers = without(without(open.headers, FORWARDED_HEADERS), HOP_BY_HOP_HEADERS);
   // The relay drops these too, so what they said has to be said again to the listener.
   if (open.upgrade) headers.push(["connection", "Upgrade"], ["upgrade", "websocket"]);
-  else if (
-    open.method !== "GET" &&
-    open.method !== "HEAD" &&
-    !headers.some(([name]) => name.toLowerCase() === "content-length")
-  )
+  // Any method: node writes a GET's body unframed, and the listener would read it as a new request.
+  else if (!headers.some(([name]) => name.toLowerCase() === "content-length"))
     headers.push(["transfer-encoding", "chunked"]);
   headers.push(
     ["x-forwarded-proto", "https"],
@@ -205,6 +205,7 @@ export const makeTunnelForwarder = (options: {
     if (frame === null) return;
     const { streamId, payload } = frame;
     if (frame.type === TUNNEL_FRAME.open) {
+      if (streams.size >= MAX_STREAMS) return reset(streamId, "Too many requests are open.");
       const open = decodeOpen(payload.toString("utf8"));
       if (Option.isNone(open)) return reset(streamId, "The request was not understood.");
       try {

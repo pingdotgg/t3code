@@ -54,6 +54,9 @@ export const BOT_ACCESS_KEYS_NEED_OWNER_TAP = false;
 const BOT_ACCESS_SETTINGS_KEYS: ReadonlyArray<string> = [
   "requireConnectDeviceApproval",
   "enablePreviewTunnel",
+  "teamRelayUrl",
+  "teamRelayTruSphereUrl",
+  "teamRelayRemoteAccess",
 ];
 
 const invalid = (message: string) =>

@@ -610,6 +610,8 @@ export class EnvironmentAuth extends Context.Service<
     /** Stops trusting a device key and ends the sessions it holds. */
     readonly revokeConnectDevice: (
       proofKeyThumbprint: string,
+      /** `"connect"` leaves a session the same device got from a pairing link. */
+      sessionsToEnd?: "all" | "connect",
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly issuePairingCredential: {
       (
@@ -1441,13 +1443,16 @@ export const make = Effect.gen(function* () {
 
   const revokeConnectDevice: EnvironmentAuth["Service"]["revokeConnectDevice"] = Effect.fn(
     "EnvironmentAuth.revokeConnectDevice",
-  )(function* (proofKeyThumbprint) {
+  )(function* (proofKeyThumbprint, sessionsToEnd = "all") {
     return yield* Effect.gen(function* () {
       const removed = yield* bootstrapCredentials
         .revokeConnectDevice(proofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
       const revokedSessions = yield* sessions
-        .revokeByProofKey(proofKeyThumbprint)
+        .revokeByProofKey(
+          proofKeyThumbprint,
+          sessionsToEnd === "connect" ? CLOUD_CONNECT_SUBJECT : undefined,
+        )
         .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
       return removed || revokedSessions > 0;
     }).pipe(connectTrustLock.withPermits(1));
@@ -1588,7 +1593,7 @@ export const make = Effect.gen(function* () {
     // A T3 Connect device would otherwise mint itself a new session right away.
     return yield* Option.match(yield* proofKeyOf(sessionId), {
       onNone: () => revokeSession(sessionId),
-      onSome: revokeConnectDevice,
+      onSome: (proofKeyThumbprint) => revokeConnectDevice(proofKeyThumbprint),
     });
   });
 

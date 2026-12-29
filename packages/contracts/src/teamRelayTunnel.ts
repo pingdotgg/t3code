@@ -51,6 +51,8 @@ export const TeamRelayTunnelEnvironments = Schema.Struct({
 export type TeamRelayTunnelEnvironments = typeof TeamRelayTunnelEnvironments.Type;
 
 export const TeamRelayConnectRequest = Schema.Struct({
+  /** The environment the phone means to reach, so a request signed for one is no use at another. */
+  environmentId: EnvironmentId,
   clientProofKeyThumbprint: TrimmedNonEmptyString,
 });
 export type TeamRelayConnectRequest = typeof TeamRelayConnectRequest.Type;

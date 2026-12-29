@@ -99,6 +99,8 @@ export type RevokeOtherAuthSessionsInput = typeof RevokeOtherAuthSessionsInput.T
 
 export const RevokeAuthSessionsByProofKeyInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
+  /** Only sessions of this subject; every session of the key when null. */
+  subject: Schema.NullOr(Schema.String),
   revokedAt: Schema.DateTimeUtcFromString,
 });
 export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProofKeyInput.Type;
@@ -398,11 +400,12 @@ export const make = Effect.gen(function* () {
   const revokeByProofKeyRows = SqlSchema.findAll({
     Request: RevokeAuthSessionsByProofKeyInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ proofKeyThumbprint, revokedAt }) =>
+    execute: ({ proofKeyThumbprint, subject, revokedAt }) =>
       sql`
         UPDATE auth_sessions
         SET revoked_at = ${revokedAt}
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
+          AND (${subject} IS NULL OR subject = ${subject})
           AND revoked_at IS NULL
         RETURNING session_id AS "sessionId"
       `,

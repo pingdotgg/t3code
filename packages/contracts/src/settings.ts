@@ -2864,7 +2864,14 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      // The relay says whose phones may connect, and TruSphere says who this server's person is.
+      key === "teamRelayUrl" ||
+      key === "teamRelayTruSphereUrl" ||
+      key === "teamRelayRemoteAccess"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

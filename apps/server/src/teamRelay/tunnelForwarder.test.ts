@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 
-import { makeTunnelForwarder } from "./tunnelForwarder.ts";
+import { MAX_STREAMS, makeTunnelForwarder } from "./tunnelForwarder.ts";
 import {
   decodeFrame,
   encodeFrame,
@@ -163,6 +163,37 @@ describe("tunnel forwarder", () => {
         "x-forwarded-proto": "https",
         "x-forwarded-prefix": "/tunnel/e/phone-1",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps a GET's body from being read as another request", () =>
+    Effect.gen(function* () {
+      const asked: string[] = [];
+      const { forwarder, open, until, has } = yield* setup((request, response) => {
+        asked.push(request.url!);
+        request.resume().on("end", () => response.end());
+      });
+      open(1, "/first");
+      const smuggled = Buffer.from("GET /second HTTP/1.1\r\nhost: relay.example\r\n\r\n");
+      forwarder.receive(encodeFrame(TUNNEL_FRAME.data, 1, smuggled));
+      forwarder.receive(encodeFrame(TUNNEL_FRAME.end, 1));
+      yield* until(() => has(1, TUNNEL_FRAME.end));
+      expect(asked).toEqual(["/first"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refuses more open requests than its limit, and takes one again after", () =>
+    Effect.gen(function* () {
+      const { forwarder, open, until, has } = yield* setup(() => undefined);
+      for (let id = 1; id <= MAX_STREAMS + 1; id++) open(id, "/held");
+      yield* until(() => has(MAX_STREAMS + 1, TUNNEL_FRAME.reset));
+      expect(has(MAX_STREAMS, TUNNEL_FRAME.reset)).toBe(false);
+      forwarder.receive(encodeJsonFrame(TUNNEL_FRAME.reset, 1, { reason: "" }));
+      open(MAX_STREAMS + 2, "/not valid");
+      open(MAX_STREAMS + 3, "/held");
+      forwarder.receive(encodeFrame(TUNNEL_FRAME.end, MAX_STREAMS + 3));
+      yield* until(() => has(MAX_STREAMS + 2, TUNNEL_FRAME.reset));
+      expect(has(MAX_STREAMS + 3, TUNNEL_FRAME.reset)).toBe(false);
     }).pipe(Effect.scoped),
   );
 
