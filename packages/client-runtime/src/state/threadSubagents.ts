@@ -933,7 +933,9 @@ export function deriveThreadSubagentsOverview(input: {
         startedAt,
         completedAt,
         updatedAt,
-        sortTimeMs: dateTimeMillis(active ? (startedAt ?? updatedAt) : updatedAt),
+        sortTimeMs: dateTimeMillis(
+          active ? (startedAt ?? childShell?.createdAt ?? updatedAt) : updatedAt,
+        ),
       },
       children: childNodes,
     };
