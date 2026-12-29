@@ -820,6 +820,14 @@ it("earlier requests leave out recorded ones and name each failure", async () =>
         document.head.append(script);
       }),
     ]).then(() => fetch("/twice")).then(() => void fetch("/slow"))`);
+    const timed = (count: number) =>
+      page.evaluate(`new Promise((resolve) => {
+        new PerformanceObserver((_, observer) => {
+          if (performance.getEntriesByType("resource").length < ${count}) return;
+          observer.disconnect();
+          resolve();
+        }).observe({ type: "resource", buffered: true });
+      })`);
     const recorded = { url: `${origin}/twice`, method: "GET", status: 200, failed: false };
     const read = async () =>
       (await ServerBrowserPage.earlierRequests(page, [{ ...recorded, timestamp: "" }]))?.map(
@@ -831,11 +839,14 @@ it("earlier requests leave out recorded ones and name each failure", async () =>
       [`${other}/blocked`, null, "net::ERR_FAILED"],
       [`${other}/bad.js`, 404, undefined],
     ];
+    await timed(4);
     const first = await read();
     expect(first).toHaveLength(ended.length);
     expect(first).toEqual(expect.arrayContaining(ended));
+    const slowTimed = timed(5);
     (await slow.promise)();
-    await expect.poll(read).toContainEqual([`${origin}/slow`, 200, undefined]);
+    await slowTimed;
+    expect(await read()).toContainEqual([`${origin}/slow`, 200, undefined]);
   } finally {
     await browser.close();
     server.close();

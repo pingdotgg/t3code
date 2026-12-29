@@ -211,7 +211,14 @@ const targetPoint = async (
 };
 
 const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
-const RESOURCE_TIMINGS_SCRIPT = rawAsset("preview/resourceTimings.raw.js");
+const RESOURCE_TIMINGS_SCRIPT = `[...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")].map(
+  (timing) => ({
+    url: timing.name,
+    initiator: timing.initiatorType,
+    status: timing.responseStatus,
+    endedAt: performance.timeOrigin + timing.startTime + timing.duration,
+  }),
+)`;
 
 const MASKED_VALUE = "••••••••";
 
