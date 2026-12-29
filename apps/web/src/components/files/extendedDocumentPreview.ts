@@ -31,6 +31,7 @@ import {
   joinNotebookText,
   notebookAttachedImages,
   notebookImage,
+  notebookJsonText,
   notebookRecord as record,
 } from "@t3tools/client-runtime/notebook-images";
 import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
@@ -147,6 +148,7 @@ function odfStyleMarks(
       "style:text-underline-style",
       "style:text-line-through-style",
       "style:text-position",
+      "fo:text-transform",
     ])
       found[key] ??= properties[key]?.trim();
     // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
@@ -181,6 +183,10 @@ function odfStyleMarks(
     normalStyle: found["fo:font-style"] === "normal",
     // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as in RTF.
     symbol: found.font === undefined ? undefined : /^(['"]?)symbol\1$/i.test(found.font),
+    caps:
+      found["fo:text-transform"] === undefined
+        ? undefined
+        : found["fo:text-transform"] === "uppercase",
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -214,9 +220,14 @@ async function odfHtml(
   // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
   decorations: readonly ("u" | "s")[] = [],
   symbol = false,
+  caps = false,
 ): Promise<string> {
   const decorate = (value: string) =>
-    decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
+    decorations.reduceRight(
+      (inner, mark) => `<${mark}>${inner}</${mark}>`,
+      // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
+      caps && !symbol ? `<span data-odf-caps>${value}</span>` : value,
+    );
   // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
   const slideField = !odfSlide
     ? undefined
@@ -287,7 +298,12 @@ async function odfHtml(
       archive,
       archivePath("content.xml", node.attrs["xlink:href"] ?? ""),
     );
-    return src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
+    const image = src ? `<img src="${src}" alt="${boundedMarkup(escape(imageAlt))}">` : "";
+    // Impress saves words typed on a picture as paragraphs or lists inside it; most hold one empty paragraph.
+    const words = node.children.filter((child) => child.name.startsWith("text:"));
+    if (!words.some((child) => text(child).trim())) return image;
+    const box = { ...node, name: "draw:text-box", children: words };
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps)}`;
   }
   if (
     [
@@ -372,6 +388,7 @@ async function odfHtml(
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
   const inherited = drawing ? [] : decorations;
   const childSymbol = style?.symbol ?? (!drawing && symbol);
+  const childCaps = style?.caps ?? (!drawing && caps);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -402,6 +419,7 @@ async function odfHtml(
       childScript,
       childDecorations,
       childSymbol,
+      childCaps,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -820,7 +838,12 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(trimmedPlain);
+    const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
+      trimmedPlain,
+    );
+    if (label?.[1] === "JSON") {
+      return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT) || plain;
+    }
     if (label) {
       // This source is optional; when oversized, keep the label instead of failing the preview.
       const mime = label[1] === "Markdown" ? "text/markdown" : "text/latex";
@@ -830,14 +853,20 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
     }
     return plain;
   }
+  // Oversized LaTeX is left out instead of failing the preview.
+  const latexFits = notebookText(data["text/latex"], Infinity).length <= NOTEBOOK_TEXT_LIMIT;
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      (latexFits ? data["text/latex"] : undefined) ??
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  if (text.trim()) return text;
+  if (output.output_type !== "error") {
+    return notebookJsonText(data["application/json"], NOTEBOOK_TEXT_LIMIT);
+  }
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
     .map((part) => terminalOutputPlainText(notebookText(part)))
@@ -965,6 +994,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     italic: false,
     underline: false,
     strike: false,
+    caps: false,
     script: null as "sup" | "sub" | null,
     uc: 1,
     font: 0,
@@ -1073,6 +1103,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.italic) span = `<em>${span}</em>`;
     if (state.underline) span = `<u>${span}</u>`;
     if (state.strike) span = `<s>${span}</s>`;
+    // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
+    if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1113,14 +1145,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   // OpenOffice and StarWriter star the character style of a text run: {\*\cs7 text}.
-  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|footnote)(?![A-Za-z])|cs-?\d)/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|do|footnote)(?![A-Za-z])|cs-?\d)/y;
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
-  const formFieldChoice = rtfFormFieldChoices(source);
+  const formFieldChoice = rtfFormFieldChoices(source, characterStyles);
   let shownChoice: ReturnType<typeof formFieldChoice>;
   const unicodeBody = (start: number) => {
     let depth = 0;
@@ -1190,7 +1222,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         continue;
       }
       if (next === "*") {
-        // Shape instructions are an optional destination, but a text box keeps its text there.
+        // Shape instructions, and the drawing objects used before Word 97, are optional
+        // destinations, but a text box keeps its text there.
         keptOptionalDestination.lastIndex = i;
         if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
@@ -1329,6 +1362,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (RTF_UNDERLINE_WORD.test(word!)) state.underline = arg !== 0;
       else if (word === "ulnone") state.underline = false;
       else if (word === "strike" || word === "striked") state.strike = arg !== 0;
+      else if (word === "caps") state.caps = arg !== 0;
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
@@ -1341,7 +1375,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "intbl" || word === "pard") {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
-      } else if (word === "shptxt") {
+      } else if (word === "shptxt" || word === "dptxbxtext") {
         // nestedRowEnd points into the outer lines, which stay held while the box is open.
         if (heldLines.length > state.lineStart) nestedRowEnd = -1;
         // Paragraph breaks inside the box must leave the outer paragraph pending.
@@ -1362,6 +1396,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           italic: false,
           underline: false,
           strike: false,
+          caps: false,
           script: null,
           font: defaultFont,
         };
