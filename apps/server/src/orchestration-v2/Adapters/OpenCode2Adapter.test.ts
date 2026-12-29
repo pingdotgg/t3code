@@ -4555,12 +4555,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           },
         });
         const prompts: Array<unknown> = [];
+        const instructions: Array<{ sessionID: string; key: string; value: string }> = [];
         const { thread } = yield* openResumed(
           [
             addT3,
             reply("mcp.add", null),
             ...listMcp(server, "connected"),
             ...promptSeq(),
+            execStart(),
+            ...subagentStart(SESSION, "call-mcp-subagent", CHILD, "Child", false),
+            execStart(CHILD),
+            execOk(CHILD),
+            ev("session.tool.success", {
+              ...toolOf(SESSION, "call-mcp-subagent"),
+              content: [{ type: "text", text: "Done." }],
+              metadata: { sessionID: CHILD, status: "completed" },
+              executed: true,
+            }),
             execOk(),
             addT3,
             reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
@@ -4573,7 +4584,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...req("mcp.remove", { server, "location[directory]": WORK }),
           ],
-          { onPrompt: (i) => prompts.push(i) },
+          {
+            onPrompt: (i) => prompts.push(i),
+            onInstructions: (i) =>
+              instructions.push(i as { sessionID: string; key: string; value: string }),
+          },
         );
         for (let i = 0; i < 2; i++) {
           const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
@@ -4584,6 +4599,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }
           assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
         }
+        assert.deepEqual(
+          instructions.map((entry) => entry.sessionID),
+          [SESSION, CHILD, SESSION],
+        );
+        for (const entry of instructions.slice(0, 2)) {
+          assert.include(entry.value, server);
+          assert.include(entry.value, `namespace: "${server}"`);
+        }
+        assert.notInclude(instructions[2]!.value, server);
         const ids = [
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c4",
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5",
