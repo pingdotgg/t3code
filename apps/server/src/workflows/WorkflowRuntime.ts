@@ -401,12 +401,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   });
   const told = (problem: WorkflowDefinitionProblem) =>
     problem.file === undefined ? problem.message : `${problem.file}: ${problem.message}`;
-  const report = Effect.suspend(() => {
+  const problemNow = () => {
     const problems = [...broken.values(), ...[...held.values()].flat(), ...misnamed, ...between];
-    return SubscriptionRef.update(state, (current) => ({
-      revision: current.revision + 1,
-      problem: problems.length === 0 ? null : problems.map(told).join("\n"),
-    }));
+    return problems.length === 0 ? null : problems.map(told).join("\n");
+  };
+  const report = Effect.suspend(() => {
+    const problem = problemNow();
+    return SubscriptionRef.update(state, ({ revision }) => ({ revision: revision + 1, problem }));
   });
 
   const directoryMissing = yield* Ref.make(false);
@@ -604,20 +605,27 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         }
       }
     }
+    // What is left was so before any of these changes, so it holds none of them back.
+    const standing = problems.map((entry) => entry.problem);
+    const taking = [...pending.keys()].filter((name) => !held.has(name));
+    // An engine that did not start is tried again, as the runs it tripped on may have ended.
+    const booting = taking.length > 0 || unstarted;
+    if (!booting) {
+      between = standing;
+      // Each report restarts every watcher, so a rescan that found nothing new makes none.
+      if (!changed && !renamed && problemNow() === (yield* SubscriptionRef.get(state)).problem) {
+        return true;
+      }
+    }
     if (held.size > 0) {
       yield* Effect.logWarning("Some workflow definition changes were not taken", {
         problems: [...held.values()].flat(),
       });
     }
-    // What is left was so before any of these changes, so it holds none of them back.
-    const standing = problems.map((entry) => entry.problem);
     if (standing.length > 0) {
       yield* Effect.logWarning("Workflow definitions have problems", { problems: standing });
     }
-    const taking = [...pending.keys()].filter((name) => !held.has(name));
-    // An engine that did not start is tried again, as the runs it tripped on may have ended.
-    if (taking.length === 0 && !unstarted) {
-      between = standing;
+    if (!booting) {
       yield* report;
       return true;
     }
