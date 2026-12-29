@@ -207,7 +207,6 @@ function StatusLine() {
   const size = useTextRoles()("footnote");
   const { presentation, access, state } = useEnvironmentPage();
   const { entry } = presentation;
-  const renaming = useAtomValue(renamingAtom(entry.target.environmentId)) && access.canRename;
   const focused = useIsFocused();
   const { retryAt } = state;
   const waiting = entry.enabled && !access.connected && retryAt !== null;
@@ -220,11 +219,11 @@ function StatusLine() {
       fontSize={size}
       // Fixed, since a fallback font for some letters would make the line higher.
       lineHeight={Math.round(size * 1.4)}
-      color={renaming ? theme.muted : toneColor(theme, line.tone)}
+      color={toneColor(theme, line.tone)}
       numberOfLines={1}
       ellipsizeMode="tail"
     >
-      {renaming ? m(msg("Shown on all your devices")) : line.text}
+      {line.text}
     </Text>
   );
 }

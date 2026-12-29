@@ -172,10 +172,8 @@ function NameField(props: {
 
 /** Counts down to the next try by itself, so a second passing draws only this line. */
 function StatusLine({ presentation, access, retryAt }: HeaderProps) {
-  const gt = useGT();
   const m = useMessages();
   const { entry } = presentation;
-  const renaming = useAtomValue(renamingAtom(entry.target.environmentId)) && access.canRename;
   const waiting = entry.enabled && !access.connected && retryAt !== null;
   const nowMs = useNowSecondMs(waiting);
   const line = environmentPageLine(
@@ -188,9 +186,9 @@ function StatusLine({ presentation, access, retryAt }: HeaderProps) {
     <Text
       textRole="footnote"
       numberOfLines={1}
-      className={cn("max-w-full text-center", ROW_TONE_CLASS_NAMES[renaming ? "muted" : line.tone])}
+      className={cn("max-w-full text-center", ROW_TONE_CLASS_NAMES[line.tone])}
     >
-      {renaming ? gt`Shown on all your devices` : line.text}
+      {line.text}
     </Text>
   );
 }
