@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
+import { createThreadLinksAtom } from "@t3tools/client-runtime/state/thread-links";
 
 import { appAtomRegistry } from "./atom-registry";
 import type { EnvironmentThreadOutline } from "@t3tools/client-runtime/state/models";
@@ -15,7 +16,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
-  hasThreadLinks,
   threadLinkCandidates,
   threadLinkRefs,
   type ThreadLink,
@@ -25,8 +25,10 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react-native";
+import { useMemo } from "react";
 
 import { orchestrationEnvironment } from "./orchestration";
+import { useLinkedEnvironments } from "./peerLinks";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
@@ -201,23 +203,23 @@ export function useSideChats(ref: ScopedThreadRef | null) {
   return useAtomValue(ref === null ? EMPTY_SIDE_CHATS : environmentThreadShells.sideChatsAtom(ref));
 }
 
-const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-
-/** `linked` names the machines `environmentId` links to, whose threads open read-only. */
-export function useLiveThreadLinkLabels(
-  markdown: string,
-  environmentId: EnvironmentId,
-  linked = NO_LINKED_ENVIRONMENTS,
-): string {
+export function useLiveThreadLinkLabels(markdown: string, environmentId: EnvironmentId): string {
   const resolve = useMessages();
   const gt = useGT();
+  const parsed = useAtomValue(useMemo(() => createThreadLinksAtom(markdown), [markdown]));
+  const refs = parsed ? threadLinkRefs(parsed, environmentId) : [];
+  const linked = useLinkedEnvironments(
+    refs.length ? environmentId : null,
+    refs.map((ref) => ref.environmentId),
+  );
   const titles = useAtomValue(
-    hasThreadLinks(markdown)
-      ? threadLinkTitlesAtom(JSON.stringify(threadLinkRefs(markdown, environmentId).map(threadKey)))
+    refs.length
+      ? threadLinkTitlesAtom(JSON.stringify(refs.map(threadKey)))
       : EMPTY_THREAD_LINK_TITLES_ATOM,
   );
+  if (!parsed) return markdown;
   return relabelThreadLinks(
-    markdown,
+    parsed,
     environmentId,
     (ref, label) => {
       const title = titles.get(threadKey(ref));
