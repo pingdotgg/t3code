@@ -1697,7 +1697,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getRunCount: () => Effect.succeed(1),
         listActiveThreadPage: () =>
           Effect.succeed({ threads: [...threads.values()], total: threads.size }),
-        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([...threads.values()])),
+        readShellSnapshot: () =>
+          Effect.succeed(Effect.succeed(makeShellSnapshot([...threads.values()]))),
         sendToThread: (input) => {
           sends.push(input.threadId);
           return Effect.succeed(makeSendResult(input, RunId.make("run-follow-up")));

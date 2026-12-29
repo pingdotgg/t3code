@@ -45,6 +45,7 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -921,6 +922,78 @@ describe("sidebar thread click", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
     );
+  });
+});
+
+describe("sidebar rename", () => {
+  it("keeps the row while it is renamed, and ends the rename when the row leaves", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const idle = threadShell(proj.id, 0);
+    const other = threadShell(proj.id, 1);
+    const running: EnvironmentThreadShell = {
+      ...idle,
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-active"),
+        providerInstanceId: idle.providerInstanceId,
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-01-01T00:05:00.000Z",
+      },
+    };
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const show = (...threads: EnvironmentThreadShell[]) => {
+      vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+      return (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      );
+    };
+    await using screen = await render(show(idle, other));
+    const row = (thread: EnvironmentThreadShell) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="local:${thread.id}"]`);
+    const title = screen.getByRole("textbox", { name: "Thread title" });
+    const rename = async (thread: EnvironmentThreadShell) => {
+      await vi.waitFor(() => expect(row(thread)).not.toBeNull());
+      await act(() => row(thread)!.focus());
+      await userEvent.keyboard("{F2}");
+      await expect.element(title).toHaveFocus();
+    };
+
+    await rename(idle);
+    await userEvent.keyboard("New");
+    await screen.rerender(show(running, other));
+    await userEvent.keyboard("er");
+    await expect.element(title).toHaveValue("Newer");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(row(idle)).toBeNull());
+
+    await rename(other);
+    await screen.rerender(show(running, { ...other, archivedAt: "2026-01-02T00:00:00.000Z" }));
+    await vi.waitFor(() => expect(row(other)).toBeNull());
+    await screen.rerender(show(running, other));
+    await vi.waitFor(() => expect(row(other)).not.toBeNull());
+    expect(title.query()).toBeNull();
   });
 });
 

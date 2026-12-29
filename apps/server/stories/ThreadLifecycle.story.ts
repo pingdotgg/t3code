@@ -514,4 +514,84 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66252] archiving a thread with a running turn stops it as Stop does and leaves no active turn on unarchive",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-running-turn" });
+      const t1 = Thread.ref("archive-running-turn");
+      return story(
+        Story.runningTurn(t1, "keep working"),
+        Story.when(Thread.archive(t1)),
+        // Stop's interrupt mode: a detach's plain interrupt leaves a provider's background work running.
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(t1, ["interrupted"]),
+        Story.when(Thread.unarchive(t1)),
+        Story.shell(t1, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a thread while its turn is starting never starts the provider turn",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-starting-turn" });
+      const parent = Thread.ref("archive-starting-parent");
+      const fork = Thread.ref("archive-starting-fork");
+      return story(
+        Story.runningTurn(parent, "seed thread"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, fork)),
+        Story.when(Thread.send(fork, "start on fork")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+
+        // The fork's run is still starting: startTurn has not been called.
+        Story.when(Thread.archive(fork)),
+        Story.runs(fork, ["interrupted"]),
+        Story.when(Thread.unarchive(fork)),
+        Story.shell(fork, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a restarting turn that holds a delegated result leaves it interrupted",
+    () => {
+      const story = Story.make({
+        name: "lifecycle-archive-restarting-cohort",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              turns: { supportsActiveSteering: false, supportsSteeringByInterruptRestart: true },
+            },
+          },
+        },
+      });
+      const parent = Thread.ref("archive-restarting-parent");
+      const child = Thread.ref("archive-restarting-child");
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // The steer puts the run back to starting while its old turn is being interrupted.
+        Story.when(Thread.steer(parent, "redirect")),
+        Story.when(Thread.archive(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(parent, ["interrupted", "cancelled"]),
+        Story.when(Thread.unarchive(parent)),
+        Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
 });
