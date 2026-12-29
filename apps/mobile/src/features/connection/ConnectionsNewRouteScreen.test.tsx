@@ -193,23 +193,24 @@ it("splits a pasted pairing link and preserves the code during address edits", (
 it("prefills Address and Code from a pairing link in release builds without connecting until confirmed", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
+  let resolveConnect:
+    | ((outcome: { readonly ok: boolean; readonly error: string | null }) => void)
+    | undefined;
   harness.connectPress.mockReset();
-  harness.connectPress.mockResolvedValue({ ok: true, error: null });
+  harness.connectPress.mockImplementation(
+    () =>
+      new Promise<{ readonly ok: boolean; readonly error: string | null }>((resolve) => {
+        resolveConnect = resolve;
+      }),
+  );
+  harness.leaveSettingsPage.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
 
   try {
+    const pairingUrl = "https://host.example.ts.net/pair#token=secret-code";
     act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{
-            params: {
-              pairingUrl: "https://host.example.ts.net/pair#token=secret-code",
-              mode: "direct",
-            },
-          }}
-        />,
-      ),
+      root.render(<ConnectionsNewRouteScreen route={{ params: { pairingUrl, mode: "direct" } }} />),
     );
     const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
     const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
@@ -220,13 +221,50 @@ it("prefills Address and Code from a pairing link in release builds without conn
     expect(submit.disabled).toBe(false);
     expect(harness.connectPress).not.toHaveBeenCalled();
 
-    await act(async () => {
+    // Editing the form while idle and re-delivering the same link refills the original values.
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        code,
+        "edited-code",
+      );
+      code.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(code.value).toBe("edited-code");
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl, mode: "direct", linkNonce: 1 } }}
+        />,
+      ),
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
+      "secret-code",
+    );
+
+    // A repeated delivery of the same link during an in-flight submit must not hide its outcome.
+    act(() => {
       submit.click();
     });
+    expect(submit.disabled).toBe(true);
     expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
       "https://host.example.ts.net/#token=secret-code",
       undefined,
     );
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl, mode: "direct", linkNonce: 2 } }}
+        />,
+      ),
+    );
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      resolveConnect?.({ ok: true, error: null });
+    });
+    expect(harness.leaveSettingsPage).toHaveBeenCalledTimes(1);
 
     // Repeated query keys arrive as arrays from React Navigation and must not throw.
     act(() =>
@@ -300,7 +338,7 @@ it("keeps the QR scanner paused when a pairing link opens or refills the form un
         <ConnectionsNewRouteScreen
           route={{
             params: {
-              pairingUrl: "https://second.example.ts.net/pair#token=second-code",
+              pairingUrl: "https://first.example.ts.net/pair#token=first-code",
               mode: "direct",
               linkNonce: 2,
             },
@@ -310,10 +348,10 @@ it("keeps the QR scanner paused when a pairing link opens or refills the form un
     );
     expect(container.querySelector('[data-testid="camera-view"]')).toBeNull();
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
-      "https://second.example.ts.net",
+      "https://first.example.ts.net",
     );
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
-      "second-code",
+      "first-code",
     );
   } finally {
     harness.cameraPermission = null;

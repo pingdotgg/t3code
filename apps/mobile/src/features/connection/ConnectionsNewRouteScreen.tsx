@@ -56,15 +56,17 @@ export function ConnectionsNewRouteScreen({
   // Silent auto-connect remains dev/probe-only in `startDevAutoConnect`.
   // Repeated query keys arrive as arrays from React Navigation, so guard string/number types.
   const routePairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
-  const linkNonce = typeof params.linkNonce === "number" ? params.linkNonce : "";
+  const linkNonce = typeof params.linkNonce === "number" ? params.linkNonce : 0;
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
   const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
-  // A new prefill link replaces whatever the form held.
+  // A different link target remounts the form cleanly; repeated deliveries of the same link
+  // refill inside `PairingForm` without interrupting an in-flight submit.
   return (
     <Form
-      key={`${routePairingUrl}:${linkNonce}:${linked?.environmentId ?? ""}`}
+      key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
       routePairingUrl={routePairingUrl}
+      linkNonce={linkNonce}
       routeFor={params.routeFor ?? linked?.environmentId}
       linked={linked}
     />
@@ -73,6 +75,7 @@ export function ConnectionsNewRouteScreen({
 
 type PairingFormProps = {
   readonly routePairingUrl: string;
+  readonly linkNonce: number;
   readonly routeFor: EnvironmentId | undefined;
   readonly linked: { readonly label: string; readonly host: string | null } | null;
 };
@@ -89,6 +92,7 @@ function CloudPairingForm(props: PairingFormProps) {
 
 function PairingForm({
   routePairingUrl,
+  linkNonce,
   routeFor,
   linked,
   account,
@@ -99,6 +103,7 @@ function PairingForm({
     useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
@@ -130,6 +135,17 @@ function PairingForm({
   // Wait for a tap when sign-in comes first or a link already filled the form, and park the camera
   // after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst || routePairingUrl !== "");
+  if (linkNonce !== appliedLinkNonce) {
+    setAppliedLinkNonce(linkNonce);
+    if (!isSubmitting) {
+      const nextPairing = parsePairingUrl(routePairingUrl || connectionPairingUrl);
+      setHostInput(linked?.host ?? nextPairing.host);
+      setCodeInput(nextPairing.code);
+      setSubmitError(null);
+      setOwnAttempt(false);
+      setScannerPaused(signInFirst || routePairingUrl !== "");
+    }
+  }
   const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
 
   const headerIconColor = useUniwindTheme()["--color-icon"];

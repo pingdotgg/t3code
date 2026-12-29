@@ -44,13 +44,14 @@ function firstError(cause: Cause.Cause<unknown>): string {
 
 export function AddEnvironmentScreen() {
   // A pairing link (`t3code://pair?pairingUrl=…` or `t3nitro://connections/new?pairingUrl=…`)
-  // fills the form; it never connects. Keying on the link delivery remounts the form cleanly so
-  // repeated deliveries refill after edits and an in-flight submit cannot affect a newer link.
+  // fills the form; it never connects. Keying on the link target remounts the form cleanly so an
+  // in-flight submit cannot affect a different link, while repeated deliveries of the same link
+  // refill inside `AddEnvironmentForm` without interrupting an in-flight submit.
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const linkedPairingUrl = params?.pairingUrl?.trim() ?? "";
   return (
     <AddEnvironmentForm
-      key={`${linkedPairingUrl}:${params?.linkNonce ?? 0}:${params?.routeFor ?? ""}`}
+      key={`${linkedPairingUrl}:${params?.routeFor ?? ""}`}
       params={params}
       linkedPairingUrl={linkedPairingUrl}
     />
@@ -74,6 +75,8 @@ function AddEnvironmentForm({
       mountedRef.current = false;
     };
   }, []);
+  const linkNonce = params?.linkNonce ?? 0;
+  const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -96,6 +99,15 @@ function AddEnvironmentForm({
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
+
+  if (linkNonce !== appliedLinkNonce) {
+    setAppliedLinkNonce(linkNonce);
+    if (!connecting) {
+      fill(parsePairingUrl(linkedPairingUrl));
+      setError(null);
+      setScannerPaused(signInFirst || linkedPairingUrl !== "");
+    }
+  }
 
   // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:
   // refilling remounts the fields, which would end typing mid-link.
