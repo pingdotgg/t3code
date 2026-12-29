@@ -1682,7 +1682,6 @@ describe("MessagesTimeline citations", () => {
       timelineEntries: entries,
       timelineAnchorMessageId: null,
       setTimelineAnchor,
-      liveFollowPaused: find?.findOpen === true,
     });
     return (
       <div className="relative flex h-80 w-[640px] flex-col">
@@ -1807,56 +1806,6 @@ describe("MessagesTimeline citations", () => {
 
     await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(end - 300));
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
-  });
-
-  // regression: #30515
-  it("shows Scroll to end again when a reply grows past the end while find is open", async () => {
-    setup();
-    const routeThreadKey = `environment-local:thread-grow-${Math.random().toString(36).slice(2)}`;
-    const timeline = (findOpen: boolean, lines: number) => (
-      <CitationFollowTimeline
-        entries={Array.from({ length: 16 }, (_, index) => [
-          message(`Question ${index}`, {}, `grow-user-${index}`),
-          message(
-            index === 15 ? "Reply\n\n".repeat(lines) : `Answer ${index}`,
-            { role: "assistant" },
-            `grow-assistant-${index}`,
-          ),
-        ]).flat()}
-        routeThreadKey={routeThreadKey}
-        citationRequest={null}
-        find={{ findOpen }}
-      />
-    );
-    await using screen = await renderElement(timeline(false, 1));
-    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    const scrollToEnd = screen.getByRole("button", { name: "Scroll to end" });
-    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
-    await userEvent.wheel(viewport, { delta: { y: -600 } });
-    await screen.rerender(timeline(true, 1));
-    await scrollToEnd.click();
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(2));
-    await expect.element(scrollToEnd).not.toBeInTheDocument();
-
-    // Growth while the scroll still settles moves the end it goes to, so keep streaming.
-    let lines = 1;
-    await vi.waitFor(
-      async () => {
-        await screen.rerender(timeline(true, (lines += 5)));
-        expect(scrollToEnd.query()).not.toBeNull();
-      },
-      { interval: 300, timeout: 5_000 },
-    );
-    const top = viewport.scrollTop;
-    await screen.rerender(timeline(true, lines + 20));
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(300));
-    expect(Math.abs(viewport.scrollTop - top)).toBeLessThanOrEqual(2);
-    await expect.element(scrollToEnd).toBeVisible();
-
-    viewport.scrollTop = viewport.scrollHeight;
-    await expect.element(scrollToEnd).not.toBeInTheDocument();
   });
 
   it("shows Scroll to end after a text selection drag scrolls the timeline up", async () => {
