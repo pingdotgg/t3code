@@ -13,6 +13,12 @@ export interface LinkDraft {
   readonly choice: string | null;
   readonly address: string;
   readonly access: AuthMcpClientAccess;
+  /** The link being renewed, for a machine this app doesn't know. */
+  readonly renews?: {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly urls: ReadonlyArray<string>;
+  };
 }
 
 export const EMPTY_LINK_DRAFT: LinkDraft = {
@@ -40,23 +46,25 @@ export function linkFormTarget<Machine extends LinkableMachine>(
 }
 
 /**
- * The link to make, or null while something is missing. A typed address links alone: only this
- * app's own addresses for a machine name the machine that must answer there.
+ * The link to make, or null while something is missing. A typed address links alone: only known
+ * addresses, this app's own or those of a link being renewed, name the machine that must answer.
  */
 export function linkFormInput(
   { machine, needsAddress }: Pick<ReturnType<typeof linkFormTarget>, "machine" | "needsAddress">,
-  draft: Pick<LinkDraft, "address" | "access">,
+  draft: Pick<LinkDraft, "address" | "access" | "renews">,
   pairingCode: string,
 ): PeerLinkCreateInput | null {
-  const [url, ...alternateUrls] =
-    machine !== null && !needsAddress ? machine.urls : [draft.address.trim()];
+  const address = draft.address.trim();
+  const renews = machine === null && draft.renews?.urls[0] === address ? draft.renews : null;
+  const known = machine !== null && !needsAddress ? machine : renews;
+  const [url, ...alternateUrls] = known?.urls ?? [address];
   if (!url || pairingCode.trim() === "") return null;
   return {
     url,
     ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-    ...(machine !== null && !needsAddress
-      ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
-      : {}),
+    ...(known === null
+      ? {}
+      : { expectedEnvironmentId: known.environmentId, expectedLabel: known.label }),
     pairingCode: pairingCode.trim(),
     access: draft.access,
   };
@@ -106,6 +114,7 @@ export function linkableMachineStatus(
 export function renewLinkDraft(
   link: {
     readonly environmentId: EnvironmentId;
+    readonly label: string;
     readonly urls: ReadonlyArray<string>;
     readonly access: AuthMcpClientAccess;
   },
@@ -113,5 +122,10 @@ export function renewLinkDraft(
 ): LinkDraft {
   return known
     ? { choice: link.environmentId, address: "", access: link.access }
-    : { choice: ANOTHER_ADDRESS, address: link.urls[0] ?? "", access: link.access };
+    : {
+        choice: ANOTHER_ADDRESS,
+        address: link.urls[0] ?? "",
+        access: link.access,
+        renews: { environmentId: link.environmentId, label: link.label, urls: link.urls },
+      };
 }

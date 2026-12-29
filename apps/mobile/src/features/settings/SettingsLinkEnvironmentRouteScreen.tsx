@@ -269,7 +269,8 @@ export function SettingsLinkEnvironmentRouteScreen({
               value={pairingCode}
               onChangeText={(code) => {
                 setPasted({ key: target.key, code });
-                setError(null);
+                // Machines found meanwhile must not take the form away from this one.
+                update({ choice: selected });
               }}
               placeholder={gt`Paste the code`}
               disabled={busy}
