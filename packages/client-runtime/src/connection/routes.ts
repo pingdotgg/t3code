@@ -538,6 +538,14 @@ export const typedAddressRoute = (entry: ConnectionCatalogEntry): ConnectionRout
     (route) => route.target._tag === "BearerConnectionTarget" && !isLearned(route),
   );
 
+/** Whether a route's address can be changed here. T3 Connect keeps the ones it knows current. */
+export function canEditRouteAddress(entry: ConnectionCatalogEntry, routeId: string): boolean {
+  const typed = typedAddressRoute(entry);
+  return (
+    typed !== undefined && !hasRelayRoute(entry) && connectionRouteId(typed.target) === routeId
+  );
+}
+
 export function isRelayLearnedRoute(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
   return (
