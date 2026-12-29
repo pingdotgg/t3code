@@ -8,6 +8,9 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
@@ -30,8 +33,32 @@ const writeLogin = Effect.gen(function* () {
   );
   const accountConfigPath = path.join(directory, ".claude.json");
   yield* fs.writeFileString(accountConfigPath, '{"oauthAccount":{"organizationUuid":"org-1"}}');
-  return { configDir: directory, accountConfigPath };
+  return {
+    login: { configDir: directory, keychainService: "Claude Code-credentials" },
+    accountConfigPath,
+  };
 });
+
+const keychain = (stored: string, onArgs: (args: ReadonlyArray<unknown>) => void) =>
+  ChildProcessSpawner.make((command) => {
+    if (command._tag === "StandardCommand") onArgs(command.args);
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(stored)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    );
+  });
 
 const respond = (status: number, body: unknown) =>
   HttpClient.make((request) =>
@@ -77,7 +104,7 @@ describe("claudeResetCreditsToContract", () => {
 effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
   it.effect("reads the grants with the CLI's request", () =>
     Effect.gen(function* () {
-      const { configDir } = yield* writeLogin;
+      const { login } = yield* writeLogin;
       const client = HttpClient.make((request) => {
         expect(request.method).toBe("GET");
         expect(request.url).toBe("https://api.anthropic.com/api/oauth/usage");
@@ -94,11 +121,46 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(login, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
       expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+    }),
+  );
+
+  it.effect("reads the macOS login from Claude Code's Keychain item", () =>
+    Effect.gen(function* () {
+      const { login } = yield* writeLogin;
+      const keychainService = ClaudeResetCredits.claudeKeychainService("/Users/me/.claude-work");
+      expect(keychainService).toBe("Claude Code-credentials-1e91dd84");
+      let args: ReadonlyArray<unknown> = [];
+      const client = HttpClient.make((request) => {
+        expect(request.headers.authorization).toBe("Bearer keychain-token");
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
+            }),
+          ),
+        );
+      });
+      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(
+        { ...login, keychainService },
+        "2.1.0",
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          keychain('{"claudeAiOauth":{"accessToken":"keychain-token"}}\n', (next) => {
+            args = next;
+          }),
+        ),
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      expect(args).toEqual(["find-generic-password", "-w", "-s", keychainService]);
+      expect(credits).toMatchObject({ nextCreditId: "grant_a" });
     }),
   );
 });

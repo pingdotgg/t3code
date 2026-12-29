@@ -30,6 +30,7 @@ import {
   type IdleCompactionMode,
   type SidebarProjectGroupingMode,
   type DiffLayout,
+  ResetCreditReminder,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
 } from "@t3tools/contracts/settings";
@@ -155,6 +156,14 @@ const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string
   turn: msg("Text appears once the agent finishes its turn."),
   paragraph: msg("Each paragraph or code block appears as soon as it is complete."),
 };
+
+const RESET_CREDIT_REMINDER_LABELS: Record<ResetCreditReminder, string> = {
+  off: msg("Off"),
+  "1h": msg("1 hour before"),
+  "6h": msg("6 hours before"),
+  "24h": msg("24 hours before"),
+};
+const isResetCreditReminder = Schema.is(ResetCreditReminder);
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
   updated_at: msg("Last user message"),
@@ -561,6 +570,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
+    ...(settings.resetCreditReminder !== DEFAULT_UNIFIED_SETTINGS.resetCreditReminder
+      ? [gt`Reset credit reminders`]
+      : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
@@ -766,6 +778,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+      resetCreditReminder: DEFAULT_UNIFIED_SETTINGS.resetCreditReminder,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
@@ -2148,6 +2161,7 @@ export function ThreadsSettingsPanel() {
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
+  const mixedResetCreditReminder = useScopedSettingsMixed(["resetCreditReminder"]);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
     (environment?.serverConfig
@@ -2300,6 +2314,39 @@ export function ThreadsSettingsPanel() {
               }
               aria-label={gt`Snooze until limits reset`}
             />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("reset-credit-reminder")}
+          description={gt`Warn you before a banked reset credit expires.`}
+          settingKeys={["resetCreditReminder"]}
+          control={
+            <Select
+              value={mixedResetCreditReminder ? null : settings.resetCreditReminder}
+              onValueChange={(value) => {
+                if (isResetCreditReminder(value)) updateSettings({ resetCreditReminder: value });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label={gt`Reset credit reminders`}
+              >
+                <SelectValue>
+                  {(value: ResetCreditReminder | null) =>
+                    value === null ? gt`Mixed` : messages(RESET_CREDIT_REMINDER_LABELS[value])
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {ResetCreditReminder.literals.map((value) => (
+                  <SelectItem hideIndicator key={value} value={value}>
+                    {messages(RESET_CREDIT_REMINDER_LABELS[value])}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
         />
       </SettingsSection>

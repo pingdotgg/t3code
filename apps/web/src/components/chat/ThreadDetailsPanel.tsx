@@ -343,13 +343,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.tasks && props.taskList ? (
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
             ) : null,
-          usage: visible.usage ? (
+          // A reset credit about to expire shows even with Usage limits hidden, so it is never missed.
+          usage: (
             <ThreadDetailsUsage
               {...props.usage}
               environmentId={props.environmentId}
               cwd={props.gitCwd}
+              resetCreditOnly={!visible.usage}
             />
-          ) : null,
+          ),
           context:
             visible.context && props.usage.contextWindow ? (
               <ThreadDetailsContext usage={props.usage.contextWindow} />

@@ -46,3 +46,8 @@ export const loadRecentThreadShortcuts = () =>
 export const saveRecentThreadShortcuts = (
   threads: ReadonlyArray<MobileStorage.RecentThreadShortcut>,
 ) => runStorage((storage) => storage.saveRecentThreadShortcuts(threads));
+
+export const loadResetCreditReminders = () =>
+  runStorage((storage) => storage.loadResetCreditReminders);
+export const saveResetCreditReminders = (reminders: Readonly<Record<string, number>>) =>
+  runStorage((storage) => storage.saveResetCreditReminders(reminders));

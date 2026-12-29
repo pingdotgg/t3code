@@ -4,6 +4,8 @@ import type {
   ServerProviderResetCredits,
 } from "@t3tools/contracts/providerUsageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest for a Keychain item name.
+import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +15,8 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -193,12 +197,44 @@ const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends S
   );
 });
 
+/** Claude Code's Keychain item name: a custom config dir appends a hash of its path. */
+export const claudeKeychainService = (customConfigDir: string | undefined) =>
+  customConfigDir === undefined
+    ? "Claude Code-credentials"
+    : `Claude Code-credentials-${NodeCrypto.createHash("sha256").update(customConfigDir.normalize("NFC")).digest("hex").slice(0, 8)}`;
+
+export interface ClaudeLogin {
+  readonly configDir: string;
+  readonly keychainService: string;
+}
+
+const decodeCredentials = Schema.decodeEffect(Schema.fromJsonString(Credentials));
+
+// macOS keeps the login in the Keychain; Claude Code falls back to the file when it cannot.
 const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function* (
-  configDir: string,
+  login: ClaudeLogin,
 ) {
-  if ((yield* HostProcess.Platform) === "darwin") return undefined;
+  if ((yield* HostProcess.Platform) === "darwin") {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const token = yield* spawner
+      .string(
+        ChildProcess.make("security", ["find-generic-password", "-w", "-s", login.keychainService]),
+      )
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.flatMap((stored) =>
+          stored.trim()
+            ? decodeCredentials(stored.trim()).pipe(
+                Effect.map((credentials) => credentials.claudeAiOauth?.accessToken?.trim()),
+              )
+            : Effect.undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+    if (token) return token;
+  }
   const path = yield* Path.Path;
-  const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
+  const credentials = yield* readJson(Credentials, path.join(login.configDir, ".credentials.json"));
   return credentials.claudeAiOauth?.accessToken?.trim() || undefined;
 });
 
@@ -210,8 +246,8 @@ const withClaudeHeaders = (token: string, version: string) =>
   });
 
 export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
-    const token = yield* readAccessToken(configDir);
+  function* (login: ClaudeLogin, version: string) {
+    const token = yield* readAccessToken(login);
     if (!token) return undefined;
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
@@ -260,7 +296,7 @@ const CLAIM_OUTCOMES = {
 
 /** requestId is the claim's idempotency key. */
 export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(function* (input: {
-  readonly configDir: string;
+  readonly login: ClaudeLogin;
   readonly accountConfigPath: string;
   readonly version: string;
   readonly grantId: string;
@@ -269,7 +305,7 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   if (!GRANT_ID.test(input.grantId) || !REQUEST_ID.test(input.requestId)) {
     return yield* new ClaudeResetCreditError({ reason: "malformedCredit" });
   }
-  const token = yield* readAccessToken(input.configDir).pipe(
+  const token = yield* readAccessToken(input.login).pipe(
     Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "loginUnreadable", cause })),
   );
   const config = yield* readJson(Config, input.accountConfigPath).pipe(

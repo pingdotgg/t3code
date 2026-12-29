@@ -554,6 +554,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "reset-credit-reminder",
+    title: msg("Reset credit reminders"),
+    to: "/settings/threads",
+    searchTerms: [
+      msg("free reset credit expire expiring warn warning notify notification reminder"),
+    ],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",

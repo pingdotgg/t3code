@@ -253,6 +253,8 @@ const layerPersistenceTest = Layer.merge(
       }),
       loadRecentThreadShortcuts: unexpectedStorage(),
       saveRecentThreadShortcuts: unexpectedStorage,
+      loadResetCreditReminders: unexpectedStorage(),
+      saveResetCreditReminders: unexpectedStorage,
     }),
   ),
   Layer.succeed(

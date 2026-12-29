@@ -15,6 +15,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
   type ProjectScopedServerSettingKey,
+  type ResetCreditReminder,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -148,6 +149,25 @@ const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
     value: "paragraph",
     title: msg("Finished paragraphs"),
     description: msg("Show each paragraph or code block as it completes."),
+  },
+];
+
+const RESET_CREDIT_REMINDER_CHOICES: ReadonlyArray<Choice<ResetCreditReminder>> = [
+  { value: "off", title: msg("Off"), description: msg("No reminders.") },
+  {
+    value: "1h",
+    title: msg("1 hour before"),
+    description: msg("Notify 1 hour before it expires."),
+  },
+  {
+    value: "6h",
+    title: msg("6 hours before"),
+    description: msg("Notify 6 hours before it expires."),
+  },
+  {
+    value: "24h",
+    title: msg("24 hours before"),
+    description: msg("Notify 24 hours before it expires."),
   },
 ];
 
@@ -761,6 +781,13 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             ) : null}
+            {!projectSelected && autoSettleRef !== null
+              ? choices(
+                  "resetCreditReminder",
+                  m(msg("Reset credit reminders")),
+                  RESET_CREDIT_REMINDER_CHOICES,
+                )
+              : null}
             {autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Auto-settle"))}>
                 <ToggleRow

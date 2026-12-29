@@ -31,6 +31,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { expiringResetCredit, resetCreditReminderText } from "@t3tools/client-runtime/state/usage";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -52,6 +53,7 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  threadResetCredits,
 } from "./ThreadDetailsUsage.logic";
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
@@ -92,9 +94,12 @@ export function ThreadDetailsUsage({
   model,
   sources,
   cwd,
+  resetCreditOnly = false,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
+  /** Shows only an expiring reset credit, for when the user has hidden Usage limits. */
+  readonly resetCreditOnly?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -108,8 +113,14 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-
+  const reminder = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+  )?.resetCreditReminder;
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const expiring =
+    reminder && provider
+      ? expiringResetCredit(threadResetCredits(resolved, provider), reminder, now)
+      : null;
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =
@@ -155,6 +166,30 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
+  const resetCreditRow = expiring ? (
+    <UsageRow
+      label={gt`Reset credit`}
+      fill={null}
+      tone="warning"
+      value={gt`Expires in ${{ expires: formatDuration(expiring.expiresAt - now, m) }}`}
+      tooltip={resetCreditReminderText(expiring, now, m).body}
+      opensUsage
+    />
+  ) : null;
+  if (resetCreditOnly) {
+    return resetCreditRow ? (
+      <ThreadDetailsSection
+        headingId="thread-details-reset-credit-heading"
+        title={gt`Reset credit`}
+        showHeading={false}
+        data-thread-details-compact-rows
+      >
+        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 gap-y-1 text-xs">
+          {resetCreditRow}
+        </div>
+      </ThreadDetailsSection>
+    ) : null;
+  }
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -292,6 +327,7 @@ export function ThreadDetailsUsage({
             </Collapsible>
           );
         })}
+        {resetCreditRow}
       </div>
     </ThreadDetailsSection>
   );

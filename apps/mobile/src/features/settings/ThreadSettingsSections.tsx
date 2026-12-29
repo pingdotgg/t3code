@@ -1,10 +1,15 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, msg, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  type ServerSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+  ResetCreditReminder,
+} from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -21,6 +26,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
@@ -30,6 +36,14 @@ import {
   resolveMobileSettingsTargets,
   uniformMobileSetting,
 } from "./settings-scoped-server";
+
+const RESET_CREDIT_REMINDER_LABELS: Record<ResetCreditReminder, string> = {
+  off: msg("Off"),
+  "1h": msg("1 hour before"),
+  "6h": msg("6 hours before"),
+  "24h": msg("24 hours before"),
+};
+const isResetCreditReminder = Schema.is(ResetCreditReminder);
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -174,6 +188,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      resetCreditReminder?: ResetCreditReminder;
     },
   ) => props.write(patch);
 
@@ -215,6 +230,35 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
+          />
+        </SettingsSection>
+      ) : null}
+      {!projectSelected ? (
+        <SettingsSection
+          title={gt`Reset credits`}
+          footer={gt`A banked reset credit refills a usage limit early. Get a reminder before one expires unused.`}
+        >
+          <SettingsSelectRow
+            label={gt`Remind before expiry`}
+            value={(() => {
+              const value = uniformMobileSetting(displayTargets, "resetCreditReminder");
+              return value === null ? gt`Mixed` : m(RESET_CREDIT_REMINDER_LABELS[value]);
+            })()}
+            actions={
+              disabledFor("resetCreditReminder")
+                ? []
+                : ResetCreditReminder.literals.map((value) => ({
+                    id: value,
+                    title: m(RESET_CREDIT_REMINDER_LABELS[value]),
+                    state:
+                      uniformMobileSetting(displayTargets, "resetCreditReminder") === value
+                        ? ("on" as const)
+                        : ("off" as const),
+                  }))
+            }
+            onSelect={(id) => {
+              if (isResetCreditReminder(id)) writeToAll({ resetCreditReminder: id });
+            }}
           />
         </SettingsSection>
       ) : null}

@@ -1455,6 +1455,13 @@
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Dotknij +, aby dodać jedno.",
   "30744965b7824336": "Wyłączone",
+  "f2c37efc7a7c2d6e": "Bez przypomnień.",
+  "877df9360b476fc7": "1 godzinę wcześniej",
+  "79df479628891020": "Powiadom 1 godzinę przed wygaśnięciem.",
+  "a79cfa3866c3655c": "6 godzin wcześniej",
+  "14ec48be05937383": "Powiadom 6 godzin przed wygaśnięciem.",
+  "127d1723eaac8693": "24 godziny wcześniej",
+  "2a4b8eac57d90d07": "Powiadom 24 godziny przed wygaśnięciem.",
   "a0027242afc82925": "Agenci nie wysyłają feedbacku zespołowi T3.",
   "67b629d0f2dcabdb": "Gdy zapytam",
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
@@ -1810,6 +1817,7 @@
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki, gdy ich limity użycia się resetują. Możesz anulować automatyczne wznawianie w każdym wątku.",
   "f969738f6417c716": "Uśpij do resetu limitów",
   "a2311e0445c5d648": "Usypiaj wątki do czasu resetu ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
+  "3ed39ed4453712e0": "Przypomnienia o kredytach resetu",
   "c3f360650bc87130": "Automatyczne dokańczanie",
   "b30df6c651944a20": "Automatycznie dokańczaj scalone wątki",
   "2cbe9321e5d8acd4": "Automatycznie dokańczaj nieaktywne wątki",
@@ -4607,6 +4615,19 @@
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy uległa zmianie. Spróbuj wczytać ją ponownie.",
   "97041f24cb34b781": "Nie udało się użyć kredytu resetu.",
+  "d696d6746c665f95": "Kredyt resetu wkrótce wygaśnie",
+  "6989546f9cf247b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Twój kredyt resetu ", ["name"], " wygasa za ", ["expires"], ". Wykorzystaj go, gdy następnym razem osiągniesz limit."],
+        "few": ["Masz ", ["count"], " kredyty resetu ", ["name"], ". Następny wygasa za ", ["expires"], "."],
+        "many": ["Masz ", ["count"], " kredytów resetu ", ["name"], ". Następny wygasa za ", ["expires"], "."],
+        "other": ["Masz ", ["count"], " kredytów resetu ", ["name"], ". Następny wygasa za ", ["expires"], "."]
+      }
+    ]
+  ],
   "581c0a331106a4b4": "Nie udało się sprawdzić dostępu tego połączenia do diagnostyki i użycia.",
   "89e943b7b71b1bef": "To połączenie nie ma dostępu do diagnostyki i użycia.",
   "9f57a1daf0a75a15": "Historia sesji i dane logowania",
@@ -7202,6 +7223,8 @@
   "1c86fec6cd534e04": ["Przesuń ", ["item"], " dalej"],
   "7a9aecbb0df4bf6b": ["Przenieś ", ["item"], " do: ", ["line"]],
   "2c1b72057929c0eb": ["Usuń: ", ["item"]],
+  "e63e2727e83ce4f0": "Zachowany kredyt resetu wcześniej odnawia limit użycia. Dostaniesz przypomnienie, zanim przepadnie niewykorzystany.",
+  "a91750d857a00956": "Przypomnij przed wygaśnięciem",
   "c8c52fccfab3ed12": "Dni bezczynności",
   "bd1801b4c1402c9f": "Domyślne automatyczne dokańczanie różni się",
   "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",

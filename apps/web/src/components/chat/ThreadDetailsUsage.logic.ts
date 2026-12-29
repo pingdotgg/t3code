@@ -16,6 +16,11 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { providerNames } from "@t3tools/client-runtime/provider-sign-in";
+import {
+  limitAccountProviderName,
+  type ResetCreditOwner,
+} from "@t3tools/client-runtime/state/usage";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
@@ -124,4 +129,23 @@ export function poolSources(window: Pick<LimitPoolWindow, "members">) {
   );
   const signedIn = window.members.some(({ account }) => account.environments.length > 0);
   return { hubs: [...new Set(hubs)], signedIn };
+}
+
+/** Banked reset credits of every account the thread's limits come from, with whose they are. */
+export function threadResetCredits(
+  limits: ThreadDetailsLimits | null,
+  provider: Pick<ServerProvider, "driver" | "displayName">,
+): ResetCreditOwner[] {
+  if (limits === null) return [];
+  if (limits.kind === "instance") {
+    return [
+      { providerName: providerNames(provider).name, resetCredits: limits.limits.resetCredits },
+    ];
+  }
+  return limits.windows.flatMap((window) =>
+    window.columns.map(({ account }) => ({
+      providerName: limitAccountProviderName(account),
+      resetCredits: account.limits.resetCredits,
+    })),
+  );
 }

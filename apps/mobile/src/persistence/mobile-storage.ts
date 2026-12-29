@@ -12,6 +12,7 @@ const AGENT_AWARENESS_DEVICE_ID_KEY = "t3code.agent-awareness.device-id";
 const ANALYTICS_DEVICE_ID_KEY = "t3code.analytics.device-id";
 const AGENT_AWARENESS_REGISTRATION_KEY = "t3code.agent-awareness.registration";
 const RECENT_THREAD_SHORTCUTS_KEY = "t3code.recent-thread-shortcuts";
+const RESET_CREDIT_REMINDERS_KEY = "t3code.reset-credit-reminders";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export class MobileStorageDecodeError extends Schema.TaggedError<MobileStorageDecodeError>()(
@@ -95,6 +96,17 @@ export class MobileStorage extends Context.Service<
     >;
     readonly saveRecentThreadShortcuts: (
       threads: ReadonlyArray<RecentThreadShortcut>,
+    ) => Effect.Effect<
+      void,
+      MobileSecureStorage.MobileSecureStorageError | MobileStorageEncodeError
+    >;
+    /** Reminder key to the credit expiry it reminds of, for reminders already scheduled or shown. */
+    readonly loadResetCreditReminders: Effect.Effect<
+      Readonly<Record<string, number>>,
+      MobileSecureStorage.MobileSecureStorageError
+    >;
+    readonly saveResetCreditReminders: (
+      reminders: Readonly<Record<string, number>>,
     ) => Effect.Effect<
       void,
       MobileSecureStorage.MobileSecureStorageError | MobileStorageEncodeError
@@ -189,6 +201,18 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
     ),
   );
 
+  const loadResetCreditReminders = readJson<Record<string, unknown>>(
+    RESET_CREDIT_REMINDERS_KEY,
+  ).pipe(
+    Effect.map((parsed) =>
+      Object.fromEntries(
+        Object.entries(parsed ?? {}).filter(
+          (entry): entry is [string, number] => typeof entry[1] === "number",
+        ),
+      ),
+    ),
+  );
+
   return MobileStorage.of({
     loadOrCreateAgentAwarenessDeviceId,
     loadOrCreateAnalyticsDeviceId: loadOrCreateRandomId(ANALYTICS_DEVICE_ID_KEY),
@@ -204,6 +228,10 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
     loadRecentThreadShortcuts,
     saveRecentThreadShortcuts: Effect.fn("MobileStorage.saveRecentThreadShortcuts")((threads) =>
       writeJson(RECENT_THREAD_SHORTCUTS_KEY, { threads }),
+    ),
+    loadResetCreditReminders,
+    saveResetCreditReminders: Effect.fn("MobileStorage.saveResetCreditReminders")((reminders) =>
+      writeJson(RESET_CREDIT_REMINDERS_KEY, reminders),
     ),
   });
 });
