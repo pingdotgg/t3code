@@ -18,7 +18,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { useCallback, useContext, useState } from "react";
-import { AppState, Platform, StyleSheet, View } from "react-native";
+import { AppState, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -26,7 +26,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
-import { ScreenScrollViewBottomInset } from "../../components/ui/ScreenScrollView";
+import { useScreenScrollBottomInset } from "../../components/ui/ScreenScrollView";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { peerLinkEnvironment } from "../../state/peerLinks";
@@ -52,7 +52,7 @@ export function LinkedEnvironmentsList(props: {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const tabBarInset = useContext(ScreenScrollViewBottomInset);
+  const screenInset = useScreenScrollBottomInset();
   const config = useEnvironmentServerConfig(props.environmentId);
   const canRead = useEnvironmentScope(props.environmentId, AuthAccessReadScope);
   const supported = canRead && offersLinkedEnvironments(config);
@@ -225,8 +225,7 @@ export function LinkedEnvironmentsList(props: {
       contentContainerStyle={{
         paddingHorizontal: 20,
         paddingTop: 16,
-        // Clear of the workspace tab bar too, which the list view does not inset for by itself.
-        paddingBottom: Math.max(insets.bottom, 18) + 18 + (Platform.OS === "ios" ? tabBarInset : 0),
+        paddingBottom: Math.max(insets.bottom, 18) + 18 + screenInset,
       }}
       data={items}
       extraData={{ nowMs, forgetting, count: items.length }}

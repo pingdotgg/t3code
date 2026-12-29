@@ -27,6 +27,7 @@ import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
 import { getMessages, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 
@@ -181,7 +182,17 @@ export function LinkedEnvironmentsSettings({
           ))}
           {links.data.links.length > shown ? (
             <div className={cn(ITEM_ROW_CLASSNAME, "grid")}>
-              <Button size="sm" variant="outline" onClick={() => setShown(shown + LINKS_PER_PAGE)}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={(event) => {
+                  const lastRow = event.currentTarget.parentElement?.previousElementSibling;
+                  flushSync(() => setShown(shown + LINKS_PER_PAGE));
+                  // The new rows are before the button, so without this Tab would skip them.
+                  const firstNewRow = lastRow?.nextElementSibling;
+                  if (firstNewRow instanceof HTMLElement) firstNewRow.focus();
+                }}
+              >
                 {gt`${plural(
                   { count: links.data.links.length - shown },
                   {
@@ -213,7 +224,7 @@ function LinkedEnvironmentRow({
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, m);
   return (
-    <div className={ITEM_ROW_CLASSNAME}>
+    <div className={ITEM_ROW_CLASSNAME} tabIndex={-1}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
