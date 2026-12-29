@@ -39,6 +39,11 @@ function refuseProtected(fs: typeof NodeFS, path: string, dev: number, stat = fs
 const isSubvolumeOrMount = (fs: typeof NodeFS, folder: NodeFS.Stats, parentDev: number) =>
   folder.dev !== parentDev && fs.existsSync("/proc/self/mountinfo");
 
+const holdsFiles = (fs: typeof NodeFS, folder: string): boolean =>
+  fs
+    .readdirSync(folder, { withFileTypes: true })
+    .some((entry) => !entry.isDirectory() || holdsFiles(fs, NodePath.join(folder, entry.name)));
+
 /**
  * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object, and at a hard
  * link to a library another program has loaded, such as one from uv's cache. unlinkSync deletes
@@ -102,8 +107,10 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       const target = NodePath.join(to, entry.name);
       const existing = movingBack ? fs.lstatSync(target, { throwIfNoEntry: false }) : undefined;
       const folder = entry.isDirectory() ? fs.lstatSync(source) : undefined;
-      // Files cannot be renamed out of a subvolume, but the subvolume itself can be renamed.
-      const whole = folder !== undefined && isSubvolumeOrMount(fs, folder, dev);
+      // Files cannot be renamed out of a subvolume, but the subvolume itself can be renamed. One
+      // without files needs neither, and an empty read-only snapshot would fail `moveWhole`.
+      const whole =
+        folder !== undefined && isSubvolumeOrMount(fs, folder, dev) && holdsFiles(fs, source);
       // Only a real directory is entered: a link in its place can lead outside the worktree.
       if (existing && (whole || !(folder && existing.isDirectory()))) leftAside++;
       else if (whole && !movingBack) moveWhole(source, target);
@@ -139,8 +146,6 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       }
     };
     inspect(from);
-    // Again, because inspecting a large folder takes long enough for something to be mounted.
-    refuseMountPoints(fs, from);
     stopWithServer();
     fs.renameSync(from, to);
     for (const link of links) movedLinks.push(link);

@@ -10336,7 +10336,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       const spies = [
         vi.spyOn(fs, "lstatSync").mockImplementation(((path: string, options?: object) => {
           const stat = lstatSync(path, options);
-          if (stat && path.includes("/app/node_modules")) stat.dev = Number(stat.dev) + 1;
+          if (stat && /\/app\/node_modules|\/empty-snapshot$/.test(path))
+            stat.dev = Number(stat.dev) + 1;
           return stat;
         }) as typeof fs.lstatSync),
         vi
@@ -10367,6 +10368,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       () =>
         Effect.gen(function* () {
           const { root, worktreePath, mark, fs } = yield* subvolumeWorktree([]);
+          // A read-only snapshot refuses a new mode, but an empty one can still be removed.
+          const emptySnapshot = `${worktreePath}/empty-snapshot`;
+          fs.mkdirSync(emptySnapshot);
+          const { chmodSync } = fs;
+          const chmod = vi.spyOn(fs, "chmodSync").mockImplementation((path, mode) => {
+            if (path === emptySnapshot)
+              throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
+            chmodSync(path, mode);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => chmod.mockRestore()));
           removeWorktreeContents(worktreePath, mark, process.pid);
           assert.deepEqual(fs.readdirSync(root), []);
         }),
