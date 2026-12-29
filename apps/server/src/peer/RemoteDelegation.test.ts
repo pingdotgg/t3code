@@ -1507,6 +1507,36 @@ it.effect.each([
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("options named for a task there replace only those of the parent's", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const effort = { id: "reasoningEffort", value: "high" };
+      const lowEffort = { id: "reasoningEffort", value: "low" };
+      const program = { id: "cyberAccessProgram", value: "standard" };
+      const mode = { id: "_t3/session-mode", value: "yolo" };
+      const { thread, a } = yield* setupDelegation({
+        access: "auto-accept-edits",
+        parentModelSelection: { ...modelSelection, options: [effort, program, mode] },
+      });
+      const launchedOptions = Effect.fn(function* (target: object) {
+        const result = yield* a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, ...target },
+        });
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        return (yield* Ref.get(thread.launchedWith))?.modelSelection.options;
+      });
+
+      // The parent's agent mode still stays behind on a link below full access.
+      expect(yield* launchedOptions({ options: [lowEffort] })).toEqual([program, lowEffort]);
+      expect(yield* launchedOptions({ options: [] })).toEqual([]);
+      expect(yield* launchedOptions({ model: "gpt-another", options: [lowEffort] })).toEqual([
+        lowEffort,
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a task naming another driver there runs on it with the options saved there", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -340,9 +340,8 @@ const make = Effect.gen(function* () {
           : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.
-      const options =
-        target.options ??
-        (inheritedOptions === undefined ||
+      const carriedOptions =
+        inheritedOptions === undefined ||
         (parent.thread.runtimeMode === "full-access" &&
           (yield* links.get(target.environmentId).pipe(
             Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
@@ -356,7 +355,20 @@ const make = Effect.gen(function* () {
                   (provider) => provider.instanceId === instanceId,
                 ),
               ),
-            ));
+            );
+      // As for a task here: named options replace the parent's one by one, and an empty list clears them.
+      const requestedOptions = target.options;
+      const options =
+        requestedOptions === undefined
+          ? carriedOptions
+          : requestedOptions.length === 0
+            ? []
+            : [
+                ...(carriedOptions ?? []).filter(
+                  ({ id }) => !requestedOptions.some((requested) => requested.id === id),
+                ),
+                ...requestedOptions,
+              ];
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
