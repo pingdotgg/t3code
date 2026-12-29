@@ -3788,6 +3788,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
+  // Set while an expanded disclosure keeps the feed from following its end.
+  const followPausedRef = useRef(false);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disclosureSettleFrameRef = useRef<number | null>(null);
   const disclosureSettleSecondFrameRef = useRef<number | null>(null);
@@ -5153,8 +5155,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   ) => {
     const list = listRef.current;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
+      if (list.getState().isFollowingEnd) followPausedRef.current = true;
       list.cancelScroll();
       list.anchorVisibleContent({ key: anchorKey });
+    }
+    if (!animateRows && disclosureMotionRef.current) {
+      if (disclosureMotionTimer.current !== null) clearTimeout(disclosureMotionTimer.current);
+      disclosureMotionTimer.current = null;
+      disclosureMotionRef.current = null;
+      setDisclosureLayout(null);
     }
     if (animateRows && list && !working && !reduceMotion) {
       const state = list.getState();
@@ -5196,7 +5205,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // A details block shows its whole body at once, so rows sliding below would cross over it.
   const holdFeedRow = (rowId: string) => preserveDisclosurePosition(rowId, true, false);
 
-  const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
+  const handleItemSizeChanged = (info: {
+    readonly itemKey: string;
+    readonly size: number;
+    readonly previous: number;
+  }) => {
+    if (followPausedRef.current && info.size < info.previous) {
+      // The list updates isAtEnd after this callback.
+      requestAnimationFrame(() => {
+        const list = listRef.current;
+        if (!followPausedRef.current || !list?.getState().isAtEnd) return;
+        followPausedRef.current = false;
+        void list.scrollToEnd({ animated: false });
+      });
+    }
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
     if (!working && disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();

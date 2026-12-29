@@ -383,6 +383,8 @@ interface MessagesTimelineProps {
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
+  /** Follows the end again after a collapse undoes the expansion that paused it. */
+  onResumeFollow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
   /** Composer space to center the empty state against; held steady through collapse. */
@@ -503,6 +505,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
+  onResumeFollow,
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
   topFadeEnabled = false,
@@ -593,48 +596,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
-
-  const preserveDisclosurePosition = useStableCallback(
-    (anchorKey: string, pauseLiveFollow = false) => {
-      const list = listRef.current;
-      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
-      list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey });
-    },
-  );
-  const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
-    preserveDisclosurePosition(anchorKey, true);
-  });
-
-  // Turn and attempt folds reveal later rows rather than growing their own row.
-  const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`turn-fold:${runId}`);
-    setRunFolds((folds) => toggleRunFold(folds, runId));
-  };
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(anchorKey, true);
-    setExpandedWorkGroupIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(groupId)) {
-        next.delete(groupId);
-      } else {
-        next.add(groupId);
-      }
-      return next;
-    });
-  };
-  const onToggleAttemptFold = (attemptId: RunAttemptId) => {
-    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
-    setExpandedAttemptIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(attemptId)) {
-        next.delete(attemptId);
-      } else {
-        next.add(attemptId);
-      }
-      return next;
-    });
-  };
 
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
@@ -1079,6 +1040,55 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  // The thread whose live follow a disclosure paused.
+  const pausedFollowRef = useRef<string | null>(null);
+  const preserveDisclosurePosition = useStableCallback(
+    (anchorKey: string, pauseLiveFollow = false) => {
+      const list = listRef.current;
+      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+      // An anchored new turn resumes following by itself.
+      if (pauseLiveFollow && liveFollowEnabled && !anchoredEndSpace) {
+        pausedFollowRef.current = listIdentityKey;
+        viewportRef.current?.navigate({ releasesFollow: true });
+      }
+      list.cancelScroll();
+      list.anchorVisibleContent({ key: anchorKey });
+    },
+  );
+  const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
+    preserveDisclosurePosition(anchorKey, true);
+  });
+
+  // Turn and attempt folds reveal later rows rather than growing their own row.
+  const onToggleTurnFold = (runId: RunId) => {
+    preserveDisclosurePosition(`turn-fold:${runId}`);
+    setRunFolds((folds) => toggleRunFold(folds, runId));
+  };
+  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
+    preserveDisclosurePosition(anchorKey, true);
+    setExpandedWorkGroupIds((existing) => {
+      const next = new Set(existing);
+      if (next.has(groupId)) {
+        next.delete(groupId);
+      } else {
+        next.add(groupId);
+      }
+      return next;
+    });
+  };
+  const onToggleAttemptFold = (attemptId: RunAttemptId) => {
+    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
+    setExpandedAttemptIds((existing) => {
+      const next = new Set(existing);
+      if (next.has(attemptId)) {
+        next.delete(attemptId);
+      } else {
+        next.add(attemptId);
+      }
+      return next;
+    });
+  };
+
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1480,9 +1490,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       pinEndOnResize(previous.height);
     },
   );
-  const handleItemSizeChanged = useStableCallback(() => {
+  const handleItemSizeChanged = useStableCallback((info: { size: number; previous: number }) => {
     scheduleMinimapRefresh();
     if (layoutResizedRef.current) pinEndOnResize();
+    if (pausedFollowRef.current === null || info.size >= info.previous) return;
+    // The list updates isAtEnd after this callback.
+    requestAnimationFrame(() => {
+      if (pausedFollowRef.current !== listIdentityKey || !listRef.current?.getState().isAtEnd) {
+        return;
+      }
+      pausedFollowRef.current = null;
+      onResumeFollow?.();
+    });
   });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with

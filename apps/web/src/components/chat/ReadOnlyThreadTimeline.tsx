@@ -147,6 +147,7 @@ export function ReadOnlyThreadTimeline(props: {
             onIsAtEndChange={follow.onIsAtEndChangeStable}
             onViewportAttach={follow.attachTimelineViewport}
             onFooterGrow={follow.onTimelineFooterGrowStable}
+            onResumeFollow={follow.scrollToEnd}
             footer={props.renderFooter?.(items) ?? null}
           />
         </SideThreadsOpenContext>
