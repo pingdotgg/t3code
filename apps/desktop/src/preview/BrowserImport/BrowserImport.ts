@@ -5,6 +5,7 @@ import {
   type BrowserImportSource,
   type BrowserImportSourceId,
   type BrowserImportUnavailableReason,
+  type InstalledBrowser,
 } from "@t3tools/contracts/browserImport";
 import {
   type ManagedPolicyDocument,
@@ -31,6 +32,7 @@ import * as BrowserSession from "../BrowserSession.ts";
 import { ChromiumCookieReadError, readChromiumCookies } from "./ChromiumCookies.ts";
 import type { CookieReadResult } from "./CookieDatabase.ts";
 import { FirefoxCookieReadError, readFirefoxCookies } from "./FirefoxCookies.ts";
+import { listInstalledBrowsers } from "./InstalledBrowsers.ts";
 import { readSafariCookies, safariAccessDenied, SafariCookieReadError } from "./SafariCookies.ts";
 import {
   BROWSER_IMPORT_SOURCES,
@@ -123,6 +125,7 @@ export class BrowserImport extends Context.Service<
   BrowserImport,
   {
     readonly listSources: Effect.Effect<ReadonlyArray<BrowserImportSource>>;
+    readonly listInstalled: Effect.Effect<ReadonlyArray<InstalledBrowser>>;
     readonly importCookies: (input: {
       readonly input: BrowserImportInput;
       readonly scope: string;
@@ -400,7 +403,14 @@ export const make = Effect.gen(function* BrowserImportMake() {
     );
   });
 
-  return BrowserImport.of({ listSources, importCookies, openUrl });
+  // The PATH walk and the environment are read from this service's own platform.
+  const listInstalled = listInstalledBrowsers().pipe(
+    Effect.provide(platformServices),
+    Effect.provideService(HostProcess.Platform, platform),
+    Effect.provideService(HostProcess.Environment, yield* HostProcess.Environment),
+  );
+
+  return BrowserImport.of({ listSources, listInstalled, importCookies, openUrl });
 });
 
 export const layer = Layer.effect(BrowserImport, make);

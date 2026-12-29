@@ -1,6 +1,7 @@
 import {
   BrowserImportResult,
   BrowserImportSource,
+  InstalledBrowser,
   DesktopOpenUrlInBrowserInputSchema,
   DesktopPreviewImportCookiesInputSchema,
 } from "@t3tools/contracts/browserImport";
@@ -445,6 +446,16 @@ export const listBrowserImportSources = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.listBrowserImportSources")(function* () {
     const browserImport = yield* BrowserImport.BrowserImport;
     return yield* browserImport.listSources;
+  }),
+});
+
+export const listInstalledBrowsers = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.INSTALLED_BROWSERS_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Array(InstalledBrowser),
+  handler: Effect.fn("desktop.ipc.preview.listInstalledBrowsers")(function* () {
+    const browserImport = yield* BrowserImport.BrowserImport;
+    return yield* browserImport.listInstalled;
   }),
 });
 
