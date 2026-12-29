@@ -37,6 +37,34 @@ describe("resolveTimelineMinimapPreview", () => {
       "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
     );
   });
+  it("previews known model mentions as their model where the message shows them as chips", () => {
+    const file = formatComposerContextReference({
+      kind: "file",
+      contextId: toComposerContextId("notes"),
+      label: "model:codex/notes.md",
+    });
+    const known = new Set([
+      "codex/o1",
+      "my_codex/gpt_5_4_mini",
+      "claude/claude-opus-5-5",
+      "codex/gpt-5.4",
+      "codex/gpt-5.5",
+      "codex/o3",
+      "codex/o4",
+    ]);
+    const preview = resolveTimelineMinimapPreview(
+      {
+        id: "turn-1",
+        rowIndex: 0,
+        userText: `# Plan for model:codex/o1\n\nAsk model:my_codex/gpt_5_4_mini and model:claude/claude-opus-5-5, not \`model:codex/gpt-5.4\` or model:missing/custom-model, about ${file}\n\n- then model:codex/gpt-5.5\n\n| Model |\n| --- |\n| model:codex/o4 |\n\n\`\`\`\nmodel:codex/o3\n\`\`\``,
+        assistantText: null,
+      },
+      (instanceId, model) => known.has(`${instanceId}/${model}`),
+    );
+    expect(preview?.userText).toBe(
+      "Plan for model:codex/o1 Ask gpt_5_4_mini and claude-opus-5-5, not model:codex/gpt-5.4 or model:missing/custom-model, about model:codex/notes.md then gpt-5.5 Model o4 model:codex/o3",
+    );
+  });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",

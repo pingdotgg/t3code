@@ -10,12 +10,16 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { isEscapedAlertQuote, isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+
+type KnowsModel = (instanceId: string, model: string) => boolean;
+const CHIP_PARENTS = new Set(["p", "li", "th", "td"]);
 
 export interface TimelineMinimapItem {
   readonly id: string;
@@ -207,21 +211,36 @@ function markdownNodeText(node: Nodes): string {
     : text;
 }
 
+// Like the message: a known model in a paragraph, list item or table cell, outside code and links, reads as its slug.
+function modelMentionsAsModels(node: Nodes, knowsModel: KnowsModel, chipped = false): void {
+  if (node.type === "text") {
+    if (!chipped) return;
+    node.value = composerModelMentionsToPlainText(node.value, (_source, { instanceId, model }) =>
+      knowsModel(instanceId, model) ? model : undefined,
+    );
+  } else if (node.type === "root") {
+    for (const child of node.children) modelMentionsAsModels(child, knowsModel);
+  } else if (node.type === "element" && node.tagName !== "code" && node.tagName !== "a") {
+    const inside = chipped || CHIP_PARENTS.has(node.tagName);
+    for (const child of node.children) modelMentionsAsModels(child, knowsModel, inside);
+  }
+}
+
+interface MarkdownPlainTextOptions {
+  readonly escapeHtml?: boolean;
+  readonly singleTilde?: boolean;
+  readonly knowsModel?: KnowsModel;
+}
+
 /** Markdown as one line of the text it renders, without markup or link targets. */
-export function markdownPlainText(
-  markdown: string,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-): string {
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
-    .replace(/\s+/g, " ")
-    .trim();
+export function markdownPlainText(markdown: string, options?: MarkdownPlainTextOptions): string {
+  const tree = markdownTree(renderCodexDirectivesForCopy(markdown), options);
+  if (options?.knowsModel) modelMentionsAsModels(tree, options.knowsModel);
+  return markdownNodeText(tree).replace(/\s+/g, " ").trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
-function markdownMinimapPreview(
-  markdown: string | null,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-) {
+function markdownMinimapPreview(markdown: string | null, options?: MarkdownPlainTextOptions) {
   if (markdown === null) return null;
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
@@ -231,7 +250,7 @@ function markdownMinimapPreview(
 }
 
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
-function userMessagePreview(text: string) {
+function userMessagePreview(text: string, knowsModel: KnowsModel | undefined) {
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {
@@ -242,19 +261,25 @@ function userMessagePreview(text: string) {
   let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
-  const preview = markdownMinimapPreview(markdown, { escapeHtml: true, singleTilde: false });
+  const preview = markdownMinimapPreview(markdown, {
+    escapeHtml: true,
+    singleTilde: false,
+    ...(knowsModel ? { knowsModel } : {}),
+  });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
   return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
 }
 
+/** `knowsModel` names the models a message shows as chips; other mentions stay as written. */
 export function resolveTimelineMinimapPreview(
   item: TimelineMinimapItem | null,
+  knowsModel?: KnowsModel,
 ): TimelineMinimapItem | null {
   return item === null
     ? null
     : {
         ...item,
-        userText: item.userText === null ? null : userMessagePreview(item.userText),
+        userText: item.userText === null ? null : userMessagePreview(item.userText, knowsModel),
         assistantText: markdownMinimapPreview(item.assistantText),
       };
 }
