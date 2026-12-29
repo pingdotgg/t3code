@@ -547,3 +547,32 @@ describe("readImageColorSpace", () => {
     await expect(readImageColorSpace(pngFrom(...chunks))).resolves.toBe(expected);
   });
 });
+
+describe("prepareImageForAttachment with a file whose bytes never arrive", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("gives up as unreadable instead of preparing forever", async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    vi.stubGlobal("OffscreenCanvas", vi.fn());
+    vi.stubGlobal("createImageBitmap", () => new Promise(() => {}));
+    vi.stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage() {}
+        terminate() {}
+      },
+    );
+    const { prepareImageForAttachment: prepare } = await import("./imageCompression");
+    const settled = vi.fn();
+
+    void prepare(makeFile(1024), 10 * 1024 * 1024).then(settled);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ ok: false, reason: "unreadable" });
+  });
+});
