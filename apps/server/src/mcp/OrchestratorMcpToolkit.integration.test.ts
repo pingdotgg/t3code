@@ -441,6 +441,14 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ).toBe(true);
 
+        const beforeSelfRead = threadRecordReads.length;
+        yield* invoke("t3_thread_read", { threadId: parentThreadId, limit: 1 });
+        expect(
+          threadRecordReads
+            .slice(beforeSelfRead)
+            .some(({ fields }) => fields.includes("subagents")),
+        ).toBe(false);
+
         const beforeProgress = threadRecordReads.length;
         const progress = yield* invoke("t3_thread_read", {
           threadId: delegated.childThreadId,
