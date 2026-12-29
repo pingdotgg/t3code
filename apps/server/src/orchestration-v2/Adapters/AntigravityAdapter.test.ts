@@ -2647,9 +2647,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           (e) => e.turnItem.type === "assistant_message",
         );
         yield* turn.steer("FOLLOWUP: what is two plus two?", { messageId: steerId });
-        for (let minute = 0; minute < 16; minute += 1) {
+        for (let tick = 0; tick < 32; tick += 1) {
           yield* agy.send(u.msg(" \n".repeat(20)));
-          yield* TestClock.adjust("1 minute");
+          yield* TestClock.adjust("30 seconds");
         }
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         assert.deepEqual(steerEvents(agy.harness.events()), [[steerId, "pending", false]]);

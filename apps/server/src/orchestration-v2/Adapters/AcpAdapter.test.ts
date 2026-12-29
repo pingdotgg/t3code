@@ -3782,10 +3782,25 @@ describe("AcpAdapter", () => {
       const acp = yield* openInactivityHarness();
       const t1 = yield* acp.thread.startTurn("turn 1");
       yield* acp.controller().emitSessionUpdate(u.msg("Done.", "reply"));
-      yield* TestClock.adjust("1 second");
-      yield* acp.controller().emitSessionUpdate(u.msg(" \n", "tail"));
-      yield* TestClock.adjust("15 minutes");
+      for (let tick = 0; tick < 32; tick += 1) {
+        yield* acp.controller().emitSessionUpdate(u.msg(" \n", "tail"));
+        yield* TestClock.adjust("30 seconds");
+      }
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("fails a prompt that goes silent after one stray blank chunk", () =>
+    Effect.gen(function* () {
+      const acp = yield* openInactivityHarness();
+      const t1 = yield* acp.thread.startTurn("turn 1");
+      yield* acp.controller().emitSessionUpdate(u.msg("Let me look at the config first."));
+      yield* TestClock.adjust("1 second");
+      yield* acp.controller().emitSessionUpdate(u.msg("\n\n"));
+      yield* TestClock.adjust("16 minutes");
+      const silent = yield* t1.awaitTerminal();
+      assert.equal(silent.status, "failed");
+      assert.include(silent.failure?.message, "15 minutes");
     }).pipe(Effect.provide(layerTest)),
   );
 
