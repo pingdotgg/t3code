@@ -378,11 +378,13 @@ export const make = Effect.gen(function* () {
       if (!active) return "T3 Code is using its bundled frontend.";
       return `T3 Code is using the custom frontend at ${"assetDirectory" in active ? active.assetDirectory : active.targetOrigin.origin}.`;
     },
-    // An open prompt holds the frontend lock. Never switch after the command has given up.
+    // An open prompt holds the frontend lock. Stop waiting before the command does.
     Effect.timeoutOrElse({
       duration: REQUEST_TIMEOUT_MS,
       orElse: () =>
-        Effect.fail("T3 Code did not switch in time. Close any open prompt in it, then try again."),
+        Effect.fail(
+          "T3 Code did not finish in time. Close any open prompt in it, then run `t3 frontend status`.",
+        ),
     }),
     (effect, { version, requestId }) =>
       effect.pipe(
