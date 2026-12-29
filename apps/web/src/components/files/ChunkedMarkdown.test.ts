@@ -6,19 +6,23 @@ import { expect, it } from "vite-plus/test";
 import { renderedMarkdownText } from "./ChunkedMarkdown";
 import { findMarkdownFragment, type MarkdownPiece, markdownPieces } from "./markdownPieces";
 
-const shownText = (markdown: string, windowsDrivePaths?: boolean) =>
-  markdownPieces(markdown, false)
+const shownText = (markdown: string, windowsDrivePaths?: boolean, math = false) =>
+  markdownPieces(markdown, math)
     .map((piece) =>
-      renderedMarkdownText(piece.tree, { cwd: "/repo", dir: "/repo", windowsDrivePaths }),
+      renderedMarkdownText(piece.findTree, { cwd: "/repo", dir: "/repo", windowsDrivePaths }),
     )
     .join("\0");
 
-const count = (markdown: string, query: string) =>
-  countThreadSearchOccurrences(shownText(markdown), query);
+const count = (markdown: string, query: string, math = false) =>
+  countThreadSearchOccurrences(shownText(markdown, undefined, math), query);
 
 it("counts a phrase across repeated spaces in a block, but not across two blocks", () => {
   expect(count("Please deploy  Café today", "deploy Café")).toBe(1);
   expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
+  expect(
+    count("Energy $E = mc^2$ holds.\n\n$$\n\\alpha\n$$", "Energy $E = mc^2$ holds", true),
+  ).toBe(1);
+  expect(count("Energy $E = mc^2$ holds.\n\n$$\n\\alpha\n$$", "holds. $$", true)).toBe(0);
 });
 
 it("skips the footnotes label that only screen readers get", () => {

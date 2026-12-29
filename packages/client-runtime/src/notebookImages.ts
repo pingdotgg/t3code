@@ -13,6 +13,19 @@ export function joinNotebookText(value: unknown): string {
   return Array.isArray(value) ? value.filter((part) => typeof part === "string").join("") : "";
 }
 
+/**
+ * Saved JSON as text, blank when it is missing, over `maxLength` or nested too deeply to serialize.
+ * Not indented, because indentation can multiply the size of nested JSON.
+ */
+export function notebookJsonText(value: unknown, maxLength: number): string {
+  try {
+    const json = JSON.stringify(value) ?? "";
+    return json.length > maxLength ? "" : json;
+  } catch {
+    return "";
+  }
+}
+
 /** The first picture in a Jupyter MIME bundle that `fits`, as a data URL. */
 export function notebookImage(
   bundle: Record<string, unknown>,
