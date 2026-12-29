@@ -2366,51 +2366,53 @@ interface RecentSwitcherView {
 export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwitcherView) {
   const { m } = ctx;
   const threads = new Map(ctx.props.threads.map((thread) => [threadKey(thread.ref), thread]));
-  const rows = switcher.order.flatMap((key, index) => {
-    const thread = threads.get(key);
-    return thread === undefined ? [] : [{ key, index, thread }];
-  });
+  const drafts = new Map(ctx.model.drafts.map((draft) => [draft.key, draft]));
   const count = switcher.order.length;
-  const environmentLabelOf = (thread: SidebarThread) =>
-    ctx.model.environmentLabels[thread.ref.environmentId] ?? thread.environmentLabel ?? null;
-  const spokenOf = (row: (typeof rows)[number], top: ReturnType<typeof topStatusOf>) =>
-    [
-      row.thread.title,
-      ctx.derived.projectByKey.get(projectKey(row.thread.groupProject))?.title,
-      environmentLabelOf(row.thread),
-      top?.label,
-      row.index === 0 && !switcher.covered
-        ? m(msg({ context: "the thread you are on now" })`current`)
-        : null,
-      m(msg`${{ position: row.index + 1 }} of ${{ count }}`),
+  const unsent = m(msg("Unsent draft"));
+  let spokenHighlight = "";
+  const options = switcher.order.flatMap((key, index) => {
+    const thread = threads.get(key);
+    const draft = thread === undefined ? drafts.get(key) : undefined;
+    if (thread === undefined && draft === undefined) return [];
+    const current = index === 0 && !switcher.covered;
+    const view = thread === undefined ? null : rowViewOf(ctx, thread, -1);
+    const top = view === null || thread === undefined ? null : topStatusOf(view, thread);
+    // apps/web: an unsent draft reads as its first line, else as "Unsent draft".
+    const title = thread?.title ?? (draft?.preview || unsent);
+    const project = ctx.derived.projectByKey.get(
+      thread !== undefined ? projectKey(thread.groupProject) : (draft?.projectKey ?? ""),
+    );
+    const environmentId = thread?.ref.environmentId ?? project?.ref.environmentId;
+    const environment =
+      environmentId === undefined
+        ? null
+        : (ctx.model.environmentLabels[environmentId] ?? thread?.environmentLabel ?? null);
+    const spoken = [
+      title,
+      project?.title,
+      environment,
+      thread === undefined ? (draft?.preview ? unsent : null) : top?.label,
+      current ? m(msg({ context: "the thread you are on now" })`current`) : null,
+      m(msg`${{ position: index + 1 }} of ${{ count }}`),
     ]
       .filter(Boolean)
       .join(", ");
-  let spokenHighlight = "";
-  const options = rows.map((row) => {
-    const view = rowViewOf(ctx, row.thread, -1);
-    const top = topStatusOf(view, row.thread);
-    const spoken = spokenOf(row, top);
-    const selected = row.index === switcher.highlight;
+    const selected = index === switcher.highlight;
     if (selected) spokenHighlight = spoken;
-    const current = row.index === 0 && !switcher.covered;
-    const project = ctx.derived.projectByKey.get(projectKey(row.thread.groupProject));
-    const environment = environmentLabelOf(row.thread);
-    return (
+    return [
       h.div
-        .key(row.key)
+        .key(key)
         .attr("role", "option")
         .attr("aria-selected", selected ? "true" : "false")
         .attr("aria-label", spoken)
         .class(
           "flex cursor-default select-none items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground",
         )
-        .on("click", SidebarMessage.ChoseRecentThread({ index: row.index }))
+        .on("click", SidebarMessage.ChoseRecentThread({ index }))
         // On macOS a primary click with Ctrl held, as the list is, is a context menu.
         .on(
           "contextmenu",
-          ({ button }) =>
-            button === 0 ? SidebarMessage.ChoseRecentThread({ index: row.index }) : undefined,
+          ({ button }) => (button === 0 ? SidebarMessage.ChoseRecentThread({ index }) : undefined),
           { preventDefault: true },
         )
         .children(
@@ -2424,8 +2426,8 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                 .children(
                   h.span
                     .class("min-w-0 flex-1 truncate font-medium")
-                    .attr("dir", textDirection(row.thread.title))
-                    .children(row.thread.title),
+                    .attr("dir", textDirection(title))
+                    .children(title),
                   h.span
                     .class("flex shrink-0 items-center text-xs tabular-nums text-muted-foreground")
                     .children(
@@ -2433,7 +2435,11 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                         ? topStatusNode(h, top)
                         : current
                           ? m(msg({ context: "the thread you are on now" })`Current`)
-                          : view.age,
+                          : view !== null
+                            ? view.age
+                            : draft?.preview
+                              ? unsent
+                              : null,
                     ),
                 ),
               // apps/web: the project, the machine with its glyph, then the thread's agents.
@@ -2445,14 +2451,14 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                       .class("max-w-[40%] shrink-0 truncate")
                       .attr("dir", textDirection(project.title))
                       .children(project.title),
-                  environment === null
+                  environment === null || environmentId === undefined
                     ? h.span.class("flex-1")
                     : [
                         project !== undefined &&
                           h.span.class("shrink-0 text-muted-foreground/70").children("·"),
                         MachineIcon(
                           h,
-                          ctx.props.environmentMachines?.[row.thread.ref.environmentId] ?? "server",
+                          ctx.props.environmentMachines?.[environmentId] ?? "server",
                           14,
                         ).attr("class", "size-3.5 shrink-0 text-icon-muted"),
                         h.span
@@ -2460,13 +2466,14 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                           .attr("dir", textDirection(environment))
                           .children(environment),
                       ],
-                  h.span
-                    .class("inline-flex shrink-0 items-center gap-1")
-                    .children(AgentsItem(h, view.driver, view.dark)),
+                  view !== null &&
+                    h.span
+                      .class("inline-flex shrink-0 items-center gap-1")
+                      .children(AgentsItem(h, view.driver, view.dark)),
                 ),
             ),
-        )
-    );
+        ),
+    ];
   });
   const control = isMacPlatform(navigator.platform) ? "⌃" : "Ctrl";
   return h.div

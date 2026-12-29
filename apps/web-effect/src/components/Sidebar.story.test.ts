@@ -327,6 +327,35 @@ describe("Sidebar", () => {
     assert.isNull(s.model.recentSwitcher);
   });
 
+  it("Ctrl+Tab returns to an unsent draft this window visited, until it is emptied, as apps/web", () => {
+    const key = "draft:draft-unsent";
+    const draftRoute = AppRoute.Draft({ params: { draftId: DraftId.make("draft-unsent") } });
+    const s = story()
+      .send(
+        SidebarMessage.FoundUnsentDrafts({
+          drafts: [{ key, preview: "Check the retry loop", attachments: 0 }],
+        }),
+      )
+      .send(SidebarMessage.VisitedThread({ key: threadKey(second!.ref) }))
+      .send(SidebarMessage.VisitedThread({ key }))
+      .send(SidebarMessage.VisitedThread({ key: threadKey(first!.ref) }));
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: false }))
+      .expectExact(Router.Push.make({ route: draftRoute }))
+      .resolve(Router.Push, "blocked");
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: true }));
+    assert.deepStrictEqual(s.model.recentSwitcher?.order, [
+      threadKey(first!.ref),
+      key,
+      threadKey(second!.ref),
+    ]);
+    s.send(SidebarMessage.CancelledRecentSwitcher());
+    // Emptied, it leaves the sidebar and the switcher.
+    s.send(SidebarMessage.FoundUnsentDrafts({ drafts: [] }));
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: false })).emitted(
+      SidebarEvents.SelectedThread({ thread: second!.ref }),
+    );
+  });
+
   it("opens the thread on its running terminal from the row's terminal badge", () => {
     story()
       .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))
