@@ -26,7 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
-import { evaluateInPage } from "./PageEngineDom.ts";
+import { PageEngine } from "./PageEngine.ts";
+import * as PageEngineDom from "./PageEngineDom.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import { pageShim } from "./pageShim.ts";
 import * as Storage from "./Storage.ts";
@@ -395,7 +396,7 @@ const request = (
   socket: FakeWebSocket,
   fields: {
     readonly threadId: string;
-    readonly operation: "open" | "navigate" | "close" | "handoff";
+    readonly operation: "open" | "navigate" | "close" | "handoff" | "evaluate";
     readonly input: unknown;
     readonly tabId?: string;
     readonly autoAllowOrigins?: boolean;
@@ -478,6 +479,14 @@ it.effect("refuses another thread's tab and pages no agent may open", () =>
     assert.isDefined(otherThread.error);
 
     for (const url of [
+      // The paired T3 Code, by every name that leads to it.
+      SERVER,
+      "http://localhost.:3773/",
+      "http://app.localhost:3773/",
+      "http://[::1]:3773/",
+      "http://[::ffff:127.0.0.1]:3773/",
+      "http://0.0.0.0:3773/",
+      "http://192.168.1.5:3773/",
       "chrome://settings",
       "file:///etc/passwd",
       `chrome-extension://${EXTENSION_ID}/popup.html`,
@@ -498,6 +507,94 @@ it.effect("refuses another thread's tab and pages no agent may open", () =>
       worker.browser.tabs().map((tab) => tab.url),
       ["https://example.com/"],
     );
+
+    // Nor act on it once a page led there by itself.
+    const [tab] = worker.browser.tabs();
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.update(tab?.id ?? 0, { url: "http://app.localhost:3773/" }),
+    );
+    const acted = yield* responseTo(
+      socket,
+      request(socket, {
+        threadId: "thread-a",
+        tabId,
+        operation: "evaluate",
+        input: { expression: "1" },
+      }),
+    );
+    assert.include(acted.error?.message, "may not open T3 Code");
+  }),
+);
+
+it.effect("a tab the user takes back while a request waits is left alone", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    const threadId = "thread-a";
+
+    // Two tabs of one thread wait for the same answer about a site, and one is taken back.
+    const kept = yield* openTab(socket, threadId, "https://example.com/");
+    const reopened = yield* responseTo(
+      socket,
+      request(socket, {
+        threadId,
+        operation: "open",
+        input: { url: "https://example.com/form", reuseExistingTab: false },
+      }),
+    );
+    const taken = (reopened.result as { readonly tabId: string }).tabId;
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.update(worker.browser.tabs()[1]?.id ?? 0, {
+        url: "https://other.example/form",
+      }),
+    );
+    const autoAllowOrigins = false;
+    const navigating = request(socket, {
+      threadId,
+      tabId: kept,
+      operation: "navigate",
+      input: { url: "https://other.example/" },
+      autoAllowOrigins,
+    });
+    const asked = yield* nextMessage(socket, "state", (message) =>
+      message.pendingApprovals.some((approval) => approval.origin === "https://other.example"),
+    );
+    const evaluating = request(socket, {
+      threadId,
+      tabId: taken,
+      operation: "evaluate",
+      input: { expression: "document.forms[0].submit()" },
+      autoAllowOrigins,
+    });
+    // The popup's calls are handled in order, so the request waits by the time this returns.
+    yield* worker.popup.FocusAgentTab({ tabId: "ext:none" });
+    yield* worker.popup.TakeBackAgentTab({ tabId: taken });
+    socket.serverSend({
+      type: "originDecision",
+      approvalId: asked.pendingApprovals[0]?.approvalId ?? "",
+      decision: "allow-thread",
+    });
+    assert.include((yield* responseTo(socket, evaluating)).error?.message, "took this tab back");
+    assert.isTrue((yield* responseTo(socket, navigating)).ok);
+
+    // A new tab is taken back before its first page is asked for.
+    const { tabs } = worker.browser.api;
+    const get = tabs.get;
+    tabs.get = (id) => get(id).then((tab) => ({ ...tab, status: "loading" as const }));
+    const opening = request(socket, {
+      threadId: "thread-b",
+      operation: "open",
+      input: { url: "https://example.com/late" },
+    });
+    const listed = yield* nextMessage(socket, "state", (message) =>
+      message.tabs.some((tab) => tab.threadId === "thread-b"),
+    );
+    const fresh = listed.tabs.find((tab) => tab.threadId === "thread-b")?.tabId ?? "";
+    yield* worker.popup.TakeBackAgentTab({ tabId: fresh });
+    tabs.get = get;
+    yield* TestClock.adjust("2 seconds");
+    assert.include((yield* responseTo(socket, opening)).error?.message, "took this tab back");
+    assert.strictEqual(worker.browser.tabs().at(-1)?.url, "about:blank");
   }),
 );
 
@@ -876,7 +973,8 @@ it("blocks an agent tab's own navigation to the local network, not only what its
 it("a script run without the debugger answers its last statement's value, and runs once", async () => {
   vi.stubGlobal("location", { origin: "https://example.com" });
   try {
-    const run = (script: string) => evaluateInPage(script, "https://example.com", true);
+    const run = (script: string) =>
+      PageEngineDom.evaluateInPage(script, "https://example.com", true);
     assert.deepStrictEqual(await run("const a = 1;\nconst b = 2;\na + b"), { ok: true, value: 3 });
     assert.deepStrictEqual(await run("await Promise.resolve(4)"), { ok: true, value: 4 });
     assert.deepStrictEqual(await run("return 5;"), { ok: true, value: 5 });
@@ -886,7 +984,7 @@ it("a script run without the debugger answers its last statement's value, and ru
     );
     assert.isFalse(runs.ok);
     assert.strictEqual((globalThis as { __t3Runs?: number }).__t3Runs, 1);
-    assert.deepStrictEqual(await evaluateInPage("1", "https://other.example", true), {
+    assert.deepStrictEqual(await PageEngineDom.evaluateInPage("1", "https://other.example", true), {
       ok: false,
       moved: true,
     });
@@ -895,6 +993,51 @@ it("a script run without the debugger answers its last statement's value, and ru
     vi.unstubAllGlobals();
   }
 });
+
+it.effect("a capture of what a window shows is dropped unless the tab was in front all along", () =>
+  Effect.gen(function* () {
+    const { api } = makeFakeBrowser();
+    const tab = yield* Effect.promise(() => api.tabs.create({ url: "https://example.com/" }));
+    // The start of a 1x1 PNG, which is as much of one as is read here.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ";
+    const get = api.tabs.get;
+    const capture = (meanwhile: () => void) =>
+      Effect.gen(function* () {
+        const engine = yield* PageEngine;
+        const page = { tabId: tab.id, origin: "https://example.com" };
+        const size = { ok: true, url: "", title: "", width: 1, height: 1 } as const;
+        return yield* engine.screenshot(page, { ...size, devicePixelRatio: 1 });
+      }).pipe(
+        Effect.provide(
+          PageEngineDom.layer({
+            ...api,
+            tabs: {
+              ...api.tabs,
+              get: (id) => api.tabs.get(id),
+              captureVisibleTab: () => {
+                meanwhile();
+                return Promise.resolve(`data:image/png;base64,${png}`);
+              },
+            },
+          }),
+        ),
+        Effect.option,
+      );
+
+    assert.isTrue(Option.isSome(yield* capture(() => {})));
+    // The user looks at another tab and comes back.
+    const glanced = yield* capture(() => {
+      api.tabs.onActivated.fire({ tabId: 7, windowId: 1 });
+      api.tabs.onActivated.fire({ tabId: tab.id, windowId: 1 });
+    });
+    assert.isTrue(Option.isNone(glanced));
+    // In a window of its own, the tab is in front there while the old window shows another.
+    const moved = yield* capture(() => {
+      api.tabs.get = (id) => get(id).then((known) => ({ ...known, windowId: 2 }));
+    });
+    assert.isTrue(Option.isNone(moved));
+  }),
+);
 
 it("an agent tab's dialogs never block it: each gets the answer the agent set, once", () => {
   const nativeConfirm = vi.fn(() => true);
@@ -1006,6 +1149,9 @@ it.effect("a local page whose own token is refused pairs none of the links it li
     const tab = yield* visitToPair(worker, withRemote("junk"));
     assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
     assert.include(urlOf(worker, tab), "#error=");
+    // Nor does the page pair with a server its link names in its own place.
+    yield* visit(worker, `${SERVER}/pair-browser?host=${encodeURIComponent(REMOTE)}#token=fresh`);
+    assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
   }),
 );
 

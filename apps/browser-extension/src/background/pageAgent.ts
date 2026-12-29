@@ -294,13 +294,13 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     let size = 0;
     const visit = (element: Element, depth: number) => {
       if (size > 60_000) return;
-      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD)$/.test(element.tagName) || isHidden(element)) {
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD)$/.test(element.tagName) || hidesInside(element)) {
         return;
       }
       const role = roleOf(element);
       const interactive = INTERACTIVE.has(role);
       let next = depth;
-      if ((interactive || STRUCTURE.has(role)) && hasBox(element)) {
+      if ((interactive || STRUCTURE.has(role)) && !isHidden(element) && hasBox(element)) {
         const name = nameOf(element);
         if (interactive || name) {
           const value = valueOf(element);
@@ -392,8 +392,10 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     }
     const css = target.selector?.trim() ?? locator?.replace(/^css\s*=\s*/, "") ?? "";
     try {
+      const matching = Array.from(document.querySelectorAll(css));
       return (
-        document.querySelector(css) ??
+        matching.find((element) => hasBox(element) && !isHidden(element)) ??
+        matching[0] ??
         fail("not-found", `No element matches ${JSON.stringify(css)}.`)
       );
     } catch {
@@ -535,10 +537,9 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         clientX: command.x,
         clientY: command.y,
         button,
-        detail: command.clickCount,
       };
-      const fire = (type: string, extra: object = {}) =>
-        element.dispatchEvent(
+      const fire = (type: string, extra: object = {}, target: Element = element) =>
+        target.dispatchEvent(
           type.startsWith("pointer")
             ? new PointerEvent(type, { ...init, pointerType: "mouse", isPrimary: true, ...extra })
             : new MouseEvent(type, { ...init, ...extra }),
@@ -550,19 +551,30 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       fire("pointermove");
       fire("mousemove");
       if (command.action === "hover") return done();
-      fire("pointerdown");
-      fire("mousedown");
-      const focusable = element.closest<HTMLElement>(
-        "a[href],button,input,textarea,select,[tabindex],[contenteditable]",
-      );
-      focusable?.focus({ preventScroll: true });
-      fire("pointerup");
-      fire("mouseup");
-      if (button === 2) fire("contextmenu");
-      else if (button === 1) fire("auxclick");
-      else if (element instanceof HTMLElement) element.click();
-      else fire("click");
-      if (button === 0 && command.clickCount >= 2) fire("dblclick");
+      const buttons = button === 2 ? 2 : button === 1 ? 4 : 1;
+      let last: Element | undefined;
+      for (let detail = 1; detail <= command.clickCount; detail++) {
+        // A click can put something else under the pointer, which then gets the next one.
+        const hit = topmostAt(command.x, command.y);
+        if (hit === null) break;
+        fire("pointerdown", { buttons }, hit);
+        fire("mousedown", { detail, buttons }, hit);
+        hit
+          .closest<HTMLElement>("a[href],button,input,textarea,select,[tabindex],[contenteditable]")
+          ?.focus({ preventScroll: true });
+        fire("pointerup", {}, hit);
+        fire("mouseup", { detail }, hit);
+        if (button === 2) fire("contextmenu", {}, hit);
+        else if (button === 1) fire("auxclick", { detail }, hit);
+        // A disabled control gets no click, which an event sent to it by script would be.
+        else if (hit.closest("button:disabled,input:disabled,select:disabled,textarea:disabled")) {
+          continue;
+        } else {
+          fire("click", { detail }, hit);
+          if (detail === 2 && hit === last) fire("dblclick", { detail }, hit);
+        }
+        last = hit;
+      }
       return done();
     }
 
@@ -637,12 +649,38 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
         metaKey: command.modifiers.includes("Meta"),
         shiftKey: command.modifiers.includes("Shift"),
       };
+      // As a browser does it: through the form's first submit button, or without one only from
+      // a form with a single field.
+      const submitFrom = (form: HTMLFormElement) => {
+        const submits = Array.from(
+          (form.getRootNode() as ParentNode).querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+            "button,input[type=submit],input[type=image]",
+          ),
+        );
+        const button = submits.find((candidate) => {
+          return (
+            candidate.form === form && candidate.type !== "button" && candidate.type !== "reset"
+          );
+        });
+        if (button !== undefined) return button.click();
+        const fields = Array.from(form.elements).filter(
+          (field) =>
+            field instanceof HTMLInputElement &&
+            !/^(hidden|checkbox|radio|range|color|file|button|reset)$/.test(field.type),
+        );
+        if (fields.length <= 1) form.requestSubmit();
+      };
       const proceed = element.dispatchEvent(new KeyboardEvent("keydown", init));
       const plain = !init.altKey && !init.ctrlKey && !init.metaKey;
       // A scripted key event carries no default action, so the common ones are done by hand.
       if (proceed && plain) {
-        if (command.key === "Enter" && element instanceof HTMLInputElement && element.form) {
-          element.form.requestSubmit();
+        if (
+          command.key === "Enter" &&
+          element instanceof HTMLInputElement &&
+          element.form &&
+          roleOf(element) !== "button"
+        ) {
+          submitFrom(element.form);
         } else if (
           (command.key === "Enter" || command.key === " ") &&
           element instanceof HTMLElement &&
@@ -655,7 +693,22 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
             insert(element, "\n");
           } else if (command.key === "Backspace") {
             if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-              setValue(element, element.value.slice(0, -1));
+              let start = element.value.length;
+              let end = start;
+              try {
+                start = element.selectionStart ?? start;
+                end = element.selectionEnd ?? end;
+              } catch {
+                // As in `insert`.
+              }
+              if (start === end)
+                start -= Array.from(element.value.slice(0, start)).at(-1)?.length ?? 0;
+              setValue(element, element.value.slice(0, start) + element.value.slice(end));
+              try {
+                element.setSelectionRange(start, start);
+              } catch {
+                // As in `insert`.
+              }
             } else {
               document.execCommand("delete");
             }
@@ -686,15 +739,18 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       const found = find(command.target);
       if (!(found instanceof Element)) return found;
       // The element itself may not scroll; the nearest ancestor that does takes the delta.
-      let scroller: Element | null = found;
-      while (scroller !== null) {
-        const style = getComputedStyle(scroller);
-        const scrolls =
-          (/(auto|scroll)/.test(style.overflowY) &&
-            scroller.scrollHeight > scroller.clientHeight) ||
-          (/(auto|scroll)/.test(style.overflowX) && scroller.scrollWidth > scroller.clientWidth);
-        if (scrolls) break;
-        scroller = scroller.parentElement;
+      const scrolls = (element: Element) => {
+        const style = getComputedStyle(element);
+        return (
+          (/(auto|scroll)/.test(style.overflowY) && element.scrollHeight > element.clientHeight) ||
+          (/(auto|scroll)/.test(style.overflowX) && element.scrollWidth > element.clientWidth)
+        );
+      };
+      let scroller: Element | null = null;
+      for (let node: Node | null = found; node !== null; node = parentOf(node)) {
+        if (!(node instanceof Element) || !scrolls(node)) continue;
+        scroller = node;
+        break;
       }
       const target = scroller ?? document.scrollingElement ?? document.documentElement;
       const from = { left: target.scrollLeft, top: target.scrollTop };
@@ -731,19 +787,22 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       const options = Array.from(found.options);
       const matches = (option: HTMLOptionElement, value: string) =>
         option.value === value || option.text.trim() === value.trim();
-      const usable = options.filter((option) => !option.disabled);
+      const usable = options.filter(
+        (option) => !option.disabled && option.closest("optgroup:disabled") === null,
+      );
       const missing = command.values.find(
         (value) => !usable.some((option) => matches(option, value)),
       );
       if (missing !== undefined) {
-        const names = usable.slice(0, 30).map((option) => JSON.stringify(option.text.trim()));
+        const names = usable.slice(0, 30).map((option) => JSON.stringify(clean(option.text, 60)));
         return fail(
           "no-option",
-          `No option ${JSON.stringify(missing)} can be selected, so nothing changed. Options: ${names.join(", ")}${usable.length > names.length ? ", …" : ""}.`,
+          `No option ${JSON.stringify(clean(missing, 60))} can be selected, so nothing changed. Options: ${names.join(", ")}${usable.length > names.length ? ", …" : ""}.`,
         );
       }
       for (const option of options) {
-        option.selected = command.values.some((value) => matches(option, value));
+        option.selected =
+          usable.includes(option) && command.values.some((value) => matches(option, value));
       }
       found.dispatchEvent(new Event("input", { bubbles: true }));
       found.dispatchEvent(new Event("change", { bubbles: true }));

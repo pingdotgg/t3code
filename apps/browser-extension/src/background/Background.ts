@@ -4,6 +4,7 @@ import { PAIR_BROWSER_EXTRA_LINK_PARAM, resolveRemotePairingTarget } from "@t3to
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -86,6 +87,15 @@ const originOf = (href: string) => {
 const isPairBrowserPath = ({ pathname }: URL) =>
   pathname === PAIR_BROWSER_PATH || pathname === `${PAIR_BROWSER_PATH}/`;
 
+const pairsWithItself = (url: URL) => {
+  try {
+    const { httpBaseUrl } = resolveRemotePairingTarget({ pairingUrl: url.href });
+    return originOf(httpBaseUrl) === url.origin;
+  } catch {
+    return false;
+  }
+};
+
 const isPairBrowserPage = (href: string) => {
   try {
     return isPairBrowserPath(new URL(href));
@@ -106,6 +116,9 @@ const layerPopup = PopupRpcs.toLayer(
     const httpClient = yield* HttpClient.HttpClient;
     const browser = yield* Connections.describeBrowser;
 
+    // One at a time: each checks the environment against those already paired, and two at once
+    // could both find it new and pair it at different addresses.
+    const pairing = yield* Semaphore.make(1);
     const pair = Effect.fn("Background.pair")(function* (link: string) {
       const paired = yield* Pairing.pair({
         link,
@@ -133,7 +146,7 @@ const layerPopup = PopupRpcs.toLayer(
       // still good, and dropping it would fail what agents are doing in it.
       if ((yield* state.get).connections[paired.environmentId] === "connected") return;
       yield* connections.connect(paired.environmentId);
-    });
+    }, pairing.withPermits(1));
 
     const patchEnvironment = (
       environmentId: string,
@@ -192,6 +205,7 @@ const layerPopup = PopupRpcs.toLayer(
         tab?.id !== undefined &&
         url &&
         isPairBrowserPath(url) &&
+        pairsWithItself(url) &&
         isLocalLoopbackHost(url.hostname)
       ) {
         return yield* pairFromLocalPage({ ...tab, id: tab.id }, url);
@@ -326,6 +340,8 @@ const layerPopup = PopupRpcs.toLayer(
     ) {
       const { origin } = url;
       const pairingPage = isPairBrowserPath(url) && /[#&]token=/.test(url.hash);
+      // A link can name another server to pair with, which its own origin says nothing about.
+      if (pairingPage && !pairsWithItself(url)) return;
       // Opened from Set up, so it pairs even an origin the user once said "not now" to.
       if (pairingPage && isLocalLoopbackHost(url.hostname)) {
         return yield* pairFromLocalPage(tab, url);
@@ -360,22 +376,26 @@ const layerPopup = PopupRpcs.toLayer(
     });
 
     const pageChecks = yield* FiberMap.make<number>();
-    const checkPage = (tab: BrowserTab & { readonly id: number }, href: string) => {
-      let url: URL;
-      try {
-        url = new URL(href);
-      } catch {
-        return Effect.void;
-      }
-      if (url.protocol !== "http:" && url.protocol !== "https:") return Effect.void;
-      return FiberMap.run(
+    const checking = new Map<number, string>();
+    // A page found while it loads is reported again once it has. Starting over would spend its
+    // one-time token twice.
+    const isChecking = (tabId: number, href: string) =>
+      checking.get(tabId) === href && FiberMap.hasUnsafe(pageChecks, tabId);
+    // Untraced: called for every page that loads.
+    const checkPage = Effect.fnUntraced(function* (
+      tab: BrowserTab & { readonly id: number },
+      href: string,
+    ) {
+      if (!/^https?:/.test(href) || originOf(href) === null || isChecking(tab.id, href)) return;
+      checking.set(tab.id, href);
+      yield* FiberMap.run(
         pageChecks,
         tab.id,
-        autoPair(tab, url).pipe(
+        autoPair(tab, new URL(href)).pipe(
           Effect.catchCause((cause) => Effect.logDebug("automatic pairing skipped", { cause })),
         ),
       );
-    };
+    });
     // A pairing page opened before the extension was installed, or before the browser restarted,
     // is still waiting. Only its URL is read: the worker starts often, and pages are not probed.
     yield* call("tabs.query", () => api.tabs.query({})).pipe(

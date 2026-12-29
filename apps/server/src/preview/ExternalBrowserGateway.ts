@@ -155,11 +155,13 @@ export class ExternalBrowserGateway extends Context.Service<
     /** Forgets the browser of a thread that is gone. */
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
     /**
-     * Unbinds every thread from the browsers of sessions other than these, the ones still
-     * alive, and forgets those browsers. Their ids came from their session, so they can never
-     * connect again; a browser that is only offline stays bound and listed.
+     * Unbinds every thread from the browsers whose session is not among the active ones, and
+     * forgets those browsers. Their ids came from their session, so they can never connect again;
+     * a browser that is only offline stays bound and listed.
      */
-    readonly keepSessions: (sessionIds: ReadonlyArray<string>) => Effect.Effect<void>;
+    readonly forgetEndedSessions: <E, R>(
+      listActive: Effect.Effect<ReadonlyArray<string>, E, R>,
+    ) => Effect.Effect<void, never, R>;
     readonly resolveOriginApproval: (
       input: ExternalBrowserResolveOriginApprovalInput,
     ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError>;
@@ -202,23 +204,25 @@ const make = Effect.gen(function* () {
     return `ext-${hash.slice(0, 16)}-`;
   });
 
-  const keepSessions: ExternalBrowserGateway["Service"]["keepSessions"] = Effect.fn(
-    "ExternalBrowserGateway.keepSessions",
+  const forgetEndedSessions: ExternalBrowserGateway["Service"]["forgetEndedSessions"] = Effect.fn(
+    "ExternalBrowserGateway.forgetEndedSessions",
   )(
-    function* (sessionIds) {
-      yield* broker.keepPairedSessions(sessionIds);
-      const prefixes = yield* Effect.forEach(sessionIds, sessionHostPrefix);
-      // A browser that paired and connected after the sessions were listed is connected here.
-      const connected = yield* SubscriptionRef.get(hosts);
-      yield* broker.unbindHosts(
-        (clientId) =>
-          clientId !== BUILTIN_BROWSER_HOST_ID &&
-          !connected.has(clientId) &&
-          !prefixes.some((prefix) => clientId.startsWith(prefix)),
+    function* (listActive) {
+      // Read before the sessions are: a browser that pairs meanwhile is in neither, and stays.
+      const known = new Set(
+        [...(yield* broker.listPairedHosts), ...(yield* broker.listThreadBindings)].map(
+          ({ clientId }) => clientId,
+        ),
       );
+      if (known.size === 0) return;
+      const prefixes = yield* Effect.forEach(yield* listActive, sessionHostPrefix);
+      const isGone = (clientId: string) =>
+        known.has(clientId) && !prefixes.some((prefix) => clientId.startsWith(prefix));
+      yield* broker.forgetPairedHosts(isGone);
+      yield* broker.unbindHosts(isGone);
     },
     Effect.catchCause((cause) =>
-      Effect.logWarning("external browser bindings of an ended session were kept", { cause }),
+      Effect.logWarning("external browsers were not checked against sessions", { cause }),
     ),
   );
 
@@ -593,7 +597,7 @@ const make = Effect.gen(function* () {
     ),
     bindThread,
     clearThread,
-    keepSessions,
+    forgetEndedSessions,
     resolveOriginApproval,
     serveSocket,
   });
@@ -704,20 +708,21 @@ export const layerCleanup = Layer.effectDiscard(
     const gateway = yield* ExternalBrowserGateway;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sessions = yield* SessionStore.SessionStore;
-    // No event marks a session that runs out while its browser is away, or while the server
-    // was down, so every removal and every start checks all of them.
-    const forgetEndedSessions = sessions.listActive().pipe(
-      Effect.flatMap((active) => gateway.keepSessions(active.map((session) => session.sessionId))),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("external browser bindings were not checked against sessions", {
-          cause,
-        }),
-      ),
+    const forgetEndedSessions = gateway.forgetEndedSessions(
+      sessions
+        .listActive()
+        .pipe(Effect.map((active) => active.map((session) => session.sessionId))),
     );
+    // No event marks a session that runs out while its browser is away, so they are also
+    // checked now and then.
     yield* forkParked(
       Stream.runForEach(sessions.streamChanges, (change) =>
         change.type === "clientRemoved" ? forgetEndedSessions : Effect.void,
-      ).pipe(Effect.zip(forgetEndedSessions, { concurrent: true })),
+      ).pipe(
+        Effect.zip(Effect.repeat(forgetEndedSessions, Schedule.spaced("1 hour")), {
+          concurrent: true,
+        }),
+      ),
     );
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>

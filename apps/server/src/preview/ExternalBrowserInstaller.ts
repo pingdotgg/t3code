@@ -44,7 +44,11 @@ const decodeMarker = Schema.decodeUnknownOption(InstalledMarker);
 const encodeMarker = Schema.encodeSync(InstalledMarker);
 const decodeManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ version: Schema.String, version_name: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      name: Schema.String,
+      version: Schema.String,
+      version_name: Schema.optional(Schema.String),
+    }),
   ),
 );
 
@@ -161,15 +165,44 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
       Effect.orElseSucceed(() => Option.none()),
     );
 
+  const readManifest = (directory: string) =>
+    fileSystem.readFileString(path.join(directory, "manifest.json")).pipe(
+      Effect.map(decodeManifest),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+
+  /**
+   * Refuses a folder an install would delete that is not T3's. Previews installed without a
+   * marker, so an unmarked one is still T3's when it holds this extension; an empty one is free.
+   */
+  const assertReplaceable = Effect.fn("ExternalBrowserInstaller.assertReplaceable")(function* (
+    target: ExternalBrowserTarget,
+    source: string,
+  ) {
+    if (Option.isSome(yield* readMarker(target))) return;
+    const directory = path.join(root, target);
+    const entries = yield* fileSystem.readDirectory(directory).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed([]),
+      ),
+      Effect.mapError(
+        (cause) => new ExternalBrowserInstallError({ target, reason: "writeFailed", cause }),
+      ),
+    );
+    if (entries.length === 0) return;
+    const [shipped, present] = yield* Effect.all([readManifest(source), readManifest(directory)]);
+    if (Option.isSome(present) && present.value.name === Option.getOrUndefined(shipped)?.name)
+      return;
+    return yield* new ExternalBrowserInstallError({ target, reason: "folderInUse", directory });
+  });
+
   /** What the browser reports as its own version: Chromium's `version_name`, else `version`. */
   const shippedVersion = Effect.fn("ExternalBrowserInstaller.shippedVersion")(function* (
     target: ExternalBrowserTarget,
     source: string,
   ) {
-    const manifest = yield* fileSystem.readFileString(path.join(source, "manifest.json")).pipe(
-      Effect.map(decodeManifest),
-      Effect.orElseSucceed(() => Option.none()),
-    );
+    const manifest = yield* readManifest(source);
     if (Option.isNone(manifest)) {
       return yield* new ExternalBrowserInstallError({ target, reason: "notBundled" });
     }
@@ -223,7 +256,9 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
       if (inApp) return { target, directory: safariAppExtension, inApp };
     }
     const { directory: source } = yield* locate(target);
-    yield* replace(target, source, yield* shippedVersion(target, source));
+    const version = yield* shippedVersion(target, source);
+    yield* assertReplaceable(target, source);
+    yield* replace(target, source, version);
     return { target, directory: path.join(root, target) };
   });
 

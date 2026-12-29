@@ -33,11 +33,10 @@ import * as BrowserSession from "../BrowserSession.ts";
 import { ChromiumCookieReadError, readChromiumCookies } from "./ChromiumCookies.ts";
 import type { CookieReadResult } from "./CookieDatabase.ts";
 import { FirefoxCookieReadError, readFirefoxCookies } from "./FirefoxCookies.ts";
-import { listInstalledBrowsers } from "./InstalledBrowsers.ts";
+import { browserLaunchCommand, listInstalledBrowsers } from "./InstalledBrowsers.ts";
 import { readSafariCookies, safariAccessDenied, SafariCookieReadError } from "./SafariCookies.ts";
 import {
   BROWSER_IMPORT_SOURCES,
-  browserLaunchCommand,
   resolveCookieDatabase,
   isSourceInstalled,
   isSourceRunning,
@@ -363,16 +362,23 @@ export const make = Effect.gen(function* BrowserImportMake() {
     return yield* writeCookies(session, result);
   });
 
+  const environment = yield* HostProcess.Environment;
+  const onThisHost = <A>(
+    effect: Effect.Effect<A, never, FileSystem.FileSystem | Path.Path>,
+  ): Effect.Effect<A> =>
+    effect.pipe(
+      Effect.provide(platformServices),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(HostProcess.Environment, environment),
+    );
+
   const openUrl = Effect.fn("BrowserImport.openUrl")(function* (input: {
     readonly sourceId: BrowserImportSourceId;
     readonly url: string;
   }) {
     const url = Option.getOrUndefined(parseWebExternalUrl(input.url));
-    const definition = BROWSER_IMPORT_SOURCES.find((candidate) => candidate.id === input.sourceId);
     const launch =
-      url === undefined || definition === undefined
-        ? undefined
-        : browserLaunchCommand(definition.launcher, platform, url);
+      url === undefined ? undefined : yield* onThisHost(browserLaunchCommand(input.sourceId, url));
     if (launch === undefined) return false;
     return yield* Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -409,12 +415,7 @@ export const make = Effect.gen(function* BrowserImportMake() {
     );
   });
 
-  // The PATH walk and the environment are read from this service's own platform.
-  const listInstalled = listInstalledBrowsers().pipe(
-    Effect.provide(platformServices),
-    Effect.provideService(HostProcess.Platform, platform),
-    Effect.provideService(HostProcess.Environment, yield* HostProcess.Environment),
-  );
+  const listInstalled = onThisHost(listInstalledBrowsers());
 
   return BrowserImport.of({ listSources, listInstalled, importCookies, openUrl });
 });

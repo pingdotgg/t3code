@@ -192,10 +192,10 @@ ul {
 
 .status {
   display: flex;
-  flex: 1;
+  flex: none;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  margin-right: auto;
   color: var(--muted);
   font-size: 12px;
 }
@@ -331,7 +331,12 @@ ul {
 
 .tab:hover .tab-state,
 .tab:focus-within .tab-state {
-  visibility: hidden;
+  display: none;
+}
+
+.tab:hover .tab-meta,
+.tab:focus-within .tab-meta {
+  padding-right: 56px;
 }
 
 .add-row {

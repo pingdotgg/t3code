@@ -52,6 +52,9 @@ const IDLE_DETACH = "45 seconds";
 // A page that shows a dialog from before the debugger attached never answers it, and the
 // protocol neither reports that dialog nor can answer it.
 const ATTACH_TIMEOUT = "5 seconds";
+// How long a page has to answer before what runs in it counts as stuck. The environment gives
+// a request that timed out one more second to say so.
+const BUSY_AFTER = "500 millis";
 const NO_ANSWER = new AutomationFailure({
   tag: "PreviewAutomationExecutionError",
   message:
@@ -185,6 +188,7 @@ export const layer = (
   Layer.effect(
     PageEngine,
     Effect.gen(function* () {
+      const scope = yield* Effect.scope;
       /**
        * Each open dialog with what keeps the debugger attached while it is open. Detached,
        * nothing would say the dialog closed, and the tab would read as blocked for good.
@@ -330,9 +334,10 @@ export const layer = (
         if (pins.has(tabId)) return;
         const scope = yield* Scope.make();
         pins.set(tabId, scope);
-        yield* RcMap.get(attached, tabId).pipe(
+        // Kept only once it holds: a request that ends first leaves nothing behind.
+        yield* hold(tabId).pipe(
           Scope.provide(scope),
-          Effect.tapError(() => unpin(pins, tabId)),
+          Effect.onError(() => unpin(pins, tabId)),
         );
       });
 
@@ -590,8 +595,35 @@ export const layer = (
 
       // The guard is a statement of its own ahead of the script, so it runs in the same
       // document as the script does and leaves the script's value as the result.
-      const evaluate = (page: PageTarget, expression: string, awaitPromise: boolean) =>
-        evaluateRaw(page.tabId, `${originGuard(page.origin)}\n${expression}`, awaitPromise);
+      const evaluate = Effect.fnUntraced(function* (
+        page: PageTarget,
+        expression: string,
+        awaitPromise: boolean,
+      ) {
+        yield* hold(page.tabId);
+        return yield* evaluateRaw(
+          page.tabId,
+          `${originGuard(page.origin)}\n${expression}`,
+          awaitPromise,
+        ).pipe(Effect.onInterrupt(() => stopIfBusy(page.tabId)));
+      }, Effect.scoped);
+
+      /**
+       * Ends a script nobody waits for any more, or a loop would hold the page up for good.
+       * One that awaits is left alone: with no script running, it is the page's next that ends.
+       */
+      const stopIfBusy = Effect.fnUntraced(function* (tabId: number) {
+        const answered = yield* command(tabId, "Runtime.evaluate", { expression: "0" }).pipe(
+          Effect.exit,
+          Effect.timeoutOption(BUSY_AFTER),
+        );
+        if (Option.isSome(answered) || dialogs.has(tabId)) return;
+        // Not waited on: a page held up by something else may never acknowledge it.
+        yield* command(tabId, "Runtime.terminateExecution").pipe(
+          Effect.ignore,
+          Effect.forkIn(scope, { startImmediately: true }),
+        );
+      });
 
       // Input goes to whatever document the tab holds, so the site is checked right before it.
       const input = Effect.fnUntraced(function* (page: PageTarget) {
@@ -635,13 +667,20 @@ export const layer = (
           ]);
         }),
         screenshot: Effect.fnUntraced(function* (page, size) {
-          yield* input(page);
+          // A document of the same site is a new one all the same: another site's may have shown
+          // between the two.
+          const shown = evaluateRaw(
+            page.tabId,
+            `${originGuard(page.origin)}\nperformance.timeOrigin`,
+            false,
+          );
+          const before = yield* shown;
           const captured = (yield* send(page.tabId, "Page.captureScreenshot", {
             format: "png",
           })) as { readonly data?: string };
-          // The debugger captures this tab whatever the window shows, so only the site can
+          // The debugger captures this tab whatever the window shows, so only the document can
           // have changed under it.
-          yield* input(page);
+          if ((yield* shown) !== before) return yield* movedFailure;
           return yield* toScreenshot(captured.data ?? "", size);
         }),
         evaluate,

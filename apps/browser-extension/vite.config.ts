@@ -16,6 +16,7 @@ const releaseVersion = resolveTaggedSourceVersion(
   serverPackageJson.version,
 );
 const manifestVersion = /^\d+(\.\d+){0,3}/.exec(releaseVersion)?.[0] ?? "0.0.0";
+const versionDefine = { __T3_EXTENSION_VERSION__: JSON.stringify(releaseVersion) };
 const ICONS = { 16: "favicon-16x16", 32: "favicon-32x32", 128: "icon-192x192" } as const;
 const iconPaths = Object.fromEntries(Object.keys(ICONS).map((size) => [size, `icons/${size}.png`]));
 
@@ -114,6 +115,7 @@ const buildClassicBackground = (outDir: string) =>
     configFile: false,
     logLevel: "warn",
     root,
+    define: versionDefine,
     build: {
       outDir,
       emptyOutDir: false,
@@ -133,6 +135,7 @@ const buildClassicBackground = (outDir: string) =>
 const extensionTargets = (): Plugin => ({
   name: "t3code:extension-targets",
   apply: "build",
+  config: () => ({ define: versionDefine }),
   async closeBundle() {
     const dist = NodePath.join(root, TARGET_DIRECTORIES.chromium);
     NodeFS.copyFileSync(NodePath.join(root, "src/popup.html"), NodePath.join(dist, "popup.html"));

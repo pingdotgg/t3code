@@ -243,12 +243,19 @@ export class ExternalBrowserInstallError extends Schema.TaggedError<ExternalBrow
   "ExternalBrowserInstallError",
   {
     target: ExternalBrowserTarget,
-    /** `notBundled`: this build of the server was made without the extension. */
-    reason: Schema.Literals(["notBundled", "writeFailed"]),
+    /**
+     * `notBundled`: this build of the server was made without the extension. `folderInUse`:
+     * `directory` holds something else, which an install would have to delete.
+     */
+    reason: Schema.Literals(["notBundled", "folderInUse", "writeFailed"]),
+    directory: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.reason === "folderInUse") {
+      return `${this.directory ?? "The extension's folder"} holds files T3 Code did not put there. Move them elsewhere, then install again.`;
+    }
     return this.reason === "notBundled"
       ? `This build of T3 Code does not include the ${this.target} extension.`
       : `The ${this.target} extension could not be written to disk.`;

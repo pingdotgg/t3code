@@ -19,7 +19,7 @@ const compareIdentifiers = (a: string, b: string) => {
   return a === b ? 0 : a < b ? -1 : 1;
 };
 
-/** Semver order. Firefox's manifest has only the numeric core, which sorts as a release. */
+/** Semver order. */
 const compareVersions = (a: string, b: string): number => {
   const left = splitVersion(a);
   const right = splitVersion(b);
@@ -55,7 +55,9 @@ export const reloadIfOutdated = Effect.fn("SelfUpdate.reloadIfOutdated")(functio
   }
   const api = yield* WebExtension;
   const manifest = api.runtime.getManifest();
-  const running = manifest.version_name ?? manifest.version;
+  // Firefox's manifest has only the numeric core, which would read as a release.
+  const built = typeof __T3_EXTENSION_VERSION__ === "string" ? __T3_EXTENSION_VERSION__ : undefined;
+  const running = built ?? manifest.version_name ?? manifest.version;
   if (compareVersions(extensionVersion, running) <= 0) return;
   const management = api.management;
   if (management === undefined) return;

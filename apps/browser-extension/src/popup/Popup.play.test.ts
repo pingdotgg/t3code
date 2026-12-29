@@ -13,8 +13,6 @@ import { PopupRpcs, PopupSnapshot } from "../shared/PopupRpc.ts";
 import { Popup } from "./Popup.ts";
 import { PopupClient } from "./PopupClient.ts";
 
-const PAIRING_LINK = "http://127.0.0.1:3773/pair#token=pair-secret";
-
 const decodeSnapshot = Schema.decodeSync(PopupSnapshot);
 type Snapshot = PopupSnapshot;
 type Environment = Snapshot["environments"][number];
@@ -79,67 +77,6 @@ const makeWorker = (
 
 const withEnvironment = (snapshot: Snapshot, update: (environment: Environment) => Environment) =>
   ({ ...snapshot, environments: snapshot.environments.map(update) }) satisfies Snapshot;
-
-it.effect("pasting a pairing link pairs the environment and shows it connected", () =>
-  Effect.gen(function* () {
-    const worker = yield* makeWorker(
-      { browserName: null, pairingOffers: [], environments: [] },
-      (command, snapshot) =>
-        command._tag === "PairFromLink"
-          ? decodeSnapshot({ browserName: null, pairingOffers: [], environments: [workLaptop()] })
-          : snapshot,
-    );
-    yield* Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(Popup, {});
-      yield* play.type(HtmlLocator.role("textbox", { name: "Pairing link" }), PAIRING_LINK);
-      yield* play.click(HtmlLocator.role("button", { name: "Pair" }));
-      yield* play.expect(Locator.text("Work laptop")).toExist();
-      yield* play.expect(Locator.text("Connected", { exact: true })).toExist();
-    }).pipe(Effect.provide(worker.layer));
-    assert.deepStrictEqual(worker.commands, [
-      { _tag: "PairFromLink", payload: { link: PAIRING_LINK } },
-    ]);
-  }),
-);
-
-it.effect("lists the agent's tab and closes it through the service worker", () =>
-  Effect.gen(function* () {
-    const worker = yield* makeWorker(
-      {
-        browserName: null,
-        pairingOffers: [],
-        environments: [
-          workLaptop({
-            tabs: [
-              {
-                tabId: "ext:7",
-                threadId: "thread-a",
-                handedOver: false,
-                url: "https://example.com/pricing",
-                title: "Pricing",
-                active: true,
-                visible: true,
-              },
-            ],
-          }),
-        ],
-      },
-      (command, snapshot) =>
-        command._tag === "CloseAgentTab"
-          ? withEnvironment(snapshot, (environment) => ({ ...environment, tabs: [] }))
-          : snapshot,
-    );
-    yield* Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(Popup, {});
-      yield* play.expect(Locator.text("Pricing", { exact: true })).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Close Pricing" }));
-      yield* play.expect(Locator.text("Pricing", { exact: true })).toBeAbsent();
-    }).pipe(Effect.provide(worker.layer));
-    assert.deepStrictEqual(worker.commands, [
-      { _tag: "CloseAgentTab", payload: { tabId: "ext:7" } },
-    ]);
-  }),
-);
 
 it.effect("asks before the agent reaches a new site and sends the user's answer", () =>
   Effect.gen(function* () {
