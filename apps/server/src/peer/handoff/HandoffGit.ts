@@ -1063,6 +1063,19 @@ const make = Effect.gen(function* () {
       });
       if (unpushed.exitCode !== 0 || unpushed.stdout.trim() !== "") {
         const headSha = expectedSha ?? (yield* out(dir, ["rev-parse", "--verify", "HEAD"]));
+        // A commit published only as a tag on origin is still reachable by the
+        // destination clone, which fetches tags. Local tags prove nothing.
+        const remoteTags = yield* git(dir, ["ls-remote", "--tags", "origin"], {
+          allowNonZeroExit: true,
+        });
+        if (
+          remoteTags.exitCode === 0 &&
+          remoteTags.stdout
+            .split("\n")
+            .some((line) => line.split(/\s+/)[0] === headSha)
+        ) {
+          return;
+        }
         return yield* new HandoffGitStepError({
           step: "submodule",
           detail: `Submodule ${displayPath} is at commit ${headSha.slice(0, 12)}, which is not on any remote tracking branch. Push the submodule commits (or fetch/unshallow its remote branches), then move again.`,
