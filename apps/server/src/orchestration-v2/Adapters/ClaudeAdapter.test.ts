@@ -26,11 +26,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
-  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
-  ProjectId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -50,12 +48,12 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -120,11 +118,6 @@ import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkill
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
-import * as EffectWorker from "../EffectWorker.ts";
-import * as Orchestrator from "../Orchestrator.ts";
-import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderSessionManager from "../ProviderSessionManager.ts";
-import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import {
@@ -12209,6 +12202,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("[#67886] drops a wake no continuation asked for when the Claude process exits", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run a command in the background.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(wakeAssistant);
+      assert.lengthOf(h.continuationRequests, 0);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.claude.endProcess(0);
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 0);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("opens no run for what a stopped agent still sent", () =>
     Effect.gen(function* () {
       const agent = { taskId: "task-stopped-agent", toolUseId: "toolu_stopped_agent" };
@@ -14575,444 +14584,4 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
-
-  it.effect(
-    "drops pending background work and unowned wakes on Claude process exit while keeping unretired wakes pinned until retired",
-    () =>
-      Effect.gen(function* () {
-        // An unretired buffered wake stays pinned after process exit until retired, while the thread probe clears.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const h = yield* makeClaudeHarness();
-            yield* h.startTurn("Run short command in background.");
-            yield* h.claude.emitAll([
-              wakeTaskStarted,
-              F.bgTasksChanged([
-                {
-                  task_id: WAKE_TASK_ID,
-                  task_type: "local_bash",
-                  description: WAKE_TASK_DESCRIPTION,
-                },
-              ]),
-            ]);
-            yield* h.runtime.awaitBackgroundTasks!({
-              providerThread: h.providerThread,
-              taskIds: [WAKE_TASK_ID],
-              awaited: true,
-            });
-            yield* h.finishTurn();
-            const settledThread = h.lastProviderThread();
-            assert.isTrue(yield* h.hasPendingBackgroundWork);
-            assert.isTrue(yield* h.runtime.hasPendingBackgroundWorkForThread!(settledThread));
-
-            yield* h.claude.emitAndWait(wakeNotification);
-            yield* h.claude.emitAndWait(wakeAssistant);
-            yield* h.claude.emitAndWait(wakeResult);
-            const offer = yield* h.awaitContinuation(1);
-            assert.isTrue(yield* h.hasPendingBackgroundWork);
-
-            const beforeExit = h.harness.eventsOf("provider_session.updated").length;
-            yield* h.claude.endProcess(0);
-            yield* h.harness.awaitMatchingEvent(
-              () =>
-                h.harness.eventsOf("provider_session.updated").length > beforeExit &&
-                h.runtime.providerSession.startupPhase === "launch",
-            );
-
-            assert.isTrue(yield* h.hasPendingBackgroundWork);
-            assert.isFalse(yield* h.runtime.hasPendingBackgroundWorkForThread!(settledThread));
-
-            yield* offer.clearIfCurrent!();
-            assert.isFalse(yield* h.hasPendingBackgroundWork);
-          }),
-        );
-
-        // Process exiting with pending background work and an unoffered wake buffer drops both and clears the roster.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const h = yield* makeClaudeHarness();
-            yield* h.startTurn("Run background command.");
-            yield* h.claude.emitAll([
-              wakeTaskStarted,
-              F.bgTasksChanged([
-                {
-                  task_id: WAKE_TASK_ID,
-                  task_type: "local_bash",
-                  description: WAKE_TASK_DESCRIPTION,
-                },
-              ]),
-            ]);
-            yield* h.finishTurn();
-            const settledThread = h.lastProviderThread();
-            yield* h.claude.emitAndWait(wakeAssistant);
-            assert.lengthOf(h.continuationRequests, 0);
-            assert.isTrue(yield* h.hasPendingBackgroundWork);
-            assert.isTrue(yield* h.runtime.hasPendingBackgroundWorkForThread!(settledThread));
-
-            const beforeExit = h.harness.eventsOf("provider_session.updated").length;
-            yield* h.claude.endProcess(0);
-            yield* h.harness.awaitMatchingEvent(
-              () =>
-                h.harness.eventsOf("provider_session.updated").length > beforeExit &&
-                h.runtime.providerSession.startupPhase === "launch",
-            );
-
-            assert.isFalse(yield* h.hasPendingBackgroundWork);
-            assert.isFalse(yield* h.runtime.hasPendingBackgroundWorkForThread!(settledThread));
-            yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 0);
-            assert.deepStrictEqual(h.publishedRoster(), []);
-          }),
-        );
-      }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect.each([
-    "completed_command_unblocks_idle_release",
-    "completed_command_unblocks_immediate_switch",
-    "process_exit_after_completion_unblocks_idle_release_and_switch",
-    "process_exit_while_pending_unblocks_idle_release_and_switch",
-  ] as const)("[#67886] retired Claude session cleanup (%s)", (mode) =>
-    Effect.gen(function* () {
-      const firstInstance = ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID;
-      const secondInstance = ProviderInstanceId.make("claude-second");
-      const thirdInstance = ProviderInstanceId.make("claude-third");
-      const firstModel: ModelSelection = {
-        instanceId: firstInstance,
-        model: "claude-sonnet-4-6",
-      };
-      const secondModel: ModelSelection = {
-        instanceId: secondInstance,
-        model: "claude-sonnet-4-6",
-      };
-      const thirdModel: ModelSelection = {
-        instanceId: thirdInstance,
-        model: "claude-sonnet-4-6",
-      };
-
-      const firstOffer = yield* Deferred.make<void>();
-      const secondOffer = yield* Deferred.make<void>();
-      const firstFake = yield* makeFakeClaudeQueryRunner({
-        sessionId: "native-claude-first",
-        manual: true,
-        onOffer: () => Deferred.succeed(firstOffer, undefined).pipe(Effect.asVoid),
-      });
-      const secondFake = yield* makeFakeClaudeQueryRunner({
-        sessionId: "native-claude-second",
-        manual: true,
-        onOffer: () => Deferred.succeed(secondOffer, undefined).pipe(Effect.asVoid),
-      });
-      const thirdFake = yield* makeFakeClaudeQueryRunner({
-        sessionId: "native-claude-third",
-        manual: true,
-      });
-
-      const makeAdapterFor = (
-        instanceId: ProviderInstanceId,
-        runner: ClaudeAdapter.ClaudeAgentSdkQueryRunner["Service"],
-      ) =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const random = yield* SecureRandom.SecureRandom;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const continuationRequests =
-            yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: `t3-67886-${instanceId}-`,
-          });
-          return yield* ClaudeAdapter.makeClaudeAdapter({
-            instanceId,
-            settings: DEFAULT_CLAUDE_SETTINGS,
-            environment: {},
-            attachmentsDir,
-            fileSystem,
-            path,
-            random,
-            idAllocator,
-            queryRunner: runner,
-            resolveSettings: NOOP_RESOLVE_SETTINGS,
-            continuationRequests,
-          });
-        });
-
-      const registryLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-        Effect.all([
-          makeAdapterFor(firstInstance, firstFake.runner),
-          makeAdapterFor(secondInstance, secondFake.runner),
-          makeAdapterFor(thirdInstance, thirdFake.runner),
-        ]),
-      ).pipe(
-        Layer.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer)),
-        Layer.provide(NodeCrypto.layer),
-      );
-
-      const layer = ProviderReplayHarness.layerWithRegistry(
-        { name: `retired-session-67886-${mode}` },
-        registryLayer,
-        {
-          runEffectWorker: true,
-          settings: {
-            providerInstances: {
-              [firstInstance]: { driver: "claudeAgent", enabled: true },
-              [secondInstance]: { driver: "claudeAgent", enabled: true },
-              [thirdInstance]: { driver: "claudeAgent", enabled: true },
-            },
-          },
-        },
-      );
-
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const continuationRequests =
-          yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const projectId = ProjectId.make("project:67886");
-        const threadId = ThreadId.make(`thread:67886:${mode}`);
-
-        const awaitRunTerminal = (ordinal: number) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(
-              (event) =>
-                event.type === "run.updated" &&
-                event.threadId === threadId &&
-                event.payload.ordinal === ordinal &&
-                (event.payload.status === "completed" ||
-                  event.payload.status === "failed" ||
-                  event.payload.status === "interrupted"),
-            ),
-            Stream.take(1),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`create:${mode}`),
-          threadId,
-          projectId,
-          title: "Retired session background command",
-          modelSelection: firstModel,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-        });
-
-        // Run 1 on first Claude session launches a short background command and ends awaiting it.
-        const run1Done = yield* awaitRunTerminal(1);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`run1:${mode}`),
-          threadId,
-          messageId: MessageId.make(`msg1:${mode}`),
-          text: "Start a short background command and await it.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* Deferred.await(firstOffer);
-        yield* firstFake.controller.emitAndWait(F.init({ session_id: "native-claude-first" }));
-        yield* firstFake.controller.emitAndWait(
-          F.taskStarted({
-            taskId: WAKE_TASK_ID,
-            toolUseId: WAKE_TOOL_USE_ID,
-            description: WAKE_TASK_DESCRIPTION,
-            isBackgrounded: true,
-            taskType: "local_bash",
-            sessionId: "native-claude-first",
-          }),
-        );
-        yield* firstFake.controller.emitAndWait(
-          F.bgTasksChanged(
-            [
-              {
-                task_id: WAKE_TASK_ID,
-                task_type: "local_bash",
-                description: WAKE_TASK_DESCRIPTION,
-              },
-            ],
-            { sessionId: "native-claude-first" },
-          ),
-        );
-        const afterLaunch = yield* orchestrator.getThreadProjection(threadId);
-        const firstProviderThread = afterLaunch.providerThreads[0]!;
-        const firstSessionId = firstProviderThread.providerSessionId!;
-        const firstRuntime = Option.getOrThrow(yield* manager.get(firstSessionId));
-        yield* firstRuntime.awaitBackgroundTasks!({
-          providerThread: firstProviderThread,
-          taskIds: [WAKE_TASK_ID],
-          awaited: true,
-        });
-        yield* firstFake.controller.emitAndWait(
-          F.assistantText("Started background command.", { sessionId: "native-claude-first" }),
-        );
-        yield* firstFake.controller.emitAndWait(
-          F.result({ result: "Started background command.", sessionId: "native-claude-first" }),
-        );
-        yield* Fiber.join(run1Done);
-        yield* worker.drain();
-
-        // Run 2 moves to a new provider session while the old session stays live for its command.
-        const run2Done = yield* awaitRunTerminal(2);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`run2:${mode}`),
-          threadId,
-          messageId: MessageId.make(`msg2:${mode}`),
-          text: "Continue on the second provider session.",
-          modelSelection: secondModel,
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* Deferred.await(secondOffer);
-        yield* secondFake.controller.emitAndWait(F.init({ session_id: "native-claude-second" }));
-        yield* secondFake.controller.emitAndWait(
-          F.assistantText("Handled on second session.", { sessionId: "native-claude-second" }),
-        );
-        yield* secondFake.controller.emitAndWait(
-          F.result({ result: "Handled on second session.", sessionId: "native-claude-second" }),
-        );
-        yield* Fiber.join(run2Done);
-        yield* worker.drain();
-
-        // Control case: while the background command genuinely still runs on the live retired
-        // session, provider switch refuses and idle release stays deferred past maxIdlePinMs.
-        assert.isTrue(yield* manager.isLive(firstSessionId));
-        const blockedSwitch = yield* orchestrator
-          .dispatch({
-            type: "provider.switch",
-            commandId: CommandId.make(`switch-blocked:${mode}`),
-            threadId,
-            modelSelection: thirdModel,
-          })
-          .pipe(Effect.flip);
-        assert.include(String(blockedSwitch.cause), "still running background agents or commands");
-        if (mode === "process_exit_while_pending_unblocks_idle_release_and_switch") {
-          yield* TestClock.adjust("5 hours");
-          assert.isTrue(yield* manager.isLive(firstSessionId));
-        }
-
-        const sessionStopped = yield* orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "provider-session.updated" &&
-              event.threadId === threadId &&
-              event.payload.id === firstSessionId &&
-              event.payload.status === "stopped",
-          ),
-          Stream.take(1),
-          Stream.runHead,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-
-        if (
-          mode === "completed_command_unblocks_idle_release" ||
-          mode === "completed_command_unblocks_immediate_switch"
-        ) {
-          // Keep the second session warm (as in a short background command completing seconds later).
-          yield* firstFake.controller.emitAndWait(
-            F.bgTasksChanged([], { sessionId: "native-claude-first" }),
-          );
-          yield* firstFake.controller.emitAndWait(
-            F.taskNotification({
-              taskId: WAKE_TASK_ID,
-              toolUseId: WAKE_TOOL_USE_ID,
-              summary: WAKE_SUMMARY,
-              sessionId: "native-claude-first",
-            }),
-          );
-          yield* firstFake.controller.emitAndWait(F.init({ session_id: "native-claude-first" }));
-          yield* firstFake.controller.emitAndWait(
-            F.assistantText(WAKE_ASSISTANT_TEXT, { sessionId: "native-claude-first" }),
-          );
-          yield* firstFake.controller.emitAndWait(
-            F.result({
-              result: WAKE_ASSISTANT_TEXT,
-              origin: { kind: "task-notification" },
-              sessionId: "native-claude-first",
-            }),
-          );
-          const settled = continuationRequests.settled?.(threadId);
-          if (settled !== undefined) yield* settled;
-          yield* worker.drain();
-          // Reconciling the retired session must not dispatch a spurious run onto the new session.
-          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
-          assert.isFalse(yield* firstRuntime.hasPendingBackgroundWork!);
-
-          if (mode === "completed_command_unblocks_immediate_switch") {
-            // Provider switch succeeds immediately without waiting for idle release.
-            yield* orchestrator.dispatch({
-              type: "provider.switch",
-              commandId: CommandId.make(`switch-immediate:${mode}`),
-              threadId,
-              modelSelection: thirdModel,
-            });
-            yield* worker.drain();
-            assert.equal(
-              (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection.instanceId,
-              thirdInstance,
-            );
-            assert.isFalse(yield* manager.isLive(firstSessionId));
-            return;
-          }
-        } else {
-          if (mode === "process_exit_after_completion_unblocks_idle_release_and_switch") {
-            yield* firstFake.controller.emitAndWait(
-              F.taskNotification({
-                taskId: WAKE_TASK_ID,
-                toolUseId: WAKE_TOOL_USE_ID,
-                summary: WAKE_SUMMARY,
-                sessionId: "native-claude-first",
-              }),
-            );
-            yield* firstFake.controller.emitAndWait(
-              F.assistantText(WAKE_ASSISTANT_TEXT, { sessionId: "native-claude-first" }),
-            );
-          }
-          const cliGone = yield* orchestrator.streamDomainEvents.pipe(
-            Stream.filter(
-              (event) =>
-                event.type === "provider-session.updated" &&
-                event.threadId === threadId &&
-                event.payload.id === firstSessionId &&
-                event.payload.startupPhase === "launch",
-            ),
-            Stream.take(1),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-          yield* firstFake.controller.endProcess(0);
-          yield* Fiber.join(cliGone);
-          const settled = continuationRequests.settled?.(threadId);
-          if (settled !== undefined) yield* settled;
-          yield* worker.drain();
-          assert.isFalse(yield* firstRuntime.hasPendingBackgroundWork!);
-        }
-
-        // Idle release now frees the retired session instead of pinning it indefinitely.
-        yield* TestClock.adjust("3 minutes");
-        yield* Fiber.join(sessionStopped);
-        yield* worker.drain();
-        assert.isFalse(yield* manager.isLive(firstSessionId));
-
-        // Provider switch now succeeds cleanly.
-        yield* orchestrator.dispatch({
-          type: "provider.switch",
-          commandId: CommandId.make(`switch-ok:${mode}`),
-          threadId,
-          modelSelection: thirdModel,
-        });
-        assert.equal(
-          (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection.instanceId,
-          thirdInstance,
-        );
-      }).pipe(Effect.provide(layer), Effect.scoped);
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
 });

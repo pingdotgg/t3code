@@ -661,225 +661,101 @@ describe("ProviderContinuationService", () => {
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );
 
-  it.effect(
-    "retires a buffered provider wake instead of dispatching it onto a newer provider thread",
-    () =>
+  it.effect.each(["before its wake is dispatched", "while its wake is queued"] as const)(
+    "[#67886] retires the wake of a provider thread superseded %s",
+    (superseded) =>
       Effect.gen(function* () {
         yield* createThread(threadId);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         const now = yield* DateTime.now;
-        const retiredProviderThreadId = ProviderThreadId.make("provider-thread:retired");
-        const activeProviderThreadId = ProviderThreadId.make("provider-thread:active");
-        const currentThread = (yield* orchestrator.getThreadProjection(threadId)).thread;
-
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("evt:retired-pt"),
-              type: "provider-thread.updated",
-              threadId,
-              providerInstanceId: instanceId,
-              occurredAt: now,
-              payload: {
-                id: retiredProviderThreadId,
-                appThreadId: threadId,
+        const activate = (id: ProviderThreadId) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`evt:activate:${id}`),
+                type: "provider-thread.updated",
+                threadId,
                 providerInstanceId: instanceId,
-                providerSessionId: ProviderSessionId.make("provider-session:retired"),
-                driver,
-                ownerNodeId: null,
-                status: "idle",
-                nativeThreadRef: { driver, nativeId: "native-retired", strength: "strong" },
-                nativeConversationHeadRef: null,
-                firstRunOrdinal: 1,
-                lastRunOrdinal: 1,
-                handoffIds: [],
-                forkedFrom: null,
-                pendingBackgroundTasks: [],
-                contextUsage: null,
-                nativeMetadata: null,
-                goal: null,
-                createdAt: now,
-                updatedAt: now,
+                occurredAt: now,
+                payload: {
+                  id,
+                  appThreadId: threadId,
+                  providerInstanceId: instanceId,
+                  providerSessionId: ProviderSessionId.make(`provider-session:${id}`),
+                  driver,
+                  ownerNodeId: null,
+                  status: "idle",
+                  nativeThreadRef: { driver, nativeId: `native:${id}`, strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                },
               },
-            },
-            {
-              id: EventId.make("evt:active-pt"),
-              type: "provider-thread.updated",
-              threadId,
-              providerInstanceId: instanceId,
-              occurredAt: now,
-              payload: {
-                id: activeProviderThreadId,
-                appThreadId: threadId,
-                providerInstanceId: instanceId,
-                providerSessionId: ProviderSessionId.make("provider-session:active"),
-                driver,
-                ownerNodeId: null,
-                status: "idle",
-                nativeThreadRef: { driver, nativeId: "native-active", strength: "strong" },
-                nativeConversationHeadRef: null,
-                firstRunOrdinal: 2,
-                lastRunOrdinal: 2,
-                handoffIds: [],
-                forkedFrom: null,
-                pendingBackgroundTasks: [],
-                contextUsage: null,
-                nativeMetadata: null,
-                goal: null,
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-            {
-              id: EventId.make("evt:thread-active-pt"),
-              type: "thread.provider-switched",
-              threadId,
-              occurredAt: now,
-              payload: {
-                ...currentThread,
-                activeProviderThreadId,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-
+            ],
+          });
         const retired = yield* Deferred.make<void>();
-        const spuriousRun = yield* awaitEvent(
-          (event) => event.type === "run.created" && event.threadId === threadId,
-        );
-        yield* requests.offer({
+        const retire = () => Deferred.succeed(retired, undefined);
+        const offerWake = requests.offer({
           threadId,
-          providerThreadId: retiredProviderThreadId,
+          providerThreadId,
           driver,
-          detail: "Short background command finished.",
-          clearIfCurrent: () => Deferred.succeed(retired, undefined),
-          onRunEndedWithoutStarting: () => Deferred.succeed(retired, undefined),
+          detail: "Background command finished.",
+          clearIfCurrent: retire,
+          onRunEndedWithoutStarting: retire,
         });
-        const outcome = yield* Effect.raceFirst(
-          Deferred.await(retired).pipe(Effect.as("retired" as const)),
-          Fiber.join(spuriousRun).pipe(Effect.as("dispatched" as const)),
-        );
-        assert.equal(outcome, "retired");
+        const newerProviderThreadId = ProviderThreadId.make("provider-thread:newer");
 
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(after.runs, 0);
-        assert.lengthOf(after.messages, 0);
-      }).pipe(Effect.provide(harnessLayer("continuation-retire-stale-thread")), Effect.scoped),
-  );
+        yield* activate(providerThreadId);
+        if (superseded === "before its wake is dispatched") {
+          yield* activate(newerProviderThreadId);
+          yield* offerWake;
+          yield* Deferred.await(retired);
+          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 0);
+          return;
+        }
 
-  it.effect(
-    "retires a queued buffered provider wake when the run starts on a different provider thread",
-    () =>
-      Effect.gen(function* () {
-        yield* createThread(threadId);
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const now = yield* DateTime.now;
-        const retiredProviderThreadId = ProviderThreadId.make("provider-thread:queued-retired");
-        const replacementProviderThreadId = ProviderThreadId.make(
-          "provider-thread:queued-replacement",
-        );
-        const currentThread = (yield* orchestrator.getThreadProjection(threadId)).thread;
-
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("evt:queued-retired-pt"),
-              type: "provider-thread.updated",
-              threadId,
-              providerInstanceId: instanceId,
-              occurredAt: now,
-              payload: {
-                id: retiredProviderThreadId,
-                appThreadId: threadId,
-                providerInstanceId: instanceId,
-                providerSessionId: ProviderSessionId.make("provider-session:queued-retired"),
-                driver,
-                ownerNodeId: null,
-                status: "idle",
-                nativeThreadRef: { driver, nativeId: "native-queued-retired", strength: "strong" },
-                nativeConversationHeadRef: null,
-                firstRunOrdinal: 1,
-                lastRunOrdinal: 1,
-                handoffIds: [],
-                forkedFrom: null,
-                pendingBackgroundTasks: [],
-                contextUsage: null,
-                nativeMetadata: null,
-                goal: null,
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-            {
-              id: EventId.make("evt:queued-thread-pt"),
-              type: "thread.provider-switched",
-              threadId,
-              occurredAt: now,
-              payload: {
-                ...currentThread,
-                activeProviderThreadId: retiredProviderThreadId,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-
-        // Start a run so the buffered wake queues while retiredProviderThreadId is still active.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("dispatch:queued-race-active"),
+          commandId: CommandId.make("dispatch:running"),
           threadId,
-          messageId: MessageId.make("message:queued-race-active"),
-          text: "active",
+          messageId: MessageId.make("message:running"),
+          text: "running",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
           createdBy: "user",
           creationSource: "web",
         });
-
-        const retired = yield* Deferred.make<void>();
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 2,
         );
-        yield* requests.offer({
-          threadId,
-          providerThreadId: retiredProviderThreadId,
-          driver,
-          detail: "Buffered wake raced with switch.",
-          clearIfCurrent: () => Deferred.succeed(retired, undefined),
-          onRunEndedWithoutStarting: () => Deferred.succeed(retired, undefined),
-        });
+        yield* offerWake;
         yield* Fiber.join(wakeQueued);
-
-        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+        assert.equal(queued.status, "queued");
         yield* sink.write({
           events: [
             {
-              id: EventId.make("evt:queued-wake-started-other-pt"),
+              id: EventId.make("evt:wake-started-elsewhere"),
               type: "run.updated",
               threadId,
-              runId: queuedRun.id,
+              runId: queued.id,
               occurredAt: now,
               payload: {
-                ...queuedRun,
-                status: "completed",
-                providerThreadId: replacementProviderThreadId,
+                ...queued,
+                status: "running",
+                providerThreadId: newerProviderThreadId,
                 startedAt: now,
-                completedAt: now,
               },
             },
           ],
         });
-
-        const settled = requests.settled?.(threadId);
-        if (settled !== undefined) yield* settled;
-        yield* Effect.yieldNow;
-        assert.isTrue(yield* Deferred.isDone(retired));
-      }).pipe(Effect.provide(harnessLayer("continuation-queued-wrong-thread")), Effect.scoped),
+        yield* Deferred.await(retired);
+      }).pipe(Effect.provide(harnessLayer("continuation-superseded-wake")), Effect.scoped),
   );
 });

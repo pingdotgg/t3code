@@ -95,37 +95,27 @@ export const layer = Layer.effectDiscard(
       request: ProviderContinuationRequests.ProviderContinuationRequest,
       messageId: MessageId,
       dispatched: Orchestrator.OrchestratorV2DispatchResult,
-      hasOriginProviderThread: boolean,
     ) {
       const created = dispatched.storedEvents.flatMap(({ event }) =>
         event.type === "run.created" && event.payload.userMessageId === messageId
           ? [event.payload]
           : [],
       )[0];
+      if (created === undefined) return;
       const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
-      if (created === undefined) {
-        if (onRunEndedWithoutStarting !== undefined && isBufferedProviderWake(request)) {
-          yield* onRunEndedWithoutStarting();
-        }
-        return;
-      }
-      const isWrongProviderThread = (run: OrchestrationV2Run) =>
+      // A queued run has not settled on a provider thread yet.
+      const startedElsewhere = (run: OrchestrationV2Run) =>
         isBufferedProviderWake(request) &&
-        hasOriginProviderThread &&
+        run.status !== "queued" &&
         run.providerThreadId !== null &&
         run.providerThreadId !== request.providerThreadId;
-      let retireOnEnd = onRunEndedWithoutStarting;
-      if (retireOnEnd !== undefined && isWrongProviderThread(created)) {
-        yield* retireOnEnd();
-        retireOnEnd = undefined;
-      }
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && retireOnEnd === undefined) return;
+      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -145,18 +135,17 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            retireOnEnd === undefined
+            onRunEndedWithoutStarting === undefined
               ? !isOnItsWay(run)
-              : isWrongProviderThread(run) ||
-                ThreadManagementService.isTerminalRunStatus(run.status),
+              : startedElsewhere(run) || ThreadManagementService.isTerminalRunStatus(run.status),
           ),
           Stream.runHead,
-          // Cancelling a queued wake or starting it on another provider thread leaves the old wake unstarted.
+          // A run cancelled in the queue or started on another provider thread never reads the wake; only the request can release the adapter's latch.
           Effect.flatMap((ended) =>
-            retireOnEnd !== undefined &&
+            onRunEndedWithoutStarting !== undefined &&
             Option.isSome(ended) &&
-            (ended.value.startedAt === null || isWrongProviderThread(ended.value))
-              ? retireOnEnd()
+            (ended.value.startedAt === null || startedElsewhere(ended.value))
+              ? onRunEndedWithoutStarting()
               : Effect.void,
           ),
           Effect.ensuring(Effect.sync(() => settle?.())),
@@ -210,11 +199,10 @@ export const layer = Layer.effectDiscard(
           }
           return yield* clearWake(request);
         }
-        const originProviderThread = isBufferedProviderWake(request)
-          ? projection.providerThreads.find(
-              (candidate) => candidate.id === request.providerThreadId,
-            )
-          : undefined;
+        // Only the session that buffered a wake can replay it, so it is dropped once the thread moved on.
+        const originProviderThread = projection.providerThreads.find(
+          (candidate) => candidate.id === request.providerThreadId,
+        );
         if (
           originProviderThread !== undefined &&
           ((projection.thread.activeProviderThreadId !== null &&
@@ -338,11 +326,7 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(
-            Effect.tap((dispatched) =>
-              followRun(request, messageId, dispatched, originProviderThread !== undefined),
-            ),
-          );
+          .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
