@@ -12,8 +12,6 @@ import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   pickPromptLinkPullRequestThread,
-  promptLinkCloneMustStay,
-  promptLinkProjectMustStay,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import {
@@ -36,13 +34,10 @@ import * as Atom from "effect/reactivity/Atom";
 import { useMessages, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
-import { getClientSettings } from "~/hooks/useSettings";
 import { readNewThreadProject } from "~/lib/newThreadProject";
 import { newProjectId } from "~/lib/utils";
 import { readThreadShells, useProjects, waitForProject } from "~/state/entities";
@@ -79,12 +74,7 @@ type LinkLaunch =
       readonly kind: "thread";
       readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id">;
     }
-  | {
-      readonly kind: "draft";
-      readonly project: EnvironmentProject;
-      /** Automatic routing could move the draft to another server's checkout. */
-      readonly stay: boolean;
-    }
+  | { readonly kind: "draft"; readonly project: EnvironmentProject }
   | { readonly kind: "scratch" };
 
 const openedLinkKeys = new Set<string>();
@@ -155,10 +145,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     return latest?.environmentId ?? primaryEnvironmentId;
   };
 
-  const openDraft = async (project: EnvironmentProject, extraPrompt?: string, stay = false) => {
+  const openDraft = async (project: EnvironmentProject, extraPrompt?: string) => {
     const opened = await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
       replace: true,
-      ...(stay ? { environmentSelection: "manual" as const } : {}),
     }).catch(() => null);
     if (opened === null) {
       openedLinkKeys.delete(locationKey);
@@ -295,7 +284,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
-    await openDraft(project, undefined, promptLinkCloneMustStay(projects, repository));
+    await openDraft(project);
   };
 
   const deciding = ready && state.status === "opening" && !started;
@@ -340,16 +329,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     } else if (link.kind === "pull-request") {
       setState({ status: "pull-request-checkout", project });
     } else {
-      setLaunch({
-        kind: "draft",
-        project,
-        stay: promptLinkProjectMustStay(
-          project,
-          projects,
-          repository,
-          selectProjectGroupingSettings(getClientSettings()),
-        ),
-      });
+      setLaunch({ kind: "draft", project });
     }
   }
 
@@ -370,7 +350,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
         void openScratchDraft();
         return;
       case "draft":
-        void openDraft(next.project, undefined, next.stay);
+        void openDraft(next.project);
         return;
     }
   });

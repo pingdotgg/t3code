@@ -1,6 +1,7 @@
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { areOnDifferentWebPorts } from "@t3tools/client-runtime/prompt-links";
 
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -144,12 +145,25 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
+  // Group keys drop ports, so a group can hold another server's checkout of the same path.
+  const draftRepository =
+    automaticEnvironment && draftThread
+      ? readProject(scopeProjectRef(draftThread.environmentId, draftThread.projectId))
+          ?.repositoryIdentity
+      : null;
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
+            (candidate.projectId === null ||
+              candidate.environmentId === draftThread?.environmentId ||
+              !areOnDifferentWebPorts(
+                draftRepository,
+                readProject(scopeProjectRef(candidate.environmentId, candidate.projectId))
+                  ?.repositoryIdentity,
+              )) &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
             providersByEnvironment
               .get(candidate.environmentId)

@@ -274,6 +274,49 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
 });
 
+it("never balances an automatic draft onto a checkout on another web port", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const c = EnvironmentId.make("machine-c");
+  const on = (environmentId: EnvironmentId, port: number) =>
+    ({
+      environmentId,
+      id: ProjectId.make("project"),
+      repositoryIdentity: {
+        canonicalKey: "forgejo.example.com/team/app",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: `https://forgejo.example.com:${port}/team/app.git`,
+        },
+      },
+    }) as EnvironmentProject;
+  resources.projects = [on(a, 3000), on(b, 3001), on(c, 3000)];
+  const machineA = input.environmentById.get(a)!;
+  const manualOnly = {
+    ...input,
+    logicalProjectEnvironments: [a, b, c].map((environmentId) => ({
+      ...input.logicalProjectEnvironments[0]!,
+      environmentId,
+      label: environmentId,
+      isPrimary: environmentId === a,
+    })),
+    environmentById: new Map([...input.environmentById, [c, { ...machineA, environmentId: c }]]),
+    providersByEnvironment: new Map(
+      [a, b, c].map((id) => [id, input.providersByEnvironment.get(a)!]),
+    ),
+    // Machine A takes no automatic work, so the draft has to move.
+    loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 100 } },
+  };
+  store.setDraftThreadContext(draftId, { loadBalancedEnvironmentId: null });
+  await using _screen = await render(
+    <Harness input={{ ...manualOnly, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: c,
+    environmentSelection: "auto",
+  });
+});
+
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
   onPrepared?: (ready: boolean | "changed" | null) => void;

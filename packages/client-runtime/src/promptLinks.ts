@@ -24,11 +24,6 @@ import {
 import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
-import type { EnvironmentProject } from "./state/models.ts";
-import {
-  selectGroupProjectPerEnvironment,
-  type ProjectGroupingSettings,
-} from "./state/projectGrouping.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestsOf,
@@ -222,39 +217,15 @@ export function findPromptLinkProjects<P extends LinkableProject>(
 }
 
 /**
- * Whether automatic machine routing could move a new thread on `project`, one of the link's
- * projects, to another server's checkout: it reaches the group's checkout on every machine, and
- * the group's key has no port.
+ * Whether two checkouts under one repository key are known to be on different web ports, and so
+ * on separate servers. Automatic machine routing never moves an unsent thread between those.
  */
-export function promptLinkProjectMustStay<TProject extends EnvironmentProject>(
-  project: TProject,
-  projects: ReadonlyArray<TProject>,
-  repository: PromptLinkRepository,
-  settings: ProjectGroupingSettings,
+export function areOnDifferentWebPorts(
+  left: RepositoryIdentity | null | undefined,
+  right: RepositoryIdentity | null | undefined,
 ): boolean {
-  // A link without a port may have opened a checkout on one.
-  const port =
-    (project.repositoryIdentity && webPortOf(project.repositoryIdentity)) ??
-    parseUrl(repository.url)?.port ??
-    "";
-  return selectGroupProjectPerEnvironment(project, projects, settings, { sameFolder: true }).some(
-    (member) =>
-      member.repositoryIdentity != null && isOnAnotherPort(member.repositoryIdentity, port),
-  );
-}
-
-/**
- * Whether a fresh clone of the link's repository must keep its thread: another server's checkout
- * shares its key, and the clone joins that checkout's group once its identity is read.
- */
-export function promptLinkCloneMustStay(
-  projects: ReadonlyArray<LinkableProject>,
-  repository: PromptLinkRepository,
-): boolean {
-  const port = parseUrl(repository.url)?.port ?? "";
-  return checkoutsOf(projects, repository).some((project) =>
-    isOnAnotherPort(project.repositoryIdentity, port),
-  );
+  const port = left ? webPortOf(left) : null;
+  return port !== null && right != null && isOnAnotherPort(right, port);
 }
 
 export function findPromptLinkPullRequestThread<

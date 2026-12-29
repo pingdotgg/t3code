@@ -1,17 +1,13 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentProject } from "./state/models.ts";
-
 import {
+  areOnDifferentWebPorts,
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
-  promptLinkCloneMustStay,
-  promptLinkProjectMustStay,
   promptLinkRepositoryOf,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
@@ -342,53 +338,15 @@ describe("a repository on one of several web ports of a hostname", () => {
     );
   });
 
-  it("keeps a clone's thread on its machine while another port's checkout shares its key", () => {
-    const linked = link("forgejo.example.com:3000");
-    expect(promptLinkCloneMustStay([on3001], linked)).toBe(true);
-    expect(promptLinkCloneMustStay([on3000, overSsh], linked)).toBe(false);
-    expect(
-      promptLinkCloneMustStay([{ ...on3001, archivedAt: "2026-12-01T00:00:00.000Z" }], linked),
-    ).toBe(false);
-  });
-
-  it("keeps the thread on its machine only when routing could reach another port's checkout", () => {
-    const at = (machine: string, source: typeof on3000, folder = ""): EnvironmentProject => ({
-      environmentId: EnvironmentId.make(machine),
-      id: ProjectId.make(`${machine}${folder}`),
-      title: machine,
-      workspaceRoot: `/work/app${folder}`,
-      repositoryIdentity: { ...source.repositoryIdentity, rootPath: "/work/app" },
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-07-01T00:00:00.000Z",
-      updatedAt: "2026-07-01T00:00:00.000Z",
-    });
-    const a = at("a", on3000);
-    const b = at("b", on3000);
-    const mustStay = (
-      others: ReadonlyArray<EnvironmentProject>,
-      mode: "repository" | "repository_path" = "repository",
-    ) =>
-      promptLinkProjectMustStay(a, [a, b, ...others], link("forgejo.example.com:3000"), {
-        sidebarProjectGroupingMode: mode,
-        sidebarProjectGroupingOverrides: {},
-      });
-
-    expect(mustStay([])).toBe(false);
-    expect(mustStay([at("c", overSsh)])).toBe(false);
-    expect(mustStay([at("c", on3001)])).toBe(true);
-    expect(mustStay([at("c", on3001, "/web")])).toBe(true);
-    // Grouped by path, the other port's folder is another project, so the machines keep balancing.
-    expect(mustStay([at("c", on3001, "/web")], "repository_path")).toBe(false);
-    expect(mustStay([at("c", on3001)], "repository_path")).toBe(true);
-    // Opened by a link without a port, the thread's own port is the one to stay on.
-    const portless = { ...link("forgejo.example.com") };
-    const settings = {
-      sidebarProjectGroupingMode: "repository" as const,
-      sidebarProjectGroupingOverrides: {},
-    };
-    expect(promptLinkProjectMustStay(a, [a, b], portless, settings)).toBe(false);
-    expect(promptLinkProjectMustStay(a, [a, b, at("c", onDefault)], portless, settings)).toBe(true);
+  it("tells checkouts on different known web ports apart for automatic routing", () => {
+    const differ = (left: typeof on3000, right: typeof on3000) =>
+      areOnDifferentWebPorts(left.repositoryIdentity, right.repositoryIdentity);
+    expect(differ(on3000, on3001)).toBe(true);
+    expect(differ(on3000, sshOn3001)).toBe(true);
+    expect(differ(on3000, forkOn3000)).toBe(false);
+    expect(differ(on3000, overSsh)).toBe(false);
+    expect(differ(overSsh, on3001)).toBe(false);
+    expect(areOnDifferentWebPorts(on3000.repositoryIdentity, null)).toBe(false);
   });
 
   it("copies a link that names the checkout's own port", () => {
