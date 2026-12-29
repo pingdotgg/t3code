@@ -486,9 +486,10 @@ export const layer = Layer.effect(
     yield* Stream.fromQueue(answers).pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* ({ details, isCurrent }) {
-          const { tabId: browserTabId, url, ip, proxyInfo } = details;
-          // Behind a proxy the address is the proxy's, which says nothing of the page's.
-          if (ip == null || proxyInfo != null || !isPrivateAddress(ip)) return;
+          const { tabId: browserTabId, url, ip } = details;
+          // Behind a proxy the address is the proxy's. One on this network could be leading
+          // anywhere on it, so it counts as the page's own.
+          if (ip == null || !isPrivateAddress(ip)) return;
           // The user may have taken the tab back since, or handed it over anew: that page is not
           // an agent's to lose.
           if (!isCurrent()) return;
