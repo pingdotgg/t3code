@@ -65,7 +65,7 @@ describe("claudeAutoMemoryRestores", () => {
   });
 
   it("walks the whole active branch for a reset to thread start", () => {
-    expect(restores(transcript, null).map((restore) => restore.restore)).toEqual([null, null]);
+    expect(restores(transcript, null)?.map((restore) => restore.restore)).toEqual([null, null]);
   });
 
   it("follows the pinned head instead of a rolled-back branch", () => {
@@ -79,7 +79,7 @@ describe("claudeAutoMemoryRestores", () => {
       }),
     ];
     expect(restores(abandoned, "cursor", "e")).toHaveLength(2);
-    expect(restores(abandoned, "cursor")).toEqual([]);
+    expect(restores(abandoned, "cursor")).toBeUndefined();
   });
 
   it("ignores the modified stamp Claude adds to a note, but not other changes", () => {
