@@ -1272,6 +1272,20 @@ it.effect(
         expect(afterRedeem?.accounts[1]?.usageLimits.unavailable?.reason).toBe("probeFailed");
         expect(apiCalls.get("ca")).toBe(2);
 
+        // A transient ordinary auth-files failure also keeps cooling healthy siblings intact until recovery.
+        failNextAuthFiles = true;
+        yield* sources.refresh;
+        const afterTransientListFailure = (yield* sources.current).find(
+          (row) => row.id === healthyHubId,
+        );
+        expect(afterTransientListFailure?.error).toBe("The hub answered with HTTP 503.");
+        expect(afterTransientListFailure?.accounts.map((account) => account.id)).toEqual([
+          "claude-a.json",
+        ]);
+        expect(afterTransientListFailure?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
+          100,
+        );
+
         // If the post-redemption auth-files refresh itself fails, keep cooling healthy siblings
         // while still excluding the redeemed account and exposing the hub error.
         failAuthFilesAfterReset = true;

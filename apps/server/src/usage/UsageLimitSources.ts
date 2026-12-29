@@ -92,6 +92,12 @@ function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   }
 }
 
+const NON_LENDABLE_SOURCE_ERRORS = new Set([
+  "No management key configured.",
+  "Could not read the management key from its secret provider.",
+  "The hub URL is not valid.",
+]);
+
 /**
  * A refused read of one account keeps its last good reading, as provider probes keep their bars
  * (see ServerProviderUsageLimits); a reading with none to keep stays listed as unreadable.
@@ -107,15 +113,19 @@ function keepLastGoodReadings(
       (candidate) => candidate.id === source.id && candidate.endpoint === source.endpoint,
     );
     if (!before) return source;
-    if (exclude && source.error !== undefined && source.accounts.length === 0) {
-      // A failed post-redemption account-list read still keeps healthy non-excluded siblings while
-      // leaving the error visible on the source snapshot.
+    if (
+      source.error !== undefined &&
+      source.accounts.length === 0 &&
+      !NON_LENDABLE_SOURCE_ERRORS.has(source.error)
+    ) {
+      // A transient hub account-list failure keeps prior healthy non-excluded readings so accounts
+      // in a 429 cooldown do not lose their bars when the hub recovers, while keeping source.error visible.
       return {
         ...source,
         accounts: before.accounts.filter(
           (candidate) =>
             !candidate.usageLimits.unavailable &&
-            !(source.id === exclude.sourceId && candidate.id === exclude.accountId),
+            !(exclude && source.id === exclude.sourceId && candidate.id === exclude.accountId),
         ),
       };
     }
