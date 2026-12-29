@@ -4,9 +4,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
-  bareHost,
   cookieScope,
-  normalizeCookiePath,
+  hasCookieHost,
   snapshotCookieDatabase,
   type ImportedCookie,
 } from "./CookieDatabase.ts";
@@ -65,7 +64,7 @@ const UserVersionRow = Schema.Struct({ user_version: Schema.Number });
 const decodeUserVersion = Schema.decodeUnknownEffect(Schema.Array(UserVersionRow));
 
 const expiryToSeconds = (expiry: number, schemaVersion: number): number | undefined => {
-  if (!Number.isFinite(expiry) || expiry <= 0) return undefined;
+  if (expiry === 0) return undefined;
   return schemaVersion >= FIREFOX_EXPIRY_MILLISECONDS_SCHEMA ? Math.floor(expiry / 1000) : expiry;
 };
 
@@ -96,25 +95,23 @@ export const readFirefoxCookies = Effect.fn("FirefoxCookies.readFirefoxCookies")
       return { rows: yield* decodeCookieRows(raw), schemaVersion };
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath, readonly: true })));
 
-    const cookies: ImportedCookie[] = [];
-    for (const row of rows) {
-      if (bareHost(row.host) === "" || row.name === "") continue;
-      const path = normalizeCookiePath(row.path);
-      const secure = row.isSecure === 1;
-      const scope = cookieScope(row.host, path, secure);
-      cookies.push({
-        url: scope.url,
-        name: row.name,
-        value: row.value,
-        domain: scope.domain,
-        path,
-        secure,
-        httpOnly: row.isHttpOnly === 1,
-        expirationDate: expiryToSeconds(row.expiry, schemaVersion),
-        sameSite: sameSiteFromColumn(row.sameSite, row.rawSameSite),
+    return rows
+      .filter((row) => hasCookieHost(row.host))
+      .map((row) => {
+        const secure = row.isSecure === 1;
+        const scope = cookieScope(row.host, row.path, secure);
+        return {
+          url: scope.url,
+          name: row.name,
+          value: row.value,
+          domain: scope.domain,
+          path: scope.path,
+          secure,
+          httpOnly: row.isHttpOnly === 1,
+          expirationDate: expiryToSeconds(row.expiry, schemaVersion),
+          sameSite: sameSiteFromColumn(row.sameSite, row.rawSameSite),
+        } satisfies ImportedCookie;
       });
-    }
-    return cookies;
   },
   (effect, cookieDatabasePath) =>
     effect.pipe(

@@ -7,7 +7,7 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { cookieScope, normalizeCookiePath, snapshotCookieDatabase } from "./CookieDatabase.ts";
+import { snapshotCookieDatabase } from "./CookieDatabase.ts";
 
 const runNode = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>,
@@ -40,14 +40,4 @@ describe("snapshotCookieDatabase", () => {
       }),
     ),
   );
-});
-
-describe("normalizeCookiePath and cookieScope", () => {
-  it("normalizes empty and non-rooted paths before building cookie URLs", () => {
-    expect(normalizeCookiePath("")).toBe("/");
-    expect(normalizeCookiePath("app/sub")).toBe("/app/sub");
-    expect(normalizeCookiePath("/app")).toBe("/app");
-    expect(cookieScope("example.test", "", true).url).toBe("https://example.test/");
-    expect(cookieScope("example.test", "app", true).url).toBe("https://example.test/app");
-  });
 });

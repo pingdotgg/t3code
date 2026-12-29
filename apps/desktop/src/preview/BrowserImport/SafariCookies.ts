@@ -3,12 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import {
-  bareHost,
-  cookieScope,
-  normalizeCookiePath,
-  type ImportedCookie,
-} from "./CookieDatabase.ts";
+import { cookieScope, hasCookieHost, type ImportedCookie } from "./CookieDatabase.ts";
 
 /** Safari's timestamps count seconds from 2001-01-01, not the UNIX epoch. */
 const APPLE_EPOCH_OFFSET_SECONDS = 978_307_200;
@@ -117,21 +112,19 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
       }
       const domain = readCString(cookie, urlOffset);
       const name = readCString(cookie, nameOffset);
-      const path = normalizeCookiePath(readCString(cookie, pathOffset));
+      const path = readCString(cookie, pathOffset);
       const value = readCString(cookie, valueOffset);
-      if (bareHost(domain) === "" || name === "") continue;
+      if (!hasCookieHost(domain) || name === "") continue;
 
       const secure = (flags & FLAG_SECURE) !== 0;
+      const rebasedExpiry = Math.floor(expiry) + APPLE_EPOCH_OFFSET_SECONDS;
       const expirationDate =
-        Number.isFinite(expiry) && expiry > 0
-          ? Math.floor(expiry) + APPLE_EPOCH_OFFSET_SECONDS
-          : undefined;
+        expiry !== 0 && Number.isSafeInteger(rebasedExpiry) ? rebasedExpiry : undefined;
 
       cookies.push({
         ...cookieScope(domain, path, secure),
         name,
         value,
-        path,
         secure,
         httpOnly: (flags & FLAG_HTTP_ONLY) !== 0,
         expirationDate,

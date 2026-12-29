@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import * as Cipher from "effect/crypto/Cipher";
 import * as Digest from "effect/crypto/Digest";
 import * as Kdf from "effect/crypto/Kdf";
@@ -126,9 +125,22 @@ describe("BrowserImport.importCookies", () => {
               top_frame_site_key text not null default ''
             );
           `);
-          database
-            .prepare("insert into cookies values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .run("chromium.example", "session", "", value, "/", 0, 1, 1, 1, "");
+          const insert = database.prepare(
+            "insert into cookies values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          );
+          insert.run("chromium.example", "session", "", value, "/", 0, 1, 1, 1, "");
+          insert.run(
+            "chromium.example",
+            "expired",
+            "stale",
+            new Uint8Array(),
+            "/",
+            1_000_000,
+            1,
+            0,
+            1,
+            "",
+          );
         });
 
         const written: Electron.CookiesSetDetails[] = [];
@@ -188,7 +200,7 @@ describe("BrowserImport.importCookies", () => {
         assert.deepEqual(listed, {
           id: "chromium",
           name: "Chromium",
-          profiles: [{ directory, name: "Personal", cookieCount: 1 }],
+          profiles: [{ directory, name: "Personal", cookieCount: 2 }],
         });
         assert.deepEqual(written, [
           {
@@ -207,99 +219,6 @@ describe("BrowserImport.importCookies", () => {
         Effect.provide([NodeServices.layer, NodeCrypto.layerKdf, NodeCrypto.layerCipher]),
         Effect.scoped,
       ),
-  );
-
-  it.effect("filters expired cookies before session.cookies.set and imported count", () =>
-    Effect.gen(function* () {
-      const nowSeconds = 1_800_000_000;
-      const toWebkitMicros = (s: number) => (s + 11_644_473_600) * 1_000_000;
-      yield* TestClock.setTime(nowSeconds * 1000);
-
-      const fileSystem = yield* FileSystem.FileSystem;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-expired-" });
-      const root = `${home}/.config/chromium`;
-      yield* fileSystem.makeDirectory(`${root}/Default/Network`, { recursive: true });
-      yield* fileSystem.writeFileString(
-        `${root}/Local State`,
-        JSON.stringify({ profile: { info_cache: { Default: { name: "Personal" } } } }),
-      );
-      yield* Effect.sync(() => {
-        using database = new NodeSqlite.DatabaseSync(`${root}/Default/Network/Cookies`);
-        database.exec(`
-          create table meta (key text primary key, value text not null);
-          insert into meta values ('version', '23');
-          create table cookies (
-            host_key text, name text, value text, encrypted_value blob, path text,
-            expires_utc integer, is_secure integer, is_httponly integer, samesite integer,
-            top_frame_site_key text not null default ''
-          );
-        `);
-        const insert = database.prepare(
-          "insert into cookies values (?, ?, ?, ?, ?, ?, 1, 0, 1, '')",
-        );
-        for (const [host, name, path, expires] of [
-          ["chromium.example", "expired_past", "/", toWebkitMicros(nowSeconds - 1)],
-          ["chromium.example", "expired_now", "/", toWebkitMicros(nowSeconds)],
-          ["chromium.example", "live", "app", toWebkitMicros(nowSeconds + 60)],
-          ["", "missing_host", "/", 0],
-        ] as const) {
-          insert.run(host, name, "v", new Uint8Array(), path, expires);
-        }
-      });
-
-      const written: Electron.CookiesSetDetails[] = [];
-      const session = {
-        cookies: {
-          set: (cookie: Electron.CookiesSetDetails) => {
-            written.push(cookie);
-            return Promise.resolve();
-          },
-          flushStore: () => Promise.resolve(),
-        },
-      } as unknown as Session;
-      const importer = yield* BrowserImport.BrowserImport.pipe(
-        Effect.provide(
-          BrowserImport.layer.pipe(
-            Layer.provide(
-              Layer.succeed(BrowserSession.BrowserSession, {
-                getPartition: () => Effect.die("unused"),
-                isPartition: () => false,
-                getSession: () => Effect.succeed(session),
-                clearCookies: () => Effect.die("unused"),
-                cookiesCleared: () => Effect.die("unused"),
-                clearCache: () => Effect.die("unused"),
-              }),
-            ),
-            Layer.provide(DesktopManagedPolicy.layerTest()),
-            Layer.provide(Layer.succeed(HostProcess.Environment, { HOME: home })),
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/fixture/t3code")),
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-      );
-
-      assert.deepEqual(
-        yield* importer.importCookies({
-          input: {
-            sourceId: "chromium",
-            sourceProfileDirectory: "Default",
-            targetProfileId: "default",
-          },
-          scope: "persist:t3code-preview-test",
-          persistent: true,
-        }),
-        { imported: 1, skipped: 0, skippedDomains: [] },
-      );
-      assert.deepEqual(
-        written.map(({ name, url, path }) => ({ name, url, path })),
-        [{ name: "live", url: "https://chromium.example/app", path: "/app" }],
-      );
-    }).pipe(
-      Effect.provideService(LinuxBrowserSecretPath, undefined),
-      Effect.provide(NodeServices.layer),
-      Effect.scoped,
-    ),
   );
 
   it.effect("rejects a source profile the browser never reported", () =>

@@ -24,27 +24,31 @@ export interface CookieReadResult {
   readonly undecryptableHosts: ReadonlyArray<string>;
 }
 
-export const normalizeCookiePath = (path: string): string =>
+const normalizeCookiePath = (path: string): string =>
   path === "" ? "/" : path.startsWith("/") ? path : `/${path}`;
 
 export const cookieScope = (
   host: string,
   path: string,
   secure: boolean,
-): { readonly url: string; readonly domain: string | undefined } => {
+): { readonly url: string; readonly domain: string | undefined; readonly path: string } => {
   const isDomainCookie = host.startsWith(".");
   const unwrappedHost = bareHost(host);
   const authority =
     unwrappedHost.includes(":") && !(unwrappedHost.startsWith("[") && unwrappedHost.endsWith("]"))
       ? `[${unwrappedHost}]`
       : unwrappedHost;
+  const normalizedPath = normalizeCookiePath(path);
   return {
-    url: `${secure ? "https" : "http"}://${authority}${normalizeCookiePath(path)}`,
+    url: `${secure ? "https" : "http"}://${authority}${normalizedPath}`,
     domain: isDomainCookie ? host : undefined,
+    path: normalizedPath,
   };
 };
 
 export const bareHost = (host: string): string => (host.startsWith(".") ? host.slice(1) : host);
+
+export const hasCookieHost = (host: string): boolean => /[^.\s]/.test(host);
 
 /** Copy before reading to avoid live WAL writes and never open the source browser database for writing. */
 export const snapshotCookieDatabase = Effect.fn("CookieDatabase.snapshotCookieDatabase")(function* (
