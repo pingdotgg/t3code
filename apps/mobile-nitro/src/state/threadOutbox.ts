@@ -1,6 +1,7 @@
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -150,21 +151,31 @@ const sendableChatsAtom = Atom.make((get) => {
   );
 });
 
-/** The chats the outbox is sending now; the list shows them as launching threads. */
-export const launchingChatsAtom = Atom.make((get) => {
+// Delivery stays unfiltered so a queued chat whose thread arrived hidden still settles.
+const sendingChatsAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
   return get(sendableChatsAtom).filter(
     (chat) => retrying[chat.messageId] !== true && get(environmentReadyAtom(chat.environmentId)),
   );
+});
+
+/** The chats the outbox is sending now; the list shows them as launching threads. */
+export const launchingChatsAtom = Atom.make((get) => {
+  const hiddenKeys = get(environmentThreadShells.hiddenThreadKeysAtom);
+  const sending = get(sendingChatsAtom);
+  return hiddenKeys.size === 0
+    ? sending
+    : sending.filter((chat) => !hiddenKeys.has(threadKey(chat)));
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
-  const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
+  const sending = new Set(get(sendingChatsAtom).map((chat) => chat.messageId));
+  const hiddenKeys = get(environmentThreadShells.hiddenThreadKeysAtom);
   return get(threadOutboxAtom)
-    .filter((chat) => !sending.has(chat.messageId))
+    .filter((chat) => !sending.has(chat.messageId) && !hiddenKeys.has(threadKey(chat)))
     .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
 }).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));
@@ -552,7 +563,7 @@ export function startThreadOutbox(): Promise<boolean> {
         },
         { immediate: true },
       );
-      appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+      appAtomRegistry.subscribe(sendingChatsAtom, drain, { immediate: true });
       return true;
     },
     () => {

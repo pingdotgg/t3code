@@ -884,7 +884,7 @@ function MenuPopover(props: {
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
     trigger.kind === "path" && trigger.query.trim() !== ""
-      ? environmentThreadShells.threadShellsAtom
+      ? environmentThreadShells.visibleThreadShellsAtom
       : NO_SHELLS,
   );
   const projects = useAtomValue(
