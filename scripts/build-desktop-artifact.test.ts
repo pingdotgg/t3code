@@ -96,6 +96,11 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
   return path.join(input.root, archiveName);
 });
 
+const BROWSER_EXTENSION_FILES = ["chromium", "firefox", "safari"].flatMap((target) => [
+  `apps/server/dist/browser-extension/${target}.zip`,
+  `apps/server/dist/browser-extension/${target}/manifest.json`,
+]);
+
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
@@ -115,6 +120,11 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
   yield* fs.writeFileString(nativePath, "MZ native-binary");
+  for (const file of BROWSER_EXTENSION_FILES) {
+    const filePath = path.join(sourceDir, file);
+    yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+    yield* fs.writeFileString(filePath, file);
+  }
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
@@ -744,7 +754,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ]);
 
         assert.equal(result.packagedAppDir, fixture.packagedAppDir);
-        assert.deepStrictEqual(result.unpackedFiles, ["node_modules/native/addon.node"]);
+        assert.deepStrictEqual(result.unpackedFiles, [
+          ...BROWSER_EXTENSION_FILES,
+          "node_modules/native/addon.node",
+        ]);
         assert.isBelow(result.fileCount, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
         assert.deepStrictEqual(secondAsar, firstAsar);
       }),
@@ -851,9 +864,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
         assert.equal(error.reason, "unpacked-native-missing");
-        assert.deepStrictEqual(error.missingFiles, [
-          "server.asar.unpacked/node_modules/native/addon.node",
-        ]);
+        assert.deepStrictEqual(
+          error.missingFiles,
+          [...BROWSER_EXTENSION_FILES, "node_modules/native/addon.node"].map(
+            (file) => `server.asar.unpacked/${file}`,
+          ),
+        );
       }),
     ),
   );

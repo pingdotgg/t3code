@@ -121,14 +121,14 @@ describe("isSourceInstalled", () => {
 describe("browserLaunchCommand", () => {
   it("keeps cmd.exe from running a URL's query as commands or expanding variables in it", () => {
     const chrome = BROWSER_IMPORT_SOURCES.find((source) => source.id === "chrome")!;
-    const url = "https://evil.test/?a=1&calc|x>y%PATH%#token=t";
+    const url = "https://evil.test/?a=1&calc|x>y%PATH%&b=%&calc#token=t";
     assert.deepEqual(browserLaunchCommand(chrome.launcher, "win32", url)?.args, [
       "/d",
       "/c",
       "start",
       "",
       "chrome.exe",
-      "https://evil.test/?a=1^&calc^|x^>y%^PATH%^#token=t",
+      "https://evil.test/?a=1^&calc^|x^>y%^PATH%^&b=%^&calc#token=t",
     ]);
   });
 });

@@ -782,6 +782,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-missing",
   "sidecar-invalid",
   "unpacked-native-missing",
+  "browser-extension-not-unpacked",
   "resource-monitor-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
@@ -805,6 +806,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "unpacked-native-missing") {
       return `Windows server sidecar is missing ${String(this.missingFiles?.length ?? 0)} unpacked native files.`;
+    }
+    if (this.reason === "browser-extension-not-unpacked") {
+      return `Windows server sidecar does not unpack the browser extension: ${this.missingFiles?.join(", ") ?? ""}.`;
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
@@ -1070,7 +1074,8 @@ export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
 // The server copies and serves these from disk; see ExternalBrowserInstaller.
 const BROWSER_EXTENSION_ASAR_UNPACK_GLOB = "apps/server/dist/browser-extension/**";
 export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
-  BROWSER_EXTENSION_ASAR_UNPACK_GLOB,
+  // @electron/asar matches absolute paths; electron-builder matches paths inside the app.
+  `**/${BROWSER_EXTENSION_ASAR_UNPACK_GLOB}`,
   "**/*.dll",
   "**/*.exe",
   "**/*.so",
@@ -1107,8 +1112,9 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES count toward this too.
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 90;
+// Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES and the browser extension's
+// 36 small files count toward this too.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 126;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -3818,6 +3824,18 @@ export const validateWindowsPackagedPayload = Effect.fn(
       reason: "sidecar-invalid",
       packagedAppDir,
       cause: new Error("server.asar does not declare any unpacked native files"),
+    });
+  }
+
+  const packedExtensionFiles = ["chromium", "firefox", "safari"]
+    .flatMap((target) => [`${target}/manifest.json`, `${target}.zip`])
+    .map((file) => `apps/server/dist/browser-extension/${file}`)
+    .filter((file) => !unpackedFiles.includes(file));
+  if (packedExtensionFiles.length > 0) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "browser-extension-not-unpacked",
+      packagedAppDir,
+      missingFiles: packedExtensionFiles,
     });
   }
 
