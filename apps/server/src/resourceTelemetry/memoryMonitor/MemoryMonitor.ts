@@ -41,6 +41,7 @@ import {
   type BuiltThreadMemory,
   commandLineArgs,
   evaluateMemoryAlerts,
+  isAutoStoppableMemoryRunKind,
   formatGiB,
   MemoryHistoryTracker,
   type ProcessSample,
@@ -81,11 +82,11 @@ export interface HostMemoryReading {
 export interface MemoryMonitorProbesShape {
   readonly sampleHost: Effect.Effect<HostMemoryReading>;
   readonly sampleProcesses: Effect.Effect<ReadonlyArray<ProcessSample>>;
-  readonly signalProcess: (
-    pid: number,
-    startedAtMicros: number,
-    signal: "SIGTERM" | "SIGKILL",
-  ) => boolean;
+  /** Live start times by pid; a pid that is gone or unreadable is absent. */
+  readonly readStartTimes: (
+    pids: ReadonlyArray<number>,
+  ) => Effect.Effect<ReadonlyMap<number, number>>;
+  readonly signalProcess: (pid: number, signal: "SIGTERM" | "SIGKILL") => boolean;
 }
 
 export const MemoryMonitorProbes = Context.Reference<
@@ -362,8 +363,17 @@ const makeMacProbes = Effect.fn("MemoryMonitor.makeMacProbes")(function* () {
       }
       return samples;
     }),
-    signalProcess: (pid, startedAtMicros, signal) => {
-      if (readInfo(pid)?.startedAtMicros !== startedAtMicros) return false;
+    readStartTimes: (pids) =>
+      Effect.sync(
+        () =>
+          new Map(
+            pids.flatMap((pid) => {
+              const info = readInfo(pid);
+              return info === undefined ? [] : [[pid, info.startedAtMicros] as const];
+            }),
+          ),
+      ),
+    signalProcess: (pid, signal) => {
       try {
         process.kill(pid, signal);
         return true;
@@ -427,7 +437,19 @@ const makeFallbackProbes = Effect.fn("MemoryMonitor.makeFallbackProbes")(functio
         args: commandLineArgs(entry.command || entry.name || "process"),
       }));
     }),
-    signalProcess: (pid, _startedAtMicros, signal) => {
+    readStartTimes: Effect.fn("MemoryMonitor.readFallbackStartTimes")(function* (pids) {
+      if (Option.isNone(telemetry)) return new Map<number, number>();
+      const snapshot = yield* telemetry.value.refresh.pipe(Effect.orElseSucceed(() => undefined));
+      const wanted = new Set(pids);
+      return new Map(
+        (snapshot?.processes ?? []).flatMap((entry) =>
+          wanted.has(entry.identity.pid)
+            ? [[entry.identity.pid, entry.identity.startTimeMs * 1_000] as const]
+            : [],
+        ),
+      );
+    }),
+    signalProcess: (pid, signal) => {
       try {
         process.kill(pid, signal);
         return true;
@@ -498,6 +520,20 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
     return latest;
   });
 
+  // A pid whose start time changed (or can't be read) belongs to another process now.
+  const signalVerified = Effect.fnUntraced(function* (
+    targets: BuiltRun["pids"],
+    signal: "SIGTERM" | "SIGKILL",
+  ) {
+    const live = yield* probes.readStartTimes(targets.map((target) => target.pid));
+    let signaled = 0;
+    for (const target of targets) {
+      if (live.get(target.pid) !== target.startedAtMicros) continue;
+      if (probes.signalProcess(target.pid, signal)) signaled++;
+    }
+    return signaled;
+  });
+
   const stopRun: MemoryMonitor["Service"]["stopRun"] = Effect.fn("MemoryMonitor.stopRun")(
     function* (input) {
       const now = yield* Clock.currentTimeMillis;
@@ -532,14 +568,8 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
         };
       }
 
-      // Signal children first or root? Signal root first so it cannot respawn workers, then children.
-      let signaledAny = false;
-      for (const target of run.pids) {
-        if (probes.signalProcess(target.pid, target.startedAtMicros, "SIGTERM")) {
-          signaledAny = true;
-        }
-      }
-      if (!signaledAny) {
+      // Signal root first so it cannot respawn workers, then children.
+      if ((yield* signalVerified(run.pids, "SIGTERM")) === 0) {
         return {
           stopped: false,
           runId: run.runId,
@@ -551,15 +581,7 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
 
       // Escalate verified survivors to SIGKILL after the grace window so a stuck test runner frees RAM.
       yield* Effect.forkIn(
-        Effect.sleep(KILL_GRACE).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              for (const target of run.pids) {
-                probes.signalProcess(target.pid, target.startedAtMicros, "SIGKILL");
-              }
-            }),
-          ),
-        ),
+        Effect.sleep(KILL_GRACE).pipe(Effect.andThen(signalVerified(run.pids, "SIGKILL"))),
         monitorScope,
       );
 
@@ -724,6 +746,9 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
           growthBytesPerMinute: meta?.growthBytesPerMinute ?? null,
           topRun: entry.runs[0],
           heaviestStoppable: entry.runs.find((run) => run.stoppable),
+          heaviestAutoStoppable: entry.runs.find(
+            (run) => run.stoppable && isAutoStoppableMemoryRunKind(run.kind),
+          ),
         },
       ];
     });
