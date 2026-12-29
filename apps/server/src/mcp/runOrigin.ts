@@ -42,8 +42,18 @@ const MAX_READS = 200;
 
 class TooManyReads extends Schema.TaggedError<TooManyReads>()("TooManyReads", {}) {}
 
+/**
+ * Who is behind a run. `client` is an MCP client outside T3 Code, whose own user may be there;
+ * `unattended` is a scheduled task, a workflow, a linked environment, or nobody that can be told.
+ */
+export type RunOwner = "person" | "client" | "unattended";
+
+const OWNER_RANK: Readonly<Record<RunOwner, number>> = { person: 0, client: 1, unattended: 2 };
+const lessTrusted = (a: RunOwner, b: RunOwner) => (OWNER_RANK[a] < OWNER_RANK[b] ? b : a);
+
 type Author =
   | { readonly kind: "person" }
+  | { readonly kind: "client" }
   | { readonly kind: "unattended" }
   /** T3 Code's own prompt, such as a notification: it carries on what the thread was doing. */
   | { readonly kind: "continuation" }
@@ -73,7 +83,7 @@ const authorOf = (
     return answerer === undefined ? { kind: "unattended" } : agentAuthor(answerer);
   }
   // Without a thread to name, an MCP client outside T3 Code sent it, or rewrote the user's.
-  return message.creationSource === "mcp" ? { kind: "unattended" } : { kind: "continuation" };
+  return message.creationSource === "mcp" ? { kind: "client" } : { kind: "continuation" };
 };
 
 const latestOf = (runs: ReadonlyArray<OrchestrationV2Run>) =>
@@ -90,12 +100,11 @@ interface Said {
 }
 
 /**
- * Whether a person is behind a run: theirs is the last word in it, or that of an agent whose own
- * run has a person behind it, through however many threads. A scheduled task, a workflow, a linked
- * environment and an outside MCP client are no person's turn, and nor is what their agents start
- * or steer in other threads. False when that cannot be read.
+ * Who is behind a run: whoever had the last word in it, or, where that was an agent, whoever is
+ * behind that agent's own run, through however many threads. Of several since a person's last
+ * message the least trusted counts. Unattended when that cannot be read.
  */
-export const hasPersonBehind = Effect.fn("runOrigin.hasPersonBehind")(
+export const ownerOfRun = Effect.fn("runOrigin.ownerOfRun")(
   function* (threadId: ThreadId, runId: RunId) {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     let reads = 0;
@@ -172,37 +181,37 @@ export const hasPersonBehind = Effect.fn("runOrigin.hasPersonBehind")(
       (run) => run.id,
     );
 
-    // By run and moment, since what a run was doing for changes as it is written to. False while
-    // being worked out, so messages that lead back to themselves have no person behind them.
-    const verdicts = new Map<string, boolean>();
-    const isPersons = Effect.fnUntraced(function* (
+    // By run and moment, since who a run works for changes as it is written to. Unattended while
+    // being worked out, so messages that lead back to themselves have nobody behind them.
+    const owners = new Map<string, RunOwner>();
+    const ownerAt = Effect.fnUntraced(function* (
       run: OrchestrationV2Run,
       at: DateTime.Utc | undefined,
-    ): Effect.fn.Return<boolean, Orchestrator.OrchestratorV2Error | TooManyReads> {
+    ): Effect.fn.Return<RunOwner, Orchestrator.OrchestratorV2Error | TooManyReads> {
       const key = `${at?.epochMilliseconds ?? "now"} ${run.id}`;
-      const known = verdicts.get(key);
+      const known = owners.get(key);
       if (known !== undefined) return known;
-      verdicts.set(key, false);
-      const verdict = yield* judge(run, at);
-      verdicts.set(key, verdict);
-      return verdict;
+      owners.set(key, "unattended");
+      const owner = yield* judge(run, at);
+      owners.set(key, owner);
+      return owner;
     });
 
     /** Asks about the run an agent was in at some moment; `undefined` when it was in none. */
-    const wasPersons = Effect.fnUntraced(function* (id: ThreadId, at: DateTime.Utc) {
-      if (!(yield* isAttended(id))) return false;
+    const agentOwnerAt = Effect.fnUntraced(function* (id: ThreadId, at: DateTime.Utc) {
+      if (!(yield* isAttended(id))) return "unattended";
       const run = latestOf(
         (yield* runsOf(id)).filter(
           ({ startedAt }) => startedAt !== null && DateTime.isLessThanOrEqualTo(startedAt, at),
         ),
       );
-      return run === undefined ? undefined : yield* isPersons(run, at);
+      return run === undefined ? undefined : yield* ownerAt(run, at);
     });
 
     const judge = Effect.fnUntraced(function* (
       run: OrchestrationV2Run,
       at: DateTime.Utc | undefined,
-    ): Effect.fn.Return<boolean, Orchestrator.OrchestratorV2Error | TooManyReads> {
+    ): Effect.fn.Return<RunOwner, Orchestrator.OrchestratorV2Error | TooManyReads> {
       const { said, prompt } = yield* saidIn(run);
       const heard = said.filter(
         (entry) => at === undefined || DateTime.isLessThanOrEqualTo(entry.at, at),
@@ -213,22 +222,23 @@ export const hasPersonBehind = Effect.fn("runOrigin.hasPersonBehind")(
         ),
       );
       const since = heard.filter(({ until }) => until.epochMilliseconds >= personAt);
-      if (since.some(({ author }) => author.kind === "unattended")) return false;
-      let answered = personAt > -Infinity;
+      if (since.some(({ author }) => author.kind === "unattended")) return "unattended";
+      let owner: RunOwner | undefined = personAt > -Infinity ? "person" : undefined;
       for (const { author, at: from, until } of since) {
+        if (author.kind === "client") owner = "client";
         if (author.kind !== "agent") continue;
-        if ((yield* wasPersons(author.threadId, until)) !== true) return false;
-        if (
-          !DateTime.Equivalence(from, until) &&
-          (yield* wasPersons(author.threadId, from)) === false
-        ) {
-          return false;
+        owner = lessTrusted(
+          owner ?? "person",
+          (yield* agentOwnerAt(author.threadId, until)) ?? "unattended",
+        );
+        if (!DateTime.Equivalence(from, until)) {
+          owner = lessTrusted(owner, (yield* agentOwnerAt(author.threadId, from)) ?? "person");
         }
-        answered = true;
+        if (owner === "unattended") return owner;
       }
-      if (answered) return true;
+      if (owner !== undefined) return owner;
 
-      if (prompt === undefined) return false;
+      if (prompt === undefined) return "unattended";
       const continuedId =
         run.restartContinuationOfRunId ??
         run.manualContinuationOfRunId ??
@@ -237,14 +247,18 @@ export const hasPersonBehind = Effect.fn("runOrigin.hasPersonBehind")(
         prompt.notification?.sourceRunId;
       const earlier = (yield* runsOf(run.threadId)).filter((other) => other.ordinal < run.ordinal);
       const continued = earlier.find((other) => other.id === continuedId) ?? latestOf(earlier);
-      return continued === undefined ? false : yield* isPersons(continued, at);
+      return continued === undefined ? "unattended" : yield* ownerAt(continued, at);
     });
 
-    if (!(yield* isAttended(threadId))) return false;
+    if (!(yield* isAttended(threadId))) return "unattended";
     reads += 1;
     const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
     const run = runs.find((candidate) => candidate.id === runId);
-    return run === undefined ? false : yield* isPersons(run, undefined);
+    return run === undefined ? "unattended" : yield* ownerAt(run, undefined);
   },
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed((): RunOwner => "unattended"),
 );
+
+/** Whether a person is behind a run, and not an outside MCP client or anything unattended. */
+export const hasPersonBehind = (threadId: ThreadId, runId: RunId) =>
+  Effect.map(ownerOfRun(threadId, runId), (owner) => owner === "person");

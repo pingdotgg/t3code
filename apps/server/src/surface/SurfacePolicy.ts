@@ -26,7 +26,10 @@ export type SurfaceProvenance =
   | { readonly kind: "local-person" }
   | { readonly kind: "peer"; readonly linkOrigin: string; readonly remoteAllowed: boolean }
   | { readonly kind: "workflow" }
-  | { readonly kind: "scheduled" }
+  /** Nobody is there: a scheduled task, workflow or linked machine is behind the turn, or unknown. */
+  | { readonly kind: "unattended" }
+  /** A T3 thread an outside MCP client started or steered: a person approves each use in it. */
+  | { readonly kind: "client-thread" }
   | {
       readonly kind: "external-client";
       /** The client's auth session: what one approval at that client covers. */
@@ -327,10 +330,13 @@ export const evaluateSurfacePolicy = (input: SurfacePolicyInput): SurfacePolicyD
 
   // Unattended runs fail closed without a standing grant. An outside MCP client goes on to the
   // default profile, then "ask", which the person at that client answers.
-  if (input.provenance.kind === "workflow" || input.provenance.kind === "scheduled") {
+  if (input.provenance.kind === "workflow" || input.provenance.kind === "unattended") {
     return {
       decision: "deny",
-      reason: `Unattended ${input.provenance.kind} runs require an explicit standing grant for this target.`,
+      reason:
+        input.provenance.kind === "workflow"
+          ? "Unattended workflow runs require an explicit standing grant for this target."
+          : "No person is behind this turn: a scheduled task, workflow or linked machine started or steered it, or T3 Code could not tell. It requires an explicit standing grant for this target.",
     };
   }
 

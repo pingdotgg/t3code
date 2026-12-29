@@ -1,4 +1,3 @@
-import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PreviewAutomationRecordingCheckpointStatus } from "@t3tools/contracts/previewAutomation";
 import { recordingProofFileName } from "@t3tools/shared/recordingProof";
@@ -17,24 +16,17 @@ import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts"
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { ownerOfRun, type RunOwner } from "../../runOrigin.ts";
 import { ComputerImageToolkit, ComputerStandardToolkit, computerActRetryHint } from "./tools.ts";
 
-const isInteractiveRun = Effect.fn("ComputerToolkit.isInteractiveRun")(
-  function* (threadId: ThreadId, runId: RunId) {
-    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-    const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"], {
-      runIds: [runId],
-    });
-    const run = runs.find((candidate) => candidate.id === runId);
-    if (run === undefined) return false;
-    const messages = yield* threadManagement.getMessagesById(threadId, [run.userMessageId]);
-    const userMessage = messages.get(run.userMessageId);
-    return userMessage !== undefined && userMessage.scheduledTaskId === undefined;
-  },
-  Effect.orElseSucceed(() => false),
-);
+/** What each owner of a thread's turn may do; the policy asks, or wants a standing grant. */
+const OWNER_PROVENANCE = {
+  person: { kind: "local-person" },
+  client: { kind: "client-thread" },
+  unattended: { kind: "unattended" },
+} as const satisfies Record<RunOwner, SurfaceProvenance>;
 
-const resolveCallerContext = Effect.fn("ComputerToolkit.resolveCallerContext")(function* () {
+export const resolveCallerContext = Effect.fn("ComputerToolkit.resolveCallerContext")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const maxRuntimeMode = Option.match(settingsOption, {
@@ -96,7 +88,7 @@ const resolveCallerContext = Effect.fn("ComputerToolkit.resolveCallerContext")(f
     };
   }
 
-  let provenance: SurfaceProvenance = { kind: "local-person" };
+  let provenance: SurfaceProvenance;
   if (shell.workflowRun !== undefined) {
     provenance = { kind: "workflow" };
   } else if (shell.linkOrigin !== undefined) {
@@ -105,11 +97,13 @@ const resolveCallerContext = Effect.fn("ComputerToolkit.resolveCallerContext")(f
       linkOrigin: shell.linkOrigin.sessionId,
       remoteAllowed: false,
     };
-  } else if (
-    shell.activeRunId === null ||
-    !(yield* isInteractiveRun(scope.thread.threadId, shell.activeRunId))
-  ) {
-    provenance = { kind: "scheduled" };
+  } else {
+    provenance =
+      OWNER_PROVENANCE[
+        shell.activeRunId === null
+          ? "unattended"
+          : yield* ownerOfRun(scope.thread.threadId, shell.activeRunId)
+      ];
   }
 
   return {

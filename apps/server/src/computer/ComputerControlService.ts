@@ -2231,11 +2231,12 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     const pausedByHuman = controlState.controller === "you" || controlState.pausedByHandoff;
     const sameStoppedRun =
       pausedAtRunId !== undefined && caller.runId !== undefined && caller.runId === pausedAtRunId;
-    // An outside client has no run to tell a new request from the one just stopped, so after the
-    // user stopped it only an explicit request_resume asks.
+    // An outside client has no run to tell a new request from the one just stopped, and can start
+    // any number in T3 threads, so after the user stopped it only an explicit request_resume asks.
     const mayAsk =
       caller.provenance.kind === "local-person" ||
-      (caller.provenance.kind === "external-client" &&
+      ((caller.provenance.kind === "external-client" ||
+        caller.provenance.kind === "client-thread") &&
         (resumeRequested || controlState.pausedBy === "agent"));
     const canPromptResume =
       pausedByHuman && mayAsk && caller.interactionMode !== "plan" && !sameStoppedRun;

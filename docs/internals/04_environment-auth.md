@@ -169,6 +169,14 @@ model.
   A client has no run to tell a new request from the one the user just stopped, so after a stop or
   takeover only an explicit `request_resume` asks, and its answer counts for that pause alone. A
   sessionless client answers by calling again, so nothing may ask after an action has run.
+- **Computer Use in a T3 thread answers to whoever is behind the turn, not to the thread.**
+  [`runOrigin.ts`](../../apps/server/src/mcp/runOrigin.ts) follows a turn back through the agents
+  that started or steered it. Full access runs an app unasked only with a person behind the turn. A
+  scheduled task, workflow or linked machine behind it, or an unreadable origin, needs a standing
+  grant, and what the user allowed for the thread does not count. An outside MCP client behind it
+  is asked about in the thread even in full access, since approving there is a person's decision;
+  the default profile applies as it does to that client's own calls, and so does the limit on asking
+  after a stop.
 - **The user's own browser serves only this environment's threads.** A paired browser carries the
   user's signed-in sessions and may run on another machine, so full access to this environment's
   OS user does not imply it. A preview call reaches one only from a turn in a thread of this

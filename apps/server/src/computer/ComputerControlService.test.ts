@@ -365,7 +365,7 @@ describe("SurfacePolicy", () => {
 
   it("fails closed for unattended runs unless an explicit always grant covers the target and tier", () => {
     const denied = evaluateSurfacePolicy({
-      provenance: { kind: "scheduled" },
+      provenance: { kind: "unattended" },
       runtimeMode: "full-access",
       surface: "computer",
       target: "Calculator",
@@ -373,9 +373,31 @@ describe("SurfacePolicy", () => {
       grants: [],
     });
     expect(denied.decision).toBe("deny");
+    // What the user allowed in the thread was for their own turns there.
+    expect(
+      evaluateSurfacePolicy({
+        provenance: { kind: "unattended" },
+        runtimeMode: "full-access",
+        surface: "computer",
+        target: "Calculator",
+        tier: "act",
+        threadId: ThreadId.make("thread"),
+        grants: [
+          {
+            id: "g-thread",
+            surface: "computer",
+            target: "calculator",
+            tier: "full",
+            scope: "thread",
+            threadId: ThreadId.make("thread"),
+            createdAt: "2026-12-09T00:00:00.000Z",
+          },
+        ],
+      }).decision,
+    ).toBe("deny");
 
     const allowed = evaluateSurfacePolicy({
-      provenance: { kind: "scheduled" },
+      provenance: { kind: "unattended" },
       runtimeMode: "approval-required",
       surface: "computer",
       target: "Calculator",
@@ -502,7 +524,7 @@ describe("SurfacePolicy", () => {
     ).toBe("deny");
     expect(
       evaluateSurfacePolicy({
-        provenance: { kind: "scheduled" },
+        provenance: { kind: "unattended" },
         runtimeMode: "full-access",
         surface: "computer",
         target: "Obsidian",
