@@ -1270,8 +1270,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
       icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
     />
   );
-  // A streaming thought can still be blank; there is nothing to open until it has text.
-  if (groupId !== undefined && (liveLabel ?? props.entry.label) !== undefined) {
+  if (groupId !== undefined && (!props.entry.thoughtsBlank || liveText?.trim())) {
     return (
       <Pressable onPress={() => toggleGroup(groupId)} layout={THINKING_ROW}>
         {content}

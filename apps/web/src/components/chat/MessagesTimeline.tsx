@@ -2247,6 +2247,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
               anchorKey={row.id}
               groupedEntries={row.groupedEntries}
               isExpandedToolGroup={row.isExpandedToolGroup}
+              thoughts={row.thoughts}
               displayLabel={row.displayLabel}
             />
           ) : null}

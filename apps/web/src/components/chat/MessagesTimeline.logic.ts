@@ -618,6 +618,8 @@ type MessagesTimelineRowContent =
       createdAt: string;
       groupedEntries: WorkLogEntry[];
       isExpandedToolGroup: boolean;
+      /** Zen's hidden thoughts, which open at the newest text and follow it. */
+      thoughts?: true;
       displayLabel?: string;
     }
   | {
@@ -3107,7 +3109,10 @@ export function deriveMessagesTimelineRows(
           : {}),
       });
       if (expanded) {
-        nextRows.push(expandedWorkGroupRow(thoughts.groupId, thoughts.createdAt, thoughts.entries));
+        nextRows.push({
+          ...expandedWorkGroupRow(thoughts.groupId, thoughts.createdAt, thoughts.entries),
+          thoughts: true,
+        });
       }
     }
   }
@@ -3507,6 +3512,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bt.createdAt &&
         a.groupId === bt.groupId &&
         a.expanded === bt.expanded &&
+        a.opensThoughts === bt.opensThoughts &&
         a.label === bt.label
       );
     }
@@ -3608,6 +3614,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bw = b as typeof a;
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
+        a.thoughts === bw.thoughts &&
         a.displayLabel === bw.displayLabel &&
         sameWorkEntries(a.groupedEntries, bw.groupedEntries)
       );

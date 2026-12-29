@@ -3365,8 +3365,37 @@ it("opens Zen's live line to the turn's hidden thoughts", () => {
   const closed = present([user, first]);
   expect(closed.live).toMatchObject({ expanded: false });
   expect(closed.details).toBeUndefined();
+  expect(closed.live).not.toHaveProperty("thoughtsBlank");
   // Its text arrives through the row's own subscription, not a new feed.
-  expect(present([user, thought("blank", 1, "", true)]).live).toHaveProperty("groupId");
+  const blank = thought("blank", 1, "", true);
+  expect(present([user, blank]).live).toMatchObject({
+    groupId: closed.live!.groupId,
+    thoughtsBlank: true,
+  });
+  // A waiting label is not a thought to open.
+  const child: OrchestrationV2TurnItem = {
+    ...base("child", at, 2),
+    type: "subagent",
+    status: "running",
+    completedAt: null,
+    subagentId: NodeId.make("child"),
+    origin: "provider_native",
+    driver: ProviderDriverKind.make("claudeAgent"),
+    providerInstanceId: ProviderInstanceId.make("claude"),
+    childThreadId: null,
+    prompt: "Investigate",
+    title: "child",
+    result: null,
+  };
+  expect(present([user, blank, child]).live).toMatchObject({
+    waitingOnSubagents: true,
+    thoughtsBlank: true,
+  });
+  // The server leaves long settled thoughts out; the row fetches them.
+  const omitted = { ...thought("omitted", 1, ""), textOmitted: true as const };
+  const fetched = present([user, omitted], new Set([closed.live!.groupId!]));
+  expect(fetched.live).not.toHaveProperty("thoughtsBlank");
+  expect(fetched.thoughts).toEqual(["omitted"]);
 
   const open = new Set([closed.live!.groupId!]);
   const opened = present([user, first, tool, interim], open);

@@ -318,12 +318,19 @@ function ReasoningTraceEntry({
   );
 }
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+export function ReasoningTraceContent({
+  entries,
+  followLive = false,
+}: {
+  entries: ReadonlyArray<TimelineWorkEntry>;
+  /** Follows the end between thoughts too, while a tool runs. */
+  followLive?: boolean | undefined;
+}) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
+    <WorkLogDetails followLive={followLive || entries.some(isStreaming)}>
       {entries.map((entry) => (
         <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
       ))}

@@ -2528,6 +2528,7 @@ function renderFeedEntry(
         providerStartingDriver={entry.providerStartingDriver}
         streamingSource={entry.streamingSource}
         expanded={entry.expanded}
+        thoughtsBlank={entry.thoughtsBlank}
         onToggle={
           groupId === undefined
             ? undefined
@@ -5370,11 +5371,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return index === setupAnchorIndex
             ? undefined
             : joinedWorkGroupHeight(
-                entry.activities,
+                entry,
                 expandedWorkRows,
                 expandedWorkRowHeights,
                 workRowSizing.estimatedRowHeight,
-                entry.continuesWorkLog,
               );
         }
         return entry.activities.some(

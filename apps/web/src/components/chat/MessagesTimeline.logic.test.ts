@@ -1785,6 +1785,14 @@ describe("v2 run and attempt history", () => {
       ["Read the logs. Then compare both runs.", "inProgress"],
     ]);
 
+    const { opensThoughts, ...toolGroupRow } = live(closed)!;
+    expect(opensThoughts).toBe(true);
+    const stable = computeStableMessagesTimelineRows([toolGroupRow], {
+      byId: new Map(),
+      result: [],
+    });
+    expect(computeStableMessagesTimelineRows([live(closed)!], stable).result[0]).toBe(live(closed));
+
     const entries = [user, first, tool];
     let projection = deriveMessagesTimelineRowsWithState(input([...entries, reply("Now")], open));
     projection = deriveMessagesTimelineRowsWithState(

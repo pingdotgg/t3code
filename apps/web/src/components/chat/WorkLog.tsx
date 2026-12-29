@@ -7,6 +7,8 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 
 const GroupedRows = createContext(false);
@@ -181,25 +183,37 @@ export function WorkLogDetails({
   followLive?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const atLiveEdgeRef = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
-  useLayoutEffect(() => {
+  const lastScrollTopRef = useRef(0);
+  const pinToLiveEdge = useStableCallback(() => {
     const scroller = scrollerRef.current;
     if (followLive && atLiveEdgeRef.current && scroller) {
       scroller.scrollTop = scroller.scrollHeight;
     }
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
+  useLayoutEffect(pinToLiveEdge);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetched text and images grow the content without a commit here
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (followLive && content) return observeResize(content, pinToLiveEdge);
+  }, [followLive, pinToLiveEdge]);
   return (
     <div
       ref={scrollerRef}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
-        atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
+        // Content can grow before the pin's own scroll event arrives; only moving up leaves the edge.
+        atLiveEdgeRef.current =
+          scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX ||
+          (atLiveEdgeRef.current && scrollTop >= lastScrollTopRef.current);
+        lastScrollTopRef.current = scrollTop;
       }}
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-7 max-h-96 overflow-auto px-0.5 py-1 select-text"
           : kind === "panel"
             ? "ms-1 mt-0.5 mb-1.5 pb-2"
             : kind === "compact-panel"
@@ -209,7 +223,13 @@ export function WorkLogDetails({
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      {children}
+      {kind === "text" ? (
+        <div ref={contentRef} className="flex flex-col gap-3">
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </div>
   );
 }

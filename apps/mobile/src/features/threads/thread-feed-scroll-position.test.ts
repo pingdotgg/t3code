@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  followsEndAfterScroll,
   resolveThreadFeedReflowAnchor,
   resolveThreadFeedSubmissionAnchor,
 } from "./thread-feed-scroll-position";
+
+it("follows streamed text until the reader scrolls up, and again once they return", () => {
+  const scroll = (following: boolean, from: number, to: number, contentHeight: number) =>
+    followsEndAfterScroll(following, from, {
+      contentOffset: { y: to },
+      contentSize: { height: contentHeight },
+      layoutMeasurement: { height: 384 },
+    });
+  // The pin to 116 lands after the content grew again.
+  expect(scroll(true, 0, 116, 560)).toBe(true);
+  expect(scroll(true, 116, 116, 560)).toBe(true);
+  expect(scroll(true, 176, 150, 560)).toBe(false);
+  // Scrolling back down does not follow until it reaches the end.
+  expect(scroll(false, 100, 140, 560)).toBe(false);
+  expect(scroll(false, 140, 175, 560)).toBe(true);
+});
 
 describe("resolveThreadFeedSubmissionAnchor", () => {
   it("anchors the first user message in a thread", () => {

@@ -90,6 +90,7 @@ import {
   formatItemFullDetail,
   formatLiveThoughtPreview,
   type ThreadFeedActivity,
+  type ThreadFeedEntry,
   type ThreadFeedStreamingTextSource,
   type WorkRowCopyRequest,
   workEntryRowLabel,
@@ -104,6 +105,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useTurnItemDetail } from "../../state/queries";
 import {
+  followsEndAfterScroll,
   resolveThreadWorkGroupInitialScroll,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -505,20 +507,24 @@ function workGroupContentHeight(
 
 /** The first height of a group forming around an open command; undefined once the group is measured. */
 export function joinedWorkGroupHeight(
-  activities: ReadonlyArray<ThreadFeedActivity>,
+  entry: Extract<ThreadFeedEntry, { readonly type: "activity-group" }>,
   expandedRows: Readonly<Record<string, boolean>>,
   expandedRowHeights: ReadonlyMap<string, number>,
   rowHeight: number,
-  continues = false,
 ): number | undefined {
-  if (!activities.some((row) => expandedRows[row.id] && expandedRowHeights.has(row.id))) {
+  const { activities } = entry;
+  // Thoughts are read as text, whatever their rows were in another view of the same thread.
+  if (
+    entry.thoughts ||
+    !activities.some((row) => expandedRows[row.id] && expandedRowHeights.has(row.id))
+  ) {
     return undefined;
   }
   return (
     Math.min(
       workGroupContentHeight(activities, expandedRows, expandedRowHeights, rowHeight),
       WORK_GROUP_MAX_HEIGHT,
-    ) + (continues ? 0 : WORK_LOG_BOTTOM_MARGIN)
+    ) + (entry.continuesWorkLog ? 0 : WORK_LOG_BOTTOM_MARGIN)
   );
 }
 
@@ -715,8 +721,6 @@ function ThreadReasoningGroupEntry(props: {
   );
 }
 
-const THOUGHTS_END_THRESHOLD = 4;
-
 function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly detailRef?: ScopedThreadRef | null | undefined;
@@ -730,13 +734,19 @@ function ThreadReasoningGroup(props: {
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
+  // A shared value set on the JS thread reads back stale there, so the pin compares its own copies.
+  const measured = useRef({ content: 0, viewport: 0 });
   const onScroll = useAnimatedScrollHandler((event) => {
+    atEnd.set(followsEndAfterScroll(atEnd.get(), scrollOffset.get(), event));
     scrollOffset.set(event.contentOffset.y);
-    atEnd.set(
-      event.contentSize.height - event.layoutMeasurement.height - event.contentOffset.y <=
-        THOUGHTS_END_THRESHOLD,
-    );
   });
+  // Either size can settle last when the group opens.
+  const pinToEnd = () => {
+    const { content, viewport } = measured.current;
+    if (props.followEnd && viewport > 0 && content > viewport && atEnd.get()) {
+      scrollRef.current?.scrollToEnd({ animated: false });
+    }
+  };
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(
       1,
@@ -755,11 +765,15 @@ function ThreadReasoningGroup(props: {
         scrollEventThrottle={16}
         onScroll={onScroll}
         onLayout={(event) => {
-          viewportHeight.set(event.nativeEvent.layout.height);
+          const { height } = event.nativeEvent.layout;
+          viewportHeight.set(height);
+          measured.current.viewport = height;
+          pinToEnd();
         }}
         onContentSizeChange={(_width, height) => {
           contentHeight.set(height);
-          if (props.followEnd && atEnd.get()) scrollRef.current?.scrollToEnd({ animated: false });
+          measured.current.content = height;
+          pinToEnd();
         }}
       >
         {props.activities.map((row) => (
@@ -2016,6 +2030,7 @@ export function ThreadThinkingRow(props: {
   readonly providerStartingDriver?: string | undefined;
   readonly streamingSource?: ThreadFeedStreamingTextSource | undefined;
   readonly expanded?: boolean | undefined;
+  readonly thoughtsBlank?: boolean | undefined;
   /** Opens the turn's hidden thoughts; absent when there are none. */
   readonly onToggle?: (() => void) | undefined;
 }) {
@@ -2049,8 +2064,7 @@ export function ThreadThinkingRow(props: {
     />
   );
   const { onToggle } = props;
-  // A streaming thought can still be blank; there is nothing to open until it has text.
-  if (onToggle && (liveLabel ?? props.label) !== undefined) {
+  if (onToggle && (!props.thoughtsBlank || liveText?.trim())) {
     const expanded = props.expanded === true;
     return (
       <WorkLogBlock layout="group-header">

@@ -340,11 +340,10 @@ type ThreadFeedEntryContent =
       /** The starting provider's driver, whose logo replaces the thinking icon. */
       readonly providerStartingDriver?: string;
       readonly streamingSource?: ThreadFeedStreamingTextSource;
-      /**
-       * Opens the turn's hidden thoughts. Set before a streaming thought has text, which only its
-       * row sees arrive, so offer the disclosure once there is a thought to show.
-       */
+      /** Opens the turn's hidden thoughts. */
       readonly groupId?: string;
+      /** Only a streaming source without text yet, so there is nothing to open until its row sees some. */
+      readonly thoughtsBlank?: true;
       readonly expanded?: boolean;
     };
 
@@ -2405,6 +2404,10 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 const replyThoughts = new WeakMap<OrchestrationV2ProjectedTurnItem, ThreadFeedActivity>();
 let cachedThoughtsRow: Extract<ThreadFeedEntry, { readonly type: "activity-group" }> | null = null;
 
+function thoughtHasText({ workEntry, fetchesDetail }: ThreadFeedActivity): boolean {
+  return fetchesDetail || Boolean(workEntry.detail?.trim());
+}
+
 /** The hidden text behind Zen's live line: what `liveAnswerPreview` reads, less replies on screen. */
 function zenLiveThoughts(
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -2417,9 +2420,9 @@ function zenLiveThoughts(
   const activities = feed.slice(boundary + 1).flatMap((entry) => {
     if (entry.type === "activity-group") {
       return entry.activities.filter(
-        ({ workEntry, lifecycleStatus }) =>
-          workEntry.itemType === "reasoning" &&
-          (Boolean(workEntry.detail?.trim()) || lifecycleStatus === "inProgress"),
+        (activity) =>
+          activity.workEntry.itemType === "reasoning" &&
+          (thoughtHasText(activity) || activity.lifecycleStatus === "inProgress"),
       );
     }
     if (entry.type !== "message") return [];
@@ -2993,6 +2996,7 @@ export function deriveThreadFeedPresentation(
           zenPreview?.streamingSource,
           thoughts?.id,
           thoughtsExpanded,
+          thoughts !== null && !thoughts.activities.some(thoughtHasText),
         ),
       );
       if (thoughtsExpanded) result.push(thoughts);
@@ -3138,6 +3142,7 @@ function thinkingRow(
   streamingSource?: ThreadFeedStreamingTextSource,
   groupId?: string,
   expanded = false,
+  thoughtsBlank = false,
 ) {
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
@@ -3149,7 +3154,8 @@ function thinkingRow(
     cachedThinkingRow.streamingSource?.type !== streamingSource?.type ||
     cachedThinkingRow.streamingSource?.itemId !== streamingSource?.itemId ||
     cachedThinkingRow.groupId !== groupId ||
-    (cachedThinkingRow.expanded ?? false) !== expanded
+    (cachedThinkingRow.expanded ?? false) !== expanded ||
+    (cachedThinkingRow.thoughtsBlank ?? false) !== thoughtsBlank
   ) {
     cachedThinkingRow = {
       type: "thinking",
@@ -3164,6 +3170,7 @@ function thinkingRow(
         : { providerStartingDriver }),
       ...(streamingSource === undefined ? {} : { streamingSource }),
       ...(groupId === undefined ? {} : { groupId, expanded }),
+      ...(thoughtsBlank ? { thoughtsBlank: true as const } : {}),
     };
   }
   return cachedThinkingRow;

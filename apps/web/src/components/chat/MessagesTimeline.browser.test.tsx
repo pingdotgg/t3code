@@ -1066,6 +1066,55 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(screen.getByText("The second one stops early.")).toBeVisible();
   });
 
+  it("opens Zen's thoughts at the newest text while a tool runs and lets the reader scroll up", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "zen" });
+    using _settings = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
+    const runId = RunId.make("zen-tool-run");
+    await using screen = await renderTimeline(
+      [
+        message("Fix the parser", { runId }, "prompt"),
+        work("thought", {
+          runId,
+          label: "Thinking",
+          detail: `Read the logs first.\n\n${"One more step.\n\n".repeat(40)}Newest step.`,
+          tone: "thinking",
+          itemType: "reasoning",
+          toolLifecycleStatus: "completed",
+        }),
+        work("tool", {
+          runId,
+          label: "Ran check",
+          tone: "tool",
+          itemType: "command_execution",
+          toolLifecycleStatus: "inProgress",
+        }),
+      ],
+      {
+        isWorking: true,
+        latestRun: { runId, status: "running", startedAt: CREATED_AT, completedAt: null },
+      },
+    );
+    await screen.getByRole("button", { name: "Read the logs first." }).click();
+    const newest = screen.getByText("Newest step.").element() as HTMLElement;
+    let scroller = newest.parentElement!;
+    while (getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement!;
+    const toEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    await vi.waitFor(() => expect(toEnd()).toBeLessThan(2));
+
+    // Text fetched into the panel grows it without a render of the scroller.
+    newest.style.height = "300px";
+    await vi.waitFor(() => expect(toEnd()).toBeLessThan(2));
+
+    scroller.scrollTop = 40;
+    scroller.dispatchEvent(new Event("scroll"));
+    newest.style.height = "600px";
+    await vi.waitFor(() => expect(toEnd()).toBeGreaterThan(600));
+    expect(scroller.scrollTop).toBe(40);
+  });
+
   it("toggles an answered feedback report from the keyboard", async () => {
     setup();
     using consoleError = vi.spyOn(console, "error");

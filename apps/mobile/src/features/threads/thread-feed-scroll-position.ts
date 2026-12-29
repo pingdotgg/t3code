@@ -14,6 +14,28 @@ export function resolveThreadWorkGroupInitialScroll(
   return index >= 0 && position ? { index, viewOffset: -position.offsetWithinRow } : undefined;
 }
 
+const FOLLOW_END_THRESHOLD = 4;
+
+/**
+ * Whether a scroller pinned to its end stays pinned. Streamed text can grow the content before the
+ * pin lands, so being short of the end says nothing; only moving up is the reader leaving.
+ */
+export function followsEndAfterScroll(
+  following: boolean,
+  previousOffset: number,
+  event: {
+    readonly contentOffset: { readonly y: number };
+    readonly contentSize: { readonly height: number };
+    readonly layoutMeasurement: { readonly height: number };
+  },
+): boolean {
+  "worklet";
+  const offset = event.contentOffset.y;
+  const distance = event.contentSize.height - event.layoutMeasurement.height - offset;
+  if (distance <= FOLLOW_END_THRESHOLD) return true;
+  return following && offset >= previousOffset;
+}
+
 export function resolveThreadFeedSubmissionAnchor<AnchorId>(input: {
   readonly currentAnchorMessageId: AnchorId | null;
   readonly submittedMessageId: AnchorId;
