@@ -115,19 +115,29 @@ export function createDeferredStorage<TValue>(
   };
 }
 
-/** Applies only the entries `local` changed since `baseline` over what other tabs stored. */
+/**
+ * Applies only the entries `local` changed since `baseline` over what other tabs stored.
+ * `mergeChanged` decides what a changed entry is saved as; `undefined` removes it.
+ */
 export function mergeTabRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  mergeChanged?: (value: V, previous: V | undefined, stored: V | undefined, key: string) => V,
+  mergeChanged?: (
+    value: V | undefined,
+    previous: V | undefined,
+    stored: V | undefined,
+    key: string,
+  ) => V | undefined,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
-    const value = local[key];
+    const value = mergeChanged
+      ? mergeChanged(local[key], baseline[key], stored?.[key], key)
+      : local[key];
     if (value === undefined) delete merged[key];
-    else merged[key] = mergeChanged?.(value, baseline[key], stored?.[key], key) ?? value;
+    else merged[key] = value;
   }
   return merged;
 }
