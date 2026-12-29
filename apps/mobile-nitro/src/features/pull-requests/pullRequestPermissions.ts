@@ -64,11 +64,6 @@ export function usePullRequestPermissions(
         canReply &&
         pr?.capabilities.review.reply === true &&
         pr.viewerPermissions.comment,
-      canResolve:
-        connected &&
-        canResolve &&
-        pr?.capabilities.review.resolve === true &&
-        pr.viewerPermissions.resolve,
       canResolveThread: (thread: Pick<PullRequestReviewThread, "canResolve">) =>
         connected &&
         canResolve &&

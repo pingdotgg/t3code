@@ -1,5 +1,4 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { canResolvePullRequestThread } from "@t3tools/client-runtime/pull-request-editing";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -77,12 +76,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     pullRequestConversationThreads(activity.data).find(
       (thread) => thread.id === params.discussionId,
     );
-  const canResolveThread = Boolean(
-    permissions.canResolve &&
-    detail.data &&
-    thread &&
-    canResolvePullRequestThread(detail.data, thread),
-  );
   const filePath = thread?.path ?? null;
   const store = usePullRequestReviewDraft(params, params.discussionId);
   const body = store.draft.comment;
@@ -145,7 +138,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     });
   const toggleResolved = () =>
     operation(async () => {
-      if (!thread || !canResolveThread) return undefined;
+      if (!thread || !permissions.canResolveThread(thread)) return undefined;
       const response = await resolve({
         ...target,
         input: { ...target.input, threadId: thread.id, resolved: !thread.isResolved },
@@ -200,7 +193,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
           subtitle={`#${params.number}`}
           onBack={() => navigation.goBack()}
           actions={
-            canResolveThread && thread
+            thread && permissions.canResolveThread(thread)
               ? [
                   {
                     accessibilityLabel: resolveLabel,

@@ -3,12 +3,17 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   canEditPullRequestMaintainerEdits,
+  canResolvePullRequestThread,
 } from "@t3tools/client-runtime/pull-request-editing";
 import {
   canReactPullRequestComment,
   canReactPullRequestDescription,
 } from "@t3tools/client-runtime/pull-request-reactions";
-import type { PullRequestComment, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestReviewThread,
+} from "@t3tools/contracts/pullRequest";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { composerPullRequests } from "../../state/pull-requests";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
@@ -46,11 +51,11 @@ export function usePullRequestPermissions(params: PullRequestParams, pr: PullReq
       canReply &&
       pr?.capabilities.review.reply === true &&
       pr.viewerPermissions.comment,
-    canResolve:
+    canResolveThread: (thread: Pick<PullRequestReviewThread, "canResolve">) =>
       connected &&
       canResolve &&
       pr?.capabilities.review.resolve === true &&
-      pr.viewerPermissions.resolve,
+      canResolvePullRequestThread(pr, thread),
     canWrite: connected && canWrite,
     canEditChangeRequest:
       connected && canUpdate && pr !== null && canEditPullRequestChangeRequest(pr),
