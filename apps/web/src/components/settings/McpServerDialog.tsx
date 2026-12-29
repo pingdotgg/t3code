@@ -186,6 +186,7 @@ function McpServerForm({
       <DialogPanel>
         <form
           id={formId}
+          inert={saving}
           className="grid gap-4"
           noValidate
           onSubmit={(event) => {
