@@ -85,6 +85,7 @@ export function SourceControlWritingSections(props: {
         )}
       >
         <ChoiceMenuRow
+          icon="textformat"
           label={m(msg({ context: "how commit messages are written" })`Style`)}
           options={SourceControlWritingStyleMode.literals.map((mode) => ({
             id: mode,
@@ -98,6 +99,7 @@ export function SourceControlWritingSections(props: {
         />
         {style.mode === "custom" || style.mode === null ? (
           <ValueRow
+            icon="text.alignleft"
             label={m(msg("Instructions"))}
             value={
               style.customInstructions === null
@@ -118,6 +120,7 @@ export function SourceControlWritingSections(props: {
           patch={(followChangeRequestTemplates) => ({
             sourceControlWritingStyle: { followChangeRequestTemplates },
           })}
+          icon="doc.text"
           title={m(msg("PR templates"))}
         />
         <ModelRow
@@ -137,7 +140,12 @@ export function SourceControlWritingSections(props: {
           )}
         >
           {projectSelected ? null : (
-            <SettingSwitch page={page} setting="reviewGuidesEnabled" title={m(msg("Guide tab"))} />
+            <SettingSwitch
+              page={page}
+              setting="reviewGuidesEnabled"
+              icon="list.bullet.indent"
+              title={m(msg("Guide tab"))}
+            />
           )}
           {guides === false ? null : (
             <ModelRow
@@ -150,6 +158,7 @@ export function SourceControlWritingSections(props: {
           )}
           {guides === false ? null : (
             <ValueRow
+              icon="text.alignleft"
               label={m(msg("Instructions"))}
               value={guideInstructions === null ? mixed : firstLine(guideInstructions) || none}
               chevron="right"
@@ -198,6 +207,7 @@ function ModelRow(props: {
   };
   return (
     <ValueRow
+      icon="brain"
       label={props.label}
       value={
         mixed
