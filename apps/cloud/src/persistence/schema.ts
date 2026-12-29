@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   CabriCodeGrantSubject,
+  CabriCodeOrgPolicyKeyStatus,
   CabriCodeOrgSettings,
   CabriCodeSsoDefaultRole,
   CabriCodeSsoProviderKind,
@@ -20,6 +21,7 @@ import type {
   IssueStateCategory,
   ThreadIssueLinkSource,
 } from "@t3tools/contracts/issue";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import type {
   RelayHostRequestReported,
   RelayHostRequestStatus,
@@ -193,6 +195,47 @@ export const orgSettings = pgTable(
     check(
       "cabricode_org_settings_default_grant_max_hours",
       sql`${table.defaultGrantMaxHours} is null or (${table.defaultGrantMaxHours} >= 1 and ${table.defaultGrantMaxHours} <= 8760)`,
+    ),
+  ],
+);
+
+/** At most one row per org: publishing again replaces it. */
+export const orgPolicies = pgTable("cabricode_org_policies", {
+  orgId: text("org_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  document: jsonb("document_json").notNull().$type<ManagedPolicyDocument>(),
+  fingerprint: text("fingerprint").notNull(),
+  version: integer("version").notNull().default(1),
+  updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Ed25519 keys that sign an org's policy. Revoked ones stay, so the list explains itself. */
+export const orgPolicyKeys = pgTable(
+  "cabricode_org_policy_keys",
+  {
+    id: id(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    publicKeyPem: text("public_key_pem").notNull(),
+    privateKeyEncrypted: text("private_key_encrypted").notNull(),
+    status: text("status").notNull().$type<CabriCodeOrgPolicyKeyStatus>(),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    retiredAt: instant("retired_at"),
+    revokedAt: instant("revoked_at"),
+  },
+  (table) => [
+    index("cabricode_org_policy_keys_org").on(table.orgId, table.createdAt),
+    uniqueIndex("cabricode_org_policy_keys_active")
+      .on(table.orgId)
+      .where(sql`${table.status} = 'active'`),
+    check(
+      "cabricode_org_policy_keys_status",
+      sql`${table.status} in ('active', 'retiring', 'revoked')`,
     ),
   ],
 );

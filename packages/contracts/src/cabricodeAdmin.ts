@@ -38,6 +38,8 @@ import {
 } from "./cabricodeCloud.ts";
 import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
 import { IssueCreateInput, IssueStateCategory } from "./issue.ts";
+import { ManagedPolicyDocument } from "./managedPolicy.ts";
+import { ProviderDriverKind } from "./providerInstance.ts";
 import { RelayManagedEndpointProviderKind } from "./relay.ts";
 
 // Identity
@@ -489,6 +491,83 @@ export const CabriCodeAdminIssueScopeDetail = Schema.Struct({
 });
 export type CabriCodeAdminIssueScopeDetail = typeof CabriCodeAdminIssueScopeDetail.Type;
 
+// Managed policies
+
+const policyProvider = (
+  driver: string,
+  label: string,
+  /** What a policy may pin on its instances besides environment variables. */
+  pins: ReadonlyArray<"binaryPath" | "launchArgs"> = ["binaryPath"],
+) => ({ driver: ProviderDriverKind.make(driver), label, pins });
+
+/**
+ * The providers a policy may name. A host refuses to start with any other, or with a pin its
+ * provider has no setting for, so `fork-tests/` compares this list with the host's own.
+ */
+export const CABRICODE_POLICY_PROVIDERS = [
+  policyProvider("codex", "Codex", ["binaryPath", "launchArgs"]),
+  policyProvider("claudeAgent", "Claude", ["binaryPath", "launchArgs"]),
+  policyProvider("antigravity", "Antigravity"),
+  policyProvider("githubCopilot", "GitHub Copilot"),
+  policyProvider("cursor", "Grok Build"),
+  policyProvider("fx", "fx"),
+  policyProvider("kiro", "Kiro"),
+  policyProvider("muse", "Muse Code"),
+  policyProvider("opencode", "OpenCode"),
+  policyProvider("pi", "Pi", ["binaryPath", "launchArgs"]),
+  policyProvider("acpRegistry", "ACP Registry", []),
+];
+
+/** Signs with the `active` one. Machines should still trust a `retiring` one, and no revoked one. */
+export const CabriCodeOrgPolicyKeyStatus = Schema.Literals(["active", "retiring", "revoked"]);
+export type CabriCodeOrgPolicyKeyStatus = typeof CabriCodeOrgPolicyKeyStatus.Type;
+
+/** The public half. The private one never leaves the server. */
+export const CabriCodeOrgPolicyKey = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  status: CabriCodeOrgPolicyKeyStatus,
+  publicKeyPem: TrimmedNonEmptyString,
+  /** The start of the SHA-256 of the DER key, in hex. */
+  keyFingerprint: TrimmedNonEmptyString,
+  createdAt: IsoDateTime,
+  retiredAt: Schema.NullOr(IsoDateTime),
+  revokedAt: Schema.NullOr(IsoDateTime),
+});
+export type CabriCodeOrgPolicyKey = typeof CabriCodeOrgPolicyKey.Type;
+
+export const CabriCodeOrgPolicyState = Schema.Struct({
+  /** Null while nothing is published. */
+  policy: Schema.NullOr(
+    Schema.Struct({
+      document: ManagedPolicyDocument,
+      /** What `cabricode policy show` prints on a machine that loaded this policy. */
+      fingerprint: TrimmedNonEmptyString,
+      version: PositiveInt,
+      updatedAt: IsoDateTime,
+    }),
+  ),
+  /** Public: anyone who knows it can read the policy. */
+  policyUrl: TrimmedNonEmptyString,
+  /** Newest first. */
+  keys: Schema.Array(CabriCodeOrgPolicyKey),
+});
+export type CabriCodeOrgPolicyState = typeof CabriCodeOrgPolicyState.Type;
+
+/** Replaces the policy as a whole. */
+export const CabriCodeOrgPolicyPutInput = Schema.Struct({ document: ManagedPolicyDocument });
+export type CabriCodeOrgPolicyPutInput = typeof CabriCodeOrgPolicyPutInput.Type;
+
+/** What to install on a machine, once, in one of three forms. It holds no secret. */
+export const CabriCodeOrgPolicyBootstrap = Schema.Struct({
+  policyUrl: TrimmedNonEmptyString,
+  /** The active key and those that are retiring. */
+  publicKeys: Schema.Array(TrimmedNonEmptyString),
+  policyJson: Schema.String,
+  macosMobileconfig: Schema.String,
+  windowsReg: Schema.String,
+});
+export type CabriCodeOrgPolicyBootstrap = typeof CabriCodeOrgPolicyBootstrap.Type;
+
 // Environments and grants
 
 /** One link: an environment linked by two people, or linked again, has several. */
@@ -570,6 +649,7 @@ const GrantParams = { ...GrantsParams, grantId: TrimmedNonEmptyString };
 const SsoProviderParams = { providerId: CabriCodeSsoProviderId };
 const ScopeParams = { ...OrgParams, scopeKey: CabriCodeIssueScopeKey };
 const LabelParams = { ...ScopeParams, labelId: TrimmedNonEmptyString };
+const PolicyKeyParams = { ...OrgParams, keyId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
 
 const Errors = [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeValidationError] as const;
@@ -880,6 +960,47 @@ const IssueConfigGroup = HttpApiGroup.make("issueConfig")
   )
   .middleware(CabriCodeAdminAuth);
 
+/** Every change is a conflict while the org is suspended. */
+const OrgPolicyGroup = HttpApiGroup.make("orgPolicy")
+  .add(
+    HttpApiEndpoint.get("get", "/v1/admin/orgs/:orgId/policy", {
+      params: OrgParams,
+      success: CabriCodeOrgPolicyState,
+      error: Errors,
+    }),
+    HttpApiEndpoint.put("put", "/v1/admin/orgs/:orgId/policy", {
+      params: OrgParams,
+      payload: CabriCodeOrgPolicyPutInput,
+      success: CabriCodeOrgPolicyState,
+      error: GuardedErrors,
+      // An unknown key may be a restriction. Dropping it would publish a policy without it.
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    // Keeps the signing keys, so machines accept what is published next.
+    HttpApiEndpoint.delete("delete", "/v1/admin/orgs/:orgId/policy", {
+      params: OrgParams,
+      success: CabriCodeOrgPolicyState,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.post("rotateKey", "/v1/admin/orgs/:orgId/policy/keys/rotate", {
+      params: OrgParams,
+      success: CabriCodeOrgPolicyState,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("revokeKey", "/v1/admin/orgs/:orgId/policy/keys/:keyId", {
+      params: PolicyKeyParams,
+      success: CabriCodeOrgPolicyState,
+      // A conflict is the active key, or one that is revoked already.
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.get("bootstrap", "/v1/admin/orgs/:orgId/policy/bootstrap", {
+      params: OrgParams,
+      success: CabriCodeOrgPolicyBootstrap,
+      // A conflict is an org without a signing key, or a server without an https address.
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth);
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -890,5 +1011,6 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   SharedThreadSnapshotsGroup,
   SsoProvidersGroup,
   IssueConfigGroup,
+  OrgPolicyGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

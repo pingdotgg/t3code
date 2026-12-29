@@ -44,6 +44,7 @@ describe("the command palette", () => {
       "Environments",
       "Shared threads",
       "Issues",
+      "Policies",
       "Users",
       "Single sign-on",
       "Audit logs",
