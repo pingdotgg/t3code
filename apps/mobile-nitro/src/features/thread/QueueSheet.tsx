@@ -263,7 +263,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             type: "banner" as const,
             key: "held",
             data: (
-              <View layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
+              <View
+                layout={{
+                  gap: 8,
+                  paddingTop: 12,
+                  paddingBottom: 12,
+                  paddingLeft: 20,
+                  paddingRight: 20,
+                }}
+              >
                 <Text fontSize={14} color={theme.muted}>
                   {m(msg("Queue paused"))}
                 </Text>
@@ -294,7 +302,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             type: "banner" as const,
             key: "failure",
             data: (
-              <Text fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
+              <Text
+                fontSize={14}
+                color={theme.danger}
+                layout={{ paddingTop: 12, paddingLeft: 20, paddingRight: 20 }}
+              >
                 {failure.move
                   ? failure.reason
                   : m(msg`Could not send queued message. ${{ reason: failure.reason }}`)}
@@ -311,7 +323,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               <Text
                 fontSize={14}
                 color={theme.muted}
-                layout={{ paddingTop: 12, paddingBottom: 12 }}
+                layout={{ paddingTop: 12, paddingBottom: 12, paddingLeft: 20, paddingRight: 20 }}
               >
                 {editBlockedReason}
               </Text>
@@ -329,7 +341,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 fontSize={14}
                 color={theme.muted}
                 textAlign="center"
-                layout={{ paddingTop: 24 }}
+                layout={{ paddingTop: 24, paddingLeft: 20, paddingRight: 20 }}
               >
                 {m(msg("No messages waiting in this queue."))}
               </Text>
@@ -381,7 +393,26 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           index,
           node: (
             <View>
-              <View layout={{ flexDirection: "row", alignItems: "center" }}>
+              <View
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingLeft: canReorderRow ? 0 : 20,
+                  paddingRight: 20,
+                }}
+              >
+                {canReorderRow ? (
+                  <View
+                    layout={{
+                      paddingLeft: 12,
+                      paddingRight: 14,
+                      alignSelf: "stretch",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Icon name="line.3.horizontal" size={16} color={theme.muted} />
+                  </View>
+                ) : null}
                 <Pressable
                   onPress={() => void act(run.id, "edit")}
                   layout={{
@@ -415,7 +446,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     </Text>
                   </View>
                   {isEditing ? (
-                    <Text fontSize={11} color={theme.primary}>
+                    <Text fontSize={11} color={theme.primaryText}>
                       {m(
                         msg({
                           context: "status badge on the queued message being edited",
@@ -512,18 +543,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     </View>
                   </Pressable>
                 ) : null}
-                {canReorderRow ? (
-                  <View
-                    layout={{
-                      paddingLeft: 12,
-                      paddingRight: 4,
-                      alignSelf: "stretch",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Icon name="line.3.horizontal" size={16} color={theme.muted} />
-                  </View>
-                ) : null}
               </View>
               <View layout={{ height: 1 }} style={{ background: theme.border }} />
             </View>
@@ -543,7 +562,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       dataSource={listRows}
       renderers={queueListRenderers}
       estimatedItemSize={57}
-      contentPadding={{ top: 8, bottom: 24, left: 20, right: 20 }}
+      contentPadding={{ top: 8, bottom: 24, left: 0, right: 0 }}
       layout={{ flex: 1 }}
       style={{ background: theme.sheet }}
       {...(canReorderAny ? { onReorder: handleReorder } : {})}
@@ -571,6 +590,7 @@ export function openQueueSheet(target: QueueTarget): void {
     sheet,
     mNow(msg({ context: "title of the queued messages sheet" })`Queued`),
     "",
+    true,
     () => {},
     () => appAtomRegistry.set(targetAtom, null),
   );

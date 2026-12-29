@@ -627,6 +627,7 @@ function TextGenerationTaskPicker({
             selection.model,
           )}
           triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+          settingLabel={label}
           onInstanceModelChange={(instanceId, model) =>
             updateSettings({ [settingKey]: pickModelSelection(selection, instanceId, model) })
           }

@@ -70,6 +70,20 @@ describe("incomingShareModel", () => {
     expect(parsed?.fingerprint).toBeTruthy();
   });
 
+  it("reports a file that native code found too large instead of importing it", () => {
+    expect(
+      parseIncomingSharePayloads([
+        {
+          shareType: "too-large",
+          value: "file:///tmp/0-video.mp4",
+          mimeType: "video/mp4",
+          originalName: "video.mp4",
+          sizeBytes: 50 * 1024 * 1024 + 1,
+        },
+      ]),
+    ).toMatchObject({ oversizedNames: ["video.mp4"], fileURLs: [] });
+  });
+
   it("returns null for empty or whitespace-only payloads", () => {
     expect(parseIncomingSharePayloads([])).toBeNull();
     expect(

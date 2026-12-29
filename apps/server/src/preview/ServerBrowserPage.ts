@@ -51,7 +51,7 @@ export class ServerBrowserOperationError extends Schema.TaggedError<ServerBrowse
   },
 ) {}
 
-const isServerBrowserOperationError = Schema.is(ServerBrowserOperationError);
+export const isServerBrowserOperationError = Schema.is(ServerBrowserOperationError);
 
 export const toOperationError = (
   cause: unknown,

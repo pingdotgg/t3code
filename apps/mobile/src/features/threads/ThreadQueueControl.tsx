@@ -484,10 +484,26 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <QueueRowContainer
             key={run.id}
             lifted={isDragged}
+            leadingHandle={canDragRow}
             offsetX={isDragged ? dragState.translationX : 0}
             offsetY={isDragged ? dragState.translationY : displacedOffset}
             onHeight={recordRowHeight}
           >
+            {canDragRow ? (
+              <QueueDragHandle
+                onStart={() => startDrag(run.id, index)}
+                onMove={(translationX, translationY) =>
+                  updateDrag(run.id, index, translationX, translationY)
+                }
+                onEnd={(translationY, cancelled) => {
+                  if (cancelled) {
+                    setDragState((current) => (current?.runId === run.id ? null : current));
+                    return;
+                  }
+                  endDrag(run.id, index, translationY);
+                }}
+              />
+            ) : null}
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
               background={theme["--color-sheet"]}
@@ -582,7 +598,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs tracking-wide text-primary">
+                      <Text className="shrink-0 text-2xs tracking-wide text-primary-text">
                         {gt({
                           context: "status badge on the queued message being edited",
                         })`Editing`.toUpperCase()}
@@ -613,21 +629,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                 ) : null}
               </View>
             </QueueRowSwipeable>
-            {canDragRow ? (
-              <QueueDragHandle
-                onStart={() => startDrag(run.id, index)}
-                onMove={(translationX, translationY) =>
-                  updateDrag(run.id, index, translationX, translationY)
-                }
-                onEnd={(translationY, cancelled) => {
-                  if (cancelled) {
-                    setDragState((current) => (current?.runId === run.id ? null : current));
-                    return;
-                  }
-                  endDrag(run.id, index, translationY);
-                }}
-              />
-            ) : null}
           </QueueRowContainer>
         );
       })}
@@ -650,12 +651,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
 
 function QueueRowContainer(props: {
   readonly lifted: boolean;
+  readonly leadingHandle: boolean;
   readonly offsetX: number;
   readonly offsetY: number;
   readonly onHeight: (height: number) => void;
   readonly children: React.ReactNode;
 }) {
-  const { lifted, offsetX, offsetY } = props;
+  const { lifted, leadingHandle, offsetX, offsetY } = props;
   const style = useAnimatedStyle(() => ({
     transform: [
       {
@@ -676,7 +678,11 @@ function QueueRowContainer(props: {
     <Reanimated.View
       style={style}
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
-      className="mx-5 flex-row items-center border-b border-border bg-sheet"
+      className={
+        leadingHandle
+          ? "flex-row items-center border-b border-border bg-sheet pr-5"
+          : "flex-row items-center border-b border-border bg-sheet px-5"
+      }
     >
       {props.children}
     </Reanimated.View>
@@ -712,7 +718,13 @@ function QueueDragHandle(props: {
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={gt`Reorder queued message`}
-        style={{ width: 44, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}
+        style={{
+          width: 44,
+          paddingLeft: 12,
+          alignSelf: "stretch",
+          alignItems: "flex-start",
+          justifyContent: "center",
+        }}
       >
         <SymbolView
           name="line.3.horizontal"
