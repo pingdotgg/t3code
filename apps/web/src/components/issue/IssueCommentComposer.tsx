@@ -70,8 +70,7 @@ export function IssueCommentComposer({
     const pending = beginIssueCommentPost(registry, draftAtom, text);
     if (pending === null) return;
     const form = textareaRef.current?.form;
-    const ownerDocument = form?.ownerDocument;
-    if (form?.contains(ownerDocument?.activeElement ?? null)) form.focus({ preventScroll: true });
+    if (form?.contains(form.ownerDocument.activeElement)) form.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
       input: {
@@ -83,7 +82,7 @@ export function IssueCommentComposer({
     flushSync(() =>
       finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
-    if (form && ownerDocument?.activeElement === form) {
+    if (form && form.ownerDocument.activeElement === form) {
       textareaRef.current?.focus({ preventScroll: true });
     }
     if (result._tag === "Success") refreshIssueLists(environmentId);

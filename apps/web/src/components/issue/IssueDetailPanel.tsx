@@ -638,8 +638,9 @@ export function IssueDetailPanel({
       setTitleDraft((current) => (current === detail.title ? savedTitle : current));
     }
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
-    const active = document.activeElement;
-    const focusHeld = active === document.body || titleForm?.contains(active) === true;
+    const active = titleForm?.ownerDocument.activeElement ?? null;
+    const focusHeld =
+      active === titleForm?.ownerDocument.body || titleForm?.contains(active) === true;
     if (titleForm !== null && titleFormRef.current === titleForm && focusHeld) {
       cancelEditing("title");
     } else {
