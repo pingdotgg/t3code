@@ -196,7 +196,7 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
 }
 
 export class TerminalCwdRecovery extends Context.Reference<
-  (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
+  (error: TerminalCwdNotFoundError) => Effect.Effect<string | void, TerminalCwdNotFoundError>
 >("t3/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
 
 export class TerminalManager extends Context.Service<
@@ -3347,25 +3347,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const assertValidCwd = Effect.fn("terminal.assertValidCwd")(function* (cwd: string) {
-    const stat = fileSystem.stat(cwd).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          cause.reason._tag === "NotFound"
-            ? new TerminalCwdNotFoundError({ cwd })
-            : new TerminalCwdStatError({ cwd, cause }),
-      }),
-    );
-    const stats = yield* stat.pipe(
+    const stat = (target: string) =>
+      fileSystem.stat(target).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? new TerminalCwdNotFoundError({ cwd: target })
+              : new TerminalCwdStatError({ cwd: target, cause }),
+        }),
+      );
+    const [resolvedCwd, stats] = yield* stat(cwd).pipe(
+      Effect.map((info) => [cwd, info] as const),
       Effect.catchTags({
         TerminalCwdNotFoundError: (error) =>
           Effect.flatMap(TerminalCwdRecovery, (recover) =>
-            recover(error).pipe(Effect.andThen(stat)),
+            recover(error).pipe(
+              Effect.flatMap((recoveredCwd) => {
+                const nextCwd = typeof recoveredCwd === "string" ? recoveredCwd : cwd;
+                return stat(nextCwd).pipe(Effect.map((info) => [nextCwd, info] as const));
+              }),
+            ),
           ),
       }),
     );
     if (stats.type !== "Directory") {
-      return yield* new TerminalCwdNotDirectoryError({ cwd });
+      return yield* new TerminalCwdNotDirectoryError({ cwd: resolvedCwd });
     }
+    return resolvedCwd;
   });
 
   const getSession = Effect.fn("terminal.getSession")(function* (
@@ -4191,10 +4199,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     requestedInput: TerminalOpenInput & LaunchEnvironmentUnset,
   ) {
     const terminalId = requestedInput.terminalId;
-    yield* assertValidCwd(requestedInput.cwd);
+    const cwd = yield* assertValidCwd(requestedInput.cwd);
 
     const sessionKey = toSessionKey(requestedInput.threadId, terminalId);
-    const input = withSharedGrid(sessionKey, requestedInput);
+    const input = withSharedGrid(
+      sessionKey,
+      cwd === requestedInput.cwd ? requestedInput : { ...requestedInput, cwd },
+    );
     // A reopen can await history writes while its session still appears inactive.
     const existing = yield* Effect.acquireRelease(
       modifyManagerState((state) => {

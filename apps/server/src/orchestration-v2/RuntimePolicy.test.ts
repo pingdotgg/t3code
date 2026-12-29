@@ -392,6 +392,36 @@ it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
         yield* existingWorktreeWorkingDirectory({ projectRoot: project, worktreePath: worktree }),
         path.join(worktree, "ios"),
       );
+      // A plain project's laid-out root stays at that root even via trailing separator or symlink.
+      const outerRepo = path.join(root, "outer");
+      const plainProject = path.join(outerRepo, "shop");
+      const plainTaskRoot = path.join(root, "plain-task");
+      yield* fileSystem.makeDirectory(path.join(plainProject, "shop"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(outerRepo, ".git"), "gitdir: /tmp/outer");
+      yield* fileSystem.makeDirectory(path.join(plainTaskRoot, "shop"), { recursive: true });
+      yield* taskFolders.put({
+        root: plainTaskRoot,
+        projectId,
+        projectRoot: plainProject,
+        anchor: root,
+        projectPath: plainTaskRoot,
+        projectIsWorktree: false,
+        repositories: [],
+      });
+      const plainAlias = path.join(root, "plain-task-alias");
+      yield* fileSystem.symlink(plainTaskRoot, plainAlias);
+      assert.isUndefined(
+        yield* existingWorktreeWorkingDirectory({
+          projectRoot: plainProject,
+          worktreePath: `${plainTaskRoot}${path.sep}`,
+        }),
+      );
+      assert.isUndefined(
+        yield* existingWorktreeWorkingDirectory({
+          projectRoot: plainProject,
+          worktreePath: plainAlias,
+        }),
+      );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

@@ -73,7 +73,7 @@ import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
-import { worktreeWorkingDirectory } from "./worktreeWorkingDirectory.ts";
+import { isPlainProjectTaskFolder, worktreeWorkingDirectory } from "./worktreeWorkingDirectory.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
 // to leave Git's server-wide process slots to running threads.
@@ -2255,10 +2255,7 @@ const make = Effect.gen(function* () {
           ? Option.none()
           : yield* projects.get(projectId).pipe(Effect.orElseSucceed(() => Option.none()));
       // A folder laid out for a plain project already stands in for the project's folder.
-      if (
-        Option.isNone(project) ||
-        (taskFolder?.projectIsWorktree === false && taskFolder.projectPath === worktreePath)
-      )
+      if (Option.isNone(project) || (yield* isPlainProjectTaskFolder(taskFolder, worktreePath)))
         return { taskFolder };
       const workingDirectory = yield* worktreeWorkingDirectory({
         projectRoot: project.value.workspaceRoot,

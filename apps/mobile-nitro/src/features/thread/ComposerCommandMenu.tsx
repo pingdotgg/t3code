@@ -15,6 +15,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -41,7 +42,6 @@ import type {
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
 import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
-import type { WorkspaceTaskFolderResult } from "@t3tools/contracts/workspaceFolders";
 import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
@@ -107,7 +107,6 @@ import {
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
-import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -213,9 +212,8 @@ export type ComposerMenuSettle = (from: ComposerTrigger, to: ComposerTrigger | n
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
 const NO_PROJECT = Atom.make(null);
-const NO_WORKTREE = Atom.make<string | null>(null);
+const NO_WORKING_DIRECTORY = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
-const NO_TASK_FOLDER = Atom.make(AsyncResult.initial<WorkspaceTaskFolderResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
@@ -1156,20 +1154,16 @@ export function useComposerWorkspace(
       ? environmentProjects.projectAtom({ environmentId, projectId: picks.projectId })
       : NO_PROJECT,
   );
-  const worktreePath = useAtomValue(
-    hasThread ? environmentThreadDetails.worktreePathAtom(threadRef) : NO_WORKTREE,
+  const workingDirectory = useAtomValue(
+    hasThread ? environmentThreadDetails.workingDirectoryAtom(threadRef) : NO_WORKING_DIRECTORY,
   );
-  // Re-resolve the project subfolder so a deleted saved folder falls back to the worktree root.
-  const taskFolder = useAtomValue(
-    hasThread && worktreePath !== null && picks.projectId
-      ? filesystemEnvironment.taskFolder({
-          environmentId,
-          input: { worktreePath, projectId: picks.projectId },
-        })
-      : NO_TASK_FOLDER,
+  const shell = useAtomValue(
+    hasThread ? environmentThreadShells.quietThreadShellAtom(threadRef) : NO_SHELL,
   );
-  const workingDirectory = AsyncResult.getOrElse(taskFolder, () => null)?.workingDirectory;
-  return { project, cwd: workingDirectory ?? worktreePath ?? project?.workspaceRoot ?? null };
+  return {
+    project,
+    cwd: workingDirectory ?? threadWorkingDirectory(shell, project?.workspaceRoot || null),
+  };
 }
 
 /**

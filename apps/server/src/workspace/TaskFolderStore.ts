@@ -52,6 +52,23 @@ const toTaskFolder = (row: typeof TaskFolderRow.Type): TaskFolder => ({
   ...(row.baseBranch ? { baseBranch: row.baseBranch } : {}),
 });
 
+/** What Git and sandboxes resolve a path to: the nearest real ancestor plus what is missing. */
+export const realLocation = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+): Effect.Effect<string> =>
+  fileSystem.realPath(target).pipe(
+    Effect.catch(() => {
+      const parent = path.dirname(target);
+      return parent === target
+        ? Effect.succeed(target)
+        : Effect.map(realLocation(fileSystem, path, parent), (real) =>
+            path.join(real, path.basename(target)),
+          );
+    }),
+  );
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -59,17 +76,6 @@ const make = Effect.gen(function* () {
 
   const failed = (cause: unknown) =>
     new TaskFolderError({ operation: "read", detail: "Could not read task folders.", cause });
-
-  // What Git and sandboxes resolve a path to: the nearest real ancestor plus what is missing.
-  const realLocation = (target: string): Effect.Effect<string> =>
-    fileSystem.realPath(target).pipe(
-      Effect.catch(() => {
-        const parent = path.dirname(target);
-        return parent === target
-          ? Effect.succeed(target)
-          : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
-      }),
-    );
 
   const ancestors = (target: string) => {
     const result = [target];
@@ -145,7 +151,7 @@ const make = Effect.gen(function* () {
     }
     const named = path.resolve(target);
     const candidates = [
-      ...new Set([...ancestors(named), ...ancestors(yield* realLocation(named))]),
+      ...new Set([...ancestors(named), ...ancestors(yield* realLocation(fileSystem, path, named))]),
     ];
     const query = findRows(candidates);
     const rows = yield* (pendingWrites === 0 ? NodeSqliteClient.readOnly(query) : query).pipe(
@@ -158,7 +164,7 @@ const make = Effect.gen(function* () {
   const put: TaskFolderStore["Service"]["put"] = Effect.fn("TaskFolderStore.put")(
     function* (taskFolder) {
       const repositories = yield* encodeRepositories(taskFolder.repositories);
-      const realRoot = yield* realLocation(taskFolder.root);
+      const realRoot = yield* realLocation(fileSystem, path, taskFolder.root);
       const baseBranch = taskFolder.baseBranch || null;
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`

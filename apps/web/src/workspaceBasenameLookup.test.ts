@@ -219,8 +219,14 @@ describe("findReplyFileBeyondWorkspacePath", () => {
 // regression: #56754 a path the agent cited inside a worktree its delegate wrote
 describe("agentDelegateWorktrees", () => {
   const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, day));
-  const child = (worktreePath: string, day: number, parentThreadId = "source") => ({
+  const child = (
+    worktreePath: string,
+    day: number,
+    parentThreadId = "source",
+    workingDirectory?: string,
+  ) => ({
     worktreePath,
+    ...(workingDirectory === undefined ? {} : { workingDirectory }),
     createdAt: at(day),
     lineage: {
       parentThreadId: ThreadId.make(parentThreadId),
@@ -251,6 +257,27 @@ describe("agentDelegateWorktrees", () => {
         ],
       ),
     ).toEqual(["C:\\wt\\latest", "C:\\wt\\older"]);
+  });
+
+  it("keeps a delegate checkout root as a fallback after its subfolder without duplicates", () => {
+    expect(
+      agentDelegateWorktrees(
+        [
+          {
+            sourceThreadId: "source",
+            sourceItemId: "reply",
+            item: { type: "assistant_message", completedAt: at(9) },
+          },
+        ],
+        { sourceThreadId: "source", sourceItemId: "reply" },
+        ["/wt/excluded/apps/ios"],
+        [
+          child("/wt/same", 2, "source", "/wt/same/"),
+          child("/wt/excluded", 3, "source", "/wt/excluded/apps/ios"),
+          child("/wt/sub", 4, "source", "/wt/sub/apps/ios"),
+        ],
+      ),
+    ).toEqual(["/wt/sub/apps/ios", "/wt/sub", "/wt/excluded", "/wt/same/"]);
   });
 });
 

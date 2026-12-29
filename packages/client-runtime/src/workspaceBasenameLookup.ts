@@ -432,7 +432,12 @@ export function agentDelegateWorktrees(
         thread.lineage.parentThreadId === reply.sourceThreadId &&
         thread.worktreePath !== null &&
         at <= repliedAt
-        ? [{ path: thread.workingDirectory ?? thread.worktreePath, at }]
+        ? [
+            ...(thread.workingDirectory === undefined
+              ? []
+              : [{ path: thread.workingDirectory, at }]),
+            { path: thread.worktreePath, at },
+          ]
         : [];
     })
     .sort((a, b) => b.at - a.at)

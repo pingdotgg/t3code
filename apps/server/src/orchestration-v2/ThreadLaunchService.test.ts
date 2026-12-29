@@ -1261,6 +1261,18 @@ it.live(
             assert.isUndefined(thread.workingDirectory);
             const draft = yield* taskFolders.forWorktree({ worktreePath, projectId });
             assert.isUndefined(draft.workingDirectory);
+            const trailing = yield* taskFolders.forWorktree({
+              worktreePath: `${worktreePath}${path.sep}`,
+              projectId,
+            });
+            assert.isUndefined(trailing.workingDirectory);
+            const symlinkAlias = path.join(path.dirname(worktreePath), "shop-worktree-link");
+            yield* fs.symlink(worktreePath, symlinkAlias);
+            const aliased = yield* taskFolders.forWorktree({
+              worktreePath: symlinkAlias,
+              projectId,
+            });
+            assert.isUndefined(aliased.workingDirectory);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(
           Effect.provide(

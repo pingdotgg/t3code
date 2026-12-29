@@ -666,8 +666,29 @@ export const makePrepareTerminalLaunch = Effect.fn(
     ) {
       return { input, recover: TerminalCwdRecovery.defaultValue() };
     }
+    const isSavedWorkingDirectory = (target: string | undefined) =>
+      target !== undefined &&
+      thread.workingDirectory !== undefined &&
+      path.resolve(target) === path.resolve(thread.workingDirectory);
+    // Only a live checkout falls back now; a removed or leftover folder still needs recovery.
+    const resolveLiveCwd = (target: string | undefined) =>
+      isSavedWorkingDirectory(target)
+        ? isRemovedWorktree(fileSystem, path, worktreePath).pipe(
+            Effect.flatMap((removed) =>
+              removed
+                ? Effect.succeed(target)
+                : threadWorktreeDirectory(thread).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
+            ),
+          )
+        : Effect.succeed(target);
     const recover = (error: TerminalCwdNotFoundError) =>
       worktreeRestore.restoreLeased(thread).pipe(
+        Effect.andThen(
+          resolveLiveCwd(error.cwd).pipe(Effect.map((resolved) => resolved ?? error.cwd)),
+        ),
         Effect.catch((cause) =>
           Effect.logWarning("failed to recreate missing worktree", {
             threadId: thread.id,
@@ -676,16 +697,7 @@ export const makePrepareTerminalLaunch = Effect.fn(
           }).pipe(Effect.andThen(Effect.fail(error))),
         ),
       );
-    // A removed worktree comes back with the thread's folder in it; only a lost folder is replaced.
-    const cwd =
-      input.cwd !== undefined &&
-      input.cwd === thread.workingDirectory &&
-      (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)))
-        ? yield* threadWorktreeDirectory(thread).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          )
-        : input.cwd;
+    const cwd = yield* resolveLiveCwd(input.cwd);
     // The lease must cover the worktree root, even when the terminal opens in a subdirectory.
     return { input: { ...input, ...(cwd == null ? {} : { cwd }), worktreePath }, recover };
   });

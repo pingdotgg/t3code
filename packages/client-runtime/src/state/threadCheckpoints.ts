@@ -52,8 +52,6 @@ export interface ThreadCheckpointSummary {
   readonly runId: RunId;
   readonly checkpointTurnCount: number;
   readonly checkpointRef: CheckpointRef;
-  /** The folder used by the turn, which can differ from the thread's saved starting folder. */
-  readonly cwd?: string;
   readonly status: "ready" | "missing" | "error" | "stale";
   /** A prefix of the changed files when `filesTotal` is set; see `changedFileTotals`. */
   readonly files: ReadonlyArray<{
@@ -83,9 +81,6 @@ export function deriveThreadCheckpointSummaries(
           checkpoints: projection.checkpoints,
           checkpointScopes: projection.checkpointScopes,
         });
-  const checkpointCwds = new Map(
-    (projection.checkpointScopes ?? []).map((scope) => [scope.id, scope.cwd] as const),
-  );
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;
   return projection.checkpoints.flatMap((checkpoint) => {
@@ -122,7 +117,6 @@ export function deriveThreadCheckpointSummaries(
     }
     const assistantMessageId = assistantMessageIdsByRun.get(checkpoint.runId) ?? null;
     const repositories = repositoriesByRun?.get(checkpoint.runId);
-    const cwd = checkpointCwds.get(checkpoint.scopeId);
     return [
       {
         checkpointId: checkpoint.id,
@@ -130,7 +124,6 @@ export function deriveThreadCheckpointSummaries(
         runId: checkpoint.runId,
         checkpointTurnCount: checkpoint.appRunOrdinal,
         checkpointRef: checkpoint.ref,
-        ...(cwd === undefined ? {} : { cwd }),
         status: checkpoint.status,
         files: checkpoint.files,
         ...(checkpoint.filesTotal === undefined ? {} : { filesTotal: checkpoint.filesTotal }),
@@ -189,7 +182,6 @@ function changedPathsOf(
  */
 export function findLatestTurnChangingFile<
   Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
-    readonly cwd?: string;
     readonly repositories?: ReadonlyArray<
       Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
     >;
@@ -210,7 +202,8 @@ export function findLatestTurnChangingFile<
       worktreePath,
     );
     if (counted === null) return null;
-    folder = `${workspaceRelativeFilePath(workingDirectory, worktreePath)}/`;
+    const relativeFolder = workspaceRelativeFilePath(workingDirectory, worktreePath);
+    folder = relativeFolder === null || relativeFolder === "." ? "" : `${relativeFolder}/`;
     linkPath = counted;
   } else if (isAbsolutePath(written)) {
     const counted = workspaceRelativeFilePath(written, thread?.worktreePath);
@@ -220,34 +213,17 @@ export function findLatestTurnChangingFile<
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
     const { paths, truncated } = changedPathsOf(summary);
-    let summaryLinkPath = linkPath;
-    let summaryFolder = folder;
-    if (
-      summary.cwd !== undefined &&
-      thread?.workingDirectory !== undefined &&
-      thread.worktreePath !== null &&
-      !isAbsolutePath(written)
-    ) {
-      const counted = workspaceRelativeFilePath(
-        resolveWorkspaceFilePath(written, summary.cwd),
-        thread.worktreePath,
-      );
-      if (counted !== null) {
-        summaryLinkPath = counted;
-        summaryFolder = `${workspaceRelativeFilePath(summary.cwd, thread.worktreePath)}/`;
-      }
-    }
     let found: ReadonlyArray<string> = [];
-    if (paths.has(summaryLinkPath)) found = [summaryLinkPath];
+    if (paths.has(linkPath)) found = [linkPath];
     else if (needsWorkspaceBasenameLookup(written)) {
       const suffix = `/${written}`;
       const matches: Array<string> = [];
       for (const changed of paths)
-        if (changed.startsWith(summaryFolder) && changed.endsWith(suffix)) matches.push(changed);
+        if (changed.startsWith(folder) && changed.endsWith(suffix)) matches.push(changed);
       found = matches;
     }
     const [path] = found;
-    if (found.length === 1 && path !== undefined && (path === summaryLinkPath || !truncated)) {
+    if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
       return { summary, path };
     }
     // Never fall back to an older turn past an ambiguous or incomplete one.

@@ -230,13 +230,55 @@ describe("findLatestTurnChangingFile", () => {
     expect(findLatestTurnChangingFile([summary], "/other/src/main.ts", thread)).toBeNull();
   });
 
-  it("uses the checkpoint folder when a saved subfolder no longer resolves", () => {
+  it("keeps the thread subfolder offset when checkpoint scopes record the checkout root", () => {
     const thread = { worktreePath: "/tree", workingDirectory: "/tree/apps/ios" };
-    const summary = { ...turn(["src/main.ts"]), cwd: "/tree" };
-
-    expect(findLatestTurnChangingFile([summary], "src/main.ts", thread)).toMatchObject({
-      path: "src/main.ts",
+    const scopeId = CheckpointScopeId.make("scope");
+    const summaries = deriveThreadCheckpointSummaries({
+      checkpoints: [
+        checkpoint("run-1", {
+          scopeId,
+          files: [
+            { path: "src/main.ts", kind: "modified", additions: 1, deletions: 0 },
+            { path: "src/root-only.ts", kind: "modified", additions: 1, deletions: 0 },
+            { path: "apps/ios/src/main.ts", kind: "modified", additions: 1, deletions: 0 },
+          ],
+        }),
+      ],
+      checkpointScopes: [
+        {
+          id: scopeId,
+          threadId: ThreadId.make("thread"),
+          runId: RunId.make("run-1"),
+          nodeId: NodeId.make("node-run-1"),
+          parentScopeId: null,
+          providerThreadId: null,
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: "/tree",
+          createdAt: DateTime.makeUnsafe("2026-10-26T00:00:00.000Z"),
+        },
+      ],
+      messages: [],
     });
+
+    expect(findLatestTurnChangingFile(summaries, "src/main.ts", thread)).toMatchObject({
+      path: "apps/ios/src/main.ts",
+    });
+    expect(findLatestTurnChangingFile(summaries, "./src/main.ts", thread)).toMatchObject({
+      path: "apps/ios/src/main.ts",
+    });
+    expect(findLatestTurnChangingFile(summaries, "main.ts", thread)).toMatchObject({
+      path: "apps/ios/src/main.ts",
+    });
+    expect(findLatestTurnChangingFile(summaries, "src/root-only.ts", thread)).toBeNull();
+    expect(findLatestTurnChangingFile(summaries, "root-only.ts", thread)).toBeNull();
+    expect(
+      findLatestTurnChangingFile(summaries, "root-only.ts", {
+        worktreePath: "/tree",
+        workingDirectory: "/tree",
+      }),
+    ).toMatchObject({ path: "src/root-only.ts" });
   });
 
   it("ignores repositories outside the thread folder for both matching and truncation", () => {

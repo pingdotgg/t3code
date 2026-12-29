@@ -1193,3 +1193,29 @@ it("holds the outline and selected values through tool calls and follows the run
   expect(registry.get(atoms.runtime)).toBe("completed");
   registry.dispose();
 });
+
+it("resolves workingDirectoryAtom from persisted thread workingDirectory or worktreePath", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const withWorktreeOnly: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    thread: { ...v2Projection.thread, worktreePath: "/tree", workingDirectory: undefined },
+  };
+  const withSubfolder: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    thread: { ...v2Projection.thread, worktreePath: "/tree", workingDirectory: "/tree/apps/ios" },
+  };
+  const stateAtom = Atom.make(
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(withWorktreeOnly) }),
+  );
+  const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+  const registry = AtomRegistry.make();
+  const workingDirectory = details.workingDirectoryAtom(ref);
+  expect(registry.get(workingDirectory)).toBe("/tree");
+
+  registry.set(
+    stateAtom,
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(withSubfolder) }),
+  );
+  expect(registry.get(workingDirectory)).toBe("/tree/apps/ios");
+  registry.dispose();
+});

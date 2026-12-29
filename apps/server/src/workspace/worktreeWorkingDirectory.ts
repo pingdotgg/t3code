@@ -1,3 +1,5 @@
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -89,6 +91,31 @@ export const worktreeWorkingDirectory = Effect.fn("worktreeWorkingDirectory")(fu
   return yield* subfolderInWorktree(yield* projectSubfolder(input.projectRoot), input.worktreePath);
 });
 
+/** Whether `worktreePath` names `taskFolder`'s laid-out folder for a plain project. */
+export const isPlainProjectTaskFolder = Effect.fn("isPlainProjectTaskFolder")(function* (
+  taskFolder: Pick<TaskFolder, "projectIsWorktree" | "projectPath"> | null,
+  worktreePath: string,
+) {
+  if (taskFolder?.projectIsWorktree !== false) return false;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const requested = path.resolve(worktreePath);
+  const projectPath = path.resolve(taskFolder.projectPath);
+  if (
+    normalizeProjectPathForComparison(requested) === normalizeProjectPathForComparison(projectPath)
+  ) {
+    return true;
+  }
+  const [realRequested, realProjectPath] = yield* Effect.all([
+    TaskFolderStore.realLocation(fileSystem, path, requested),
+    TaskFolderStore.realLocation(fileSystem, path, projectPath),
+  ]);
+  return (
+    normalizeProjectPathForComparison(realRequested) ===
+    normalizeProjectPathForComparison(realProjectPath)
+  );
+});
+
 /**
  * The same for a worktree that may belong to a task folder. One laid out for a project that is not
  * a repository stands in for the project's folder itself, next to checkouts of other repositories.
@@ -99,9 +126,7 @@ export const existingWorktreeWorkingDirectory = Effect.fn("existingWorktreeWorki
     if (folder === undefined) return undefined;
     const store = yield* TaskFolderStore.TaskFolderStore;
     const taskFolder = yield* store.findContaining(input.worktreePath);
-    return taskFolder?.projectIsWorktree === false && taskFolder.projectPath === input.worktreePath
-      ? undefined
-      : folder;
+    return (yield* isPlainProjectTaskFolder(taskFolder, input.worktreePath)) ? undefined : folder;
   },
 );
 
