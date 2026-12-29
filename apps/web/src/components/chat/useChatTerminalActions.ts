@@ -16,7 +16,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
-import { type SetStateAction } from "react";
+import { type SetStateAction, useRef } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -341,7 +341,15 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       }
     }
   };
-  const runProjectScriptStable = useStableCallback(runProjectScript);
+  const launchingScripts = useRef(new Set<string>());
+  const runProjectScriptStable = useStableCallback((script: ProjectScript) => {
+    const key = JSON.stringify([environmentId, activeThreadId, script.id]);
+    if (launchingScripts.current.has(key)) return;
+    launchingScripts.current.add(key);
+    return runProjectScript(script).finally(() => {
+      launchingScripts.current.delete(key);
+    });
+  });
 
   const runShellCommand = (command: string) => {
     void runProjectScript(
