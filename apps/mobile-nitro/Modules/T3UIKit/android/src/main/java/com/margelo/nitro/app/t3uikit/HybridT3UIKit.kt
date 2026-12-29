@@ -77,6 +77,7 @@ import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.TextInputColors
 import com.margelo.nitro.renderer.TextInputTheme
+import com.t3tools.media.videoPosterJpeg
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -1345,61 +1346,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun videoPoster(url: String, maxEdge: Double): Promise<ArrayBuffer> =
     Promise.async {
-      val jpeg = withContext(Dispatchers.IO) {
-        val retriever = android.media.MediaMetadataRetriever()
-        try {
-          if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
-          else retriever.setDataSource(url, HashMap())
-          val edge = maxEdge.toInt()
-          val metadata = { key: Int -> retriever.extractMetadata(key)?.toIntOrNull() ?: 0 }
-          val codedWidth = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-          val codedHeight = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-          val rotation = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-          val turned = rotation == 90 || rotation == 270
-          val videoWidth = if (turned) codedHeight else codedWidth
-          val videoHeight = if (turned) codedWidth else codedHeight
-          // The platform enlarges a small frame to fill the box it is given, and the poster's size
-          // is read as the video's, so the box is never larger than the video itself.
-          val fit =
-            if (videoWidth > 0 && videoHeight > 0) {
-              minOf(1.0, edge.toDouble() / maxOf(videoWidth, videoHeight))
-            } else {
-              0.0
-            }
-          val boxWidth = if (fit > 0.0) maxOf(1, (videoWidth * fit).toInt()) else edge
-          val boxHeight = if (fit > 0.0) maxOf(1, (videoHeight * fit).toInt()) else edge
-          // A scaled decode keeps a 4K frame from costing tens of MB per poster.
-          val frame =
-            (if (android.os.Build.VERSION.SDK_INT >= 27) {
-              retriever.getScaledFrameAtTime(
-                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, boxWidth, boxHeight)
-            } else {
-              retriever.getFrameAtTime(0)
-            }) ?: error("The video has no frame to show.")
-          val scale = minOf(1.0, maxEdge / maxOf(frame.width, frame.height))
-          val poster =
-            if (scale < 1.0) {
-              android.graphics.Bitmap.createScaledBitmap(
-                frame,
-                maxOf(1, (frame.width * scale).toInt()),
-                maxOf(1, (frame.height * scale).toInt()),
-                true,
-              )
-            } else {
-              frame
-            }
-          try {
-            java.io.ByteArrayOutputStream().also {
-              poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
-            }.toByteArray()
-          } finally {
-            if (poster !== frame) poster.recycle()
-            frame.recycle()
-          }
-        } finally {
-          retriever.release()
-        }
-      }
+      val jpeg = withContext(Dispatchers.IO) { videoPosterJpeg(url, maxEdge.toInt()) }
       ArrayBuffer.copy(ByteBuffer.wrap(jpeg))
     }
 

@@ -1,3 +1,4 @@
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { useGT } from "gt-react-native";
 import { createContext, useContext } from "react";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
@@ -46,6 +47,11 @@ export function ThreadMarkdownVideo(props: {
       }
       name={source.name}
       thumbnailKey={thumbnailKey}
+      contentKey={
+        "resource" in source && asset._tag === "Success"
+          ? assetImageCacheKey(source.environmentId, source.resource, asset.fileRevision)
+          : undefined
+      }
       thumbnailVisible={visible}
       visible={visible}
       onPlaybackStart={props.onPlaybackStart}

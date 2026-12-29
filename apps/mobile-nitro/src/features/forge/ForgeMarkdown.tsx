@@ -249,7 +249,11 @@ function ForgeMediaAttachment(props: {
   if (kind === "video") {
     const mimeType =
       videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ?? "video/mp4";
-    return <VideoFilePreview url={media.uri} inline media={{ name, mimeType }} />;
+    const asset =
+      media.proxied && props.location !== null && "resource" in media.source
+        ? { environmentId: props.location.environmentId, resource: media.source.resource }
+        : undefined;
+    return <VideoFilePreview url={media.uri} asset={asset} inline media={{ name, mimeType }} />;
   }
 
   return (

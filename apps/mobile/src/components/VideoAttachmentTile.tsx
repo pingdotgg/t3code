@@ -15,6 +15,7 @@ export function VideoAttachmentTile(props: {
   readonly name: string;
   readonly sourceIdentifier: string;
   readonly thumbnailSource: string | DraftComposerFileAttachment | null;
+  readonly contentKey?: string | undefined;
   readonly actionsSource?: MediaActionsSource;
   readonly compact?: boolean;
   readonly onPress: (sourceIdentifier: string) => void;
@@ -55,7 +56,11 @@ export function VideoAttachmentTile(props: {
           className={cn("items-center justify-center overflow-hidden bg-black/80", props.className)}
           style={props.style}
         >
-          <VideoThumbnailImage cacheKey={props.sourceIdentifier} source={props.thumbnailSource} />
+          <VideoThumbnailImage
+            cacheKey={props.sourceIdentifier}
+            source={props.thumbnailSource}
+            contentKey={props.contentKey}
+          />
           <View
             className={cn(
               "items-center justify-center rounded-full bg-black/45",
