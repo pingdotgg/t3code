@@ -186,6 +186,7 @@ export function resolveDraftProjectSelection(
     readonly pickerClosed: boolean;
     readonly useLastProject?: boolean | undefined;
     readonly lastProject?: ProjectRef | undefined;
+    /** The project the draft displays, which may be a fallback nobody chose. */
     readonly shownProject?: EnvironmentProject | null | undefined;
   },
 ): DraftProjectSelectionResolution {
@@ -217,13 +218,16 @@ export function resolveDraftProjectSelection(
   if (last) {
     return { kind: "select", project: last };
   }
-  const onlyScope = projectScopes.length === 1 ? projectScopes[0] : null;
-  const offered =
-    draft.shownProject && isPickableProjectMember(draft.shownProject)
+  const [firstScope] = projectScopes;
+  if (!firstScope || (projectScopes.length > 1 && !draft.pickerClosed)) {
+    return { kind: "pick" };
+  }
+  // The first picker opens only once, and without a project the draft cannot hold the share.
+  const shown =
+    projectScopes.length > 1 && draft.shownProject && isPickableProjectMember(draft.shownProject)
       ? draft.shownProject
-      : projectScopes[0]?.representative;
-  const fallback = onlyScope?.representative ?? (draft.pickerClosed ? offered : null);
-  return fallback ? { kind: "select", project: fallback } : { kind: "pick" };
+      : firstScope.representative;
+  return { kind: "select", project: shown };
 }
 
 /** The live copy of the thread list's filtered project a new thread starts in: the remembered one if it is a copy. */

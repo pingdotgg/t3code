@@ -164,35 +164,17 @@ describe("resolveDraftProjectSelection", () => {
     ).toEqual({ kind: "dismiss" });
   });
 
-  it("puts shared content in the shown project when the first picker closes without a choice", () => {
-    expect(
-      resolveDraftProjectSelection(
-        null,
-        projects,
-        projects.map((project) => makeScope([project])),
-        {
-          incomingShareId: "share",
-          pickerClosed: true,
-          shownProject: projects[1],
-        },
-      ),
-    ).toEqual({ kind: "select", project: projects[1] });
-  });
-
-  it("puts shared content in the first offered project when the shown one is archived", () => {
+  it("keeps shared content in an open project when the first picker closes without a choice", () => {
     const archived = { ...makeProject("archived"), archivedAt: "2026-07-02T00:00:00.000Z" };
-    expect(
+    const resolve = (shownProject: EnvironmentProject) =>
       resolveDraftProjectSelection(
         null,
         [archived, ...projects],
         projects.map((project) => makeScope([project])),
-        {
-          incomingShareId: "share",
-          pickerClosed: true,
-          shownProject: archived,
-        },
-      ),
-    ).toEqual({ kind: "select", project: projects[0] });
+        { incomingShareId: "share", pickerClosed: true, shownProject },
+      );
+    expect(resolve(projects[1]!)).toEqual({ kind: "select", project: projects[1] });
+    expect(resolve(archived)).toEqual({ kind: "select", project: projects[0] });
   });
 
   it("keeps the draft when the picker closes after a choice", () => {
