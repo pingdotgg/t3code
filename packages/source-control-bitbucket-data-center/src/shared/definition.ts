@@ -150,6 +150,7 @@ export const definition = defineSourceControl({
   kind: KIND,
   label: "Bitbucket Data Center",
   pickerLabel: "Bitbucket Data Center",
+  edition: "Data Center",
   icon,
   searchKeywords: ["stash", "bitbucket server", "self-hosted"],
   changeRequest: {
