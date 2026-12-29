@@ -683,32 +683,6 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     }
   };
 
-  const retry = (messageId: MessageId): Promise<boolean> =>
-    serialize(async () => {
-      if (
-        registry.get(inFlightIdsAtom)[messageId] === true ||
-        acceptedPendingCleanup.has(messageId)
-      )
-        return false;
-      const cur = readMessages();
-      const target = cur.find((m) => m.messageId === messageId);
-      if (!target || target.failure === undefined) return false;
-      const updated: T = host.prepareRetry
-        ? host.prepareRetry(target)
-        : ({
-            ...target,
-            commandId: CommandId.make(host.randomUUID()),
-            dispatchAttempted: undefined,
-            failure: undefined,
-          } as T);
-      const next = cur.map((m) => (m.messageId === messageId ? updated : m));
-      const persisted = await host.persistUpsert(updated, next);
-      attempts.delete(messageId);
-      clearRetryTimer(messageId);
-      replaceMessages(cur.map((m) => (m.messageId === messageId ? persisted : m)));
-      return true;
-    });
-
   const hold = (messageId: MessageId): (() => void) => {
     let released = false;
     toggle(heldAtom, messageId, true);
@@ -723,6 +697,51 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     threadKey: string,
     fn: () => Promise<R>,
   ): Promise<R | null> => (host.withThreadLock ? host.withThreadLock(threadKey, fn) : fn());
+
+  const retry = async (messageId: MessageId): Promise<boolean> => {
+    if (registry.get(inFlightIdsAtom)[messageId] === true || acceptedPendingCleanup.has(messageId))
+      return false;
+    const initial = readMessages().find((m) => m.messageId === messageId);
+    if (!initial || initial.failure === undefined) return false;
+    const threadKey = scopedThreadKey({
+      environmentId: initial.environmentId,
+      threadId: initial.threadId,
+    });
+    const release = hold(messageId);
+    try {
+      const saved = await runWithOptionalThreadLock(threadKey, () =>
+        serialize(async () => {
+          if (
+            registry.get(inFlightIdsAtom)[messageId] === true ||
+            acceptedPendingCleanup.has(messageId)
+          ) {
+            return false;
+          }
+          if (host.beforeDeliver) await host.beforeDeliver(threadKey);
+          const cur = readMessages();
+          const target = cur.find((m) => m.messageId === messageId);
+          if (!target || target.failure === undefined) return false;
+          const updated: T = host.prepareRetry
+            ? host.prepareRetry(target)
+            : ({
+                ...target,
+                commandId: CommandId.make(host.randomUUID()),
+                dispatchAttempted: undefined,
+                failure: undefined,
+              } as T);
+          const next = cur.map((m) => (m.messageId === messageId ? updated : m));
+          const persisted = await host.persistUpsert(updated, next);
+          attempts.delete(messageId);
+          clearRetryTimer(messageId);
+          replaceMessages(cur.map((m) => (m.messageId === messageId ? persisted : m)));
+          return true;
+        }),
+      );
+      return saved === true;
+    } finally {
+      release();
+    }
+  };
 
   const update = async (messageId: MessageId, updater: (current: T) => T): Promise<boolean> => {
     if (registry.get(inFlightIdsAtom)[messageId] === true || acceptedPendingCleanup.has(messageId))

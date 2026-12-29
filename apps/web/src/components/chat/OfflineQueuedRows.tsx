@@ -79,6 +79,7 @@ function OfflineQueuedRow(props: {
               title: m(msg("Could not update queued message")),
             }),
           );
+          return;
         }
         setEditing(false);
         releaseHold();

@@ -120,7 +120,7 @@ function QueueContent() {
 function OfflineQueuedRow(props: {
   readonly entry: QueuedExistingMessage;
   readonly busy: boolean;
-  readonly onSaveEdit: (id: MessageId, nextText: string) => Promise<void>;
+  readonly onSaveEdit: (id: MessageId, nextText: string) => Promise<boolean>;
   readonly onRetry: (id: MessageId) => void;
   readonly onRemove: (id: MessageId) => void;
 }) {
@@ -129,6 +129,7 @@ function OfflineQueuedRow(props: {
   const inFlight = useAtomValue(isExistingMessageInFlightAtom(props.entry.messageId));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
   const releaseHoldRef = useRef<(() => void) | null>(null);
   const failed = props.entry.failure !== undefined;
   const editable = !props.busy && !inFlight && props.entry.dispatchAttempted !== true;
@@ -155,18 +156,25 @@ function OfflineQueuedRow(props: {
     releaseHold();
     releaseHoldRef.current = holdQueuedExistingMessage(props.entry.messageId);
     setDraft(rawEditableText);
+    setEditError(null);
     setEditing(true);
   };
 
   const cancelEdit = () => {
     setEditing(false);
+    setEditError(null);
     releaseHold();
   };
 
   const saveEdit = async () => {
     const trimmed = draft.trim();
     if (props.busy || (trimmed.length === 0 && props.entry.attachments.length === 0)) return;
-    await props.onSaveEdit(props.entry.messageId, trimmed);
+    setEditError(null);
+    const saved = await props.onSaveEdit(props.entry.messageId, trimmed);
+    if (!saved) {
+      setEditError(m(msg("Could not queue message.")));
+      return;
+    }
     setEditing(false);
     releaseHold();
   };
@@ -185,6 +193,11 @@ function OfflineQueuedRow(props: {
               onTextChanged={({ text }) => setDraft(text)}
             />
           </View>
+          {editError !== null ? (
+            <Text fontSize={12} color={theme.danger} iosRenderer="label">
+              {editError}
+            </Text>
+          ) : null}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
             <Pressable onPress={cancelEdit} layout={{ paddingHorizontal: 8, paddingVertical: 6 }}>
               <Text fontSize={13} color={theme.muted}>
@@ -321,11 +334,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [totalQueued]);
 
-  const saveOfflineEdit = async (id: MessageId, nextText: string) => {
-    if (busyOffline) return;
+  const saveOfflineEdit = async (id: MessageId, nextText: string): Promise<boolean> => {
+    if (busyOffline) return false;
     setBusyOffline(true);
-    await editQueuedExistingMessage(id, nextText).catch(() => false);
+    const saved = await editQueuedExistingMessage(id, nextText).catch(() => false);
     setBusyOffline(false);
+    return saved;
   };
 
   const retryOffline = async (id: MessageId) => {

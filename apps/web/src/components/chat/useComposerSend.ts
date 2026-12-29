@@ -1385,10 +1385,30 @@ export function useComposerSend(input: ComposerSendInput) {
               writeToEditor("");
             }
           }
+          if (isCurrentRouteThread()) {
+            if (submissionIntent === "background") {
+              handleNewThreadInActiveProject();
+            } else if (submissionIntent === "next") {
+              (
+                planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+                handleNewThreadInActiveProject
+              )();
+            }
+          }
         }
       }
       sendInFlightRef.current = false;
       if (handledOffline) return;
+      const draftAfterOutboxHydrate = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      if (composerDraftContentChanged(draftBeforeOfflineEnqueue, draftAfterOutboxHydrate)) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
     }
 
     const readLiveAttachmentCapabilities = () =>
