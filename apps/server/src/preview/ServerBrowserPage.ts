@@ -15,6 +15,7 @@ import type {
   PreviewAutomationSelectResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
   PreviewAutomationSnapshotStage,
   PreviewAutomationTypeInput,
   PreviewAutomationUploadInput,
@@ -824,12 +825,15 @@ const renderingOf = async (input: SnapshotInput) => {
   };
 };
 
+type SnapshotParts = "all" | "metadata" | "pixels";
+
 const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
-  metadataOnly: boolean,
+  parts: SnapshotParts,
 ) => {
+  const metadataOnly = parts === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -846,6 +850,20 @@ const capture = async (
       else running.set(stage, count);
     }
   };
+  if (parts === "pixels") {
+    // Returns no refs, so the ones the agent already holds stay valid.
+    const state = refsFor(input.page);
+    const { generation } = state;
+    const [url, data] = await Promise.all([
+      track("page state", () => input.page.evaluate("location.href") as Promise<string>),
+      track("screenshot", () => captureViewport(input.cdp, { format: "png" })),
+    ]);
+    if (state.generation !== generation) throw pageChanged();
+    return {
+      url: withoutDataPayload(url),
+      screenshot: { mimeType: "image/png" as const, data, ...pngSize(data) },
+    };
+  }
   const { renderScale, viewport } = await track("metrics", () => renderingOf(input));
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
@@ -943,7 +961,7 @@ const capture = async (
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
+const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -953,11 +971,11 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, parts).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
+      ? capture(input, deadline, stages, parts)
       : Promise.reject(cause),
   );
   try {
@@ -970,10 +988,14 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
 };
 
 export const snapshot = (input: SnapshotInput) =>
-  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+  runSnapshot(input, "all") as Promise<PreviewAutomationSnapshot>;
 
 export const snapshotMetadata = (input: SnapshotInput) =>
-  runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+  runSnapshot(input, "metadata") as Promise<PreviewAutomationSnapshotMetadata>;
+
+/** The page's URL and uncapped PNG; costs the same however large the document is. */
+export const snapshotPixels = (input: SnapshotInput) =>
+  runSnapshot(input, "pixels") as Promise<PreviewAutomationSnapshotPixels>;
 
 /** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
 export const orDialog = async <A, B>(
