@@ -359,6 +359,112 @@ const seedRealGitRollbackThread = (input: {
     });
   });
 
+it.live.each(["current", "legacy"] as const)(
+  "a moved thread cannot restore a %s checkpoint in another worktree",
+  (version) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const repo = path.join(parent, "repo");
+      const worktreesDir = path.join(parent, "worktrees");
+      const first = path.join(worktreesDir, "first");
+      const second = path.join(worktreesDir, "second");
+      const threadId = ThreadId.make("moved");
+      const providerThreadId = ProviderThreadId.make("provider");
+      const instanceId = ProviderInstanceId.make("instance");
+      const scopeId = CheckpointScopeId.make("root");
+      const checkpointId = CheckpointId.make("start");
+      let rollbacks = 0;
+      const layerTest = makeRealGitRollbackLayer({
+        worktreesDir,
+        instanceId,
+        onRollbackThread: () =>
+          Effect.sync(() => {
+            rollbacks += 1;
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const git = yield* initGitRepo(repo, { "file.txt": "original" });
+        yield* git("worktree", "add", "-b", "first", first);
+        yield* git("worktree", "add", "-b", "second", second);
+        yield* fs.writeFileString(path.join(second, "file.txt"), "local edit");
+        yield* fs.writeFileString(path.join(second, "notes.txt"), "untracked");
+        yield* seedRealGitRollbackThread({
+          prefix: "moved",
+          threadId,
+          projectId: ProjectId.make("project"),
+          workspaceRoot: repo,
+          instanceId,
+          providerThreadId,
+          providerSessionId: ProviderSessionId.make("session"),
+          scopeId,
+          checkpointId,
+          worktreePath: first,
+          branch: "first",
+        });
+        if (version === "legacy") {
+          const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
+            scopeId,
+            ordinalWithinScope: 0,
+          });
+          yield* git("update-ref", ref, "HEAD");
+        }
+        const thread = yield* (yield* ProjectionStore.ProjectionStoreV2).getThread(threadId);
+        const sink = yield* EventSink.EventSinkV2;
+        const scope = makeCheckpointScope(threadId, scopeId, NOW, {
+          cwd: second,
+          providerThreadId,
+        });
+        yield* sink.write({
+          events: [
+            {
+              type: "thread.metadata-updated",
+              id: EventId.make("move"),
+              threadId,
+              occurredAt: NOW,
+              payload: { ...thread, worktreePath: second, branch: "second" },
+            },
+            checkpointScopeCreatedEvent("second-scope", scope),
+          ],
+        });
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
+        yield* fs.writeFileString(path.join(second, "agent.txt"), "new");
+        const turn = yield* checkpoints.capture({
+          scope,
+          nodeId: scope.nodeId,
+          runId: RunId.make("later-run"),
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          capturedAt: NOW,
+        });
+        assert.deepEqual(
+          turn.files.map((file) => file.path),
+          ["agent.txt"],
+        );
+        const restoreTurn = checkpoints.validateRestore({ targets: [{ scope, checkpoint: turn }] });
+        yield* restoreTurn;
+        // A new baseline can reuse a lost ref, but it cannot stand in for that turn's snapshot.
+        yield* git("update-ref", "-d", turn.ref);
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1 });
+        yield* Effect.flip(restoreTurn);
+        const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+        const target = { threadId, providerThreadId, checkpointId, scopeId };
+        const failure = yield* service.execute({ ...target, restoreFiles: true }).pipe(Effect.flip);
+        assert.include(
+          CheckpointRollbackService.rollbackFailureClientMessage(failure),
+          "current worktree",
+        );
+        assert.equal(rollbacks, 0);
+        yield* service.execute({ ...target, restoreFiles: false });
+        assert.equal(rollbacks, 1);
+        assert.equal(yield* fs.readFileString(path.join(second, "file.txt")), "local edit");
+        assert.equal(yield* fs.readFileString(path.join(second, "notes.txt")), "untracked");
+      }).pipe(Effect.provide(layerTest));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([
   "nested",
   "ancestor",

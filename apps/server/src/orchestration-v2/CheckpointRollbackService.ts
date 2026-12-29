@@ -11,7 +11,7 @@ import {
   repositoryRewindCheckpoint,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
-import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { VcsProcessExitError, VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -39,6 +39,7 @@ import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { CHECKPOINT_WORKTREE_MISMATCH } from "../vcs/VcsDriver.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -83,6 +84,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
 
 const isCheckpointRollbackExecutionError = Schema.is(CheckpointRollbackExecutionError);
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+const isVcsUnsupportedOperationError = Schema.is(VcsUnsupportedOperationError);
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
@@ -95,6 +97,11 @@ export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionE
   if (error.reason === "shared-workspace") return error.message;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
+  if (
+    isVcsUnsupportedOperationError(restoreCause) &&
+    restoreCause.detail === CHECKPOINT_WORKTREE_MISMATCH
+  )
+    return CHECKPOINT_WORKTREE_MISMATCH;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
     : ROLLBACK_FAILED_MESSAGE;
@@ -203,7 +210,11 @@ export const layer: Layer.Layer<
           ),
         );
       });
-      const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
+      const restoreFiles = input.restoreFiles !== false;
+      const context = yield* projections.getCheckpointRollbackContext(input.threadId, {
+        ...input,
+        verifyLegacyWorktree: restoreFiles,
+      });
       if (context.thread.deletedAt !== null) return;
       if (context.hasActiveRun === true) {
         return yield* new CheckpointRollbackExecutionError({
@@ -214,7 +225,6 @@ export const layer: Layer.Layer<
         });
       }
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback } = context;
-      const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
@@ -441,7 +451,7 @@ export const layer: Layer.Layer<
       const restoreTargets = [
         ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
-      ];
+      ].map((target) => ({ ...target, allowLegacy: context.legacyWorktreeVerified }));
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {

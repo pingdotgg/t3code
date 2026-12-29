@@ -575,6 +575,7 @@ const RollbackTargetAttempts = Schema.Array(
 const decodeRollbackTargetAttempts = Schema.decodeUnknownEffect(RollbackTargetAttempts);
 
 export interface ProjectionCheckpointRollbackContext {
+  readonly legacyWorktreeVerified: boolean;
   readonly rewindHandoff?: OrchestrationV2ThreadProjection["contextHandoffs"][number] | undefined;
   readonly discardedInlineHandoffs?: ReadonlyArray<
     OrchestrationV2ThreadProjection["contextHandoffs"][number]
@@ -1345,6 +1346,7 @@ export interface ProjectionStoreV2Shape {
       readonly providerThreadId: ProviderThreadId;
       readonly checkpointId: CheckpointId;
       readonly scopeId: CheckpointScopeId;
+      readonly verifyLegacyWorktree?: boolean;
     },
   ) => Effect.Effect<ProjectionCheckpointRollbackContext, ProjectionStoreV2Error>;
   readonly getRunMessage: (
@@ -9974,7 +9976,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(
           Effect.gen(function* () {
             const thread = yield* getThread(threadId);
-            const [providerRows, checkpointRows, scopeRows] = yield* Effect.all([
+            const [providerRows, checkpointRows, scopeRows, legacyWorktree] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${target.providerThreadId}
               AND (thread_id = ${threadId}
@@ -9984,6 +9986,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
+              // Older snapshots lack a checkout marker. Metadata updates can also move a thread.
+              // Receipts survive pruning, so a missing update cannot be mistaken for a rename.
+              target.verifyLegacyWorktree && thread.worktreePath !== null
+                ? sql`SELECT 1 FROM orchestration_events
+            WHERE stream_id = ${threadId} AND application_event_version = 2
+              AND aggregate_kind = 'thread' AND event_type = 'thread.created'
+              AND json_valid(payload_json)
+              AND json_extract(payload_json, '$.worktreePath') = ${thread.worktreePath}
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_command_receipts receipt
+                WHERE receipt.aggregate_kind = 'thread' AND receipt.aggregate_id = ${threadId}
+                  AND receipt.status = 'accepted' AND (receipt.command_type = 'thread.workspace.move'
+                    OR (receipt.command_type = 'thread.metadata.update' AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_events update_event
+                      WHERE update_event.command_id = receipt.command_id
+                        AND update_event.stream_id = ${threadId}
+                        AND update_event.event_type = 'thread.metadata-updated'
+                        AND json_valid(update_event.payload_json)
+                        AND json_extract(update_event.payload_json, '$.worktreePath') = ${thread.worktreePath}
+                    )))
+              ) LIMIT 1`
+                : Effect.succeed([]),
             ]);
             const providerThread =
               providerRows[0] === undefined
@@ -9998,6 +10022,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? undefined
                 : yield* decodeCheckpointScopePayload(scopeRows[0].payload_json);
             const context: ProjectionCheckpointRollbackContext = {
+              legacyWorktreeVerified: legacyWorktree.length > 0,
               thread,
               providerThread,
               checkpoint,
