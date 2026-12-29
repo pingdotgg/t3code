@@ -362,34 +362,37 @@ export function QueuedRunsControl({
                 !isEditing ? (
                   <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
                     {queuedRunMoves(queued, item.serverIndex, messages).map(
-                      ({ id, title, beforeRunId }) => (
-                        <SharedTooltipTrigger
-                          key={id}
-                          render={
-                            <Button
-                              size="icon-xs"
-                              variant="ghost-muted"
-                              className="aria-disabled:pointer-events-none"
-                              aria-label={title}
-                              aria-disabled={busyRunId !== null || beforeRunId === undefined}
-                              tabIndex={busyRunId !== null || beforeRunId === undefined ? -1 : 0}
-                              onClick={() => {
-                                if (busyRunId !== null) return;
-                                if (item.runId === null || beforeRunId === undefined) return;
-                                void move(
-                                  item.runId,
-                                  beforeRunId,
-                                  id === "moveDown" && lastCollapsedRow,
-                                );
-                              }}
-                            />
-                          }
-                          label={title}
-                          disabled={busyRunId !== null || beforeRunId === undefined}
-                        >
-                          {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                        </SharedTooltipTrigger>
-                      ),
+                      ({ id, title, beforeRunId }) => {
+                        const unavailable = busyRunId !== null || beforeRunId === undefined;
+                        return (
+                          <SharedTooltipTrigger
+                            key={id}
+                            render={
+                              <Button
+                                size="icon-xs"
+                                variant="ghost-muted"
+                                className="aria-disabled:pointer-events-none"
+                                aria-label={title}
+                                // Native disabled would drop keyboard focus while the move saves.
+                                aria-disabled={unavailable}
+                                tabIndex={unavailable ? -1 : 0}
+                                onClick={() => {
+                                  if (item.runId === null || unavailable) return;
+                                  void move(
+                                    item.runId,
+                                    beforeRunId,
+                                    id === "moveDown" && lastCollapsedRow,
+                                  );
+                                }}
+                              />
+                            }
+                            label={title}
+                            disabled={unavailable}
+                          >
+                            {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                          </SharedTooltipTrigger>
+                        );
+                      },
                     )}
                   </span>
                 ) : null}
