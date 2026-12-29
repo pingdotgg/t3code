@@ -27,11 +27,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  ReviewCommitGraphCommit,
-  ReviewCommitGraphRef,
-  ReviewCommitGraphUncommitted,
-} from "@t3tools/contracts/review";
+import type { ReviewCommitGraphCommit, ReviewCommitGraphRef } from "@t3tools/contracts/review";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -295,23 +291,6 @@ function GitGraphMessage(props: { title: string; loading?: boolean; onRetry?: ()
   );
 }
 
-function formatUncommittedSummary(
-  uncommitted: ReviewCommitGraphUncommitted,
-  gt: ReturnType<typeof useGT>,
-): string {
-  const parts: string[] = [];
-  if (uncommitted.stagedCount > 0) {
-    parts.push(gt`${{ count: uncommitted.stagedCount }} staged`);
-  }
-  if (uncommitted.unstagedCount > 0) {
-    parts.push(gt`${{ count: uncommitted.unstagedCount }} modified`);
-  }
-  if (uncommitted.untrackedCount > 0) {
-    parts.push(gt`${{ count: uncommitted.untrackedCount }} untracked`);
-  }
-  return parts.join(" · ");
-}
-
 function GitGraphDiffStats({
   environmentId,
   cwd,
@@ -351,7 +330,7 @@ function GitGraphDiffStats({
     return (
       <p className="flex items-center gap-1.5 text-2xs text-muted-foreground">
         <Spinner size="xs" tone="muted" />
-        <T>Loading changes…</T>
+        <T>Loading…</T>
       </p>
     );
   }
@@ -362,7 +341,7 @@ function GitGraphDiffStats({
   if (summary.fileCount === 0) {
     return (
       <p className="text-2xs text-muted-foreground">
-        <T>No file changes</T>
+        <T>No changes</T>
       </p>
     );
   }
@@ -417,7 +396,7 @@ function GitGraphUncommittedRow({
   const gt = useGT();
   const { uncommitted } = row;
   const countLabel = uncommitted.truncated
-    ? gt`${{ count: uncommitted.fileCount }}+ files`
+    ? `${uncommitted.fileCount}+`
     : gt`${plural(
         { count: uncommitted.fileCount },
         {
@@ -425,7 +404,6 @@ function GitGraphUncommittedRow({
           other: part`${{ count: uncommitted.fileCount }} files`,
         },
       )}`;
-  const summary = formatUncommittedSummary(uncommitted, gt);
 
   const tooltip = useSharedTooltip({
     contentKey: `uncommitted:${cwd}:${uncommitted.fileCount}:${uncommitted.stagedCount}:${uncommitted.unstagedCount}:${uncommitted.untrackedCount}:${uncommitted.truncated ? 1 : 0}:${workingTreeRevision ?? ""}`,
@@ -436,7 +414,6 @@ function GitGraphUncommittedRow({
         <p className="font-medium text-popover-foreground">
           <T>Uncommitted changes</T>
         </p>
-        {summary ? <p className="text-muted-foreground">{summary}</p> : null}
         <GitGraphDiffStats
           key={`working-tree:${cwd}`}
           environmentId={environmentId}
@@ -444,9 +421,6 @@ function GitGraphUncommittedRow({
           revision={workspaceMutationId}
           revisionDetail={workingTreeRevision}
         />
-        <p className="text-2xs text-muted-foreground/80">
-          <T>Click to inspect working tree diff</T>
-        </p>
       </div>
     ),
   });
@@ -551,9 +525,6 @@ function GitGraphCommitRow({
           {commit.sha}
         </p>
         {parentLabel ? <p className="text-2xs text-muted-foreground">{parentLabel}</p> : null}
-        <p className="text-2xs text-muted-foreground/80">
-          <T>Click to inspect diff</T>
-        </p>
       </div>
     ),
   });
@@ -1001,7 +972,7 @@ export default function GitGraphPanel({
         <div className="flex shrink-0 items-center gap-1.5">
           <ToggleGroup
             variant="segmented"
-            aria-label={gt`Commit graph scope`}
+            aria-label={gt`Git graph`}
             value={[scope]}
             onValueChange={(nextValues) => {
               const next = nextValues[0];
@@ -1012,9 +983,7 @@ export default function GitGraphPanel({
               }
             }}
           >
-            <Toggle value="head">
-              <T context="git graph scope: commits reachable from HEAD">HEAD</T>
-            </Toggle>
+            <Toggle value="head">HEAD</Toggle>
             <Toggle value="all">
               <T context="git graph scope: all branches, remotes, and tags">All</T>
             </Toggle>
@@ -1037,7 +1006,7 @@ export default function GitGraphPanel({
       </header>
       {layout.rows.length === 0 ? (
         gitRepositoryResolving || graph.isPending || (!data && !graph.error) ? (
-          <GitGraphMessage title={gt`Loading commits…`} loading />
+          <GitGraphMessage title={gt`Loading…`} loading />
         ) : (
           <GitGraphMessage
             title={graph.error ?? (data?.isRepo ? gt`No commits yet` : gt`Not a Git repository`)}
@@ -1047,7 +1016,7 @@ export default function GitGraphPanel({
       ) : (
         <div
           role="listbox"
-          aria-label={gt`Git commit graph`}
+          aria-label={gt`Git graph`}
           className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           <LegendList<GitGraphLayoutRow<ReviewCommitGraphCommit>>
@@ -1090,7 +1059,7 @@ export default function GitGraphPanel({
                     onClick={() => void handleLoadMore()}
                   >
                     {loadingMore ? <Spinner size="xs" tone="muted" /> : null}
-                    {loadingMore ? <T>Loading more…</T> : <T>Load more commits</T>}
+                    {loadingMore ? gt`Loading…` : gt`Load more`}
                   </Button>
                 </div>
               ) : null

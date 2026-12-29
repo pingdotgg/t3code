@@ -454,7 +454,7 @@ function NitroCommitDetailPanel(props: {
     summary === null
       ? null
       : summary.fileCount === 0
-        ? m(msg("No file changes"))
+        ? m(msg("No changes"))
         : summary.incomplete
           ? m(msg`${{ count: summary.fileCount }}+ files changed`)
           : m(
@@ -498,7 +498,7 @@ function NitroCommitDetailPanel(props: {
       </Text>
       {isPreviewPending && previewData === null ? (
         <Text fontSize={12} color={theme.secondary}>
-          {m(msg("Loading changes…"))}
+          {m(msg("Loading…"))}
         </Text>
       ) : fileCountLabel !== null ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -528,7 +528,7 @@ function NitroCommitDetailPanel(props: {
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 }}>
         <Button label={m(msg("View diff"))} tone="primary" compact onPress={onViewDiff} />
         <Button
-          label={copied ? m(msg("Copied SHA")) : m(msg("Copy commit SHA"))}
+          label={copied ? m(msg("Copied")) : m(msg("Copy commit SHA"))}
           tone="secondary"
           compact
           onPress={handleCopySha}
@@ -818,7 +818,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
         return (
           <ListMessage
             icon="point.topleft.down.curvedto.point.bottomright.up"
-            title={m(msg("Loading commits…"))}
+            title={m(msg("Loading…"))}
           />
         );
       }
@@ -1047,7 +1047,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
               }}
             >
               <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
-                {loadingMore ? m(msg("Loading more…")) : m(msg("Load more commits"))}
+                {loadingMore ? m(msg("Loading…")) : m(msg("Load more"))}
               </Text>
             </Pressable>
           </View>
@@ -1121,7 +1121,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
           options={[
             {
               value: "head",
-              label: m(msg({ context: "git graph scope: commits reachable from HEAD" })`HEAD`),
+              label: "HEAD",
             },
             {
               value: "all",

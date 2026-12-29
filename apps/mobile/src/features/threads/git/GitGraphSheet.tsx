@@ -338,7 +338,7 @@ function MobileCommitDetailPanel(props: {
     summary === null
       ? null
       : summary.fileCount === 0
-        ? gt`No file changes`
+        ? gt`No changes`
         : summary.incomplete
           ? gt`${{ count: summary.fileCount }}+ files changed`
           : gt`${plural(
@@ -377,7 +377,7 @@ function MobileCommitDetailPanel(props: {
       {preview.isPending && !preview.data ? (
         <View className="flex-row items-center gap-2">
           <AppActivityIndicator size="small" />
-          <Text className="text-xs text-muted-foreground">{gt`Loading changes…`}</Text>
+          <Text className="text-xs text-muted-foreground">{gt`Loading…`}</Text>
         </View>
       ) : fileCountLabel !== null ? (
         <View className="flex-row items-center gap-2">
@@ -405,7 +405,7 @@ function MobileCommitDetailPanel(props: {
       <View className="mt-1 flex-row items-center gap-2">
         <Button label={gt`View diff`} tone="contrast" onPress={onViewDiff} />
         <Button
-          label={copied ? gt`Copied SHA` : gt`Copy commit SHA`}
+          label={copied ? gt`Copied` : gt`Copy commit SHA`}
           tone="secondary"
           onPress={handleCopySha}
         />
@@ -700,7 +700,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
         return (
           <View className="flex-1 items-center justify-center gap-3 px-6">
             <AppActivityIndicator />
-            <Text className="text-sm text-muted-foreground">{gt`Loading commits…`}</Text>
+            <Text className="text-sm text-muted-foreground">{gt`Loading…`}</Text>
           </View>
         );
       }
@@ -742,7 +742,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
                 </Text>
               ) : null}
               <Button
-                label={loadingMore ? gt`Loading more…` : gt`Load more commits`}
+                label={loadingMore ? gt`Loading…` : gt`Load more`}
                 tone="secondary"
                 disabled={loadingMore}
                 onPress={() => void handleLoadMore()}
@@ -936,7 +936,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
               options={[
                 {
                   value: "head",
-                  label: gt({ context: "git graph scope: commits reachable from HEAD" })`HEAD`,
+                  label: "HEAD",
                 },
                 {
                   value: "all",

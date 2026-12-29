@@ -1400,12 +1400,12 @@ export default function DiffPanel({
                 </span>
               )}
               <SharedTooltipTrigger
-                label={gt`Back to Changes`}
+                label={gt`Close`}
                 render={
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt`Back to Changes`}
+                    aria-label={gt`Close`}
                     onClick={() => selectGitScope("branch")}
                   />
                 }
