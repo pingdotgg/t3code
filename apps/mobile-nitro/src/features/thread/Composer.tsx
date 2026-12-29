@@ -1649,8 +1649,7 @@ export const Composer = memo(function Composer(props: {
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
-  const offeredPromptSuggestion =
-    draft.length === 0 &&
+  const promptSuggestion =
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
@@ -1658,12 +1657,16 @@ export const Composer = memo(function Composer(props: {
     props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
       ? (props.run?.promptSuggestion?.text ?? null)
       : null;
+  const offeredPromptSuggestion = draft === "" ? promptSuggestion : null;
+  const expandedSuggestionHeight = useRef(0);
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
   const suggestionHint = m(msg("Space to use"));
   // A new offer is sized from a native measure before it draws. The editor's own report lands
   // frames later, so the offer would wrap in the one-row composer, then grow and shrink.
   useLayoutEffect(() => {
+    // Keep the space the user started typing in until this suggestion goes away.
+    if (promptSuggestion === null) expandedSuggestionHeight.current = 0;
     const handle = editor.current;
     const row = pillRow.current;
     if (offeredPromptSuggestion === null || handle === null || row === null) return;
@@ -1682,12 +1685,13 @@ export const Composer = memo(function Composer(props: {
           suggestionHint,
           row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
         );
+    expandedSuggestionHeight.current = fitsInline ? 0 : measured.height;
     setTextSize((size) =>
       size.height === measured.height && size.expanded === !fitsInline
         ? size
         : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
     );
-  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
+  }, [promptSuggestion, offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -2216,6 +2220,7 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
+                  const minimum = expandedSuggestionHeight.current;
                   setTextSize((size) =>
                     nextComposerTextSize(
                       size,
@@ -2224,6 +2229,7 @@ export const Composer = memo(function Composer(props: {
                       {
                         lineHeight: LINE_HEIGHT,
                         minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                        expandedSuggestionHeight: minimum,
                       },
                     ),
                   );

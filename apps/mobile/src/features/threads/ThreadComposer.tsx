@@ -650,6 +650,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
+  const [replacedSuggestion, setReplacedSuggestion] = useState<{
+    text: string;
+    height: number;
+  } | null>(null);
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
@@ -677,6 +681,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
+    draftMessage.length > 0 &&
+      replacedSuggestion &&
+      replacedSuggestion.text === props.promptSuggestion
+      ? replacedSuggestion.height
+      : 0,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -1198,6 +1207,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
+                    // Keep the space the user started typing in, even when the first edit fits inline.
+                    if (draftMessage.length === 0) {
+                      setReplacedSuggestion(
+                        offeredPromptSuggestion !== null && compactEditor.isExpanded
+                          ? { text: offeredPromptSuggestion, height: compactEditor.contentHeight }
+                          : null,
+                      );
+                    }
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
                       const end = offeredPromptSuggestion.length;
