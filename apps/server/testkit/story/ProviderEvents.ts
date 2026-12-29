@@ -1137,7 +1137,7 @@ export const ProviderEvents = {
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
           ],
-          // A repeated status (unless moving a pending reference steer to prompt start), or a launch notice dropped unread, changes nothing.
+          // A repeated status that moves nothing, or a launch notice dropped unread, changes nothing.
           ...((steer.status === input.status && !movesToPromptStart) ||
           (steer.type === "notification" && input.status === "cancelled")
             ? {}

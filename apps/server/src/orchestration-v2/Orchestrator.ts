@@ -10495,14 +10495,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: null,
         completedAt: null,
       };
-      const existingMessage =
-        command.steerFollowUpOfRunId === undefined
-          ? undefined
-          : projection.messages.find((candidate) => candidate.id === command.messageId);
       const deliverInline =
         command.steerFollowUpOfRunId !== undefined &&
         ((existingItem?.type === "user_message" && existingItem.reference === true) ||
-          existingMessage?.deliverInline === true);
+          projection.messages.some(
+            (candidate) => candidate.id === command.messageId && candidate.deliverInline === true,
+          ));
       const message: OrchestrationV2ConversationMessage = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,

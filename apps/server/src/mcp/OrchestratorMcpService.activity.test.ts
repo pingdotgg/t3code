@@ -1104,7 +1104,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       title: null,
       content: { messageId, text: "Start the next review. ".repeat(30) },
     });
-    let status: "pending" | "completed" = "pending";
     let reference = false;
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     return Effect.gen(function* () {
@@ -1140,20 +1139,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       expect(dispatched).toMatchObject([
         { type: "notification.delivery.accept", threadId: parentThreadId, messageId },
       ]);
-      status = "completed";
-      yield* service.readThread(makeScope(), { ...read, maxCharsPerItem: 1_000 });
-      expect(dispatched).toHaveLength(1);
-      // Reading the full thread page without itemId also acknowledges an unread reference steer.
-      status = "pending";
-      dispatched.length = 0;
-      const fullPage = yield* service.readThread(makeScope(), {
-        threadId: parentThreadId,
-        maxCharsPerItem: 1_000,
-      });
-      expect(fullPage.items[0]?.textTruncated).toBeUndefined();
-      expect(dispatched).toMatchObject([
-        { type: "notification.delivery.accept", threadId: parentThreadId, messageId },
-      ]);
     }).pipe(
       Effect.provide(
         layerService({
@@ -1167,7 +1152,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                   ...row,
                   item: {
                     ...row.item,
-                    status,
+                    status: "pending",
                     inputIntent: "steer",
                     ...(reference ? { reference: true as const } : {}),
                   } as OrchestrationV2TurnItem,

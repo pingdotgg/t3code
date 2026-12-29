@@ -978,7 +978,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         ...(read
           ? []
           : [
-              // Delivered once more with the full text inline, NOT another pointer, then settled.
+              // Delivered once more with the full text inline, not another pointer, then settled.
               Story.turnStarts(t, /^(?![\s\S]*t3_thread_read)[\s\S]*FULL_ORDER_MARKER/),
               Story.emit(Provider.turnCompleted(t)),
             ]),
@@ -1012,10 +1012,9 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.call(Provider.steerTurn, { threadId: t, text: reference, reference: true }),
         Story.succeed(Provider.steerTurn),
         Story.emit(Provider.steerUpdated(t, { status: "pending", atPromptStart: true })),
-        // Turn 1 ends while the reference steer is unread: "before" runs, steer queues inline behind it.
+        // The unread steer queues inline behind "before".
         Story.emit(Provider.turnCompleted(t)),
         Story.turnStarts(t, "before"),
-        // Promoting the queued inline follow-up steers inline (reference: false); leaving it unread requeues inline again.
         Story.when(Thread.promoteQueued(t, 0)),
         Story.call(Provider.steerTurn, { threadId: t, text: inlineBody, reference: false }),
         Story.succeed(Provider.steerTurn),
