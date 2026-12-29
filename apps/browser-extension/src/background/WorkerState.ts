@@ -84,7 +84,10 @@ const ThreadAllowance = Schema.Struct({
 });
 
 /** Kept for as long as the extension is installed. */
-const Paired = Schema.Struct({ environments: Schema.Array(PairedEnvironment) });
+const Paired = Schema.Struct({
+  environments: Schema.Array(PairedEnvironment),
+  removedEnvironments: Schema.optionalKey(Schema.Array(EnvironmentId)),
+});
 
 /** Kept for one run of the browser: tabs, and the answers that end with them. */
 const Agents = Schema.Struct({
@@ -103,6 +106,11 @@ export interface PairingOffer {
 
 export interface State extends Agents {
   readonly environments: ReadonlyArray<PairedEnvironment>;
+  /**
+   * Environments on this computer that the user removed. Their pages would pair again on their
+   * own, so they are remembered by id, which a new port keeps, until the user pairs them.
+   */
+  readonly removedEnvironments: ReadonlyArray<EnvironmentId>;
   /** The name the user gave this browser, which agents know it by. */
   readonly browserName: string | null;
   /** T3 Code pages on another machine that offered to pair, waiting for the user's answer. */
@@ -117,6 +125,8 @@ const PAIRED_KEY = "state";
 const AGENTS_KEY = "agents";
 const CLIENT_ID_KEY = "client-id";
 const BROWSER_NAME_KEY = "browser-name";
+const DISMISSED_ORIGINS_KEY = "dismissed-origins";
+const DismissedOrigins = Schema.Array(Schema.String);
 
 export const toPopupSnapshot = (
   state: State,
@@ -191,14 +201,26 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore;
     const paired = KeyValueStore.toSchemaStore(store, Paired);
-    const agents = KeyValueStore.toSchemaStore(yield* SessionStore, Agents);
+    const session = yield* SessionStore;
+    const agents = KeyValueStore.toSchemaStore(session, Agents);
+    const dismissed = KeyValueStore.toSchemaStore(session, DismissedOrigins);
     const random = yield* SecureRandom.SecureRandom;
 
     // Storage that cannot be read starts the extension over rather than stopping it.
-    const environments = yield* paired.get(PAIRED_KEY).pipe(
-      Effect.map(Option.match({ onNone: () => [], onSome: (saved) => saved.environments })),
+    const nothingPaired: typeof Paired.Type = { environments: [] };
+    const { environments, removedEnvironments = [] } = yield* paired.get(PAIRED_KEY).pipe(
+      Effect.map(Option.getOrElse(() => nothingPaired)),
       Effect.catch((cause) =>
-        Effect.as(Effect.logWarning("paired environments could not be read", { cause }), []),
+        Effect.as(
+          Effect.logWarning("paired environments could not be read", { cause }),
+          nothingPaired,
+        ),
+      ),
+    );
+    const dismissedOrigins = yield* dismissed.get(DISMISSED_ORIGINS_KEY).pipe(
+      Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
+      Effect.catch((cause) =>
+        Effect.as(Effect.logWarning("dismissed offers could not be read", { cause }), []),
       ),
     );
     const restored = yield* agents.get(AGENTS_KEY).pipe(
@@ -222,9 +244,10 @@ export const layer = Layer.effect(
     const ref = yield* SubscriptionRef.make<State>({
       ...restored,
       environments,
+      removedEnvironments,
       browserName: browserName ?? null,
       pairingOffers: [],
-      dismissedOrigins: [],
+      dismissedOrigins,
       connections: {},
     });
 
@@ -241,15 +264,37 @@ export const layer = Layer.effect(
     );
 
     yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map((current) => current.environments),
-      Stream.changes,
+      Stream.map(({ environments, removedEnvironments }) => ({
+        environments,
+        removedEnvironments,
+      })),
+      Stream.changesWith(
+        (left, right) =>
+          left.environments === right.environments &&
+          left.removedEnvironments === right.removedEnvironments,
+      ),
       Stream.drop(1),
       Stream.runForEach((next) =>
         paired
-          .set(PAIRED_KEY, { environments: next })
+          .set(PAIRED_KEY, next)
           .pipe(
             Effect.catch((cause) =>
               Effect.logWarning("paired environments could not be saved", { cause }),
+            ),
+          ),
+      ),
+      Effect.forkScoped,
+    );
+    yield* SubscriptionRef.changes(ref).pipe(
+      Stream.map((current) => current.dismissedOrigins),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.runForEach((next) =>
+        dismissed
+          .set(DISMISSED_ORIGINS_KEY, next)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("dismissed offers could not be saved", { cause }),
             ),
           ),
       ),

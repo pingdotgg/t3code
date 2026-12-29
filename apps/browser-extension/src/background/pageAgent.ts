@@ -261,11 +261,19 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     return rect.width > 0 && rect.height > 0;
   };
 
-  /** Every element under `root`, through open shadow roots. */
+  /** Whether everything inside is hidden too. A child of a `visibility: hidden` parent may show. */
+  const hidesInside = (element: Element): boolean =>
+    isHidden(element) &&
+    (element.getAttribute("aria-hidden") === "true" ||
+      Boolean((element as HTMLElement).hidden) ||
+      getComputedStyle(element).display === "none");
+
+  /** Every element under `root` outside hidden subtrees, through open shadow roots. */
   const descendants = (root: ParentNode): Array<Element> => {
     const found: Array<Element> = [];
     const visit = (parent: ParentNode) => {
       for (const child of Array.from(parent.children)) {
+        if (hidesInside(child)) continue;
         found.push(child);
         visit(child);
         if (child.shadowRoot) visit(child.shadowRoot);
@@ -323,6 +331,9 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     });
   };
 
+  /** The first one drawn on the page: a collapsed twin of a control often precedes it. */
+  const firstDrawn = (elements: ReadonlyArray<Element>) => elements.find(hasBox) ?? elements[0];
+
   const find = (target: ElementTarget): Element | PageResult => {
     const locator = target.locator?.trim();
     const ref = locator === undefined ? null : /^aria-ref\s*=\s*(\S+)$/.exec(locator);
@@ -339,24 +350,44 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       locator === undefined ? null : /^role\s*=\s*([\w-]+)(?:\[name=(.+)\])?$/.exec(locator);
     if (role) {
       const wanted = role[2]?.trim().replace(/^(["'])(.*)\1$/, "$2");
-      const match = descendants(document).find(
-        (element) =>
-          roleOf(element) === role[1] &&
-          !isHidden(element) &&
-          (wanted === undefined || nameOf(element) === wanted),
+      const match = firstDrawn(
+        descendants(document).filter(
+          (element) =>
+            roleOf(element) === role[1] &&
+            !isHidden(element) &&
+            (wanted === undefined || nameOf(element) === wanted),
+        ),
       );
       return match ?? fail("not-found", `No ${role[1]} matches ${locator}.`);
     }
     const text = locator === undefined ? null : /^text\s*=\s*(.+)$/.exec(locator);
     if (text) {
       const wanted = (text[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2");
-      const holding = descendants(document).filter(
-        (element) => !isHidden(element) && clean(element.textContent, 10_000).includes(wanted),
+      const reached = descendants(document);
+      const shown = new Set<Node>(reached.filter((element) => !isHidden(element)));
+      const inside = new Set<Node>(reached);
+      /** `textContent` without what is hidden. */
+      const shownText = (parent: Node): string =>
+        Array.from(parent.childNodes, (node) => {
+          if (node.nodeType === Node.TEXT_NODE)
+            return shown.has(parent) ? (node.nodeValue ?? "") : "";
+          return inside.has(node) ? shownText(node) : "";
+        }).join("");
+      const holding = reached.filter(
+        (element) =>
+          shown.has(element) &&
+          clean(element.textContent, 10_000).includes(wanted) &&
+          clean(shownText(element), 10_000).includes(wanted),
       );
+      const outer = new Set<Element>();
+      for (const element of holding) {
+        for (let node = element.parentElement; node !== null; node = node.parentElement) {
+          if (outer.has(node)) break;
+          outer.add(node);
+        }
+      }
       // The innermost element that holds the text, as a person would point at it.
-      const match = holding.find(
-        (element) => !Array.from(element.children).some((child) => holding.includes(child)),
-      );
+      const match = firstDrawn(holding.filter((element) => !outer.has(element)));
       return match ?? fail("not-found", `No element shows the text ${JSON.stringify(wanted)}.`);
     }
     const css = target.selector?.trim() ?? locator?.replace(/^css\s*=\s*/, "") ?? "";
@@ -402,15 +433,28 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     return hit;
   };
 
+  const parentOf = (node: Node): Node | null =>
+    node instanceof ShadowRoot ? node.host : ((node as Element).assignedSlot ?? node.parentNode);
+
+  /** The button, link or other control `element` is, or is part of. */
+  const controlOf = (element: Element) => {
+    for (let node: Node | null = element; node !== null; node = parentOf(node)) {
+      if (node instanceof Element && INTERACTIVE.has(roleOf(node))) return node;
+    }
+    return null;
+  };
+
   /** Whether a click on `hit` is a click on `element`: it is inside it, or shares its label. */
   const reaches = (hit: Element, element: Element) => {
+    // Part of a control that takes no clicks of its own leaves them to that control.
+    if (getComputedStyle(element).pointerEvents === "none") {
+      const control = controlOf(element);
+      if (control !== null && control === controlOf(hit)) return true;
+    }
     for (let node: Node | null = hit; node !== null;) {
       if (node === element) return true;
       if (node instanceof HTMLLabelElement && node.control === element) return true;
-      node =
-        node instanceof ShadowRoot
-          ? node.host
-          : ((node as Element).assignedSlot ?? node.parentNode);
+      node = parentOf(node);
     }
     return element instanceof HTMLLabelElement && element.control === hit;
   };
@@ -480,7 +524,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     }
 
     case "pointer": {
-      const element = document.elementFromPoint(command.x, command.y);
+      const element = topmostAt(command.x, command.y);
       if (element === null) return fail("not-found", "Nothing is at that point.");
       const button = command.button === "right" ? 2 : command.button === "middle" ? 1 : 0;
       const init = {

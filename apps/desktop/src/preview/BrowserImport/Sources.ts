@@ -57,8 +57,9 @@ export interface BrowserLaunchCommand {
 
 // Node hands cmd.exe an argument without spaces or quotes unquoted, where `&` and friends are
 // operators that a caret escapes. `%^` stops `%VAR%` expansion, which runs before carets are read.
+// An operator's own caret already follows its `%`: a second one would escape the first instead.
 const escapeForCmd = (value: string) =>
-  value.replace(/[&|<>()^]/g, (char) => `^${char}`).replaceAll("%", "%^");
+  value.replace(/[&|<>()^]|%(?![&|<>()^])/g, (char) => (char === "%" ? "%^" : `^${char}`));
 
 /** `url` must already be a parsed http(s) URL, which percent-encodes spaces and quotes. */
 export function browserLaunchCommand(

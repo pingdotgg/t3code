@@ -23,7 +23,8 @@ model.
   copied credential cannot serve as the user's browser. The id a host is known by is derived
   from its session, not taken from the browser: thread bindings name that id, so no other
   session can take a host's place or the threads bound to it, and a session that ends takes its
-  bindings with it. What those browsers have open (tab titles, URLs) is read with
+  bindings with it. For the same reason a browser that pairs again with its key continues its
+  live session instead of getting a second one. What those browsers have open (tab titles, URLs) is read with
   `preview:operate`, not `orchestration:read`, so a read-only client never sees it.
 - **A browser pairs on its own only with T3 Code on its own computer.** Any page can mark itself
   as T3 Code and offer a pairing link, so the extension takes a link only for the page's own

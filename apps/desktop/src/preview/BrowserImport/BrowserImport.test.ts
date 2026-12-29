@@ -1,4 +1,5 @@
 import * as NodeSqlite from "node:sqlite";
+import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -11,6 +12,7 @@ import type { Session } from "electron";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Cipher from "effect/crypto/Cipher";
 import * as Digest from "effect/crypto/Digest";
@@ -290,5 +292,41 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
         assert.include(yield* outcome(unreadable), "could not be read");
       }
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("BrowserImport.openUrl", () => {
+  it.effect("keeps a pairing token out of the log when the browser cannot start", () =>
+    Effect.gen(function* () {
+      const logged: Array<string> = [];
+      const logger = Logger.make(({ message }) => {
+        logged.push(NodeUtil.inspect(message, { depth: Infinity, showHidden: true }));
+      });
+      const opened = yield* Effect.acquireUseRelease(
+        Effect.sync(() => vi.stubEnv("PATH", "/nonexistent")),
+        () =>
+          BrowserImport.BrowserImport.pipe(
+            Effect.flatMap((browserImport) =>
+              browserImport.openUrl({
+                sourceId: "chrome",
+                url: "http://127.0.0.1:3773/pair-browser#token=SECRET",
+              }),
+            ),
+            Effect.provide(
+              BrowserImport.layer.pipe(
+                Layer.provide(layerRejectedBeforeSession),
+                Layer.provide(DesktopManagedPolicy.layerTest()),
+                Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+                Layer.provide(NodeServices.layer),
+              ),
+            ),
+          ),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      ).pipe(Effect.provide(Logger.layer([logger])));
+
+      assert.isFalse(opened);
+      assert.include(logged.join("\n"), "Could not open a page in a browser");
+      assert.notInclude(logged.join("\n"), "SECRET");
+    }),
   );
 });

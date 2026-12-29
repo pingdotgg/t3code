@@ -79,10 +79,12 @@ const SAFARI_BETA_NOTE =
 const SAFARI_RECENTLY_SEEN_MS = 120_000;
 const SAFARI_RECONNECT_WAIT = "70 seconds";
 
-const isSafari = (browserName: string) => /^safari\b/i.test(browserName);
+/** Told by the product, since the user may have named the browser anything. */
+const isSafari = (host: Pick<PairedHost, "browserName" | "productName">) =>
+  /^safari\b/i.test(host.productName ?? host.browserName);
 
-const betaFields = (browserName: string) =>
-  isSafari(browserName) ? { beta: true, note: SAFARI_BETA_NOTE } : {};
+const betaFields = (host: Pick<PairedHost, "browserName" | "productName">) =>
+  isSafari(host) ? { beta: true, note: SAFARI_BETA_NOTE } : {};
 
 type PairedHost = PreviewAutomationBroker.PairedExternalBrowser;
 
@@ -105,7 +107,7 @@ const findOffline = Effect.fnUntraced(function* (
 /** Safari asleep a moment ago comes back on its alarm; any other closed browser waits for the user. */
 const awaitReconnect = Effect.fn("PreviewToolkit.awaitReconnect")(function* (host: PairedHost) {
   const now = yield* Clock.currentTimeMillis;
-  if (!isSafari(host.browserName) || now - Date.parse(host.lastSeenAt) > SAFARI_RECENTLY_SEEN_MS) {
+  if (!isSafari(host) || now - Date.parse(host.lastSeenAt) > SAFARI_RECENTLY_SEEN_MS) {
     return false;
   }
   yield* Effect.annotateCurrentSpan({ clientId: host.clientId, browserName: host.browserName });
@@ -158,7 +160,7 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
 ) {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const connected = (yield* broker.listExternalHosts(scope.environmentId)).flatMap(
-    ({ canOpen, screencast: _screencast, tabs, ...host }) => {
+    ({ canOpen, screencast: _screencast, tabs, productName, ...host }) => {
       if (!canOpen) return [];
       // A tab another thread has is that thread's, and is not shown to this one.
       const offered = tabs.flatMap(({ tabId, threadId, handedOver, url, title }) =>
@@ -170,7 +172,7 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
       return [
         {
           ...host,
-          ...betaFields(host.browserName),
+          ...betaFields({ browserName: host.browserName, productName }),
           ...(offered.length === 0 ? {} : { handedTabs: offered }),
           ...(own.length === 0 ? {} : { tabs: own }),
         },
@@ -189,7 +191,7 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
             loopbackShared: host.loopbackShared,
             connected: false,
             lastSeenAt: host.lastSeenAt,
-            ...betaFields(host.browserName),
+            ...betaFields(host),
           },
         ]
       : [],

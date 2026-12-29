@@ -1,6 +1,7 @@
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthBrowserHostServeScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
@@ -1258,6 +1259,11 @@ export const make = Effect.gen(function* () {
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
+                  // A browser host is known by its session, so one that pairs again must keep it
+                  // or the threads bound to it lose their browser.
+                  reuseActiveForProofKey:
+                    renewable &&
+                    grantedScopes.every((scope) => scope === AuthBrowserHostServeScope),
                   client: {
                     ...requestMetadata,
                     // A pairing link's label may be a name someone chose. T3 Connect's is fixed.

@@ -1,3 +1,4 @@
+import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { PAIR_BROWSER_EXTRA_LINK_PARAM, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
@@ -82,9 +83,12 @@ const originOf = (href: string) => {
   }
 };
 
+const isPairBrowserPath = ({ pathname }: URL) =>
+  pathname === PAIR_BROWSER_PATH || pathname === `${PAIR_BROWSER_PATH}/`;
+
 const isPairBrowserPage = (href: string) => {
   try {
-    return new URL(href).pathname === PAIR_BROWSER_PATH;
+    return isPairBrowserPath(new URL(href));
   } catch {
     return false;
   }
@@ -120,8 +124,14 @@ const layerPopup = PopupRpcs.toLayer(
           ...current.environments.filter((known) => known.environmentId !== paired.environmentId),
           paired,
         ],
+        removedEnvironments: current.removedEnvironments.filter(
+          (removed) => removed !== paired.environmentId,
+        ),
         dismissedOrigins: current.dismissedOrigins.filter((dismissed) => dismissed !== origin),
       }));
+      // An environment keeps the session of a browser that pairs again, so the open socket is
+      // still good, and dropping it would fail what agents are doing in it.
+      if ((yield* state.get).connections[paired.environmentId] === "connected") return;
       yield* connections.connect(paired.environmentId);
     });
 
@@ -181,7 +191,7 @@ const layerPopup = PopupRpcs.toLayer(
       if (
         tab?.id !== undefined &&
         url &&
-        url.pathname === PAIR_BROWSER_PATH &&
+        isPairBrowserPath(url) &&
         isLocalLoopbackHost(url.hostname)
       ) {
         return yield* pairFromLocalPage({ ...tab, id: tab.id }, url);
@@ -199,24 +209,40 @@ const layerPopup = PopupRpcs.toLayer(
     const acceptOffer = Effect.fn("Background.acceptOffer")(function* (origin: string) {
       const offer = (yield* state.get).pairingOffers.find((known) => known.origin === origin);
       if (offer === undefined) return;
-      const link =
-        offer.link ??
-        (yield* call("tabs.get", () => api.tabs.get(offer.tabId)).pipe(
-          Effect.mapError(() => refuse("The T3 Code tab that offered to pair is closed.")),
-          Effect.flatMap(readLinkFromTab),
-        ));
+      if (offer.link !== null) {
+        yield* clearOffer(origin);
+        yield* pair(offer.link).pipe(
+          Effect.tapError((error) => showPairResult(offer.tabId, origin, error.message)),
+        );
+        return yield* showPairResult(offer.tabId, origin, undefined);
+      }
+      const tab = yield* call("tabs.get", () => api.tabs.get(offer.tabId)).pipe(
+        Effect.mapError(() => refuse("The T3 Code tab that offered to pair is closed.")),
+      );
+      // The tab may show another site by now, which the user did not agree to.
+      if (originOf(tab.url ?? "") !== origin) return yield* noLink;
+      const link = yield* readLinkFromTab(tab);
       yield* clearOffer(origin);
       yield* pair(link);
-      if (offer.link !== null) yield* showPairResult(offer.tabId, origin, undefined);
     });
 
     /** Rewrites a `/pair-browser` tab's hash, which that page shows as the outcome. */
     const showPairResult = (tabId: number, origin: string, error: string | undefined) =>
-      call("tabs.update", () =>
-        api.tabs.update(tabId, {
-          url: `${origin}${PAIR_BROWSER_PATH}#${error === undefined ? "paired" : `error=${encodeURIComponent(error)}`}`,
-        }),
-      ).pipe(Effect.ignore);
+      call("tabs.get", () => api.tabs.get(tabId)).pipe(
+        // The user may have taken the tab elsewhere while the pairing waited for them.
+        Effect.filterOrFail(
+          (tab) => originOf(tab.url ?? "") === origin && isPairBrowserPage(tab.url ?? ""),
+          () => noLink,
+        ),
+        Effect.andThen(
+          call("tabs.update", () =>
+            api.tabs.update(tabId, {
+              url: `${origin}${PAIR_BROWSER_PATH}#${error === undefined ? "paired" : `error=${encodeURIComponent(error)}`}`,
+            }),
+          ),
+        ),
+        Effect.ignore,
+      );
 
     // A page or link on this machine pairs on its own: no website can stand up a server there.
     // One from another machine could be any site claiming to be T3 Code, so the user is asked.
@@ -228,14 +254,13 @@ const layerPopup = PopupRpcs.toLayer(
       if (isLocalLoopbackHost(new URL(origin).hostname)) {
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
-      yield* state.update((current) =>
-        current.pairingOffers.some((offer) => offer.origin === origin)
-          ? current
-          : {
-              ...current,
-              pairingOffers: [...current.pairingOffers, { origin, tabId: tab.id, link }],
-            },
-      );
+      yield* state.update((current) => ({
+        ...current,
+        pairingOffers: [
+          ...current.pairingOffers.filter((offer) => offer.origin !== origin),
+          { origin, tabId: tab.id, link },
+        ],
+      }));
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
@@ -277,6 +302,21 @@ const layerPopup = PopupRpcs.toLayer(
       );
     });
 
+    /**
+     * Whether the user disconnected or removed the environment at `origin`, which then waits to
+     * be paired by hand. Asked by id: it may answer on another port or name than it was paired at.
+     */
+    const wasTurnedAway = Effect.fn("Background.wasTurnedAway")(function* (origin: string) {
+      const { environmentId } = yield* fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: origin,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      const { environments, removedEnvironments } = yield* state.get;
+      return (
+        removedEnvironments.includes(environmentId) ||
+        environments.some((paired) => paired.environmentId === environmentId)
+      );
+    });
+
     // Origins already asked for a link in this run, so a page that fails to pair is not asked
     // for a new one on every load.
     const attempted = new Set<string>();
@@ -285,21 +325,27 @@ const layerPopup = PopupRpcs.toLayer(
       url: URL,
     ) {
       const { origin } = url;
-      const pairingPage = url.pathname === PAIR_BROWSER_PATH && /[#&]token=/.test(url.hash);
+      const pairingPage = isPairBrowserPath(url) && /[#&]token=/.test(url.hash);
       // Opened from Set up, so it pairs even an origin the user once said "not now" to.
       if (pairingPage && isLocalLoopbackHost(url.hostname)) {
         return yield* pairFromLocalPage(tab, url);
       }
       const current = yield* state.get;
+      if (pairingPage) {
+        // The user asked for this page, so it offers whatever they answered before, and in
+        // place of an offer that another tab of this T3 Code made without a link.
+        return isPairedAt(current, origin)
+          ? yield* showPairResult(tab.id, origin, undefined)
+          : yield* pairOrOffer(tab, origin, url.href);
+      }
       if (
         isPairedAt(current, origin) ||
         current.dismissedOrigins.includes(origin) ||
-        current.pairingOffers.some((offer) => offer.origin === origin)
+        current.pairingOffers.some((offer) => offer.origin === origin) ||
+        attempted.has(origin)
       ) {
         return;
       }
-      if (pairingPage) return yield* pairOrOffer(tab, origin, url.href);
-      if (attempted.has(origin)) return;
       const [frame] = yield* call("scripting.executeScript", () =>
         api.scripting.executeScript({
           target: { tabId: tab.id },
@@ -309,6 +355,7 @@ const layerPopup = PopupRpcs.toLayer(
       );
       if (frame?.result !== true) return;
       attempted.add(origin);
+      if (isLocalLoopbackHost(url.hostname) && (yield* wasTurnedAway(origin))) return;
       yield* pairOrOffer(tab, origin, null);
     });
 
@@ -343,6 +390,32 @@ const layerPopup = PopupRpcs.toLayer(
           { discard: true },
         ),
       ),
+    );
+    // An offer without a link needs its tab, so it goes with it and another tab may offer.
+    yield* listen(api.tabs.onRemoved).pipe(
+      Stream.runForEach(([tabId]) =>
+        state
+          .modify((current) => {
+            const gone = current.pairingOffers.filter(
+              (offer) => offer.tabId === tabId && offer.link === null,
+            );
+            return [
+              gone,
+              gone.length === 0
+                ? current
+                : {
+                    ...current,
+                    pairingOffers: current.pairingOffers.filter((offer) => !gone.includes(offer)),
+                  },
+            ] as const;
+          })
+          .pipe(
+            Effect.map((gone) => {
+              for (const { origin } of gone) attempted.delete(origin);
+            }),
+          ),
+      ),
+      Effect.forkScoped,
     );
     yield* listen(api.tabs.onUpdated).pipe(
       Stream.runForEach(([tabId, change, tab]) =>
@@ -417,13 +490,15 @@ const layerPopup = PopupRpcs.toLayer(
               const removed = current.environments.find(
                 (paired) => paired.environmentId === environmentId,
               );
+              const site = removed === undefined ? null : new URL(removed.httpBaseUrl);
               return {
                 ...current,
-                // Its T3 Code tab would pair it again on its next load otherwise.
-                dismissedOrigins:
-                  removed === undefined
-                    ? current.dismissedOrigins
-                    : [...current.dismissedOrigins, new URL(removed.httpBaseUrl).origin],
+                // Its T3 Code tab would pair it, or offer to, on its next load otherwise.
+                ...(site === null
+                  ? {}
+                  : isLocalLoopbackHost(site.hostname)
+                    ? { removedEnvironments: [...current.removedEnvironments, environmentId] }
+                    : { dismissedOrigins: [...current.dismissedOrigins, site.origin] }),
                 environments: kept(current.environments),
                 tabs: kept(current.tabs),
                 approvals: kept(current.approvals),

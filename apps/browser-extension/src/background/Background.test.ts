@@ -34,6 +34,7 @@ import type { HudCommand } from "./pageHud.ts";
 import { type MessageSender, PageMessages, WebExtension } from "./WebExtension.ts";
 
 const SERVER = "http://127.0.0.1:3773";
+const REMOTE = "https://nuc.example";
 const PAIRING_LINK = `${SERVER}/pair#token=pair-secret`;
 const EXTENSION_ID = "fake-extension-id";
 
@@ -125,6 +126,8 @@ const notFaked = (api: string) => () => Promise.reject(new Error(`${api} is not 
 
 const makeFakeBrowser = () => {
   const tabs = new Map<number, FakeTab>();
+  /** Origins whose pages are T3 Code apps that offer to pair. */
+  const apps = new Set<string>();
   /** What the worker drew of its badge, by the browser's tab id. */
   const hud: Array<{ readonly tabId: number; readonly command: HudCommand }> = [];
   let nextTabId = 100;
@@ -203,7 +206,15 @@ const makeFakeBrowser = () => {
       executeScript: (injection: {
         readonly target: { readonly tabId: number };
         readonly args: ReadonlyArray<unknown>;
-      }) => {
+        readonly func?: { readonly name: string };
+      }): Promise<Array<{ readonly result: unknown }>> => {
+        const { origin } = new URL(tabs.get(injection.target.tabId)?.url ?? "about:blank");
+        if (injection.func?.name === "waitForPairingBridge") {
+          return Promise.resolve([{ result: apps.has(origin) }]);
+        }
+        if (injection.func?.name === "readPairingLinkInPage") {
+          return Promise.resolve([{ result: `${origin}/pair#token=from-page` }]);
+        }
         // The badge is the only injection that takes arguments; page probes are not drawn.
         if (injection.args[0] !== undefined) {
           hud.push({ tabId: injection.target.tabId, command: injection.args[0] as HudCommand });
@@ -227,6 +238,7 @@ const makeFakeBrowser = () => {
 
   return {
     api,
+    apps,
     hud,
     tabs: () => [...tabs.values()].map((tab) => ({ ...tab })),
     reloads: () => reloads,
@@ -258,10 +270,21 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
     });
     const respond = (body: unknown, status = 200) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+    if (bodyText(request.body).includes("junk")) {
+      return respond(
+        {
+          _tag: "EnvironmentAuthInvalidError",
+          code: "auth_invalid",
+          reason: "invalid_credential",
+          traceId: "trace-1",
+        },
+        401,
+      );
+    }
     switch (url.pathname) {
       case "/.well-known/t3/environment":
         return respond({
-          environmentId: "env-work",
+          environmentId: url.origin === REMOTE ? "env-remote" : "env-work",
           label: "Work laptop",
           platform: { os: "linux", arch: "x64" },
           serverVersion: "0.0.1",
@@ -282,7 +305,15 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>) =>
     }
   });
 
-const startWorker = Effect.gen(function* () {
+/** What the extension stored, which a worker started later reads back. */
+const makeStorage = Effect.map(
+  Layer.build(
+    Layer.mergeAll(KeyValueStore.layerMemory, Storage.layerSessionMemory, DpopKeyStore.layerMemory),
+  ),
+  Layer.succeedContext,
+);
+
+const startWorkerOn = Effect.fnUntraced(function* (storage: Effect.Success<typeof makeStorage>) {
   const browser = makeFakeBrowser();
   const requests: Array<RecordedRequest> = [];
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
@@ -301,9 +332,7 @@ const startWorker = Effect.gen(function* () {
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
-          KeyValueStore.layerMemory,
-          Storage.layerSessionMemory,
-          DpopKeyStore.layerMemory,
+          storage,
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests)),
           webSocketConstructor,
         ),
@@ -313,6 +342,8 @@ const startWorker = Effect.gen(function* () {
   const popup = yield* RpcTest.makeClient(PopupRpcs).pipe(Effect.provideContext(context));
   return { browser, requests, sockets, dials, popup };
 });
+
+const startWorker = Effect.flatMap(makeStorage, startWorkerOn);
 
 type Worker = Effect.Success<typeof startWorker>;
 
@@ -538,6 +569,16 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
         { id: EXTENSION_ID, ...(tab === undefined ? {} : { tab }) },
       );
 
+    // Still running when the user gets the tab: it waits for their answer about a new site.
+    const running = request(socket, {
+      threadId: "thread-a",
+      tabId,
+      operation: "navigate",
+      input: { url: "https://other.example/" },
+      autoAllowOrigins: false,
+    });
+    yield* nextMessage(socket, "state", (message) => message.pendingApprovals.length === 1);
+
     const first = handoff();
     const waiting = yield* nextMessage(socket, "state", (message) =>
       message.tabs.some((known) => known.controller === "you"),
@@ -545,7 +586,11 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
     assert.strictEqual(waiting.tabs[0]?.handoffReason, "Sign in to Example.");
     const shown = worker.browser.hud.findLast((drawn) => drawn.command.kind === "show");
     assert.strictEqual(shown?.command.kind === "show" && shown.command.state.owner, "you");
+    assert.include((yield* responseTo(socket, running)).error?.message, "The user has this tab");
     assert.include((yield* navigate()).error?.message, "The user has this tab");
+    const close = request(socket, { threadId: "thread-a", tabId, operation: "close", input: {} });
+    assert.include((yield* responseTo(socket, close)).error?.message, "The user has this tab");
+    assert.lengthOf(worker.browser.tabs(), 1);
 
     // The request answers before it would time out, and the tab stays the user's.
     yield* TestClock.adjust("12 seconds");
@@ -660,6 +705,42 @@ it.effect("holds a new site until the user answers, then goes or refuses", () =>
       worker.browser.tabs().map((tab) => tab.url),
       ["https://example.com/"],
     );
+  }),
+);
+
+it.effect("an answer about a site counts for the next request when none waited for it", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    /** Asks for a page and answers only once the request has given up. */
+    const openThenAnswer = (origin: string, decision: "allow-thread" | "deny") =>
+      Effect.gen(function* () {
+        const open = () =>
+          request(socket, {
+            threadId: "thread-a",
+            operation: "open",
+            input: { url: `${origin}/` },
+            autoAllowOrigins: false,
+          });
+        const first = open();
+        const asked = yield* nextMessage(socket, "state", (message) =>
+          message.pendingApprovals.some((approval) => approval.origin === origin),
+        );
+        yield* TestClock.adjust("12 seconds");
+        const unanswered = yield* responseTo(socket, first);
+        assert.include(unanswered.error?.message, `Still waiting for the user to allow ${origin}`);
+        socket.serverSend({
+          type: "originDecision",
+          approvalId: asked.pendingApprovals.find((a) => a.origin === origin)?.approvalId ?? "",
+          decision,
+        });
+        return yield* responseTo(socket, open());
+      });
+
+    const refused = yield* openThenAnswer("https://refused.example", "deny");
+    assert.include(refused.error?.message, "The user did not allow https://refused.example");
+    assert.deepStrictEqual(worker.browser.tabs(), []);
+    assert.isTrue((yield* openThenAnswer("https://example.com", "allow-thread")).ok);
   }),
 );
 
@@ -859,3 +940,114 @@ it("an agent tab's dialogs never block it: each gets the answer the agent set, o
     vi.unstubAllGlobals();
   }
 });
+
+// Lets the worker finish with a page, signatures included. No event marks a page it leaves alone.
+const settle = Effect.gen(function* () {
+  for (let turn = 0; turn < 50; turn++) {
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- zero-delay macrotask boundaries, where WebCrypto's answers land, not a wait for time
+    yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+  }
+});
+
+/** Opens a page in a tab of the user's own and lets the worker act on it. */
+const visit = (worker: Worker, url: string) =>
+  Effect.gen(function* () {
+    // The worker listens for loads from a fiber of its own.
+    yield* settle;
+    const tab = yield* Effect.promise(() => worker.browser.api.tabs.create({ url }));
+    yield* settle;
+    return tab.id;
+  });
+
+const now = (worker: Worker) => snapshotWhere(worker, () => true);
+const pairedIds = (worker: Worker) =>
+  Effect.map(now(worker), (snapshot) =>
+    snapshot.environments.map((environment): string => environment.environmentId),
+  );
+const urlOf = (worker: Worker, tabId: number) =>
+  worker.browser.tabs().find((tab) => tab.id === tabId)?.url;
+
+const withRemote = (token: string) =>
+  `${SERVER}/pair-browser#token=${token}&also=${encodeURIComponent(`${REMOTE}/pair#token=remote`)}`;
+
+it.effect("a local page adds another environment, and keeps this computer's socket", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    yield* visit(worker, withRemote("fresh"));
+    assert.deepStrictEqual(yield* pairedIds(worker), ["env-work", "env-remote"]);
+    assert.strictEqual(socket.readyState, 1);
+    assert.lengthOf(
+      worker.dials.filter((dial) => dial.url.host === "127.0.0.1:3773"),
+      1,
+    );
+  }),
+);
+
+it.effect("a local page whose own token is refused pairs none of the links it lists", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    yield* pairAndConnect(worker);
+    const tab = yield* visit(worker, withRemote("junk"));
+    assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
+    assert.include(urlOf(worker, tab), "#error=");
+  }),
+);
+
+it.effect("a browser the user removed or disconnected waits to be paired by hand", () =>
+  Effect.gen(function* () {
+    const storage = yield* makeStorage;
+    const first = yield* startWorkerOn(storage);
+    yield* pairAndConnect(first);
+    yield* first.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
+    yield* settle;
+
+    // The browser stops the worker at will. The same T3 Code may also answer on another port.
+    const second = yield* startWorkerOn(storage);
+    for (const origin of [SERVER, "http://localhost:4000"]) {
+      second.browser.apps.add(origin);
+      yield* visit(second, `${origin}/`);
+    }
+    assert.deepStrictEqual(yield* pairedIds(second), []);
+
+    yield* visit(second, `${SERVER}/pair-browser#token=by-hand`);
+    assert.deepStrictEqual(yield* pairedIds(second), ["env-work"]);
+    (yield* Queue.take(second.sockets)).serverClose(4401, "session revoked");
+    yield* snapshotWhere(second, (snapshot) => connectionOf(snapshot) === "revoked");
+    yield* settle;
+
+    const third = yield* startWorkerOn(storage);
+    third.browser.apps.add(SERVER);
+    yield* visit(third, `${SERVER}/`);
+    assert.strictEqual(connectionOf(yield* now(third)), "revoked");
+    assert.notInclude(
+      third.requests.map((sent) => sent.path),
+      "/oauth/token",
+    );
+  }),
+);
+
+it.effect("a remote pairing page offers over another tab's offer and an earlier refusal", () =>
+  Effect.gen(function* () {
+    const storage = yield* makeStorage;
+    const first = yield* startWorkerOn(storage);
+    first.browser.apps.add(REMOTE);
+    yield* visit(first, `${REMOTE}/`);
+    yield* first.popup.DismissPairingOffer({ origin: REMOTE });
+    yield* settle;
+
+    // "Not now" holds for the browser's run, which outlasts the worker.
+    const worker = yield* startWorkerOn(storage);
+    worker.browser.apps.add(REMOTE);
+    yield* visit(worker, `${REMOTE}/`);
+    assert.deepStrictEqual((yield* now(worker)).pairingOffers, []);
+
+    const page = yield* visit(worker, `${REMOTE}/pair-browser#token=x`);
+    assert.deepStrictEqual((yield* now(worker)).pairingOffers, [{ origin: REMOTE }]);
+    yield* worker.popup.AcceptPairingOffer({ origin: REMOTE });
+    assert.strictEqual(urlOf(worker, page), `${REMOTE}/pair-browser#paired`);
+
+    const again = yield* visit(worker, `${REMOTE}/pair-browser#token=y`);
+    assert.strictEqual(urlOf(worker, again), `${REMOTE}/pair-browser#paired`);
+  }),
+);

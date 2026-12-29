@@ -56,6 +56,13 @@ export const BrowserImportSource = Schema.Struct({
 });
 export type BrowserImportSource = typeof BrowserImportSource.Type;
 
+/** A browser whose app is on this computer, whether or not its cookies can be imported. */
+export const InstalledBrowser = Schema.Struct({
+  id: BrowserImportSourceId,
+  name: TrimmedNonEmptyString,
+});
+export type InstalledBrowser = typeof InstalledBrowser.Type;
+
 export const BrowserImportInput = Schema.Struct({
   sourceId: BrowserImportSourceId,
   sourceProfileDirectory: NonBlankString,

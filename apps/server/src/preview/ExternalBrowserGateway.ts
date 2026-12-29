@@ -125,10 +125,8 @@ const toSnapshot = (
   hosts: Array.from(hosts.values(), toSummary),
   // What the sockets here say wins, so a browser is never both connected and offline.
   offlineHosts: paired.flatMap(
-    ({ clientId, sessionId, label, browserName, os, loopbackShared, lastSeenAt }) =>
-      hosts.has(clientId)
-        ? []
-        : [{ clientId, sessionId, label, browserName, os, loopbackShared, lastSeenAt }],
+    ({ environmentId: _environmentId, connected: _connected, ...host }) =>
+      hosts.has(host.clientId) ? [] : [host],
   ),
   threadBindings,
 });
@@ -352,14 +350,17 @@ const make = Effect.gen(function* () {
         )).slice(0, 16)}`;
         // Agents find a browser by its name. The app's own name beats the extension's guess, which
         // cannot tell Chrome from a fork that presents itself as Chrome; a name the user chose beats both.
-        const appName =
-          hello.named === true || localAppName === undefined ? undefined : yield* localAppName;
+        const appName = localAppName === undefined ? undefined : yield* localAppName;
+        const name = hello.named === true ? undefined : appName;
         const external = {
           sessionId,
-          label: appName === undefined ? hello.label : `${appName} on ${hello.os}`,
-          browserName: appName ?? hello.browserName,
+          label: name === undefined ? hello.label : `${name} on ${hello.os}`,
+          browserName: name ?? hello.browserName,
           os: hello.os,
           loopbackShared: hello.loopbackShared === true,
+          instanceId: hello.clientId,
+          productName:
+            appName ?? hello.productName ?? (hello.named === true ? undefined : hello.browserName),
         };
         // One step, so a browser that reconnects replaces exactly the socket it had.
         const previous = yield* SubscriptionRef.modifyEffect(

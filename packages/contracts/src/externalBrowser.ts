@@ -127,6 +127,13 @@ export const ExternalBrowserHostSummary = Schema.Struct({
   os: TrimmedNonEmptyString,
   /** Whether the browser runs on the environment's machine, so `localhost` means the same there. */
   loopbackShared: Schema.Boolean,
+  /**
+   * The browser's own id for itself, the same in every environment it is paired with. Another
+   * environment can claim it, so it only groups what clients show.
+   */
+  instanceId: Schema.optional(TrimmedNonEmptyString),
+  /** The browser product, where `browserName` may be a name the user chose. */
+  productName: Schema.optional(TrimmedNonEmptyString),
   connectedAt: Schema.String,
   tabs: Schema.Array(ExternalBrowserTabSummary),
   pendingApprovals: Schema.Array(ExternalBrowserOriginApproval),
@@ -141,6 +148,8 @@ export const ExternalBrowserOfflineHost = Schema.Struct({
   browserName: TrimmedNonEmptyString,
   os: TrimmedNonEmptyString,
   loopbackShared: Schema.Boolean,
+  instanceId: Schema.optional(TrimmedNonEmptyString),
+  productName: Schema.optional(TrimmedNonEmptyString),
   lastSeenAt: Schema.String,
 });
 export type ExternalBrowserOfflineHost = typeof ExternalBrowserOfflineHost.Type;
@@ -258,6 +267,8 @@ export const ExternalBrowserWsHelloMessage = Schema.Struct({
   browserName: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   /** The user chose `browserName`, so the environment keeps it rather than naming the app itself. */
   named: Schema.optional(Schema.Boolean),
+  /** What the extension takes the browser for, sent where `browserName` is the user's choice. */
+  productName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   os: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
   loopbackShared: Schema.optional(Schema.Boolean),
   /** Includes operations a newer extension added, which this environment never asks for. */
