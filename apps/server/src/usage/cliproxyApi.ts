@@ -213,6 +213,8 @@ const RATE_LIMIT_USAGE_DETAIL =
   "The provider is rate-limiting usage checks for this account. T3 Code will retry after the cooldown.";
 export const CLIPROXY_AUTH_REAUTH_DETAIL =
   "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.";
+export const CLIPROXY_UPSTREAM_UNAUTHORIZED_DETAIL =
+  "The provider refused the hub request (HTTP 401).";
 
 const AUTH_ERROR_STATUSES = new Set([
   "unauthorized",
@@ -843,7 +845,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
         detail:
           response.status_code === 429
             ? rateLimitDetail
-            : `The provider refused the hub request (HTTP ${response.status_code}).`,
+            : response.status_code === 401
+              ? CLIPROXY_UPSTREAM_UNAUTHORIZED_DETAIL
+              : `The provider refused the hub request (HTTP ${response.status_code}).`,
         ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       });
     }

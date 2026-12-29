@@ -1061,6 +1061,26 @@ it.effect(
         expect(reenabled[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(27);
         expect(reenabled[0]?.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(11);
 
+        // When a previously healthy account hits upstream 401, surface the 401 error instead of stale bars.
+        claudeAResponse = {
+          status_code: 401,
+          body: JSON.stringify({ error: "unauthorized" }),
+        };
+        yield* sources.refresh;
+        const after401 = yield* sources.current;
+        expect(apiCalls.get("ca")).toBe(6);
+        expect(after401[0]?.accounts[0]?.usageLimits.windows).toEqual([]);
+        expect(after401[0]?.accounts[0]?.usageLimits.unavailable).toEqual({
+          reason: "probeFailed",
+          message: "The provider refused the hub request (HTTP 401).",
+        });
+        // Subsequent refresh during active 401 hold keeps showing the 401 error without re-polling.
+        yield* sources.refresh;
+        expect(apiCalls.get("ca")).toBe(6);
+        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.unavailable?.message).toBe(
+          "The provider refused the hub request (HTTP 401).",
+        );
+
         // When a previously healthy account's credentials later fail in auth-files, surface the
         // re-authentication error instead of masking it behind the stale 11% bar.
         deadAuthStatus = {
@@ -1070,7 +1090,7 @@ it.effect(
         };
         yield* sources.refresh;
         const afterExpiry = yield* sources.current;
-        expect(apiCalls.get("cd")).toBe(1);
+        expect(apiCalls.get("cd")).toBe(3);
         expect(afterExpiry[0]?.accounts[1]?.usageLimits.windows).toEqual([]);
         expect(afterExpiry[0]?.accounts[1]?.usageLimits.unavailable).toEqual({
           reason: "probeFailed",
@@ -1104,6 +1124,8 @@ it.effect(
     const apiCalls = new Map<string, number>();
     let claudeStatus = 200;
     let codexStatus = 200;
+    let failAuthFilesAfterReset = false;
+    let failNextAuthFiles = false;
     const client = HttpClient.make((request) =>
       Effect.sync(() => {
         const path = new URL(request.url).pathname;
@@ -1111,6 +1133,10 @@ it.effect(
           return HttpClientResponse.fromWeb(request, Response.json({}, { status: 404 }));
         }
         if (path.endsWith("/auth-files")) {
+          if (failNextAuthFiles) {
+            failNextAuthFiles = false;
+            return HttpClientResponse.fromWeb(request, Response.json({}, { status: 503 }));
+          }
           return HttpClientResponse.fromWeb(
             request,
             Response.json({
@@ -1133,6 +1159,10 @@ it.effect(
           );
         }
         if (path.endsWith("/reset-quota")) {
+          if (failAuthFilesAfterReset) {
+            failAuthFilesAfterReset = false;
+            failNextAuthFiles = true;
+          }
           return HttpClientResponse.fromWeb(request, Response.json({}, { status: 200 }));
         }
         const rawBody =
@@ -1241,6 +1271,21 @@ it.effect(
         expect(afterRedeem?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
         expect(afterRedeem?.accounts[1]?.usageLimits.unavailable?.reason).toBe("probeFailed");
         expect(apiCalls.get("ca")).toBe(2);
+
+        // If the post-redemption auth-files refresh itself fails, keep cooling healthy siblings
+        // while still excluding the redeemed account and exposing the hub error.
+        failAuthFilesAfterReset = true;
+        expect(
+          yield* sources.consumeResetCredit({
+            sourceId: healthyHubId,
+            accountId: "codex-b.json",
+            creditId: "credit-2",
+          }),
+        ).toEqual({ outcome: "reset" });
+        const afterFailedList = (yield* sources.current).find((row) => row.id === healthyHubId);
+        expect(afterFailedList?.error).toBe("The hub answered with HTTP 503.");
+        expect(afterFailedList?.accounts.map((account) => account.id)).toEqual(["claude-a.json"]);
+        expect(afterFailedList?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
       }).pipe(Effect.provide(layer));
     });
   },

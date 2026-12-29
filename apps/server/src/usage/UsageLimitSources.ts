@@ -37,7 +37,11 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { CLIPROXY_AUTH_REAUTH_DETAIL, makeCliproxyApi } from "./cliproxyApi.ts";
+import {
+  CLIPROXY_AUTH_REAUTH_DETAIL,
+  CLIPROXY_UPSTREAM_UNAUTHORIZED_DETAIL,
+  makeCliproxyApi,
+} from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -103,6 +107,18 @@ function keepLastGoodReadings(
       (candidate) => candidate.id === source.id && candidate.endpoint === source.endpoint,
     );
     if (!before) return source;
+    if (exclude && source.error !== undefined && source.accounts.length === 0) {
+      // A failed post-redemption account-list read still keeps healthy non-excluded siblings while
+      // leaving the error visible on the source snapshot.
+      return {
+        ...source,
+        accounts: before.accounts.filter(
+          (candidate) =>
+            !candidate.usageLimits.unavailable &&
+            !(source.id === exclude.sourceId && candidate.id === exclude.accountId),
+        ),
+      };
+    }
     return {
       ...source,
       accounts: source.accounts.map((account) => {
@@ -111,7 +127,13 @@ function keepLastGoodReadings(
         }
         if (account.usageLimits.unavailable?.reason !== "probeFailed") return account;
         // Surface invalid-credential errors instead of masking them behind stale bars.
-        if (account.usageLimits.unavailable.message === CLIPROXY_AUTH_REAUTH_DETAIL) return account;
+        const message = account.usageLimits.unavailable.message;
+        if (
+          message === CLIPROXY_AUTH_REAUTH_DETAIL ||
+          message === CLIPROXY_UPSTREAM_UNAUTHORIZED_DETAIL
+        ) {
+          return account;
+        }
         // Without a listed login, a reused auth file name cannot be told apart from the old one.
         if (account.email === undefined && account.workspaceId === undefined) return account;
         const last = before.accounts.find(
@@ -289,14 +311,13 @@ export const make = Effect.gen(function* () {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
-      const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
+      if (settings === null) return;
+      const entries = Object.entries(settings.usageLimitSources).filter(
         ([, config]) => config.enabled,
       );
-      if (settings !== null) {
-        api.pruneHubs(
-          entries.flatMap(([, config]) => (config.kind === "cliproxy" ? [config.url] : [])),
-        );
-      }
+      api.pruneHubs(
+        entries.flatMap(([, config]) => (config.kind === "cliproxy" ? [config.url] : [])),
+      );
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const snapshots = yield* Effect.forEach(
