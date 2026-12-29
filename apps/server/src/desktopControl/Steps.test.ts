@@ -55,6 +55,17 @@ const setup = (options: {
     },
     openLauncher: Effect.void,
     pillThread: Effect.undefined,
+    voice: () => Effect.fail(new DesktopControlUnavailableError({ reason: "Steps never speak." })),
+    voiceState: Effect.succeed({
+      enabled: false,
+      engine: "apple" as const,
+      voice: "af_heart",
+      speed: 1,
+      liveVoice: false,
+      kokoro: { state: "unavailable" as const },
+    }),
+    previewVoice: () =>
+      Effect.fail(new DesktopControlUnavailableError({ reason: "Steps never speak." })),
     setListening: () =>
       Effect.fail(
         new DesktopControlUnavailableError({ reason: "Steps never use the microphone." }),

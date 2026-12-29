@@ -1,12 +1,9 @@
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
 import {
-  effectiveTandemVoiceProvider,
   hasTandemPill,
   isTandemEnabled,
   TANDEM_STREAM_FPS_OPTIONS,
   tandemVoiceModePatch,
-  tandemVoiceProviderDescription,
-  tandemVoiceProviderOptions,
 } from "@t3tools/client-runtime/tandem-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
@@ -14,8 +11,8 @@ import { XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
-import { clickFinderStatus, desktopTandemVoiceAvailability } from "../../state/desktopControl";
-import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
+import { clickFinderStatus } from "../../state/desktopControl";
+import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -25,6 +22,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { TandemCursorSettings } from "./TandemCursorSettings";
 import { TandemMemorySettings } from "./TandemMemorySettings";
 import { TandemModelSettings } from "./TandemModelSettings";
+import { TandemVoiceSettings } from "./TandemVoiceSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -72,16 +70,14 @@ export function TandemSettingsPanel() {
   return (
     <SettingsPageContainer>
       {pill ? (
-        <>
-          <SettingsSection {...subsection("tandem-cursor")}>
-            <TandemCursorSettings />
-          </SettingsSection>
-          <SettingsSection {...subsection("tandem-voice")}>
-            <VoiceProviderRow />
-            <VoiceRows />
-          </SettingsSection>
-        </>
+        <SettingsSection {...subsection("tandem-cursor")}>
+          <TandemCursorSettings />
+        </SettingsSection>
       ) : null}
+      <SettingsSection {...subsection("tandem-voice")}>
+        <TandemVoiceSettings />
+        {pill ? <VoiceRows /> : null}
+      </SettingsSection>
       <SettingsSection {...subsection("tandem-answers")}>
         <TandemMemorySettings />
         <TaskLedgerRow />
@@ -128,53 +124,6 @@ function RoutineRows() {
           onCheckedChange={(checked) => updateSettings({ tandemRoutinesEnabled: Boolean(checked) })}
           aria-label={gt`Routines and screen capture`}
         />
-      }
-    />
-  );
-}
-
-function VoiceProviderRow() {
-  const searchableSetting = useSearchableSetting();
-  const { connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  const m = useMessages();
-  const environmentId = connectedEnvironments.find((environment) =>
-    isTandemEnabled(environment.serverConfig),
-  )?.environmentId;
-  const availability = useEnvironmentQueryData(
-    environmentId === undefined
-      ? null
-      : desktopTandemVoiceAvailability({ environmentId, input: {} }),
-  );
-  const options = tandemVoiceProviderOptions(availability, m);
-  const selected = effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability);
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("desktop-control-voice-provider")}
-      settingKeys={["desktopControlVoiceProvider"]}
-      description={tandemVoiceProviderDescription(options, m)}
-      control={
-        <Select
-          value={selected}
-          onValueChange={(next) => {
-            const option = options.find((candidate) => candidate.id === next);
-            if (option !== undefined) updateSettings({ desktopControlVoiceProvider: option.id });
-          }}
-        >
-          <SelectTrigger size="sm" className="w-44 shrink-0" aria-label={gt`Tandem voice`}>
-            <SelectValue>{options.find((option) => option.id === selected)?.label}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {options.map((option) => (
-              <SelectItem hideIndicator key={option.id} value={option.id}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
       }
     />
   );

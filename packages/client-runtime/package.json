@@ -21,6 +21,7 @@
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./tandem-cursor-palette": "./src/tandemCursorPalette.ts",
     "./tandem-settings": "./src/tandemSettings.ts",
+    "./tandem-voice": "./src/tandemVoice.ts",
     "./tandem-tasks": "./src/tandemTasks.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",

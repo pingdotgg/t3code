@@ -48,6 +48,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.desktopTandemTasksList]: "server",
   [WS_METHODS.desktopTandemTasksUpdate]: "server",
   [WS_METHODS.desktopTandemVoiceAvailability]: "server",
+  [WS_METHODS.desktopTandemVoiceState]: "server",
+  [WS_METHODS.desktopTandemVoicePreview]: "server",
   [WS_METHODS.toolsList]: "server",
   [WS_METHODS.toolsAgentMcpServers]: "server",
   [WS_METHODS.serverUpdateProvider]: "server",

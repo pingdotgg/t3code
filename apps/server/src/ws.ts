@@ -1333,6 +1333,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.desktopTandemTasksList,
   WS_METHODS.desktopTandemTasksUpdate,
   WS_METHODS.desktopTandemVoiceAvailability,
+  WS_METHODS.desktopTandemVoiceState,
+  WS_METHODS.desktopTandemVoicePreview,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2651,6 +2653,9 @@ export const layerServerConfigWsRpc = (options: {
             onNone: () => Effect.succeed(UNAVAILABLE_VOICE_AVAILABILITY),
             onSome: (client) => client.getAvailability(input),
           }),
+        [WS_METHODS.desktopTandemVoiceState]: () => DesktopControl.voiceState(desktopLauncher),
+        [WS_METHODS.desktopTandemVoicePreview]: (input) =>
+          DesktopControl.previewVoice(desktopLauncher, input),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {

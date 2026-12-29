@@ -37,6 +37,7 @@ if (hostPlatform !== "darwin") {
     "BlossomView.swift",
     "ConfirmPill.swift",
     "ReaderPanel.swift",
+    "ReplyPlayer.swift",
     "Launcher.swift",
     "VoiceEndpointing.swift",
     "LiveVoiceAudio.swift",

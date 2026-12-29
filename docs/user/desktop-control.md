@@ -83,6 +83,14 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
+## Hearing replies
+
+**Settings → Tandem → Voice → Read replies aloud** makes Tandem say every reply it shows. Off, it reads one only when you ask to hear it. You can also just ask your agent: "turn voice on", "use a British voice", "speak a bit faster".
+
+**Tandem voice** picks who speaks: **Apple** (your Mac's system voice, set in System Settings → Accessibility → Spoken Content) or **Kokoro**, a more natural voice that runs on your own computer, starts in about half a second, and sends nothing anywhere. The first time you choose Kokoro it downloads about 230 MB; until that finishes, a Mac keeps using Apple's voice. Pick a Kokoro voice and speed, and use **Preview** to hear it.
+
+On Windows, Kokoro is the only voice, and replies are heard rather than shown, since there is no pill.
+
 ## Talk with Gemini Live (optional)
 
 If your TruSphere admin has given you access, **Settings → Tandem → Voice → Tandem voice** also offers **Gemini Live**. Pick it and the pill talks with you: it answers small talk itself, you can talk over it, and anything that needs doing goes to the Tandem agent, whose answer it then reads out. What you asked stays in the thread as text.

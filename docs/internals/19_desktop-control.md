@@ -153,6 +153,7 @@ v2); displays left of or above the main one have negative origins.
 | `cursor`                                                                                                                          | `style`, `color`                                                                                                                   | —                                                                                                                                                                                             | ok, no-op (no drawn cursor)                       |
 | `stream`                                                                                                                          | `fps` (0–2)                                                                                                                        | —                                                                                                                                                                                             | ok for 0; other rates fail                        |
 | `voice`                                                                                                                           | `careful`, `realtime`, `provider`                                                                                                  | —                                                                                                                                                                                             | ok, no-op (no pill)                               |
+| `play`                                                                                                                            | `pcm` (base64 16-bit mono), `rate`, `first`                                                                                        | —                                                                                                                                                                                             | not sent: the server plays Kokoro itself          |
 | `launcher`, `notice`, `reply`, `answer`, `speak`, `reader`, `listening`, `ack`, `live-session`, `live-unavailable`, `live-result` | see `MacHelper`                                                                                                                    | `listening` may add `listening`                                                                                                                                                               | fail: the pill is macOS-only                      |
 | `read_screen`, `act_element`, `list_windows`, `manage_window`, `list_tabs`, `manage_tab`                                          | [23_tandem-core-tools.md](23_tandem-core-tools.md)                                                                                 |                                                                                                                                                                                               | fail                                              |
 
@@ -248,6 +249,15 @@ cursor) and puts it back where the person left it when the agent's turn ends.
   listening session without changing the setting. Usage adds up every report the provider sends.
 - **The pill never shows chat text.** A finished turn ends the working state with no word, and only
   `tandem_speak_reply` (`DesktopControl.speakReply`) puts words in the pill or reads them aloud.
+- **Who reads a reply aloud is a separate setting from who listens.** `tandemVoiceEngine` (Apple or
+  Kokoro) speaks replies; `desktopControlVoiceProvider` picks the listener, and a Gemini Live
+  conversation answers through Gemini whatever the engine says. Kokoro is Read Aloud's own
+  `LocalSpeechSynthesis` model (audio.cpp, GGUF), not a second runtime, so the two share one
+  download, one loaded model and one synthesis permit: a Tandem reply waits behind a Read Aloud
+  stream. `TandemReplyVoice` hands each synthesized sentence to the speaker as it arrives; on a Mac
+  that is the helper's `play` op, whose player `Launcher.hush()` stops wherever the microphone
+  opens, and on Windows, whose Rust helper has no audio, a per-reply PowerShell `SoundPlayer`
+  process the server runs itself (`WindowsVoicePlayer`).
 - **Rules and memory are sent once per context.** Every copy in a tool result stays in the thread
   and is read again on each later model call. They are resent only when their text changes or
   `ContextEpoch` does (a finished compaction or a new provider session). `desktop_step` hides the

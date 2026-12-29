@@ -11,10 +11,7 @@ import {
   tandemActorModelOptions,
   tandemPlannerModelOptions,
   TANDEM_STREAM_FPS_OPTIONS,
-  effectiveTandemVoiceProvider,
   tandemVoiceModePatch,
-  tandemVoiceProviderDescription,
-  tandemVoiceProviderOptions,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -38,6 +35,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 import { TandemCursorSections } from "./TandemCursorSections.tsx";
 import { TandemOpenTasksSection } from "./TandemOpenTasksSection.tsx";
+import { TandemVoiceSection } from "./TandemVoiceSection.tsx";
 
 interface TandemEnvironment {
   readonly environmentId: EnvironmentId;
@@ -126,10 +124,6 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
     useAtomValue(tandemVoiceAvailability({ environmentId, input: {} })),
     () => null,
   );
-  const voices = tandemVoiceProviderOptions(availability, m);
-  const voice = effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability);
-  const voiceTitle = m(msg("Tandem voice"));
-  const voiceLabel = voices.find((option) => option.id === voice)?.label ?? "";
 
   const keySaved =
     typeof settings.desktopControlClickFinderKey !== "string" ||
@@ -148,40 +142,21 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           onUpdate={updateSettings}
         />
       ) : null}
-      {pill ? (
-        <GroupedSection
-          key="voice-provider"
-          title={m(msg`Tandem voice on ${{ machine: label }}`)}
-          footer={[
-            tandemVoiceProviderDescription(voices, m),
-            managed("desktopControlVoiceProvider") ? managedText : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          <ValueRow
-            label={voiceTitle}
-            value={voiceLabel}
-            chevron="menu"
-            disabled={locked("desktopControlVoiceProvider")}
-            menu={
-              <MenuOverlay
-                accessibilityTitle={`${voiceTitle}, ${voiceLabel}`}
-                items={voices.map((option) => ({
-                  id: option.id,
-                  title: option.label,
-                  group: "",
-                  on: option.id === voice,
-                }))}
-                onSelect={(id) => {
-                  const option = voices.find((candidate) => candidate.id === id);
-                  if (option !== undefined) save({ desktopControlVoiceProvider: option.id });
-                }}
-              />
-            }
-          />
-        </GroupedSection>
-      ) : null}
+      <TandemVoiceSection
+        key="voice-provider"
+        environmentId={environmentId}
+        label={label}
+        os={config.environment.platform.os}
+        settings={settings}
+        availability={availability}
+        locked={locked}
+        managedText={
+          managed("desktopControlVoiceProvider") || managed("tandemVoiceEngine")
+            ? managedText
+            : null
+        }
+        save={save}
+      />
       {pill ? (
         <GroupedSection
           key="voice"

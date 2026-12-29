@@ -104,6 +104,31 @@
       ]
     },
     {
+      "bundles": ["speech-models"],
+      "includeInBundles": ["desktop", "mobile", "web"],
+      "license": "GPL-3.0-or-later AND Apache-2.0",
+      "name": "Local voices: eSpeak NG data and Kokoro-82M (downloaded on first use)",
+      "sourceUrl": "https://github.com/espeak-ng/espeak-ng",
+      "generatedNotices": [
+        {
+          "licenseId": "GPL-3.0-or-later",
+          "preamble": [
+            "Read Aloud and Tandem's Kokoro voice download eSpeak NG's language data on first use and phonemize text with it. eSpeak NG is licensed under the GNU General Public License, version 3 or later; its source is at https://github.com/espeak-ng/espeak-ng. The Hub is distributed only to Truly Free employees."
+          ],
+          "copyrights": [
+            "Copyright (C) 2005-2023 Jonathan Duddington, Reece H. Dunn and other eSpeak NG contributors"
+          ]
+        },
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": [
+            "The Kokoro-82M voice model (https://huggingface.co/hexgrad/Kokoro-82M) is downloaded on first use, as a GGUF conversion, and is licensed under the Apache License 2.0."
+          ],
+          "copyrights": ["Copyright 2025 hexgrad"]
+        }
+      ]
+    },
+    {
       "bundles": ["device-tools"],
       "includeInBundles": ["mobile", "web"],
       "license": "MIT AND Apache-2.0 AND BSD-3-Clause",

@@ -63,6 +63,18 @@ export const layerAct = McpToolAccess.toLayer(DesktopActToolkit, {
       return yield* (yield* DesktopControl.DesktopControl).setListening(on, from);
     }),
   ),
+  tandem_voice: McpToolAccess.actsAsCaller((input) =>
+    Effect.flatMap(DesktopControl.DesktopControl, (desktop) => desktop.voice(input)).pipe(
+      Effect.tap((state) =>
+        Effect.logInfo("tandem_voice", {
+          action: input.action,
+          enabled: state.enabled,
+          engine: state.engine,
+          voice: state.voice,
+        }),
+      ),
+    ),
+  ),
   tandem_use_thread: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const from = yield* caller;

@@ -1008,7 +1008,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   func dismiss() {
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     reply(["event": "closed"])
     clearAnswer()
     composing = false
@@ -1423,7 +1423,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sendPrompt(_ text: String, revises: Bool = false, voice: (start: TimeInterval, end: TimeInterval)? = nil) {
     failed = false
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     let interrupt = VoiceIntent.interrupts(text, revises: revises)
     var event: [String: Any] = [
       "event": "prompt",
@@ -1448,7 +1448,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance) {
     failed = false
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     let now = ProcessInfo.processInfo.systemUptime
     var event: [String: Any] = [
       "event": "utterance",
@@ -1533,9 +1533,15 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private let speaker = AVSpeechSynthesizer()
 
+  /// Stops a reply being read aloud, in Apple's voice or Kokoro's.
+  func hush() {
+    speaker.stopSpeaking(at: .immediate)
+    replyPlayer.stop()
+  }
+
   /// Reads a reply aloud, cutting off the one before. Empty only cuts it off.
   func speak(_ text: String) {
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     if liveListening, live.isActive { return live.speak(text) }
     if !text.isEmpty { speaker.speak(AVSpeechUtterance(string: text)) }
   }
@@ -1554,7 +1560,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func startListening() {
     // The microphone would hear a reply being read aloud.
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     listening = true
     realtimeActive = realtimeVoice
     endpointer = VoiceEndpointer(careful: carefulVoice)
@@ -1599,7 +1605,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Listening through a live voice provider
 
   private func startLiveListening() {
-    speaker.stopSpeaking(at: .immediate)
+    hush()
     listening = true
     liveListening = true
     realtimeActive = false

@@ -10,7 +10,6 @@ import {
   tandemActorModelOptions,
   tandemPlannerModelOptions,
   TANDEM_STREAM_FPS_OPTIONS,
-  effectiveTandemVoiceProvider,
   tandemVoiceModePatch,
   tandemVoiceProviderDescription,
   tandemVoiceProviderOptions,
@@ -46,6 +45,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { TandemOpenTasksSection } from "./components/TandemOpenTasksSection";
+import { TandemVoiceRows } from "./components/TandemVoiceRows";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
@@ -132,7 +132,6 @@ function TandemMacSettings({
     tandemVoiceAvailability({ environmentId: mac.environmentId, input: {} }),
   ).data;
   const voices = tandemVoiceProviderOptions(availability, m);
-  const voice = effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability);
   const finder = useEnvironmentQuery(
     clickFinderStatus({ environmentId: mac.environmentId, input: {} }),
   ).data;
@@ -198,32 +197,28 @@ function TandemMacSettings({
               onSelect={(hex) => void save({ tandemCursorColor: hex })}
             />
           </SettingsSection>
-          <SettingsSection
-            title={title(gt`Voice`)}
-            footer={footer(
-              tandemVoiceProviderDescription(voices, m),
-              "desktopControlVoiceProvider",
-              "desktopControlCarefulVoice",
-              "desktopControlRealtimeVoice",
-            )}
-          >
-            <SettingsSelectRow
-              label={gt`Tandem voice`}
-              value={voices.find((option) => option.id === voice)?.label ?? ""}
-              actions={
-                locked("desktopControlVoiceProvider")
-                  ? []
-                  : voices.map((option) => ({
-                      id: option.id,
-                      title: option.label,
-                      state: option.id === voice ? "on" : "off",
-                    }))
-              }
-              onSelect={(id) => {
-                const option = voices.find((candidate) => candidate.id === id);
-                if (option !== undefined) void save({ desktopControlVoiceProvider: option.id });
-              }}
-            />
+        </>
+      ) : null}
+      <SettingsSection
+        title={title(gt`Voice`)}
+        footer={footer(
+          tandemVoiceProviderDescription(voices, m),
+          "desktopControlVoiceProvider",
+          "tandemVoiceEngine",
+          "desktopControlCarefulVoice",
+          "desktopControlRealtimeVoice",
+        )}
+      >
+        <TandemVoiceRows
+          environmentId={mac.environmentId}
+          os={config.environment.platform.os}
+          settings={settings}
+          availability={availability}
+          locked={locked}
+          save={save}
+        />
+        {pill ? (
+          <>
             <SettingsSwitchRow
               icon="mic"
               label={gt`Wait for finished sentences`}
@@ -236,9 +231,9 @@ function TandemMacSettings({
               subtitle={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
               {...voiceRow("desktopControlRealtimeVoice")}
             />
-          </SettingsSection>
-        </>
-      ) : null}
+          </>
+        ) : null}
+      </SettingsSection>
       <SettingsSection
         title={title(gt`Answers & memory`)}
         footer={footer(null, "tandemAnswerOnScreen", "tandemMemoryEnabled", "tandemMemory")}

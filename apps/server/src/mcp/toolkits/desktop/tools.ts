@@ -24,6 +24,7 @@ import {
   TandemUseThreadResult,
 } from "@t3tools/contracts/desktopControl";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { TandemVoiceInput, TandemVoiceState } from "@t3tools/contracts/tandemVoice";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -121,6 +122,21 @@ const TandemListeningTool = Tool.make("tandem_listening", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const TandemVoiceTool = Tool.make("tandem_voice", {
+  description:
+    "Read or change how Tandem reads replies aloud. Only when the user asks to turn voice on or off or change the voice or speed. set_enabled true reads every tandem_speak_reply aloud; false only shows replies. list_voices names Kokoro's voices; set_voice picks one (switching to Kokoro, a local voice that downloads about 230 MB once) or sets engine apple. Returns the saved voice and whether Kokoro is installed.",
+  parameters: TandemVoiceInput,
+  success: TandemVoiceState,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Change Tandem's voice")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
 const TandemUseThreadTool = Tool.make("tandem_use_thread", {
   description:
     "Send the user's next Tandem pill requests to a thread, until the pill closes. Only when the user asks. The thread it leaves keeps working.",
@@ -158,6 +174,7 @@ export const DesktopActToolkit = Toolkit.make(
   DesktopRememberTool,
   TandemSpeakReplyTool,
   TandemListeningTool,
+  TandemVoiceTool,
   TandemUseThreadTool,
 );
 

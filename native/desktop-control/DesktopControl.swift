@@ -14,6 +14,7 @@
 //     Dynamic Type + SF Symbol labels, CPU physics-brushed RasterInk, InkCursor nib, blur-dissolve
 //     removal, and hover InkClosePanel.
 //   - ReaderPanel.swift: floating, scrollable Liquid Glass card for long text (`reader` op).
+//   - ReplyPlayer.swift: queued PCM playback of Kokoro replies (`play` op).
 //   - BlossomView.swift: Metal optical-refraction Blossom orb.
 //   - ConfirmPill.swift: interactive Liquid Glass ClickPausePill + active Tab-swallowing tap.
 //   - AccessibilityEngine.swift, TandemBrowserTabs.swift, TandemGeometry.swift: the core tools
@@ -563,6 +564,16 @@ func handle(_ line: String) async {
   case "speak":
     let text = request["text"] as? String ?? ""
     onMain { launcher.speak(text) }
+    answer([:])
+  case "play":
+    // Kokoro's reply audio, one sentence or clause at a time; `first` cuts off what was playing.
+    let pcm = Data(base64Encoded: request["pcm"] as? String ?? "") ?? Data()
+    let rate = request["rate"] as? Double ?? 24_000
+    let first = request["first"] as? Bool ?? false
+    onMain {
+      if first { launcher.hush() }
+      replyPlayer.play(pcm, rate: rate, first: first)
+    }
     answer([:])
   case "answer":
     let name = request["name"] as? String ?? "answer"

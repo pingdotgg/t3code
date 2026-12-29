@@ -45,6 +45,18 @@ export const desktopTandemVoiceAvailability = createEnvironmentRpcQueryAtomFamil
   },
 );
 
+/** Tandem's reply voice and Kokoro's install state on one environment. */
+export const desktopTandemVoiceState = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:desktop:tandem-voice-state",
+  tag: WS_METHODS.desktopTandemVoiceState,
+  staleTimeMs: 0,
+});
+
+export const desktopTandemVoicePreview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:desktop:tandem-voice-preview",
+  tag: WS_METHODS.desktopTandemVoicePreview,
+});
+
 /** Opens desktop control's pill; null unless its server is a Mac with desktop control. */
 export function useDesktopLauncher(): (() => void) | null {
   const environmentId = usePrimaryEnvironmentId();

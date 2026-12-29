@@ -528,6 +528,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   desktop_step: tool(["Use", "Using", "Used", "your screen"], "desktop"),
   tandem_speak_reply: tool(["Reply", "Replying", "Replied", "on your Mac"], "desktop"),
   tandem_listening: tool(["Change", "Changing", "Changed", "Tandem's microphone"], "desktop"),
+  tandem_voice: tool(["Change", "Changing", "Changed", "Tandem's voice"], "desktop"),
   tandem_use_thread: tool(["Move", "Moving", "Moved", "Tandem to a thread"], "desktop"),
   tandem_list_tasks: tool(["Read", "Reading", "Read", "Tandem tasks"], "desktop"),
   tandem_create_task: tool(["Create", "Creating", "Created", "a Tandem task"], "desktop"),

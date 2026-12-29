@@ -5,7 +5,13 @@ import {
   TandemCursorColor,
   TandemCursorStyle,
 } from "./desktopControl.ts";
-import { TandemVoiceProvider } from "./tandemVoice.ts";
+import {
+  TANDEM_KOKORO_DEFAULT_VOICE,
+  TANDEM_VOICE_SPEED_MAX,
+  TANDEM_VOICE_SPEED_MIN,
+  TandemReplyEngine,
+  TandemVoiceProvider,
+} from "./tandemVoice.ts";
 import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -409,6 +415,10 @@ export type ModelPreferences = {
   readonly favorites: typeof ModelFavorites.Type;
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
+
+const TandemVoiceSpeed = Schema.Number.check(
+  Schema.isBetween({ minimum: TANDEM_VOICE_SPEED_MIN, maximum: TANDEM_VOICE_SPEED_MAX }),
+);
 
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
@@ -1711,6 +1721,16 @@ export const ServerSettings = Schema.Struct({
   desktopControlVoiceProvider: TandemVoiceProvider.pipe(
     Schema.withDecodingDefault(Effect.succeed("apple" as const)),
   ),
+  /** Reads every tandem_speak_reply aloud; off, only replies sent with `aloud` are read. */
+  tandemVoiceReplies: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Who reads Tandem's replies aloud; Kokoro downloads on first use. */
+  tandemVoiceEngine: TandemReplyEngine.pipe(
+    Schema.withDecodingDefault(Effect.succeed("apple" as const)),
+  ),
+  tandemVoiceKokoroVoice: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(TANDEM_KOKORO_DEFAULT_VOICE)),
+  ),
+  tandemVoiceSpeed: TandemVoiceSpeed.pipe(Schema.withDecodingDefault(Effect.succeed(1))),
   /**
    * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set.
    * On by default so signed-in Hub users outside the office network can click by description.
@@ -2645,6 +2665,10 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlVoiceProvider: Schema.optionalKey(TandemVoiceProvider),
+  tandemVoiceReplies: Schema.optionalKey(Schema.Boolean),
+  tandemVoiceEngine: Schema.optionalKey(TandemReplyEngine),
+  tandemVoiceKokoroVoice: Schema.optionalKey(Schema.String),
+  tandemVoiceSpeed: Schema.optionalKey(TandemVoiceSpeed),
   desktopControlClickFinderViaTruSphere: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),

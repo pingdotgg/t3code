@@ -26,7 +26,11 @@ import {
 import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type {
+  TandemVoiceInput,
+  TandemVoicePreviewInput,
+  TandemVoicePreviewResult,
   TandemVoiceProvider,
+  TandemVoiceState,
   TruSphereVoiceSessionGrant,
   TruSphereVoiceUsageInput,
 } from "@t3tools/contracts/tandemVoice";
@@ -63,6 +67,11 @@ import * as LiveVoiceBridge from "./LiveVoiceBridge.ts";
 import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { openTasks, pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
+import { makeReplyVoice } from "./TandemReplyVoice.ts";
+import * as TandemVoice from "./TandemVoice.ts";
+import { makeWindowsVoicePlayer } from "./WindowsVoicePlayer.ts";
+import * as LocalSpeechSynthesis from "../speech/LocalSpeechSynthesis.ts";
+import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
 import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -378,6 +387,12 @@ export class MacHelper extends Context.Service<
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Reads `text` aloud on the Mac, cutting off what it was saying. */
     readonly speak: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Queues 16-bit mono PCM on the speaker; `first` cuts off what it was saying. */
+    readonly play: (
+      pcm: Int16Array,
+      rate: number,
+      first: boolean,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The scrollable reader card on the active display; empty text takes it away. */
     readonly reader: (input: {
       readonly id: string;
@@ -558,6 +573,8 @@ const ON_SCREEN = ` To answer about one thing in words, you can first draw \`cal
 // Phones have their own tools already; the pill's agent only needs to be told to use them.
 const ROUTINES_RULES =
   " Connected Android and iOS phones are driven with device_list, device_open, device_screenshot and device_close; DEVICE_IN_USE means another thread holds that phone, so wait or pick another. For a named routine use tandem_list_routines and tandem_run_routine, and tandem_capture_media for a screenshot or clip file.";
+
+const VOICE_PREVIEW = "Hi, this is how I'll sound when I read my replies to you.";
 
 /** The longest reply tandem_speak_reply takes; the callout or bubble shows all of it. */
 const SPOKEN_REPLY_MAX_LENGTH = 600;
@@ -932,6 +949,15 @@ export class DesktopControl extends Context.Service<
       input: TandemSpeakReplyInput,
       caller: Caller,
     ) => Effect.Effect<TandemSpeakReplyResult, DesktopControlError>;
+    /** tandem_voice: whether and how Tandem reads its replies aloud. */
+    readonly voice: (
+      input: TandemVoiceInput,
+    ) => Effect.Effect<TandemVoiceState, DesktopControlUnavailableError>;
+    readonly voiceState: Effect.Effect<TandemVoiceState>;
+    /** Speaks a sample in the given or saved voice, for Settings. */
+    readonly previewVoice: (
+      input: TandemVoicePreviewInput,
+    ) => Effect.Effect<TandemVoicePreviewResult, DesktopControlError>;
     /** Turns the pill's microphone on or off, always visibly. */
     readonly setListening: (
       on: boolean,
@@ -1119,6 +1145,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     : undefined;
   // What tandem_speak_reply already answered for a caller's key, until the pill's session ends.
   const spokenReplies = yield* Ref.make(new Map<string, TandemSpeakReplyResult>());
+  const tandemVoice = yield* TandemVoice.TandemVoice;
+  const replyVoice = yield* makeReplyVoice({
+    speaker: tandemVoice.speaker,
+    kokoro: tandemVoice.kokoro,
+    play: helper.play,
+    speak: helper.speak,
+  });
   const resetGenerations = Ref.set(routed, 0).pipe(
     Effect.andThen(Ref.set(requests, new Map())),
     Effect.andThen(Ref.set(utterances, new Map())),
@@ -2461,33 +2494,67 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       input.idempotencyKey === undefined
         ? undefined
         : `${caller.threadId}\n${input.idempotencyKey}`;
-    const before = key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
+    const before: TandemSpeakReplyResult | undefined =
+      key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
     const call =
       before !== undefined || live === undefined || caller.threadId === undefined
         ? null
         : yield* live.resolveHandoff(caller.threadId, text);
     // In a live conversation every reply is spoken: as the waiting call's answer, else on its own.
-    const aloud =
-      input.aloud === true || call !== null || (yield* live?.isActive ?? Effect.succeed(false));
-    if (before === undefined) {
+    const liveTalking = call !== null || (yield* live?.isActive ?? Effect.succeed(false));
+    // Windows has no pill: a reply there is only heard, and fails as before when it can't be.
+    const pill = platform === "darwin";
+    const deliver = Effect.gen(function* () {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
-      yield* helper.answer(text);
+      if (pill) yield* helper.answer(text);
+      let spoken = true;
       if (call !== null) yield* helper.liveResult(call.callId, call.summary);
-      else if (aloud) yield* helper.speak(text);
+      else if (liveTalking) yield* helper.speak(text);
+      else spoken = (yield* replyVoice.say(text, input.aloud === true)).spoken;
+      if (!pill && !spoken) yield* helper.answer(text);
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
-    }
-    const result = before ?? { spoken: aloud, shown: true };
+      return { spoken, shown: pill };
+    });
+    const result = before ?? (yield* deliver);
     if (key !== undefined) {
       yield* Ref.update(spokenReplies, (all) => new Map(all).set(key, result));
     }
     yield* Effect.logInfo("tandem_speak_reply", {
       threadId: caller.threadId,
       characters: text.length,
-      aloud,
+      aloud: result.spoken,
       deduplicated: before !== undefined,
     });
     return before === undefined ? result : { ...result, deduplicated: true };
+  });
+
+  const previewVoice = Effect.fn("DesktopControl.previewVoice")(function* (
+    input: TandemVoicePreviewInput,
+  ) {
+    yield* ready;
+    const state = yield* tandemVoice.state;
+    const choice = { ...input, engine: input.engine ?? state.engine };
+    if (choice.engine === "apple" && platform !== "darwin") {
+      return { spoken: false, reason: "Apple's voice exists only on a Mac." };
+    }
+    // Choosing Kokoro in settings starts its download; a preview, which needs less access, does not.
+    if (choice.engine === "kokoro" && state.kokoro.state !== "installed") {
+      return {
+        spoken: false,
+        reason:
+          state.kokoro.state === "unavailable"
+            ? (state.kokoro.reason ?? "Kokoro does not run on this machine.")
+            : state.kokoro.state === "downloading"
+              ? "Kokoro is still downloading."
+              : "Choose Kokoro as Tandem's voice to download it.",
+      };
+    }
+    const said = yield* replyVoice.say(VOICE_PREVIEW, true, choice);
+    return {
+      spoken: said.spoken,
+      ...(said.firstSoundMs === undefined ? {} : { firstSoundMs: said.firstSoundMs }),
+    };
   });
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
@@ -2541,6 +2608,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     act,
     extended,
     speakReply,
+    voice: tandemVoice.handle,
+    voiceState: tandemVoice.state,
+    previewVoice,
     setListening,
     useThread,
     pillThread: Ref.get(pillThread),
@@ -2870,6 +2940,23 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
   const speak = (text: string) =>
     request({ op: "speak", text }, Duration.seconds(5)).pipe(Effect.flatMap(done));
+  const windowsPlayer = windows ? yield* makeWindowsVoicePlayer() : undefined;
+  const play = (pcm: Int16Array, rate: number, first: boolean) =>
+    windowsPlayer === undefined
+      ? request(
+          {
+            op: "play",
+            pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString("base64"),
+            rate,
+            first,
+          },
+          Duration.seconds(5),
+          // A new reply interrupts the old one's pieces; a reply left unread would end the helper.
+          true,
+        ).pipe(Effect.flatMap(done))
+      : windowsPlayer
+          .play(pcm, rate, first)
+          .pipe(Effect.mapError(() => unavailable("Windows could not play Tandem's voice.")));
   // `card`, not `id`: a request's `id` numbers the helper's replies.
   const reader = (input: { readonly id: string; readonly title: string; readonly text: string }) =>
     request(
@@ -2922,6 +3009,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     reply,
     answer,
     speak,
+    play,
     reader,
     voice,
     live: Stream.fromPubSub(live),
@@ -2938,6 +3026,13 @@ export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(layerMacHelper),
+  // The same LocalSpeechSynthesis layer Read Aloud uses, so both share one model and runtime.
+  Layer.provide(
+    TandemVoice.layer.pipe(
+      Layer.provide(LocalSpeechSynthesis.layer),
+      Layer.provide(SpeechModelStore.layer),
+    ),
+  ),
   // desktop_step reads the same click finder to decide how to send clicks.
   Layer.provideMerge(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
@@ -2954,6 +3049,10 @@ export class DesktopLauncher extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<TandemUseThreadResult, DesktopControlUnavailableError>;
     readonly pillThread: Effect.Effect<ThreadId | undefined>;
+    readonly voiceState: Effect.Effect<TandemVoiceState, DesktopControlUnavailableError>;
+    readonly previewVoice: (
+      input: TandemVoicePreviewInput,
+    ) => Effect.Effect<TandemVoicePreviewResult, DesktopControlUnavailableError>;
   }
 >()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
 
@@ -2980,6 +3079,21 @@ export const useThread = (
     onSome: (found) => found.useThread(threadId),
   });
 
+export const voiceState = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
+  Option.match(launcher, {
+    onNone: () => Effect.fail(launcherOff()),
+    onSome: (found) => found.voiceState,
+  });
+
+export const previewVoice = (
+  launcher: Option.Option<DesktopLauncher["Service"]>,
+  input: TandemVoicePreviewInput,
+) =>
+  Option.match(launcher, {
+    onNone: () => Effect.fail(launcherOff()),
+    onSome: (found) => found.previewVoice(input),
+  });
+
 export const pillThread = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
   Option.match(launcher, {
     onNone: () => Effect.undefined,
@@ -2997,6 +3111,10 @@ export const layerLauncher = Layer.unwrap(
               open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
               pingPill: desktop.pingPill,
               pillThread: desktop.pillThread,
+              voiceState: desktop.voiceState,
+              previewVoice: Effect.fn("DesktopLauncher.previewVoice")(function* (input) {
+                return yield* desktop.previewVoice(input).pipe(Effect.mapError(toUnavailable));
+              }),
               useThread: Effect.fn("DesktopLauncher.useThread")(function* (threadId) {
                 return yield* desktop.useThread(threadId).pipe(Effect.mapError(toUnavailable));
               }),
@@ -3010,6 +3128,10 @@ export const layerLauncher = Layer.unwrap(
             pingPill: Effect.fn("DesktopLauncher.pingPill")(() => Effect.void),
             pillThread: Effect.undefined,
             useThread: Effect.fn("DesktopLauncher.useThread")(function* () {
+              return yield* launcherOff();
+            }),
+            voiceState: Effect.fail(launcherOff()),
+            previewVoice: Effect.fn("DesktopLauncher.previewVoice")(function* () {
               return yield* launcherOff();
             }),
           }),

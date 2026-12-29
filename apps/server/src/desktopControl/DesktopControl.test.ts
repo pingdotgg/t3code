@@ -27,6 +27,7 @@ import { classifyPillRequest } from "./PillAnswer.ts";
 import type { LiveVoiceEvent } from "./LiveVoiceBridge.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
+import * as TandemVoice from "./TandemVoice.ts";
 import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 
 const info: DesktopControl.HelperInfo = {
@@ -93,6 +94,12 @@ const setup = (options: {
   readonly liveAllowed?: boolean;
   /** Use the real ClickFinder.layer instead of the fake finder. */
   readonly realFinder?: boolean;
+  /** Saved reply-voice settings, and whether Kokoro is installed. */
+  readonly voice?: {
+    readonly replies?: boolean;
+    readonly engine?: "apple" | "kokoro";
+    readonly installed?: boolean;
+  };
 }) => {
   const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
   const asked: Array<{ readonly width: number; readonly description: string }> = [];
@@ -174,6 +181,7 @@ const setup = (options: {
   const replies: Array<string> = [];
   const answered: Array<string> = [];
   const spoken: Array<string> = [];
+  const played: Array<{ samples: number; first: boolean }> = [];
   /** The thread's context epoch, which a compaction or a new provider session changes. */
   const context = { epoch: "provider-thread:0" };
   const helper = DesktopControl.MacHelper.of({
@@ -201,6 +209,8 @@ const setup = (options: {
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
     speak: (text) => Effect.sync(() => void spoken.push(text)),
+    play: (pcm, _rate, first) =>
+      Effect.sync(() => void played.push({ samples: pcm.length, first })),
     reader: (input) =>
       Effect.sync(() => void readers.push(input)).pipe(Effect.andThen(call("reader"))),
     voice: (careful, realtime, provider) =>
@@ -329,12 +339,24 @@ const setup = (options: {
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
     Layer.provideMerge(finderLayer),
     Layer.provideMerge(TandemTaskLedger.layer),
+    Layer.provide(
+      TandemVoice.layerTest({
+        installed: options.voice?.installed ?? false,
+        audio: [
+          { pcm: new Int16Array(24), rate: 24_000 },
+          { pcm: new Int16Array(48), rate: 24_000 },
+        ],
+        platform: options.platform ?? "darwin",
+      }),
+    ),
     Layer.provideMerge(
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
         desktopControlRealtimeVoice: options.realtimeVoice ?? false,
         tandemTaskLedgerEnabled: options.ledger ?? false,
+        tandemVoiceReplies: options.voice?.replies ?? false,
+        tandemVoiceEngine: options.voice?.engine ?? "apple",
       }),
     ),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" })),
@@ -360,6 +382,7 @@ const setup = (options: {
     replies,
     answered,
     spoken,
+    played,
     context,
     mic,
     voices,
@@ -1552,6 +1575,49 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         }
         expect(answered).toHaveLength(2);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("with spoken replies on, Kokoro reads every reply as it is synthesized", () =>
+    Effect.gen(function* () {
+      const { answered, spoken, played, layer } = setup({
+        voice: { replies: true, engine: "kokoro", installed: true },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* desktop.speakReply({ text: "Sent. Anything else?" }, thread)).toEqual({
+          spoken: true,
+          shown: true,
+        });
+        expect(answered).toEqual(["Sent. Anything else?"]);
+        expect(spoken).toEqual([]);
+        expect(played[0]).toEqual({ samples: 24, first: true });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("on Windows Kokoro speaks a reply with no pill, and silence fails as before", () =>
+    Effect.gen(function* () {
+      const kokoro = setup({ platform: "win32", voice: { engine: "kokoro", installed: true } });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
+          spoken: true,
+          shown: false,
+        });
+        expect(kokoro.answered).toEqual([]);
+        expect(kokoro.played[0]?.first).toBe(true);
+      }).pipe(Effect.provide(kokoro.layer));
+
+      const apple = setup({ platform: "win32" });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
+          spoken: false,
+          shown: false,
+        });
+        expect(apple.answered).toEqual(["Done."]);
+      }).pipe(Effect.provide(apple.layer));
     }),
   );
 

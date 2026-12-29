@@ -7,7 +7,12 @@ import {
   TandemTaskUpdateResult,
   TandemUseThreadResult,
 } from "./desktopControl.ts";
-import { TruSphereVoiceAvailability } from "./tandemVoice.ts";
+import {
+  TandemVoicePreviewInput,
+  TandemVoicePreviewResult,
+  TandemVoiceState,
+  TruSphereVoiceAvailability,
+} from "./tandemVoice.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -812,6 +817,8 @@ export const WS_METHODS = {
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   desktopTandemVoiceAvailability: "desktop.tandemVoiceAvailability",
+  desktopTandemVoiceState: "desktop.tandemVoiceState",
+  desktopTandemVoicePreview: "desktop.tandemVoicePreview",
   serverUpsertKeybinding: "server.upsertKeybinding",
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
@@ -1286,6 +1293,20 @@ const WsDesktopTandemVoiceAvailabilityRpc = Rpc.make(WS_METHODS.desktopTandemVoi
   payload: Schema.Struct({ fresh: Schema.optionalKey(Schema.Boolean) }),
   success: TruSphereVoiceAvailability,
   error: EnvironmentAuthorizationError,
+});
+
+/** Tandem's reply voice and whether Kokoro is installed, downloading or downloadable. */
+const WsDesktopTandemVoiceStateRpc = Rpc.make(WS_METHODS.desktopTandemVoiceState, {
+  payload: Schema.Struct({}),
+  success: TandemVoiceState,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Speaks a sample on the Tandem machine in the given or saved voice. */
+const WsDesktopTandemVoicePreviewRpc = Rpc.make(WS_METHODS.desktopTandemVoicePreview, {
+  payload: TandemVoicePreviewInput,
+  success: TandemVoicePreviewResult,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
 const WsDesktopTandemTasksUpdateRpc = Rpc.make(WS_METHODS.desktopTandemTasksUpdate, {
@@ -3605,6 +3626,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
   WsDesktopTandemVoiceAvailabilityRpc,
+  WsDesktopTandemVoiceStateRpc,
+  WsDesktopTandemVoicePreviewRpc,
   WsServerUpsertKeybindingRpc,
   WsServerRemoveKeybindingRpc,
   WsServerRunStorageCleanupRpc,
