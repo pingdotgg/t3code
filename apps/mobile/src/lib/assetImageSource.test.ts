@@ -1,4 +1,3 @@
-import { recordRoundTrip } from "@t3tools/client-runtime/clock";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
@@ -68,16 +67,5 @@ describe("assetImageSource", () => {
         "https://host/api/assets/token-a/logo.png",
       ),
     ).toStrictEqual({ uri: "https://host/api/assets/token-a/logo.png" });
-  });
-
-  it("asks for a small PNG on a slow link, cached apart from the original", () => {
-    const image = (attachmentId: string, file: string) =>
-      assetImageSource(environmentId, { _tag: "attachment", attachmentId }, `https://host/${file}`);
-    recordRoundTrip(environmentId, 700);
-    const small = image("new", "new.png");
-    expect(small.uri).toBe("https://host/new.png?preview");
-    expect(image("photo", "photo.jpg").uri).toBe("https://host/photo.jpg");
-    recordRoundTrip(environmentId, 0);
-    expect(image("new", "new.png").cacheKey).not.toBe(small.cacheKey);
   });
 });

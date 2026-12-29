@@ -961,7 +961,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const canPipelineDirectSocket = (prepared: PreparedConnection | null) =>
     supervisor.openingSession !== undefined &&
     prepared !== null &&
-    (prepared.target._tag !== "RelayConnectionTarget" || prepared.socketHeaders !== undefined) &&
+    prepared.target._tag !== "RelayConnectionTarget" &&
     descriptorShellIdentity(prepared.descriptor) !== null;
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
@@ -1015,7 +1015,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const answered = early.fiber.pollUnsafe();
     if (answered !== undefined) return answered;
     if (!resumable && identity !== null && sameShellIdentity(early.identity, identity)) {
-      const completed = yield* Fiber.await(early.fiber).pipe(Effect.timeoutOption("3 seconds"));
+      const completed = yield* Fiber.await(early.fiber).pipe(Effect.timeoutOption("30 millis"));
       if (Option.isSome(completed)) return completed.value;
     }
     // Returns after an answer that is being applied has finished, so the cursor below is read

@@ -1800,8 +1800,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
-        // A rejected opening session must not fall through to an HTTP snapshot either.
-        const config = Option.isSome(current.data)
+        const resumeDuringOpen =
+          Option.isSome(current.data) &&
+          Option.isNone(yield* SubscriptionRef.get(supervisor.session));
+        // A rejected opening session must not fall through to an HTTP snapshot.
+        const config = resumeDuringOpen
           ? undefined
           : yield* session.initialConfig.pipe(Effect.catch(() => Effect.never));
         yield* Ref.set(awaitingCompletion, true);

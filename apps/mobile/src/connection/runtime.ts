@@ -7,7 +7,6 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
-import { requireOptionalNativeModule } from "expo";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
@@ -18,10 +17,6 @@ import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
-
-const nativeControls = requireOptionalNativeModule<{
-  readonly warmWebSocketHost?: (httpBaseUrl: string) => void;
-}>("T3NativeControls");
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -65,8 +60,6 @@ const layerProvidedClientConnection = layerClientState.pipe(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
-      directWebSocketHeaders: Platform.OS === "android",
-      warmWebSocketHost: (httpBaseUrl) => nativeControls?.warmWebSocketHost?.(httpBaseUrl),
       // Halves idle pings.
       pingInterval: "10 seconds",
       // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
