@@ -69,7 +69,7 @@ const RepositoryRow = memo(function RepositoryRow(props: {
   const status = useEnvironmentQuery(
     vcsEnvironment.status({
       environmentId: props.environmentId,
-      input: { cwd: props.section.cwd, includeRemote: false },
+      input: { cwd: props.section.cwd, includeRemote: false, countUntrackedLines: true },
     }),
   );
   const summary = repositorySectionSummary(status.data);

@@ -126,6 +126,8 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
   includeRemote: Schema.optional(Schema.Boolean),
   /** Omit `workingTree.files` from stream payloads; summary counts and digest remain. */
   omitWorkingTreeFiles: Schema.optional(Schema.Boolean),
+  /** Include untracked files' lines in the working-tree totals, at the cost of an extra diff. */
+  countUntrackedLines: Schema.optional(Schema.Boolean),
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 

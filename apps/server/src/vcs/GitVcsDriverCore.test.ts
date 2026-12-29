@@ -7219,6 +7219,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("counts untracked lines in working tree totals only when asked", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "README.md", "# test\nextra\n");
+        yield* writeTextFile(cwd, "new.txt", "one\ntwo\nthree\n");
+
+        const unasked = yield* driver.statusDetailsLocal(cwd);
+        const asked = yield* driver.statusDetailsLocal(cwd, { countUntrackedLines: true });
+
+        assert.strictEqual(unasked.workingTree.insertions, 1);
+        assert.strictEqual(asked.workingTree.insertions, 4);
+        assert.strictEqual(asked.workingTree.deletions, 0);
+      }),
+    );
+
     it.effect("reads Changes totals with untracked files when requested", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

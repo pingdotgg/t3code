@@ -5914,9 +5914,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isDefaultBranch = isDefaultRefName(refName, defaultBranch);
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    const currentFailedTotals = options?.includeBranchChanges
-      ? untrackedTotalsFailures.get(totalsCwd)
-      : undefined;
+    const countUntrackedLines = options?.countUntrackedLines === true && untrackedRoots.length > 0;
+    const currentFailedTotals =
+      options?.includeBranchChanges || countUntrackedLines
+        ? untrackedTotalsFailures.get(totalsCwd)
+        : undefined;
     const untrackedTotalsBackingOff =
       currentFailedTotals !== undefined &&
       untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
@@ -5931,28 +5933,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS),
           );
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    // Without a branch the totals compare with HEAD, which is what the working tree shows.
+    const readTotals = (branch: string | null) =>
+      withPrivateLfs((env) =>
+        readBranchChangeTotals(totalsCwd, branch, {
+          untrackedRoots,
+          stagedDeletions,
+          untrackedRootsGeneration: rootsGeneration.generation,
+          headOid,
+          ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
+            ? { workingTreeTotals: { insertions, deletions } }
+            : {}),
+          ...(index ? { indexPath: index } : {}),
+          ...(env ? { env } : {}),
+          relaxStatCheck,
+          gitConfigArgs: totalsConfig,
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+    const [baseAheadCount, branchChanges, totalsWithUntracked] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
         options?.includeBranchChanges && !untrackedTotalsBackingOff
-          ? withPrivateLfs((env) =>
-              readBranchChangeTotals(totalsCwd, refName, {
-                untrackedRoots,
-                stagedDeletions,
-                untrackedRootsGeneration: rootsGeneration.generation,
-                headOid,
-                ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
-                  ? { workingTreeTotals: { insertions, deletions } }
-                  : {}),
-                ...(index ? { indexPath: index } : {}),
-                ...(env ? { env } : {}),
-                relaxStatCheck,
-                gitConfigArgs: totalsConfig,
-              }),
-            ).pipe(Effect.orElseSucceed(() => undefined))
+          ? readTotals(refName)
           : Effect.undefined,
+        countUntrackedLines && !untrackedTotalsBackingOff ? readTotals(null) : Effect.undefined,
       ],
       { concurrency: "unbounded" },
     );
@@ -5982,8 +5988,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       workingTree: {
         ...(repositoryPaths?.worktreeRoot ? { rootPath: repositoryPaths.worktreeRoot } : {}),
         files,
-        insertions,
-        deletions,
+        insertions: totalsWithUntracked?.insertions ?? insertions,
+        deletions: totalsWithUntracked?.deletions ?? deletions,
       },
       ...(branchChanges ? { branchChanges } : {}),
       hasUpstream: upstreamRef !== null,

@@ -212,7 +212,8 @@ interface CachedRemoteStatus extends CachedValue<VcsStatusRemoteResult | null> {
 }
 
 interface CachedLocalStatus extends CachedValue<VcsStatusLocalResult> {
-  readonly includesBranchChanges: boolean;
+  readonly includeBranchChanges: boolean;
+  readonly countUntrackedLines: boolean;
 }
 
 interface CachedVcsStatus {
@@ -527,7 +528,8 @@ export const make = Effect.gen(function* () {
     {
       readonly startedAt: number;
       readonly local: VcsStatusLocalResult;
-      readonly includesBranchChanges: boolean;
+      readonly includeBranchChanges: boolean;
+      readonly countUntrackedLines: boolean;
     }
   >();
 
@@ -574,47 +576,52 @@ export const make = Effect.gen(function* () {
   // Only full subscribers and direct reads show Changes totals. Command palette rows subscribe
   // without remote status and skip them, which halves the git processes a burst of rows spawns.
   const branchChangesDemand = new Map<string, number>();
-  const wantsBranchChanges = (cwd: string) => branchChangesDemand.has(cwd);
-  const acquireBranchChangesDemand = (cwd: string) =>
+  // Only subscribers that show a repository's totals ask for untracked lines.
+  const untrackedLinesDemand = new Map<string, number>();
+  const acquireDemand = (demand: Map<string, number>, cwd: string) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        branchChangesDemand.set(cwd, (branchChangesDemand.get(cwd) ?? 0) + 1);
+        demand.set(cwd, (demand.get(cwd) ?? 0) + 1);
       }),
       () =>
         Effect.sync(() => {
-          const count = (branchChangesDemand.get(cwd) ?? 1) - 1;
-          if (count > 0) branchChangesDemand.set(cwd, count);
-          else branchChangesDemand.delete(cwd);
+          const count = (demand.get(cwd) ?? 1) - 1;
+          if (count > 0) demand.set(cwd, count);
+          else demand.delete(cwd);
         }),
     );
+  const localDemand = (cwd: string) => ({
+    includeBranchChanges: branchChangesDemand.has(cwd),
+    countUntrackedLines: untrackedLinesDemand.has(cwd),
+  });
+  const coversDemand = (read: ReturnType<typeof localDemand>, cwd: string) =>
+    (read.includeBranchChanges || !branchChangesDemand.has(cwd)) &&
+    (read.countUntrackedLines || !untrackedLinesDemand.has(cwd));
 
   const readLocalStatus = Effect.fn("VcsStatusBroadcaster.readLocalStatus")(function* (
     cwd: string,
   ) {
-    const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
-    // A subscriber that shows totals arrived during the read and must not receive it without them.
-    if (!includeBranchChanges && wantsBranchChanges(cwd)) {
-      return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
-        includesBranchChanges: true,
-      };
-    }
-    return { local, includesBranchChanges: includeBranchChanges };
+    const demand = localDemand(cwd);
+    const local = yield* workflow.localStatus({ cwd }, demand);
+    if (coversDemand(demand, cwd)) return { local, ...demand };
+    // A subscriber that needs more arrived during the read and must not receive it without that.
+    const latest = localDemand(cwd);
+    return { local: yield* workflow.localStatus({ cwd }, latest), ...latest };
   });
 
   const updateCachedLocalStatus = Effect.fn("VcsStatusBroadcaster.updateCachedLocalStatus")(
     function* (
       cwd: string,
-      read: { readonly local: VcsStatusLocalResult; readonly includesBranchChanges: boolean },
+      read: { readonly local: VcsStatusLocalResult } & ReturnType<typeof localDemand>,
       observation: number,
       options?: { publish?: boolean },
     ) {
-      const { local, includesBranchChanges } = read;
+      const { local, includeBranchChanges, countUntrackedLines } = read;
       const nextLocal = {
         fingerprint: fingerprintStatusPart(local),
         value: local,
-        includesBranchChanges,
+        includeBranchChanges,
+        countUntrackedLines,
       };
       const [localChanged, remoteCleared] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
@@ -690,7 +697,7 @@ export const make = Effect.gen(function* () {
       };
       const cached = yield* getCachedStatus(cwd);
       if (cached?.local && !options?.reload) {
-        if (cached.local.includesBranchChanges || !wantsBranchChanges(cwd)) {
+        if (coversDemand(cached.local, cwd)) {
           if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch) {
             return cached.local.value;
           }
@@ -723,7 +730,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.getStatus",
   )(function* (input) {
     const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-    yield* acquireBranchChangesDemand(cwd);
+    yield* acquireDemand(branchChangesDemand, cwd);
     yield* getOrLoadLocalStatus(cwd);
     const cached = yield* getCachedStatus(cwd);
     if (cached?.local && cached.remote) {
@@ -753,7 +760,7 @@ export const make = Effect.gen(function* () {
           if (
             shared !== undefined &&
             shared.startedAt >= requestedAt &&
-            (shared.includesBranchChanges || !wantsBranchChanges(cwd))
+            coversDemand(shared, cwd)
           ) {
             return shared.local;
           }
@@ -1003,7 +1010,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.refreshStatus",
   )(function* (rawCwd, options) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
-    yield* acquireBranchChangesDemand(cwd);
+    yield* acquireDemand(branchChangesDemand, cwd);
     // Lets the client keep its cached branch list when refs and worktree paths match its last refresh.
     const withRefsDigest = (status: VcsStatusResult, refs: string | null) =>
       refs === null
@@ -1674,7 +1681,8 @@ export const make = Effect.gen(function* () {
               else detailedSubscribers.set(cwd, remaining);
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
-        if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
+        if (input.includeRemote !== false) yield* acquireDemand(branchChangesDemand, cwd);
+        if (input.countUntrackedLines) yield* acquireDemand(untrackedLinesDemand, cwd);
         const subscription = yield* subscribeForCwd(changesPubSubs, cwd);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
