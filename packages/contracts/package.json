@@ -99,6 +99,7 @@
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./tandemRoutines": "./src/tandemRoutines.ts",
     "./teamRelay": "./src/teamRelay.ts",
+    "./teamRelayTunnel": "./src/teamRelayTunnel.ts",
     "./teamRelayCapabilities": "./src/teamRelayCapabilities.ts",
     "./teamRelayChat": "./src/teamRelayChat.ts",
     "./teamRelayPeople": "./src/teamRelayPeople.ts",

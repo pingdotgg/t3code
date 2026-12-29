@@ -2076,6 +2076,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "team-relay-remote-access",
+    title: msg("Reach this computer from your phone"),
+    to: "/settings/ping",
+    searchTerms: [msg("mobile remote access tunnel team relay iphone android connect")],
+  },
+  {
     id: "messaging-presence",
     title: msg("Ping presence and read receipts"),
     to: "/settings/ping",

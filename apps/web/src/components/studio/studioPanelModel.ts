@@ -1,3 +1,4 @@
+import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import type { StudioApp, StudioAppId } from "@t3tools/contracts/studio";
 
 import type { StudioFrameStatus } from "./studioConnections";
@@ -14,7 +15,7 @@ export function studioFrameUrl(input: {
   readonly urlFlags?: ReadonlyArray<string> | undefined;
   readonly nonce: string;
 }): string {
-  const url = new URL(`${input.basePath}index.html`, input.httpBaseUrl);
+  const url = new URL(environmentEndpointUrl(input.httpBaseUrl, `${input.basePath}index.html`));
   url.search = [`hub=${encodeURIComponent(input.hubOrigin)}`, ...(input.urlFlags ?? [])].join("&");
   url.hash = `studio-nonce=${input.nonce}`;
   return url.toString();

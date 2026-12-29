@@ -8,9 +8,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -129,6 +131,8 @@ export class TeamRelay extends Context.Service<
       clientSessionId?: string,
     ) => Effect.Effect<void, TeamRelayError>;
     readonly rotateKey: Effect.Effect<TeamRelayStatus, TeamRelayError>;
+    /** Emits after this server's key is bound to a person or replaced. */
+    readonly accountChanges: Stream.Stream<void>;
     /** Starts binding this server's key through TruSphere's Google login; one use, 10 minutes. */
     readonly startTruSphereSignIn: (
       input: TeamRelayTruSphereSignInStart,
@@ -471,6 +475,7 @@ const make = Effect.gen(function* () {
   // Absent where Kev isn't wired (CLI, tests); sign-in then binds at the relay only.
   const kevBinding = yield* Effect.serviceOption(KevBinding.KevBinding);
   const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const accountChanges = yield* PubSub.unbounded<void>();
   /** NIP-11 pubkeys by relay URL; a relay's key doesn't change while it runs. */
   const relayPubkeys = new Map<string, string>();
   /** Started TruSphere sign-ins by state: the key and relay they bind, and when they lapse. */
@@ -860,6 +865,7 @@ const make = Effect.gen(function* () {
     const endpoint = googleSignInEndpoint(url);
     const { body, authorization } = signedBind(key, endpoint, idToken, now);
     yield* post(endpoint, authorization, body, "application/json");
+    yield* PubSub.publish(accountChanges, undefined);
     // The same token binds this key for Kev through TruSphere; that never fails the sign-in.
     if (Option.isSome(kevBinding)) yield* kevBinding.value.bind(idToken);
     // Signing in is a click, so relay trust tries now if that bind left no usable binding.
@@ -1305,6 +1311,7 @@ const make = Effect.gen(function* () {
         reason: "failed",
         detail: "The old key was not removed in time. Try again.",
       });
+    yield* PubSub.publish(accountChanges, undefined);
     return yield* status;
   }).pipe(Effect.withSpan("TeamRelay.rotateKey"));
 
@@ -1449,6 +1456,7 @@ const make = Effect.gen(function* () {
     bots,
     admin,
     rotateKey,
+    accountChanges: Stream.fromPubSub(accountChanges),
     startTruSphereSignIn,
     completeTruSphereSignIn,
     cancelTruSphereSignIn,

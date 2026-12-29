@@ -157,6 +157,7 @@
     "tandemRoutinesEnabled": { "value": true, "locked": true },
     "tandemTaskLedgerEnabled": { "value": true, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
+    "teamRelayRemoteAccess": { "value": true, "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },
     "teamRelayUrl": { "value": "", "locked": true },
     "textGenerationModelSelection": {

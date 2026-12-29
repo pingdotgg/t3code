@@ -114,6 +114,11 @@ import {
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import { TEAM_RELAY_TRUSPHERE_RETURN_PATH } from "./teamRelay.ts";
 import {
+  TEAM_RELAY_CONNECT_PATH,
+  TeamRelayConnectRequest,
+  TeamRelayConnectResponse,
+} from "./teamRelayTunnel.ts";
+import {
   PullRequestDiffInput,
   PullRequestDiffResult,
   PullRequestOperationError,
@@ -1193,11 +1198,19 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
   }),
 ) {}
 
-// TruSphere's page posts the ID token here from the browser, carrying no credential of ours; the
-// one-use state of a sign-in this server started is the proof. Read raw to cap the form.
-class EnvironmentTeamRelayHttpApi extends HttpApiGroup.make("teamRelay").add(
-  HttpApiEndpoint.post("truSphereReturn", TEAM_RELAY_TRUSPHERE_RETURN_PATH),
-) {}
+class EnvironmentTeamRelayHttpApi extends HttpApiGroup.make("teamRelay")
+  // TruSphere's page posts the ID token here from the browser, carrying no credential of ours; the
+  // one-use state of a sign-in this server started is the proof. Read raw to cap the form.
+  .add(HttpApiEndpoint.post("truSphereReturn", TEAM_RELAY_TRUSPHERE_RETURN_PATH))
+  // The phone's NIP-98 signature is the credential, and it covers the exact body bytes.
+  .add(
+    HttpApiEndpoint.post("connect", TEAM_RELAY_CONNECT_PATH, {
+      headers: OptionalBearerHeaders,
+      payload: TeamRelayConnectRequest,
+      success: TeamRelayConnectResponse,
+      error: EnvironmentHttpCloudErrors,
+    }),
+  ) {}
 
 // Path tokens and optional body signatures authenticate webhooks; read raw bytes to verify signatures.
 const WebhookParams = Schema.Struct({

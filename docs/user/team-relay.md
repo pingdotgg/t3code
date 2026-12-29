@@ -10,6 +10,14 @@ Builds that are not set up for an organization ask for the relay's `wss://` addr
 
 Once the key is bound, the page shows who you are signed in as and your role. The key stays on the server; clients never see the private half. **Replace key** makes a new one, which has to be bound again.
 
+## Reach this computer from your phone
+
+Sign in to The Hub on your phone with your work account, and every computer you're signed in to Ping on appears there, with no pairing code or address. Only your own phones can connect. Traffic goes through your organization's relay.
+
+If **Require approval for new devices** is on for this computer, a new phone waits for your approval. Phones that connected are in **Settings → Sharing & access**, where you can remove them.
+
+To keep a computer off your phone, turn off **Reach this computer from your phone** in **Settings → Ping** on it.
+
 ## Chat
 
 Once the server is connected, **Ping** appears in the sidebar and in the command palette (**Sidebar: Show Ping**). You can also bind a key to it under **Settings → Keybindings**.

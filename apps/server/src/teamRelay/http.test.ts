@@ -11,6 +11,7 @@ import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 
 import * as TeamRelay from "./TeamRelay.ts";
+import * as TeamRelayConnect from "./TeamRelayConnect.ts";
 import * as TeamRelayHttp from "./http.ts";
 
 class TeamRelayTestApi extends HttpApi.make("environment").add(
@@ -32,6 +33,7 @@ const handlerFor = (
           truSphereSignInKind: () => Effect.succeed(kind),
         }),
       ),
+      Layer.provide(Layer.mock(TeamRelayConnect.TeamRelayConnect)({})),
       Layer.provide(
         HttpPlatform.layer.pipe(
           Layer.provideMerge(NodeServices.layer),

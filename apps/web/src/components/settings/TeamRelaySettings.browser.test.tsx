@@ -112,6 +112,7 @@ vi.mock("./useScopedSettings", async (importOriginal) => {
       teamRelayUrl: useSyncExternalStore(subscribe, () => state.url),
       teamRelayGoogleClientId: state.googleClientId,
       teamRelayTruSphereUrl: state.truSphereUrl,
+      teamRelayRemoteAccess: true,
     }),
     useUpdateScopedSettings: () => state.update,
   };

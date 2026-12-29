@@ -12,3 +12,18 @@ export const requestUrl = (request: HttpServerRequest.HttpServerRequest): Option
       ? request.modify({ protocol: "https" })
       : request,
   );
+
+/**
+ * `requestUrl` as a client behind the Team Relay tunnel signed it. The tunnel serves this server
+ * under a path the listener never sees; it goes back on for signature checks only.
+ */
+export const signedRequestUrl = (
+  request: HttpServerRequest.HttpServerRequest,
+): Option.Option<URL> =>
+  Option.map(requestUrl(request), (url) => {
+    const prefix = request.headers["x-forwarded-prefix"]?.replace(/\/+$/, "");
+    if (!prefix) return url;
+    const signed = new URL(url);
+    signed.pathname = `${prefix}${url.pathname}`;
+    return signed;
+  });

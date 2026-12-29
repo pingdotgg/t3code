@@ -175,11 +175,40 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
       </SettingsSection>
       {current?.state === "connected" ? (
         <>
+          <RemoteAccessSection />
           <PresenceSection />
           <CommsLinkSection />
         </>
       ) : null}
     </>
+  );
+}
+
+function RemoteAccessSection() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsSection title={gt`Phone access`}>
+      <SettingsRow
+        serverScoped
+        {...setting("team-relay-remote-access")}
+        title={gt`Reach this computer from your phone`}
+        settingKeys={["teamRelayRemoteAccess"]}
+        description={gt`Sign in to The Hub on your phone with your work account, and this computer appears there. Only your own phones can connect.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["teamRelayRemoteAccess"]}
+            checked={settings.teamRelayRemoteAccess}
+            onCheckedChange={(checked) =>
+              updateSettings({ teamRelayRemoteAccess: Boolean(checked) })
+            }
+            aria-label={gt`Reach this computer from your phone`}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }
 

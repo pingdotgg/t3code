@@ -148,6 +148,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Studio (embedded Craft apps)               | [21_studio.md](docs/internals/21_studio.md)                                                                                                                                                       |
 | Design pattern catalog (agent tools)       | [23_design-catalog.md](docs/internals/23_design-catalog.md)                                                                                                                                       |
 | OpenUI answers (generative UI in chat)     | [22_openui.md](docs/internals/22_openui.md)                                                                                                                                                       |
+| Mobile account & Team Relay tunnel         | [23_mobile-account.md](docs/internals/23_mobile-account.md)                                                                                                                                       |
 
 ## Taste
 

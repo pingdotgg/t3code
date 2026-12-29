@@ -1896,6 +1896,8 @@ export const ServerSettings = Schema.Struct({
   teamRelayTruSphereUrl: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(BUILT_IN_TEAM_RELAY_TRUSPHERE_URL)),
   ),
+  /** Keep a tunnel to the Team Relay open, so this person's phone can reach this server. */
+  teamRelayRemoteAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Send read receipts, and see others'; off is reciprocal (docs/operations/messaging-presence-and-receipts.md). */
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
@@ -2709,6 +2711,7 @@ export const ServerSettingsPatch = Schema.Struct({
   kevApiKey: Schema.optionalKey(SettingsSecretValue),
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
+  teamRelayRemoteAccess: Schema.optionalKey(Schema.Boolean),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturbFromStatus: Schema.optionalKey(
