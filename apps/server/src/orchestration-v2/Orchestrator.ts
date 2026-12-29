@@ -6837,7 +6837,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {
                     ...command.limitRecovery,
                     autoResume:
-                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
+                      command.limitRecovery.autoResume ??
+                      previousRecovery?.autoResume ??
+                      explicitResume,
                     explicitResume,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,

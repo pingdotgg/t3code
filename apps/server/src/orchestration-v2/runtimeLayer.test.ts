@@ -6580,6 +6580,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "parent-archived",
     "parent-reopened",
     "parent-settled-explicit-resume",
+    "parent-settled-explicit-resume-snoozed",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6679,7 +6680,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
         if (scenario === "auto-settle-disabled") return;
       }
-      const explicitResume = scenario === "parent-settled-explicit-resume";
+      const explicitResume = scenario.startsWith("parent-settled-explicit-resume");
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const nextRecovery = Effect.gen(function* () {
         const at = yield* DateTime.now;
@@ -6723,6 +6724,19 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
+      if (scenario === "parent-settled-explicit-resume-snoozed") {
+        // A snooze can commit before the automatic arm does; it is not an opt-out.
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:snooze:${scenario}`),
+          threadId,
+          limitRecovery: {
+            runId: arm.limitRecovery.runId,
+            resetAt: arm.limitRecovery.resetAt,
+            snooze: true,
+          },
+        });
+      }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
       if (changeParent && !explicitResume) {
         if (scenario === "parent-archived") {
