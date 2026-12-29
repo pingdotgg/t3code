@@ -2075,6 +2075,7 @@ export interface AcpPromptSteerBoundary {
 
 interface PendingPromptSteer {
   readonly messageId: MessageId;
+  readonly requeuedIfUnread: boolean;
   /** Completes once any attempt of this steer has been dispatched onto the wire. */
   readonly dispatched: Deferred.Deferred<void, never>;
   /** Dispatch signal for the current attempt; cleared when an attempt errors. */
@@ -4732,10 +4733,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            if (settledStatus === "completed" && inFlight) {
-              if (steer.pendingEmitted) {
-                yield* emitSteerStatus(context, steer.messageId, "completed");
-              }
+            // A prompt can end on the previous reply without the model reading a launch notice.
+            if (settledStatus === "completed" && inFlight && !steer.requeuedIfUnread) {
+              yield* emitSteerStatus(context, steer.messageId, "completed");
               continue;
             }
             // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration
@@ -13358,16 +13358,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       // Close and mark the finished prior reply before the steer prompt launches
                       // so an immediate steer chunk cannot merge into the previous segment.
                       yield* finalizePreSteerReply(context, existingReply);
-                    } else if (decision === "defer") {
-                      pendingSteer = {
-                        messageId: turnInput.message.messageId,
-                        dispatched,
-                        attemptDispatched: null,
-                        pendingEmitted: false,
-                        released: false,
-                      };
-                      context.pendingPromptSteers.push(pendingSteer);
                     }
+                    // Between replies the next model step can acknowledge the steer immediately.
+                    if (context.pendingPromptSteers.length === 0) {
+                      context.completedPreSteerStep = decision === "defer" ? null : { reply: null };
+                    }
+                    pendingSteer = {
+                      messageId: turnInput.message.messageId,
+                      requeuedIfUnread: turnInput.requeuedIfUnread === true,
+                      dispatched,
+                      attemptDispatched: null,
+                      pendingEmitted: false,
+                      released: false,
+                    };
+                    context.pendingPromptSteers.push(pendingSteer);
                   }
                   if (previousPromptSettled) {
                     context.promptWireSettled = yield* Deferred.make<void, never>();
@@ -13476,27 +13480,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         superseded,
                       ).pipe(
                         Effect.tapError(() =>
-                          trackSteer && context.steerBoundary !== undefined && superseded()
+                          trackedSteer !== undefined && superseded()
                             ? runRuntimeCallbackAtGeneration(
                                 generation,
                                 Effect.gen(function* () {
                                   if (context.finalized) return;
-                                  if (trackedSteer !== undefined) {
-                                    const idx = context.pendingPromptSteers.indexOf(trackedSteer);
-                                    if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
-                                    if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                                      if (trackedSteer.released) {
-                                        trackedSteer.released = false;
-                                        trackedSteer.pendingEmitted = false;
-                                      }
-                                      yield* emitPendingSteer(context, trackedSteer);
+                                  const idx = context.pendingPromptSteers.indexOf(trackedSteer);
+                                  if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                                  if (yield* Deferred.isDone(trackedSteer.dispatched)) {
+                                    if (trackedSteer.released) {
+                                      trackedSteer.released = false;
+                                      trackedSteer.pendingEmitted = false;
                                     }
-                                  } else if (yield* Deferred.isDone(dispatched)) {
-                                    yield* emitSteerStatus(
-                                      context,
-                                      turnInput.message.messageId,
-                                      "pending",
-                                    );
+                                    yield* emitPendingSteer(context, trackedSteer);
                                   }
                                 }),
                               )
@@ -13863,6 +13859,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               }
             : {}),
+          reportsSteerAcceptance: steersWithPrompt && flavor.promptSteerBoundary !== undefined,
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);

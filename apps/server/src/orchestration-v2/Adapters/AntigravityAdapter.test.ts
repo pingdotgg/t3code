@@ -2495,7 +2495,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.include(finals, secondSteerAnswer);
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-          [],
+          [
+            [secondSteerId, "pending", false],
+            [secondSteerId, "completed", true],
+          ],
         );
       }).pipe(Effect.provide(layerSession)),
     );
@@ -2553,6 +2556,33 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect("[#68393] reports a launch notice read during a running turn", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const turn = yield* agy.thread.startTurn("Coordinate the work");
+        yield* agy.send(u.msg("Waiting on the child."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        assert.isTrue(agy.harness.session.reportsSteerAcceptance);
+        const messageId = MessageId.make("launch-completed");
+        yield* turn.steer("The thread you launched ended.", { messageId, requeuedIfUnread: true });
+        yield* agy.send(u.thought("Checking its result."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "reasoning",
+        );
+        assert.deepEqual(steerEvents(agy.harness.events()), [
+          [messageId, "pending", false],
+          [messageId, "completed", true],
+        ]);
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
@@ -2592,13 +2622,19 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     );
 
     it.effect.each([
-      { label: "settles an absorbed steer in place", stop: false },
+      { label: "settles an absorbed steer in place", stop: false, notice: false },
+      {
+        label: "keeps a launch notice pending without a new model step",
+        stop: false,
+        notice: true,
+      },
       {
         label:
           "leaves a deferred steer pending on Stop so orchestration reports delivery unconfirmed",
         stop: true,
+        notice: false,
       },
-    ])("$label", ({ stop }) =>
+    ])("$label", ({ stop, notice }) =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness(stop ? undefined : () => Effect.succeed(false));
         const steerId = MessageId.make(`message-antigravity-${stop ? "stop" : "settle"}-steer`);
@@ -2610,6 +2646,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         yield* turn.steer(stop ? "Stop before reading this" : "Keep it brief", {
           messageId: steerId,
+          requeuedIfUnread: notice,
         });
         if (stop) {
           const stopFiber = yield* turn
@@ -2625,7 +2662,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* turn.awaitTerminal();
         assert.deepEqual(
           steerEvents(agy.harness.events()),
-          stop
+          stop || notice
             ? [[steerId, "pending", false]]
             : [
                 [steerId, "pending", false],
