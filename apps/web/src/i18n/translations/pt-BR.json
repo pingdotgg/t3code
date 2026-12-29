@@ -7765,7 +7765,7 @@
   "739c6af9b23c2762": "Não foi possível desativar o merge automático",
   "4567f447ab644255": "O host recusou. Verifique se você tem acesso de gravação e se o branch base não divergiu de um jeito que o host não consegue mesclar.",
   "5aeab156de5a401f": "O host recusou. Verifique se o merge automático está ativado neste repositório e se você tem acesso de gravação.",
-  "7d63b633f9abbc41": [["total", "plural", { "one": [["closed"], " de ", ["total"], " pull request fechado"], "other": [["closed"], " de ", ["total"], " pull requests fechados"] }]],
+  "7d63b633f9abbc41": [["total", "plural", { "one": [["closed"], " de ", ["total"], " pull request fechado"], "other": [["closed"], " de ", ["total"], " pull requests ", ["closed", "plural", { "=1": "fechado", "other": "fechados" }]] }]],
   "57ea90f3b2eb4784": [["closed", "plural", { "one": [["closed"], " pull request fechado"], "other": [["closed"], " pull requests fechados"] }]],
   "095a31bac63ac346": "Não foi possível atualizar o pull request da thread",
   "9ac86d9a92dfda2c": "atual",
