@@ -1444,7 +1444,10 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  /** OpenCode script job to the managed server process that started it; it ends with that process. */
+  /**
+   * OpenCode script job to the managed server process that started it, or `stopped`. Such a
+   * script is over once that process is gone, however long OpenCode lists it as running.
+   */
   openCodeScriptProcesses: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** Digests of the T3 instructions already in this native conversation's history. */
   deliveredInstructions: Schema.optional(

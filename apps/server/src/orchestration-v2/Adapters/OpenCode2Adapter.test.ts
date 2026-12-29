@@ -2868,6 +2868,125 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["seen live", "first seen in history"] as const)(
+    "keeps a script with the server that started it when its turn outlives that server (%s)",
+    (seen) =>
+      Effect.gen(function* () {
+        const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+        const inventory = [
+          ...req("rpc.call", "<any>", { output: null }),
+          ...reqData("job.list", { kind: "shell" }, []),
+        ];
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...openRequests(),
+            ...activeSeq(),
+            ...inventory,
+            ...reqData("job.list", query, []),
+            ...instructionsPut(SESSION),
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...(seen === "seen live"
+              ? toolOk("call_gap", "execute", { code: "work()" }, [{ type: "text", text: "On" }], {
+                  jobID: "cm_orphan",
+                })
+              : []),
+            // History replays the call on the replacement, which did not start the script.
+            ...reconnected(
+              {},
+              "succeeded",
+              {
+                content: [
+                  {
+                    type: "tool",
+                    id: "call_gap",
+                    name: "execute",
+                    executed: true,
+                    state: {
+                      status: "completed",
+                      input: { code: "work()" },
+                      content: [{ type: "text", text: "On" }],
+                      metadata: { jobID: "cm_orphan" },
+                    },
+                    time: { created: 2, ran: 2, completed: 2 },
+                  },
+                ],
+              },
+              [],
+              inventory,
+            ),
+          ],
+          { version: "2.3.1" },
+        );
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        const providerThread = thread.currentProviderThread();
+        assert.deepEqual(providerThread.pendingBackgroundTasks ?? [], []);
+        assert.deepEqual(providerThread.nativeMetadata?.openCodeScriptProcesses, {
+          cm_orphan: "replay-0",
+        });
+      }),
+  );
+
+  it.effect("keeps a stopped script out of later loads for as long as OpenCode lists it", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const job = { id: "cm_old", kind: "codemode", sessionID: SESSION, status: "running" };
+      const inventory = [
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...activeSeq(),
+          ...inventory,
+          ...reqData("job.list", query, [job]),
+          // OpenCode accepts the request for a script this server does not run, and changes nothing.
+          ...req("job.cancel", { id: job.id }),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...activeSeq(),
+          ...inventory,
+          ...reqData("job.list", query, [job]),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...activeSeq(),
+          ...inventory,
+          ...reqData("job.list", query, []),
+        ],
+        { version: "2.3.1" },
+      );
+      const { session } = harness;
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      const loaded = thread.currentProviderThread();
+      assert.deepEqual(
+        loaded.pendingBackgroundTasks?.map((task) => task.taskId),
+        [job.id],
+      );
+      yield* session.stopTask!({ providerThread: loaded, taskId: job.id });
+      const { providerThread: stopped } = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      yield* session.unloadThread!({ providerThread: stopped });
+      const reloaded = yield* session.resumeThread({ providerThread: stopped });
+      assert.deepEqual(reloaded.pendingBackgroundTasks ?? [], []);
+      assert.deepEqual(reloaded.nativeMetadata?.openCodeScriptProcesses, { cm_old: "stopped" });
+      yield* session.unloadThread!({ providerThread: reloaded });
+      const cleared = yield* session.resumeThread({ providerThread: reloaded });
+      assert.isUndefined(cleared.nativeMetadata?.openCodeScriptProcesses);
+    }),
+  );
+
   it.effect("skips a script of an earlier server on load and notices a listed one ending", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };

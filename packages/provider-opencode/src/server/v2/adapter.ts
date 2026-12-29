@@ -801,6 +801,8 @@ const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
 const SCRIPT_WATCH_INTERVAL = "30 seconds";
+/** Stands in for the starting process of a script the user stopped. */
+const STOPPED_SCRIPT = "stopped";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
 // Other failures may still have admitted the prompt.
@@ -1682,6 +1684,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly nativeTaskId?: string;
         readonly metadata: unknown;
         readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }>;
+        /** Read back after a reconnect, so the server in use may not be the one that ran it. */
+        readonly fromHistory?: boolean;
       },
     ) {
       const tool = turn.tools.get(id);
@@ -1708,11 +1712,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           id !== undefined &&
           ![...state.reports.values()].some((entry) => entry.childId === id)
         ) {
-          state.scriptJobs.add(id);
-          if (connection.processId !== undefined) {
-            setScriptProcesses(state, { ...scriptProcessesOf(state), [id]: connection.processId });
+          const starter = result?.fromHistory === true ? historyProcessId : connection.processId;
+          const recorded = id in scriptProcessesOf(state);
+          if (!recorded && starter !== undefined) {
+            setScriptProcesses(state, { ...scriptProcessesOf(state), [id]: starter });
           }
-          yield* syncRosterAncestors(state);
+          if (!scriptDied(state, id)) {
+            state.scriptJobs.add(id);
+            yield* syncRosterAncestors(state);
+          } else if (!recorded) {
+            // Stored now: the roster does not change, and the next load must not trust the list.
+            yield* emitProviderThread(state);
+          }
         }
       }
       if (tool.name === "experimental_image_generate" && status === "completed") {
@@ -2292,7 +2303,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     };
 
-    /** A script ends with the managed server that started it, whatever OpenCode still lists. */
+    /** While reconnecting, the process the stream was lost on: history read back ran there. */
+    let historyProcessId: string | undefined;
+
+    /** A stopped script, and one whose managed server is gone, is over whatever OpenCode lists. */
     const scriptDied = (state: ThreadState, id: string) => {
       const process = scriptProcessesOf(state)[id];
       return process !== undefined && process !== connection.processId;
@@ -2496,7 +2510,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       if (!state.scriptJobs.has(id)) return;
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      const started = connection.processId;
+      const cancelled = started !== undefined && scriptProcessesOf(state)[id] === started;
       forgetScript(state, id);
+      // Only the server that started a script can end it; elsewhere OpenCode accepts the request
+      // and keeps listing the script, so the next list would bring it back.
+      if (!cancelled && compareSemverVersions(connection.version, "2.3.1") >= 0) {
+        setScriptProcesses(state, { ...scriptProcessesOf(state), [id]: STOPPED_SCRIPT });
+      }
       state.pendingScriptDiscovery?.add(id);
       state.stoppedChildren.add(id);
       yield* syncRosterAncestors(state);
@@ -4978,6 +4999,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     content.type === "file" ? [content] : [],
                   ),
                   metadata: part.state.metadata,
+                  fromHistory: true,
                 });
                 if (
                   ![...state.imageJobs.values()].some(
@@ -5287,6 +5309,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.as(true),
           Effect.raceFirst(Effect.succeed(false)),
         ));
+      // A retried reconnect still reads the history of the process the stream was lost on.
+      historyProcessId ??= connection.processId;
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -5331,6 +5355,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* next.processExit === undefined
         ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
         : whileAlive(next.processExit, reconcile(serverExited));
+      historyProcessId = undefined;
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
