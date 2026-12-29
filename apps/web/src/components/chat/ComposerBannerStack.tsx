@@ -196,12 +196,9 @@ function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
   if (!isElementOfAnyWindow(target)) return false;
   const column = banner.closest("[data-chat-column]");
   if (!column || column.querySelector("[data-thread-find-bar]")) return false;
-  if (
-    target === doc.body
-      ? column.closest("[data-side-chat-pane]")
-      : target.closest("[data-chat-column]") !== column
-  )
-    return false;
+  // Stop's scope: the main chat also answers keys from the sidebar and panel controls.
+  const pane = column.closest("[data-side-chat-pane]");
+  if (target.closest("[data-side-chat-pane]") !== pane) return false;
   return !isEditableFocused(target) || target.closest('[data-testid="composer-editor"]') !== null;
 }
 
