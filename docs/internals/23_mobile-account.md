@@ -106,8 +106,9 @@ the phone's DPoP key, follows `requireConnectDeviceApproval`, and shows up in th
 list, where it can be revoked.
 
 The server remembers which key opened which phone's access and asks the relay about it again every
-few minutes. A key the relay disowns, another account or relay, or turning phone access off ends
-those sessions. A session the same phone got from a pairing link is a separate grant and stays.
+few minutes. A key the relay disowns, the relay turning away the server's own key, another account or
+relay, or turning phone access off ends those sessions. A session the same phone got from a pairing
+link is a separate grant and stays.
 
 Whoever chooses the relay, the TruSphere address or the account chooses whose phones get in. Those
 settings, the sign-in calls, key rotation and adding a key therefore need `access:write`, not
