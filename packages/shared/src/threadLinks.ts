@@ -28,7 +28,7 @@ const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${H
 const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
 // A redirect target belongs to the surrounding URL. Do not shorten an unrecognized URL
 // to a thread ID just because its first characters match one.
-const BARE_START = /(?<![A-Za-z0-9%/?#=&@+<\\-])(?<!\S\()/y;
+const BARE_START = /(?<![A-Za-z0-9%/?#=&@+<\\-])(?<![\]/?#=&\\]\()/y;
 const BARE_END = String.raw`(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$(\\-]|&(?![A-Za-z]+;)))`;
 // Custom IDs can contain colons and thread IDs can span path segments. Keep sentence punctuation out.
 const CUSTOM_SEGMENT = "[A-Za-z0-9_%-]+(?:[.:]+[A-Za-z0-9_%-]+)*";

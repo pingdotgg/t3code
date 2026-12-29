@@ -105,6 +105,7 @@ describe("thread links", () => {
       ref("env-1", "thread:a/b.2"),
       ref("local", "task:1"),
     ]);
+    expect(replaceThreadLinks(`See(${uri})`, () => "linked")).toBe("See(linked)");
     const examples = [
       "`" + uri + "`",
       `[${uri}](https://example.org)`,
@@ -115,6 +116,7 @@ describe("thread links", () => {
       `<!-- ${uri} -->`,
       `https://example.org/?next=${uri}`,
       `https://example.org/?next=(${uri})`,
+      `https://example.org/redirect(${uri})`,
       `${uri}?next=other`,
       "t3-thread://v2/missing",
       "t3-thread://v2//invalid",
