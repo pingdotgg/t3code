@@ -1586,10 +1586,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
  }
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..37929c1078a73e2e46f08cfaf5f8ab77d2bf1802
+index 0000000000000000000000000000000000000000..6a08f2363db90d72240a1a1bac29581a9f3e5975
 --- /dev/null
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,175 @@
 +internal import UIKit
 +
 +/// Stacks rows vertically at the heights the list last measured, or its estimate for new rows.
@@ -1757,9 +1757,10 @@ index 0000000000000000000000000000000000000000..37929c1078a73e2e46f08cfaf5f8ab77
 +    heights[row] = height
 +    updateStarts(from: row)
 +    context.contentSizeAdjustment = CGSize(width: 0, height: delta)
-+    // Moving the offset here, unlike setting it, does not fight a fling's deceleration.
++    // Moving the offset here, unlike setting it, does not fight a fling's deceleration. A list at its end
++    // follows any row: left behind mid-scroll, it would read as the user having scrolled away.
 +    let rest = -list.adjustedContentInset.top
-+    if keepsPlace, list.contentOffset.y > rest + 1, !list.isPinnedToEnd, list.isAboveHeldRow(indexPath) {
++    if keepsPlace, list.contentOffset.y > rest + 1, list.isPinnedToEnd || list.isAboveHeldRow(indexPath) {
 +      context.contentOffsetAdjustment = CGPoint(x: 0, y: max(rest - list.contentOffset.y, delta))
 +    }
 +  }
