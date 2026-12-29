@@ -1051,8 +1051,7 @@ export const make = Effect.gen(function* () {
         returnToDisplayAfterRestore(popout, readPopoutState);
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      installWindowInputHandlers(popout);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
@@ -1074,13 +1073,13 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
-    const altMenuTap =
+    const createAltMenuTap = (targetWindow: Electron.BrowserWindow) =>
       environment.platform === "darwin"
         ? undefined
         : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
+            if (targetWindow.isDestroyed()) return;
             Electron.Menu.getApplicationMenu()?.popup({
-              window,
+              window: targetWindow,
               x: 0,
               y:
                 environment.platform === "win32"
@@ -1088,18 +1087,19 @@ export const make = Effect.gen(function* () {
                   : WORKSPACE_TOPBAR_HEIGHT,
             });
           });
-    if (altMenuTap) {
-      window.on("blur", altMenuTap.reset);
-    }
     // A focused Browser page receives the keys instead of the app page.
-    window.webContents.on("did-attach-webview", (_event, contents) => {
+    const attachWebviewInputHandlers = (
+      targetWindow: Electron.BrowserWindow,
+      altMenuTap: ReturnType<typeof makeAltMenuTap> | undefined,
+      contents: Electron.WebContents,
+    ) => {
       contents.on("before-input-event", (inputEvent, input) => {
         // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-        if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+        if (targetWindow.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
           return;
         }
         quitShortcutHandler(inputEvent, input);
-        if (window.isDestroyed()) return;
+        if (targetWindow.isDestroyed()) return;
         altMenuTap?.onKey(input);
       });
       if (altMenuTap) {
@@ -1107,11 +1107,17 @@ export const make = Effect.gen(function* () {
           if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
         });
       }
-    });
-    window.webContents.on("before-input-event", (event, input) => {
+    };
+    const handleWindowBeforeInput = (
+      targetWindow: Electron.BrowserWindow,
+      altMenuTap: ReturnType<typeof makeAltMenuTap> | undefined,
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
       quitShortcutHandler(event, input);
-      if (window.isDestroyed()) return;
+      if (targetWindow.isDestroyed()) return;
       altMenuTap?.onKey(input);
+      if (targetWindow.isDestroyed()) return;
       // The advertised exit key takes priority over a custom binding while fullscreen.
       if (
         environment.platform !== "darwin" &&
@@ -1121,13 +1127,13 @@ export const make = Effect.gen(function* () {
         !input.meta &&
         !input.shift &&
         !input.alt &&
-        (input.isAutoRepeat || window.isFullScreen())
+        (input.isAutoRepeat || targetWindow.isFullScreen())
       ) {
         event.preventDefault();
-        if (!input.isAutoRepeat) window.setFullScreen(false);
+        if (!input.isAutoRepeat) targetWindow.setFullScreen(false);
       }
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
+      targetWindow.webContents.setIgnoreMenuShortcuts(
         (environment.platform === "darwin" ? input.meta : input.control) &&
           !input.alt &&
           !input.shift &&
@@ -1139,16 +1145,37 @@ export const make = Effect.gen(function* () {
       if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
         event.preventDefault();
       }
-    });
-    window.webContents.on("input-event", (_event, input) => {
-      if (window.isDestroyed()) return;
+    };
+    const handleWindowInputEvent = (
+      targetWindow: Electron.BrowserWindow,
+      altMenuTap: ReturnType<typeof makeAltMenuTap> | undefined,
+      input: Electron.InputEvent,
+    ) => {
+      if (targetWindow.isDestroyed()) return;
       if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
+      if (window.isDestroyed()) return;
       if (input.type === "gestureScrollBegin") {
         window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
       } else if (input.type === "gestureScrollEnd") {
         window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
       }
-    });
+    };
+    const installWindowInputHandlers = (targetWindow: Electron.BrowserWindow): void => {
+      const altMenuTap = createAltMenuTap(targetWindow);
+      if (altMenuTap) {
+        targetWindow.on("blur", altMenuTap.reset);
+      }
+      targetWindow.webContents.on("did-attach-webview", (_event, contents) => {
+        attachWebviewInputHandlers(targetWindow, altMenuTap, contents);
+      });
+      targetWindow.webContents.on("before-input-event", (event, input) => {
+        handleWindowBeforeInput(targetWindow, altMenuTap, event, input);
+      });
+      targetWindow.webContents.on("input-event", (_event, input) => {
+        handleWindowInputEvent(targetWindow, altMenuTap, input);
+      });
+    };
+    installWindowInputHandlers(window);
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
     window.webContents.on("zoom-changed", (_event, direction) => {
       if (window.isDestroyed()) return;
