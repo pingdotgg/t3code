@@ -103,30 +103,45 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
   {
     readonly linux: DesktopEarlyElectronStartup.EarlyLinuxElectronOptions | null;
     readonly linuxPasswordStoreCommandLine: string | null;
+    /** Call before a launch that lost the single-instance lock exits, which it does before ready. */
+    readonly completeForwardedLaunch: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopPreReadyPlatform/DesktopPreReadyElectronOptions") {}
 
-// Electron leaves X11 launches busy until timeout. GDK retains the startup ID even
-// when Chromium has removed it from the environment before JavaScript starts.
-function finishX11UrlLaunch(scheme: string): void {
-  if (!process.env.DISPLAY) return;
-  if (!process.argv.some((arg) => arg.toLowerCase().startsWith(`${scheme}://`))) return;
-  Electron.app.once("ready", () => {
-    try {
-      // Use Electron's loaded GTK version. The forwarding process can quit immediately after ready.
-      const koffi: typeof import("koffi") = require("koffi");
-      const gdk = koffi.load(null);
-      const display = gdk.func("void *gdk_display_get_default()")();
-      if (!display) return;
-      // XWayland sessions can export both display variables. Only complete X11 sequences.
-      const x11 = gdk.func("uintptr_t gdk_x11_display_get_type()")();
-      if (!gdk.func("int g_type_check_instance_is_a(void *, uintptr_t)")(display, x11)) return;
-      gdk.func("void gdk_display_notify_startup_complete(void *, const char *)")(display, null);
-      gdk.func("void gdk_display_flush(void *)")(display);
-    } catch {
-      // Some Electron builds do not expose GDK symbols.
-    }
-  });
+function isX11UrlLaunch(scheme: string): boolean {
+  // Electron resolves this switch before JavaScript runs, also when both display variables are set.
+  return (
+    Electron.app.commandLine.getSwitchValue("ozone-platform") === "x11" &&
+    process.argv.some((arg) => arg.toLowerCase().startsWith(`${scheme}://`))
+  );
+}
+
+// Electron leaves X11 launches busy until timeout. GDK took the startup ID out of the environment
+// when it loaded, so only a GDK display can complete the launch.
+function completeX11Startup(): void {
+  try {
+    const koffi: typeof import("koffi") = require("koffi");
+    const gdk = koffi.load(null);
+    const display =
+      gdk.func("void *gdk_display_get_default()")() ??
+      // Before ready there is no display yet.
+      gdk.func("void *gdk_display_open(const char *)")(process.env.DISPLAY);
+    if (!display) return;
+    gdk.func("void gdk_display_notify_startup_complete(void *, const char *)")(display, null);
+    gdk.func("void gdk_display_flush(void *)")(display);
+  } catch {
+    // Some Electron builds do not expose GDK symbols.
+  }
+}
+
+function completeX11StartupOnFirstShow(): void {
+  const onWindowCreated = (_event: Electron.Event, window: Electron.BrowserWindow) => {
+    window.once("show", () => {
+      Electron.app.off("browser-window-created", onWindowCreated);
+      completeX11Startup();
+    });
+  };
+  Electron.app.on("browser-window-created", onWindowCreated);
 }
 
 const LinuxDesktopEntryConfig = Config.all({
@@ -152,9 +167,12 @@ export const make = Effect.gen(function* () {
     const linux =
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
+    const x11UrlLaunch =
+      linux !== null && isX11UrlLaunch(ElectronProtocol.getDesktopScheme(linux.isDevelopment));
+
     if (linux !== null) {
       restoreAccessibilityBridgeAfterReady();
-      finishX11UrlLaunch(ElectronProtocol.getDesktopScheme(linux.isDevelopment));
+      if (x11UrlLaunch) completeX11StartupOnFirstShow();
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
@@ -303,7 +321,11 @@ export const make = Effect.gen(function* () {
       Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
     }
 
-    return { linux, linuxPasswordStoreCommandLine };
+    return {
+      linux,
+      linuxPasswordStoreCommandLine,
+      completeForwardedLaunch: x11UrlLaunch ? Effect.sync(completeX11Startup) : Effect.void,
+    };
   });
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
 
