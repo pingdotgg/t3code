@@ -1,7 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { DIFF_THEME_NAMES } from "../../lib/diffRendering";
+import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { markdownTree } from "../../markdown/wordsHast";
-import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import {
+  extractFenceTitle,
+  highlighterLanguageOf,
+  isClosedCodeFence,
+} from "./MarkdownCodeBlock.logic";
+
+describe("code fence syntax colours", () => {
+  it.each([
+    ["bash", 'echo "hello" # greet'],
+    ["nu", 'print $"hello" # greet'],
+    ["purescript", 'greet name = "hello " <> name -- greet'],
+  ])("colours a %s fence", async (fence, code) => {
+    const lang = highlighterLanguageOf(fence);
+    const highlighter = await getSyntaxHighlighterPromise(lang);
+    const { tokens } = highlighter.codeToTokens(code, { lang, theme: DIFF_THEME_NAMES.dark });
+    expect(new Set(tokens.flat().map((token) => token.color)).size).toBeGreaterThan(1);
+  });
+});
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
