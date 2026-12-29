@@ -2030,26 +2030,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // Already inside the Git process permit. Ask Git to expand insteadOf and pushInsteadOf
     // in this same checkout without queuing for another permit.
-    const result = yield* executeRaw({
-      operation: "GitVcsDriver.remoteCredentials",
-      cwd,
-      args: [
-        ...args.slice(0, offset),
-        "remote",
-        "get-url",
-        ...(push ? ["--push", "--all"] : []),
-        "--",
-        remote,
-      ],
-      allowNonZeroExit: true,
-      ...(input.env ? { env: input.env } : {}),
-    }).pipe(Effect.orElseSucceed(() => null));
+    const inspectRemote = (options: readonly string[]) =>
+      executeRaw({
+        operation: "GitVcsDriver.remoteCredentials",
+        cwd,
+        args: [...args.slice(0, offset), "remote", ...options, "--", remote],
+        allowNonZeroExit: true,
+        env: { ...input.env, LC_ALL: "C" },
+      }).pipe(Effect.orElseSucceed(() => null));
+    const named = yield* inspectRemote(push ? ["get-url", "--push", "--all"] : ["get-url"]);
+    // Exit 2 means this isn't a named remote. A direct push destination still honors
+    // pushInsteadOf, which "remote show -n" expands without contacting the server.
+    const direct = push && named?.exitCode === 2;
+    const result = direct ? yield* inspectRemote(["show", "-n"]) : named;
     if (!result || result.exitCode !== 0 || result.stdoutTruncated) {
       if (push) return yield* lookupFailed();
       return [];
     }
+    const urls = direct
+      ? Array.from(result.stdout.matchAll(/^  Push +URL: (.+)$/gm), (match) => match[1]!)
+      : result.stdout.trimEnd().split(/\r?\n/);
+    if (direct && urls.length !== 1) return yield* lookupFailed();
     const credentials = [];
-    for (const url of new Set(result.stdout.trimEnd().split(/\r?\n/))) {
+    for (const url of new Set(urls)) {
       const command = yield* helper(url).pipe(
         Effect.catch(() => (push ? Effect.fail(lookupFailed()) : Effect.succeed(null))),
       );

@@ -5654,6 +5654,34 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect(
+    "pushes to a direct path and authenticates a direct URL after pushInsteadOf rewrites it",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, url, helper, head } = yield* authenticatedRemote("work");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const destination = yield* createBareRemote();
+        const pushUrl = url.replace("/acme/", "/fork/");
+        yield* git.registerCredentialHelper(
+          Effect.succeed((target) =>
+            Effect.succeed(target === pushUrl ? helper("publisher") : null),
+          ),
+        );
+        yield* runGit(cwd, ["config", "remote.pushDefault", destination]);
+        yield* git.pushCurrentBranch(cwd, "main");
+        expect(
+          (yield* runGit(destination, [
+            "--git-dir=.",
+            "rev-parse",
+            "refs/heads/main",
+          ])).stdout.trim(),
+        ).toBe(head);
+
+        yield* runGit(cwd, ["config", `url.${pushUrl}.pushInsteadOf`, url]);
+        yield* git.pushCurrentBranch(cwd, "main", { remoteName: url });
+      }),
+  );
+
+  it.effect(
     "aborts a push when the selected login lookup fails even if native Git could publish",
     () =>
       Effect.gen(function* () {
