@@ -205,6 +205,7 @@ interface ClaudeHarnessOptions {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
   readonly resolveSettings?: typeof ClaudeSdk.resolveSettings;
   readonly fileSystem?: FileSystem.FileSystem;
+  readonly pluginServersFile?: string;
   readonly query?: FakeClaudeQueryOptions;
   readonly threadId?: ThreadId;
   readonly title?: string;
@@ -270,6 +271,9 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
+    ...(options.pluginServersFile === undefined
+      ? {}
+      : { pluginServersFile: options.pluginServersFile }),
     fileSystem,
     path,
     random,
@@ -6513,10 +6517,15 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
-        // A plugin's remote server is reported only after it was seen working
+        // A plugin's remote server is reported only once it has worked, also after a restart
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const directory = yield* fileSystem.makeTempDirectoryScoped();
+            const pluginServersFile = path.join(directory, "state", "claude");
+            const saved = yield* Deferred.make<void>();
             const plugin = (
               name: string,
               status: "needs-auth" | "failed" | "connected",
@@ -6525,21 +6534,29 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 url: "https://mcp.example.com/mcp",
               },
             ) => ({ name: `plugin:design:${name}`, status, source: "plugin", config });
-            let statuses = [
-              plugin("never", "needs-auth"),
-              plugin("no-address", "failed", { type: "http", url: "" }),
-              plugin("local", "failed", { type: "stdio", command: "npx" }),
-              plugin("used", "connected"),
-            ];
-            const h = yield* makeClaudeHarness({
-              query: { mcp: { mcpServerStatus: Effect.sync(() => statuses) } },
-            });
-            const failuresAfterTurn = Effect.fn(function* () {
-              yield* h.startTurn("Plan the sprint", {
-                runtimePolicy: {
-                  environment: { RUN: Redacted.make(String(h.claude.processCount())) },
+            const failuresAfterTurn = Effect.fn(function* (
+              thread: string,
+              statuses: ReadonlyArray<ReturnType<typeof plugin>>,
+            ) {
+              const h = yield* makeClaudeHarness({
+                threadId: ThreadId.make(thread),
+                pluginServersFile,
+                fileSystem: {
+                  ...fileSystem,
+                  writeFileString: (file, data, options) =>
+                    fileSystem
+                      .writeFileString(file, data, options)
+                      .pipe(
+                        Effect.tap(() =>
+                          file === pluginServersFile
+                            ? Deferred.succeed(saved, undefined)
+                            : Effect.void,
+                        ),
+                      ),
                 },
+                query: { mcp: { mcpServerStatus: Effect.succeed(statuses) } },
               });
+              yield* h.startTurn("Plan the sprint");
               yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
               yield* h.finishTurn("Planned");
               return (yield* sessions.startupFailures).map(({ name, signIn }) => [
@@ -6547,12 +6564,26 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 signIn !== undefined,
               ]);
             });
-            assert.deepEqual(yield* failuresAfterTurn(), [["plugin:design:local", false]]);
-            statuses = [plugin("never", "needs-auth"), plugin("used", "needs-auth")];
-            assert.deepEqual(yield* failuresAfterTurn(), [
-              ["plugin:design:local", false],
-              ["plugin:design:used", true],
-            ]);
+            assert.deepEqual(
+              yield* failuresAfterTurn("thread-plugin-first", [
+                plugin("never", "needs-auth"),
+                plugin("no-address", "failed", { type: "http", url: "" }),
+                plugin("used", "connected"),
+              ]),
+              [],
+            );
+            yield* Deferred.await(saved);
+            assert.deepEqual(
+              yield* failuresAfterTurn("thread-plugin-restarted", [
+                plugin("never", "needs-auth"),
+                plugin("local", "failed", { type: "stdio", command: "npx" }),
+                plugin("used", "needs-auth"),
+              ]),
+              [
+                ["plugin:design:local", false],
+                ["plugin:design:used", true],
+              ],
+            );
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
