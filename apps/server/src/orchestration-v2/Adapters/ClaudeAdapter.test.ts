@@ -4335,7 +4335,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("does not fail a background compaction once the session file reaches 2 GiB", () =>
+  it.effect("skips background compaction and explains why Claude cannot fork at 2 GiB", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -4429,6 +4429,16 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       yield* fileSystem.truncate(sourcePath, 2 ** 31);
       const exit = yield* Effect.exit(prepare);
       assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
+
+      const error = yield* h.runtime
+        .forkThread({
+          sourceProviderThread: h.providerThread,
+          targetThreadId: ThreadId.make("side"),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
+      assert.match(String(error.cause), /too large to fork.*2 GiB/);
+      assert.lengthOf(h.claude.forkCalls(), 1);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
