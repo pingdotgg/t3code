@@ -1,8 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderFitHeight,
@@ -31,6 +33,7 @@ import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { PortalContainerContext, usePortalContainer } from "../ui/portal-container";
 import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./htmlRenderHeights";
+import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -49,7 +52,9 @@ function previewSrc(url: string) {
 
 export function HtmlRenderFrame(props: {
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?:
+    | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
@@ -185,7 +190,11 @@ export function HtmlRenderFrame(props: {
             ref={setBox}
             // Promote the frame's own parent: moving an iframe reloads its page and drops what the reader entered.
             {...(popoverSupported
-              ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
+              ? {
+                  popover: expanded ? ("auto" as const) : undefined,
+                  onToggle: onBoxToggle,
+                  onBlur: onBoxBlur,
+                }
               : // Without a role, every inline page would read as a dialog.
                 { role: "presentation", onClose: onBoxClose })}
             {...(expanded
@@ -270,6 +279,9 @@ export function HtmlRenderFrame(props: {
                           ? {}
                           : {
                               onContentHeight: (displayHeight, measured) => {
+                                // A held page asks for more than it gets, so its height would reopen it taller.
+                                const held =
+                                  displayHeight < clampHtmlRenderFitHeight(measured.height);
                                 // Older published pages only send a height.
                                 rememberRenderHeight(
                                   renderHeightKey(
@@ -277,7 +289,7 @@ export function HtmlRenderFrame(props: {
                                     attachmentId,
                                     measured.width ?? width,
                                   ),
-                                  measured.height,
+                                  held ? HTML_RENDER_MAX_FIT_HEIGHT : measured.height,
                                 );
                                 setContentHeight(displayHeight);
                               },
