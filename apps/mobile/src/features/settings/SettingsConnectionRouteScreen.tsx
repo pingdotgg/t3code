@@ -79,7 +79,7 @@ function Route(props: {
   const showReason = useReasonAlert();
   const { onUpdateEnvironment } = useRemoteConnections();
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "route reorder");
-  const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "route removal");
+  const removeRoute = useAtomCommand(environmentCatalog.removeRoute, { reportFailure: false });
   const pairDirectly = useAtomCommand(pairRouteDirectly, { reportFailure: false });
   const { presentation, routes, route } = props;
   const { environmentId } = presentation.entry.target;
@@ -112,7 +112,8 @@ function Route(props: {
     const result = await onUpdateEnvironment(environmentId, { displayUrl: draft.trim() });
     setBusy(null);
     if (result._tag === "Success") {
-      setDraft(null);
+      // An address typed while this one was saved is kept.
+      setDraft((current) => (current === draft ? null : current));
       leave();
     } else report(gt`Address not saved`, result);
   };
@@ -140,6 +141,7 @@ function Route(props: {
       onConfirm: () =>
         void removeRoute({ environmentId, routeId }).then((result) => {
           if (result._tag === "Success") leave();
+          else report(gt`Could not remove the route`, result);
         }),
     });
 
