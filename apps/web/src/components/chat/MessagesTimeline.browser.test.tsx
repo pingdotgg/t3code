@@ -1654,10 +1654,12 @@ describe("MessagesTimeline citations", () => {
     entries,
     routeThreadKey,
     citationRequest,
+    find,
   }: {
     entries: Entry[];
     routeThreadKey: string;
     citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
+    find?: Pick<TimelineProps, "findOpen" | "findQuery" | "activeFindMatch">;
   }) {
     const [staticProps] = useState(baseProps);
     const listRef = useRef<LegendListRef | null>(null);
@@ -1691,6 +1693,7 @@ describe("MessagesTimeline citations", () => {
           timelineEntries={entries}
           citationRequest={citationRequest}
           citationHistory={{ _tag: "found" }}
+          {...find}
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
           onIsAtEndChange={follow.onIsAtEndChangeStable}
           onViewportAttach={follow.attachTimelineViewport}
@@ -1776,6 +1779,33 @@ describe("MessagesTimeline citations", () => {
     await expect
       .element(screen.getByRole("button", { name: "Scroll to end" }))
       .not.toBeInTheDocument();
+  });
+
+  // regression: #30515
+  it("releases follow and shows Scroll to end when find jumps to a match", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-find-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(index === 2 ? "Needle here" : `Question ${index}`, {}, `find-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `find-assistant-${index}`),
+    ]).flat();
+    const timeline = (activeFindMatch: NonNullable<TimelineProps["activeFindMatch"]> | null) => (
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+        find={{ findOpen: activeFindMatch !== null, findQuery: "Needle", activeFindMatch }}
+      />
+    );
+    await using screen = await renderElement(timeline(null));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    const end = viewport.scrollTop;
+
+    await screen.rerender(timeline({ entryId: "entry-find-user-2", runId: null, occurrence: 0 }));
+
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(end - 300));
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
   });
 
   it("shows Scroll to end after a text selection drag scrolls the timeline up", async () => {

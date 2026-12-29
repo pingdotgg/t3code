@@ -1804,6 +1804,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     navigationId: findNavigationId,
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
     listRef,
+    onJump: navigateTimeline,
     contentInsetEndAdjustment,
   });
 
