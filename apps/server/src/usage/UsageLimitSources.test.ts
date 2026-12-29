@@ -882,3 +882,185 @@ it.effect(
     });
   },
 );
+
+it.effect(
+  "preserves last good readings during 429 Retry-After cooldowns across refreshes, skips invalid-auth accounts, and prunes removed hubs",
+  () => {
+    const hubId = UsageLimitSourceId.make("hub");
+    const hubConfig = {
+      kind: "cliproxy" as const,
+      url: "http://hub.test:8317",
+      managementKey: "management-secret",
+      enabled: true,
+    };
+    const usageLimitSources = {
+      [hubId]: hubConfig,
+    };
+    const apiCalls = new Map<string, number>();
+    let claudeAResponse: {
+      status_code: number;
+      header?: Record<string, ReadonlyArray<string>>;
+      body: string;
+    } = {
+      status_code: 200,
+      body: JSON.stringify({ five_hour: { utilization: 42, resets_at: null } }),
+    };
+    let deadAuthStatus: { status: string; status_message: string; unavailable: boolean } = {
+      status: "error",
+      status_message: "unauthorized (refresh token invalid) token=secret-do-not-expose",
+      unavailable: true,
+    };
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const path = new URL(request.url).pathname;
+        if (path.endsWith("/auth-files/models")) {
+          return HttpClientResponse.fromWeb(request, Response.json({}, { status: 404 }));
+        }
+        if (path.endsWith("/auth-files")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              files: [
+                {
+                  id: "claude-a.json",
+                  auth_index: "ca",
+                  provider: "claude",
+                  email: "a@example.com",
+                },
+                {
+                  id: "claude-dead.json",
+                  auth_index: "cd",
+                  provider: "claude",
+                  email: "dead@example.com",
+                  ...deadAuthStatus,
+                },
+              ],
+            }),
+          );
+        }
+        const rawBody =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+        const parsed = JSON.parse(rawBody) as { auth_index: string };
+        apiCalls.set(parsed.auth_index, (apiCalls.get(parsed.auth_index) ?? 0) + 1);
+        if (parsed.auth_index === "ca") {
+          return HttpClientResponse.fromWeb(request, Response.json(claudeAResponse));
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            status_code: 200,
+            body: JSON.stringify({ five_hour: { utilization: 11, resets_at: null } }),
+          }),
+        );
+      }),
+    );
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+        const sources = yield* UsageLimitSources.make;
+        yield* backgroundPolicy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          {
+            clientId: "test-client",
+            clientKind: "web",
+            visible: true,
+            focused: true,
+            recentlyInteracted: true,
+            scopes: [{ type: "provider-status" }],
+            ttlMs: 120_000,
+            observedAt: yield* DateTime.now,
+          },
+        );
+
+        const initial = yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+        );
+        expect(initial[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(42);
+        expect(initial[0]?.accounts[1]?.usageLimits.unavailable).toEqual({
+          reason: "probeFailed",
+          message:
+            "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.",
+        });
+        expect(JSON.stringify(initial)).not.toContain("secret-do-not-expose");
+        expect(apiCalls.get("ca")).toBe(1);
+        expect(apiCalls.get("cd") ?? 0).toBe(0);
+
+        // Next refresh hits Cloudflare 429 with Retry-After: 3600; last good 42% reading is kept.
+        claudeAResponse = {
+          status_code: 429,
+          header: { "Retry-After": ["3600"] },
+          body: JSON.stringify({ error: { type: "rate_limit_error" } }),
+        };
+        yield* TestClock.adjust("5 minutes");
+        yield* sources.refresh;
+        const rateLimited = yield* sources.current;
+        expect(rateLimited[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(42);
+        expect(apiCalls.get("ca")).toBe(2);
+
+        // Subsequent manual and reset-fallback refreshes inside the 1-hour Retry-After window do not re-hit upstream.
+        yield* TestClock.adjust("10 minutes");
+        yield* sources.refresh;
+        yield* sources.refresh;
+        expect(apiCalls.get("ca")).toBe(2);
+        expect(apiCalls.get("cd") ?? 0).toBe(0);
+        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
+          42,
+        );
+
+        // Once the 60-minute Retry-After expires, the next refresh probes and updates to 18%.
+        claudeAResponse = {
+          status_code: 200,
+          body: JSON.stringify({ five_hour: { utilization: 18, resets_at: null } }),
+        };
+        yield* TestClock.adjust("50 minutes");
+        yield* sources.refresh;
+        expect(apiCalls.get("ca")).toBe(3);
+        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
+          18,
+        );
+
+        // Trigger another 429 cooldown, then disable and re-enable the hub: pruning clears its cooldown.
+        claudeAResponse = {
+          status_code: 429,
+          header: { "Retry-After": ["3600"] },
+          body: JSON.stringify({ error: { type: "rate_limit_error" } }),
+        };
+        yield* sources.refresh;
+        expect(apiCalls.get("ca")).toBe(4);
+        yield* settings.updateSettings({
+          usageLimitSources: {
+            [hubId]: { ...hubConfig, enabled: false },
+          },
+        });
+        yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length === 0),
+          Stream.runHead,
+        );
+        expect(yield* sources.current).toEqual([]);
+
+        // Re-enabling the hub triggers the settings-change refresh; pruning cleared the 429 cooldown.
+        claudeAResponse = {
+          status_code: 200,
+          body: JSON.stringify({ five_hour: { utilization: 27, resets_at: null } }),
+        };
+        deadAuthStatus = { status: "active", status_message: "", unavailable: false };
+        yield* settings.updateSettings({ usageLimitSources });
+        const reenabled = yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+        );
+        expect(apiCalls.get("ca")).toBe(5);
+        expect(apiCalls.get("cd")).toBe(1);
+        expect(reenabled[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(27);
+        expect(reenabled[0]?.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(11);
+      }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources }, client)));
+    });
+  },
+);

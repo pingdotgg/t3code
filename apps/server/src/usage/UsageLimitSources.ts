@@ -286,6 +286,11 @@ export const make = Effect.gen(function* () {
       const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
         ([, config]) => config.enabled,
       );
+      if (settings !== null) {
+        api.pruneHubs(
+          entries.flatMap(([, config]) => (config.kind === "cliproxy" ? [config.url] : [])),
+        );
+      }
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const snapshots = yield* Effect.forEach(
