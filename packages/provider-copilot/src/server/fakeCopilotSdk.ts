@@ -63,7 +63,10 @@ export class FakeCopilotSession {
       data,
       ...extra,
     } as unknown as CopilotEvent;
-    if (extra.ephemeral !== true) this.history.push(event);
+    if (extra.ephemeral !== true) {
+      this.history.push(event);
+      if (type === "user.message") this.runtime.saved.add(this.sessionId);
+    }
     this.options.events?.onEvent?.(event);
     return event.id;
   }
@@ -103,7 +106,7 @@ export class FakeCopilotSession {
       send: async (message) => {
         await call(`send:${message.mode}`);
         this.runtime.onSend(this, message);
-        return "message";
+        return `sent:${message.clientTurnId}`;
       },
       abort: async () => {
         await call("abort");
@@ -151,13 +154,21 @@ export class FakeCopilotSession {
         if (index === -1) throw new Error("Event not found");
         this.history.length = index;
       },
-      compact: async () => {
-        await call("compact");
+      compact: async (instructions) => {
+        await call(instructions === undefined ? "compact" : `compact:${instructions}`);
         return true;
       },
       abortCompaction: () => call("abortCompaction"),
       commandNames: async () => Object.keys(this.skills),
-      commandPrompt: async (name) => this.skills[name],
+      commandPrompt: async (name) => {
+        const prompt = this.skills[name];
+        if (prompt === undefined) throw new Error("Unknown command");
+        return prompt;
+      },
+      suppressInitSuggestion: async () => {
+        await call("init suppress");
+        return "Init suggestion suppressed for this repository.";
+      },
     };
   }
 }
@@ -165,8 +176,10 @@ export class FakeCopilotSession {
 /** Stands in for the CLI behind the SDK: sessions live here and outlast the handles to them. */
 export class FakeCopilotRuntime {
   eventCount = 0;
+  readonly saved = new Set<string>();
   dead = false;
   trustsProject = false;
+  openElsewhere = false;
   readonly sessions: Array<FakeCopilotSession> = [];
   agents: ReadonlyArray<string> = [];
   agentServers: ReadonlyArray<string> = [];
@@ -225,22 +238,32 @@ export class FakeCopilotRuntime {
       this.accountCalls.push(["signOut"]);
       if (this.signOutError) throw this.signOutError;
     },
-    account: async () => ({ plan: "individual", quotaReset: undefined }),
+    account: async () => ({
+      plan: "individual",
+      quotaReset: undefined,
+      chatEnabled: true,
+      canSignUp: false,
+    }),
     settings: async () => this.settings,
     models: async () => [],
+    ownModels: async () => [],
     autoTiers: async () => [],
     quota: async () => ({ quotaSnapshots: {} }),
     skills: async () => [],
     agents: async () => [],
     projectAgentServers: async () => this.agentServers,
     createSession: async (options) => this.open(options.sessionId, options, []),
+    saveSession: async (id) => {
+      this.saved.add(id);
+    },
     resumeSession: async (id, options) => {
       const known = this.sessions.findLast((session) => session.sessionId === id);
-      if (known === undefined) {
+      if (known === undefined || !this.saved.has(id)) {
         throw new CopilotSdkError({ operation: "resume", reason: "session_missing" });
       }
       return this.open(id, options, known.history);
     },
+    isOpenElsewhere: async () => this.openElsewhere,
     forkSession: async (id, toEventId) => {
       const source = this.sessions.findLast((session) => session.sessionId === id);
       if (source === undefined) throw new Error("Session not found");
@@ -249,6 +272,7 @@ export class FakeCopilotRuntime {
           ? source.history.length
           : source.history.findIndex((event) => event.id === toEventId);
       const forkId = `${id}-fork`;
+      this.saved.add(forkId);
       this.sessions.push(
         new FakeCopilotSession(forkId, source.options, this, source.history.slice(0, end)),
       );

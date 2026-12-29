@@ -2,8 +2,10 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderFitHeight,
@@ -22,6 +24,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./htmlRenderHeights";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
+import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -55,7 +58,9 @@ function ExpandedHtmlRender(
 
 export function HtmlRenderFrame(props: {
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?:
+    | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
@@ -118,10 +123,12 @@ export function HtmlRenderFrame(props: {
             containScroll
             awaitingHeight={knownHeight === undefined}
             onContentHeight={(displayHeight, measured) => {
+              // A held page asks for more than it gets, so its height would reopen it taller.
+              const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
               // Older published pages only send a height.
               rememberRenderHeight(
                 renderHeightKey(props.environmentId, attachmentId, measured.width ?? width),
-                measured.height,
+                held ? HTML_RENDER_MAX_FIT_HEIGHT : measured.height,
               );
               setContentHeight(displayHeight);
             }}

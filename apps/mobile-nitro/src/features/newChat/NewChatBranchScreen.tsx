@@ -223,7 +223,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     );
     setSwitching(null);
     if (result._tag === "Success") {
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
       return;
     }
     const error = squashAtomCommandFailure(result);
@@ -309,6 +309,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
           // The outbox starts a checkout in the project folder, so another worktree's branch waits.
           const elsewhere =
             !worktree &&
+            !branch.current &&
             branch.worktreePath !== null &&
             branch.worktreePath !== project?.workspaceRoot;
           return (

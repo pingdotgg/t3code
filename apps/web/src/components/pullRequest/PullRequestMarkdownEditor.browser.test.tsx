@@ -62,8 +62,8 @@ function setup() {
   onCancel.mockReset();
 }
 
-async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
-  return render(
+function editor(options?: { value?: string; allowEmpty?: boolean }) {
+  return (
     <PullRequestMarkdownEditor
       value={options?.value ?? "Original description"}
       cwd="/repo"
@@ -78,9 +78,11 @@ async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
       allowEmpty={options?.allowEmpty ?? false}
       onSave={onSave}
       onCancel={onCancel}
-    />,
+    />
   );
 }
+
+const openEditor = async (options?: Parameters<typeof editor>[0]) => render(editor(options));
 
 function button(screen: Screen, label: string) {
   const match = [...screen.container.querySelectorAll("button")].find(
@@ -115,6 +117,19 @@ it("keeps an edited draft through revocation and saves it after access returns w
   await grant(true);
   await clickSave(screen);
   expect(onSave).toHaveBeenCalledExactlyOnceWith("Keep these unsaved edits");
+});
+
+it("follows a refreshed value until something is typed, then keeps the draft", async () => {
+  setup();
+  permissions.allowed.add(secondary);
+  await using screen = await openEditor({ value: "First" });
+  const textarea = screen.container.querySelector("textarea")!;
+  await screen.rerender(editor({ value: "Second" }));
+  expect(textarea.value).toBe("Second");
+
+  await userEvent.type(textarea, " and mine");
+  await screen.rerender(editor({ value: "Third" }));
+  expect(textarea.value).toBe("Second and mine");
 });
 
 it("completes @mentions, also in parentheses, and !references on Enter, and Escape closes the list until the next keystroke", async () => {

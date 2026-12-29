@@ -676,7 +676,7 @@ describe("readAntigravityUsage", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const dir = yield* fs.realPath(yield* tempDir);
       const file = path.join(dir, "deleted-session.db");
       const stamp = protoNumber(1, 1780000000);
       const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
@@ -713,10 +713,95 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("counts an Antigravity call without request ids once, also from a v3 cache", () =>
+  it.effect("keeps a deleted database's usage from an unfolded version 3 cache", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const dir = yield* fs.realPath(yield* tempDir);
+      const file = path.join(dir, "deleted-session.db");
+      const sharedKeys = ["antigravity:11:a", "antigravity:12:a", "antigravity:7:a"];
+      const splitKeys = ["antigravity:11:b"];
+      const load = (document: unknown) => {
+        const cache = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          cache.databases.set(canonical, entry);
+        }
+        return cache;
+      };
+      const cache = load({
+        version: 3,
+        strings: ["gemini-3-pro", "deleted-session", ""],
+        databases: {
+          [file]: {
+            f: "deleted",
+            m: [[9002, 0]],
+            c: [
+              [5000, 0, 1, 100, 0, 0, 40, 0, sharedKeys[0], 0, 4, 2, sharedKeys],
+              [1000, 2, 1, 120, 0, 0, 30, 0, sharedKeys[0], 0, 0, 2, sharedKeys],
+              // Only the second model id is known, so folding these rows would lose the model.
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9001, 0, 2, splitKeys],
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9002, 0, 2, splitKeys],
+            ],
+          },
+        },
+      });
+      assert.strictEqual(cache.databases.get(file)?.data?.candidates.length, 3);
+
+      const read = records(yield* readAntigravityUsageFromCache([dir], 0, cache));
+      assert.deepStrictEqual(
+        read.map(({ dedupeKey, model, timestampMs, totals }) => [
+          dedupeKey,
+          model,
+          timestampMs,
+          totals.uncachedInputTokens,
+          totals.outputTokens,
+        ]),
+        [
+          ["antigravity:11:a", "gemini-3-pro", 1000, 120, 40],
+          ["antigravity:11:b", "gemini-3-pro", 3000, 50, 0],
+        ],
+      );
+
+      const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
+      assert.strictEqual(encoded.version, 5);
+      assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
+      const reloaded = load(encoded);
+      assert.deepStrictEqual(reloaded.databases, cache.databases);
+
+      // A folded row reports its earlier time, but its later raw time still keeps the deleted
+      // database, whose model names price the live one.
+      yield* seedDatabase(path.join(dir, "live-session.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(9, [
+                ...protoNumber(1, 9002),
+                ...protoNumber(2, 10),
+                ...protoText(11, "live"),
+              ]),
+            ),
+          ]);
+        }),
+      );
+      const liveModel = (cutoffMs: number) =>
+        readAntigravityUsage(dir, 0, reloaded, cutoffMs).pipe(
+          Effect.map(
+            (result) =>
+              records(result).find(({ dedupeKey }) => dedupeKey === "antigravity:11:live")?.model,
+          ),
+        );
+      assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
+      assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("counts an Antigravity call without request ids once, also from v3 and v4 caches", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* tempDir);
       const start = 1780000000;
       const usage = (input: number, modelId = 0) => [
         ...(modelId > 0 ? protoNumber(1, modelId) : []),
@@ -746,6 +831,9 @@ describe("readAntigravityUsage", () => {
         // Pairing each generation with its nearest step would leave one of these four over.
         generation(1000, usage(200)),
         generation(1599, usage(200)),
+        // Steps stamped slightly before their generation still respect the 5-second lead bound.
+        generation(2000, usage(250)),
+        generation(2006, usage(250)),
         // Equal tokens an hour apart are two calls.
         generation(5000, usage(300)),
       ];
@@ -754,16 +842,22 @@ describe("readAntigravityUsage", () => {
         step(15, usage(100)),
         step(1600, usage(200)),
         step(1601, usage(200)),
+        step(1999, usage(250)),
+        step(2001, usage(250)),
         step(8600, usage(300)),
       ];
-      const seed = (file: string, generationCount: number, stepCount: number) =>
+      const seed = (
+        file: string,
+        generationRows: readonly Uint8Array[],
+        stepRows: readonly Uint8Array[],
+      ) =>
         seedDatabase(file, (db) =>
           Effect.gen(function* () {
             yield* createTables(db);
-            for (const [idx, data] of generations.slice(0, generationCount).entries()) {
+            for (const [idx, data] of generationRows.entries()) {
               yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, data]);
             }
-            for (const [idx, data] of steps.slice(0, stepCount).entries()) {
+            for (const [idx, data] of stepRows.entries()) {
               yield* db.run("INSERT INTO steps VALUES (?, ?)", [idx, data]);
             }
           }),
@@ -783,22 +877,28 @@ describe("readAntigravityUsage", () => {
         [10, 100, flash],
         [1000, 200, flash],
         [1599, 200, flash],
+        [1999, 250, flash],
+        [2001, 250, flash],
         [5000, 300, flash],
         [8600, 300, flash],
       ];
 
       const database = path.join(dir, "keyless.db");
-      yield* seed(database, generations.length, steps.length);
+      yield* seed(database, generations, steps);
       const cache = makeAntigravityUsageCache();
       const fresh = yield* readAntigravityUsage(dir, 0, cache);
       assert.deepStrictEqual(calls(fresh), expected);
 
-      // An older copy of the same conversation adds nothing.
-      const backup = yield* tempDir;
-      yield* seed(path.join(backup, "keyless.db"), 3, 2);
+      // An older copy of the same conversation (including a generation whose matched step changed) adds nothing.
+      const backup = yield* fs.realPath(yield* tempDir);
+      yield* seed(
+        path.join(backup, "keyless.db"),
+        [...generations.slice(0, 3), generations[4]!],
+        [...steps.slice(0, 2), steps[5]!],
+      );
       assert.deepStrictEqual(calls(yield* readAntigravityUsage([dir, backup], 0)), expected);
 
-      // v3 kept every copy under its own key. The database is gone, so the cache is all that is left of it.
+      // v3 and v4 kept every keyless copy under its own fallback key. The database is gone, so the cache is all that is left of it.
       const row = (at: number, model: number, input: number, modelId: number, origin: string) => [
         (start + at) * 1000,
         model,
@@ -814,30 +914,57 @@ describe("readAntigravityUsage", () => {
         2,
         [],
       ];
-      const upgraded = makeAntigravityUsageCache();
-      for (const [canonical, entry] of decodeAntigravityUsageCache({
+      const deletedPath = path.join(dir, "deleted.db");
+      const keylessRows = [
+        row(5, 2, 100, 0, "step:0:0"),
+        row(5, 2, 100, 0, "step:0:1"),
+        row(0, 1, 100, 0, "generation:0:0"),
+        row(0, 1, 100, 0, "generation:0:1"),
+        row(0, 3, 100, 1026, "generation:0:2"),
+      ];
+      const loadCache = (document: unknown) => {
+        const next = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          next.databases.set(canonical, entry);
+        }
+        return next;
+      };
+      const strings = ["keyless", "gemini-3.8-flash-n", "gemini-3.8-flash-high", "claude-opus-4-6"];
+      const upgradedV3 = loadCache({
         version: 3,
-        strings: ["keyless", "gemini-3.8-flash-n", "gemini-3.8-flash-high", "claude-opus-4-6"],
+        strings,
+        databases: { [deletedPath]: { f: "1:1:1/-", m: [], c: keylessRows } },
+      });
+      assert.strictEqual(upgradedV3.databases.get(deletedPath)?.data?.candidates.length, 2);
+      assert.deepStrictEqual(
+        calls(yield* readAntigravityUsageFromCache([dir], 0, upgradedV3)),
+        expected.slice(0, 2),
+      );
+
+      // v4 also has folded keyed rows and a stored latestTimestampMs that must survive pairing keyless rows.
+      const upgradedV4 = loadCache({
+        version: 4,
+        strings,
         databases: {
-          [path.join(dir, "deleted.db")]: {
+          [deletedPath]: {
             f: "1:1:1/-",
+            t: (start + 90) * 1000,
             m: [],
             c: [
-              row(5, 2, 100, 0, "step:0:0"),
-              row(5, 2, 100, 0, "step:0:1"),
-              row(0, 1, 100, 0, "generation:0:0"),
-              row(0, 1, 100, 0, "generation:0:1"),
-              row(0, 3, 100, 1026, "generation:0:2"),
+              [(start + 20) * 1000, 1, 0, 150, 0, 0, 10, 0, 0, 0, 4, 2, [1, "keyed-1"]],
+              ...keylessRows,
             ],
           },
         },
-      })) {
-        upgraded.databases.set(canonical, entry);
-      }
-      assert.deepStrictEqual(
-        calls(yield* readAntigravityUsageFromCache([dir], 0, upgraded)),
-        expected.slice(0, 2),
-      );
+      });
+      const v4Entry = upgradedV4.databases.get(deletedPath);
+      assert.strictEqual(v4Entry?.fingerprint, "");
+      assert.strictEqual(v4Entry?.data?.latestTimestampMs, (start + 90) * 1000);
+      assert.strictEqual(v4Entry?.data?.candidates.length, 3);
+      assert.deepStrictEqual(calls(yield* readAntigravityUsageFromCache([dir], 0, upgradedV4)), [
+        ...expected.slice(0, 2),
+        [20, 150, flash],
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
