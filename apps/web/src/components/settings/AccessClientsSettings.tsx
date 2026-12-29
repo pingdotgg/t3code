@@ -495,6 +495,7 @@ export interface PairingLinkSharing {
   readonly endpointUrl: string | null | undefined;
   readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
   readonly defaultEndpointKey: string | null;
+  readonly canEnableNetworkAccess: boolean;
 }
 
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -550,6 +551,7 @@ function LinkDetails(props: {
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
             defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
+            canEnableNetworkAccess={sharing?.canEnableNetworkAccess ?? false}
             revokingPairingLinkId={revokingId}
             onRevoke={(id) => void revoke(id)}
             canRevoke={canWrite && !broadcasting}
