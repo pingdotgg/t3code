@@ -320,6 +320,10 @@ async function readZstdFrames(
     if (bytesRead !== length) throw new Error("Truncated Zstandard archive.");
     return header;
   };
+  // Zero-filled tails look like consecutive empty blocks. Avoid a file read per three bytes.
+  const blocks = Buffer.allocUnsafe(Math.min(size, 16 * 1024));
+  let blockStart = 0;
+  let blockEnd = 0;
   const frames: ZstdFrame[] = [];
   for (let position = 0; position < size;) {
     const start = position;
@@ -336,7 +340,14 @@ async function readZstdFrames(
         ZSTD_DICTIONARY_ID_BYTES[descriptor & 3]! +
         (contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag);
       for (let last = false; !last;) {
-        const block = (await read(position, 3)).readUIntLE(0, 3);
+        if (position + 3 > blockEnd) {
+          signal?.throwIfAborted();
+          const { bytesRead } = await handle.read(blocks, 0, blocks.length, position);
+          if (bytesRead < 3) throw new Error("Truncated Zstandard archive.");
+          blockStart = position;
+          blockEnd = position + bytesRead;
+        }
+        const block = blocks.readUIntLE(position - blockStart, 3);
         const type = (block >>> 1) & 3;
         if (type === 3) throw new Error("Reserved Zstandard block type.");
         last = (block & 1) === 1;
