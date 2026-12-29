@@ -19,13 +19,18 @@ import {
 } from "./environmentMatrix.ts";
 import { isSourceControlProviderOffered } from "./operations/projects.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
-import { sourceControlClients, sourceControlProviderSummary } from "./sourceControlClients.ts";
+import {
+  readHostCredentialSettings,
+  sourceControlClients,
+  sourceControlProviderSummary,
+} from "./sourceControlClients.ts";
 import { isCredentialSet, sourceControlCredentials } from "./sourceControlCredentials.ts";
 
 export interface SourceControlEnvironment extends MatrixEnvironment {
   readonly serverConfig: EnvironmentServerConfig;
 }
 
+type HostSettings = Pick<ServerSettings, "sourceControlHosts">;
 type Discovery = AsyncResult.AsyncResult<SourceControlDiscoveryResult, unknown>;
 
 type HostState = "ready" | "signed-out" | "off" | "missing" | "unverified" | "failed" | "checking";
@@ -45,10 +50,22 @@ export interface SourceControlHostRow {
   readonly cells: ReadonlyArray<SourceControlHostCell>;
 }
 
-function hostState({
-  status,
-  auth,
-}: SourceControlProviderDiscoveryItem): Pick<SourceControlHostCell, "state" | "account"> {
+/** Every host with a working login is switched off. A refused token can leave such logins too. */
+function isTurnedOff(
+  { kind, auth }: SourceControlProviderDiscoveryItem,
+  settings: HostSettings,
+): boolean {
+  const usable = (auth.accounts ?? []).filter(({ authenticated }) => authenticated);
+  if (usable.length === 0) return false;
+  const { hosts } = readHostCredentialSettings(settings, kind);
+  return usable.every(({ host }) => hosts[host]?.enabled === false);
+}
+
+function hostState(
+  item: SourceControlProviderDiscoveryItem,
+  settings: HostSettings,
+): Pick<SourceControlHostCell, "state" | "account"> {
+  const { status, auth } = item;
   return {
     state:
       status !== "available"
@@ -57,7 +74,7 @@ function hostState({
           ? "ready"
           : auth.status === "unknown"
             ? "unverified"
-            : auth.accounts?.some(({ authenticated }) => authenticated)
+            : isTurnedOff(item, settings)
               ? "off"
               : "signed-out",
     account: auth.status === "authenticated" ? Option.getOrNull(auth.account) : null,
@@ -78,7 +95,7 @@ function hostCell(
       item,
     };
   }
-  return { environment, ...hostState(item), item };
+  return { environment, ...hostState(item, environment.serverConfig.settings), item };
 }
 
 /** Every forge the environments know, once each. */
@@ -127,10 +144,10 @@ export const sourceControlHostState = (
 /** How a forge is doing, for its own page; `details` is null where the line says it all. */
 export function sourceControlItemStatus(
   item: SourceControlProviderDiscoveryItem,
-  settings: Pick<ServerSettings, "sourceControlHosts">,
+  settings: HostSettings,
   resolve: M,
 ): { readonly line: string; readonly details: string | null } {
-  const cell = hostState(item);
+  const cell = hostState(item, settings);
   const definition = sourceControlClients.find(item.kind);
   const detail = Option.getOrNull(item.auth.detail);
   const details =

@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { SourceControlDiscoveryResult } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -12,7 +13,11 @@ import {
 } from "./sourceControlHosts.ts";
 
 const environment = (id: string) =>
-  ({ environmentId: EnvironmentId.make(id), label: id }) as SourceControlEnvironment;
+  ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    serverConfig: { settings: DEFAULT_SERVER_SETTINGS },
+  }) as SourceControlEnvironment;
 
 const github = (account: string | null) =>
   AsyncResult.success({
