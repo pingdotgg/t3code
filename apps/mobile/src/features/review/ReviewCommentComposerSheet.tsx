@@ -157,6 +157,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     return loadResizeImageAttachments()
       .then((resizeImages) =>
         pickComposerImages({
+          environmentId,
           source,
           existingCount: attachmentsRef.current.length,
           resizeImages,

@@ -14,7 +14,6 @@ import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
-import * as Persistence from "../platform/persistence.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -131,8 +130,6 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
     const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
-    const storage = yield* Persistence.ConnectionTargetStore;
-    const warmed = new Set<string>();
     let asked = false;
     const scope = yield* Effect.scope;
     yield* SubscriptionRef.changes(discovery.state).pipe(
@@ -154,12 +151,6 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             // A machine saved over another route gets no T3 Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
-            if (!saved.has(environmentId) && !warmed.has(environmentId)) {
-              warmed.add(environmentId);
-              const removed = Option.getOrNull(yield* Effect.option(storage.listRemoved));
-              if (removed && !removed.includes(environmentId))
-                yield* remote.warmHost(environment.endpoint.httpBaseUrl);
-            }
             if (
               saved.has(environmentId) ||
               availability === "checking" ||
@@ -168,6 +159,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             ) {
               continue;
             }
+            const warm = remote.warmHost(environment.endpoint.httpBaseUrl);
             yield* registry
               .register(
                 new RelayConnectionRegistration({
@@ -176,6 +168,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
                 { adopt: generation },
               )
               .pipe(
+                Effect.tap((added) => (added ? warm : Effect.void)),
                 Effect.catch((error) =>
                   Effect.logWarning("Could not save a discovered T3 Connect environment.", {
                     environmentId,
@@ -254,7 +247,11 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(layerServerConfigSubscription),
-    Layer.provideMerge(RemoteEnvironmentAuthorization.layerWithOptions(options)),
+    Layer.provideMerge(
+      RemoteEnvironmentAuthorization.layerWithOptions(
+        options.directWebSocketHeaders || options.warmWebSocketHost ? options : {},
+      ),
+    ),
   );
 }
 

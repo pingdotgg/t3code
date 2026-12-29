@@ -69,6 +69,9 @@ it.effect("what the host said before this app was updated is read again", () =>
     Auth.rememberCounts(box),
     Story.Client.reconnect(box),
     Auth.expectCounts(box, { descriptorFetchesDelta: 1, relayConnectsDelta: 0 }),
+    Story.do("a stale descriptor requires a ticket", (state) => {
+      expect(logins(state).at(-1)).toBe("ticket");
+    }),
   ),
 );
 

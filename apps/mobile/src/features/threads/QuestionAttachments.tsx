@@ -151,6 +151,7 @@ export function QuestionAttachments(props: {
     const scope = pickerScope.current;
     const picked = await settlePromise(async () => {
       const result = await pickQuestionAttachments({
+        environmentId,
         key,
         kind,
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,

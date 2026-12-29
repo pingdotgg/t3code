@@ -68,7 +68,6 @@ export interface AuthorizedRemoteEnvironment {
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
    * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
-   * Relay connections can also send a DPoP proof on upgrade.
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
@@ -216,7 +215,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const tokenLock = yield* Semaphore.make(1);
   const startedAt = yield* Clock.monotonicTimeNanos;
   const directTokenLocks = yield* KeyedLock.make<string>();
-  const unconfirmedUpgradeLogins = new Set<EnvironmentId>();
+  const pendingUpgrades = new Set<EnvironmentId>();
   let tokenCacheVersion = 0;
   const tokenCacheVersions = new Map<EnvironmentId, number>();
   const tokenOwners = new Map<
@@ -326,22 +325,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
     function* (
       token: TokenStore.RemoteDpopAccessToken,
-      onUpgrade: boolean,
       timeoutMs?: number,
       directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
     ) {
       const endpoint = directEndpoint ?? token.endpoint;
-      if (onUpgrade) {
-        unconfirmedUpgradeLogins.add(token.environmentId);
-        const socket = rpcSocketUrl(endpoint.wsBaseUrl);
-        const url = environmentEndpointUrl(endpoint.httpBaseUrl, socket.pathname);
-        const proof = signer.createProof({ method: "GET", url, accessToken: token.accessToken });
-        const error = proofError(msg("Could not create the websocket authorization proof."));
-        const dpop = yield* proof.pipe(Effect.mapError(error));
-        yield* appendClientAnalyticsParams(socket, presentation.metadata, "relay");
-        const socketHeaders = { authorization: `DPoP ${token.accessToken}`, dpop };
-        return { socketUrl: socket.toString(), socketHeaders };
-      }
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
@@ -359,7 +346,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         clientMetadata: presentation.metadata,
         connectionMethod: directEndpoint === undefined ? "relay" : "direct",
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
-      }).pipe(Effect.map((socketUrl) => ({ socketUrl })));
+      });
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
@@ -453,13 +440,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     yield* httpClient.head(url).pipe(Effect.ignore, Effect.forkIn(serviceScope));
   });
 
-  // A saved descriptor can predate a protocol update.
-  const lastDescriptor = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+  const lastDescriptor = Effect.fnUntraced(function* (id: EnvironmentId) {
     if (Option.isNone(environmentCache)) return undefined;
-    const config = yield* Effect.option(environmentCache.value.loadServerConfig(environmentId));
-    const descriptor = Option.getOrUndefined(Option.flatten(config))?.environment;
-    if (descriptor?.environmentId !== environmentId) return undefined;
-    return orchestrationProtocolCompatibilityError(descriptor) === null ? descriptor : undefined;
+    const cached = yield* Effect.option(environmentCache.value.loadServerConfig(id));
+    const host = Option.getOrUndefined(Option.flatten(cached))?.environment;
+    if (host?.environmentId === id && !orchestrationProtocolCompatibilityError(host)) return host;
   });
 
   const exchangeDpopToken = Effect.fn("clientRuntime.connection.remote.exchangeDpopToken")(
@@ -469,7 +454,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl?: string,
     ) {
-      // A renewal has a socket already. Never warm another account's saved endpoint.
       const prior = Option.getOrUndefined(yield* tokenStore.get(environmentId));
       const saved = prior?.accountId === identity.accountId ? prior : undefined;
       if (saved && saved.expiresAtEpochMs <= (yield* Clock.currentTimeMillis)) {
@@ -821,9 +805,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           });
     const authorized = (
       token: TokenStore.RemoteDpopAccessToken,
-      socket: Pick<AuthorizedRemoteEnvironment, "socketUrl" | "socketHeaders">,
+      socketUrl: string,
       descriptor: ExecutionEnvironmentDescriptor,
-    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), ...socket, descriptor });
+    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
@@ -836,13 +820,27 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
-      const headers = !endpoint && options.directWebSocketHeaders === true;
-      const upgrade = headers && !unconfirmedUpgradeLogins.delete(input.expectedEnvironmentId);
-      const socket = Effect.result(createDpopSocketUrl(issued.token, upgrade, timeoutMs, endpoint));
-      let known = issued.descriptor ?? directDescriptor;
-      if (!known && upgrade) known = yield* lastDescriptor(input.expectedEnvironmentId);
+      const { token } = issued;
+      const headers = !endpoint && options.directWebSocketHeaders;
+      if (headers && !pendingUpgrades.delete(token.environmentId)) {
+        const descriptor = issued.descriptor ?? (yield* lastDescriptor(token.environmentId));
+        if (descriptor) {
+          pendingUpgrades.add(token.environmentId);
+          const socket = rpcSocketUrl(token.endpoint.wsBaseUrl);
+          const url = environmentEndpointUrl(token.endpoint.httpBaseUrl, socket.pathname);
+          const proof = signer.createProof({ method: "GET", url, accessToken: token.accessToken });
+          const error = proofError(msg("Could not create the websocket authorization proof."));
+          const dpop = yield* proof.pipe(Effect.mapError(error));
+          yield* appendClientAnalyticsParams(socket, presentation.metadata, "relay");
+          const login = authorized(token, socket.toString(), descriptor);
+          const socketHeaders = { authorization: `DPoP ${token.accessToken}`, dpop };
+          return Result.succeed({ ...login, socketHeaders });
+        }
+      }
+      const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
+      const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined) {
-        return Result.map(yield* socket, (login) => authorized(issued.token, login, known));
+        return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
       }
       const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -937,7 +935,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }),
     // Untraced: a span here would stay open for the socket's lifetime. Each renewal has its own.
     renewDpopBeforeExpiry: Effect.fnUntraced(function* (input) {
-      unconfirmedUpgradeLogins.delete(input.expectedEnvironmentId);
+      pendingUpgrades.delete(input.expectedEnvironmentId);
       const direct = input.directConnection;
       let expiresAtEpochMs = input.expiresAtEpochMs;
       let now = yield* Clock.currentTimeMillis;

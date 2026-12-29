@@ -501,6 +501,7 @@ export async function removeTemporaryCapture(uri: string) {
 }
 
 export async function pickComposerImages(input: {
+  readonly environmentId?: EnvironmentId;
   readonly existingCount: number;
   readonly source?: ComposerMediaSource;
   readonly resizeImages?: boolean;
@@ -516,6 +517,7 @@ export async function pickComposerImages(input: {
 }
 
 export async function pickComposerMedia(input: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
   readonly maxVideoBytes?: number;
@@ -575,6 +577,7 @@ export async function pickComposerMedia(input: {
       remainingSlots,
       input.maxVideoBytes,
       input.resizeImages,
+      input.environmentId,
     );
   } finally {
     if (source !== "library") {
@@ -590,10 +593,12 @@ async function prepareComposerMedia(
   remainingSlots: number,
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
+  environmentId?: EnvironmentId,
 ) {
   const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
+  const format = resizeImages !== false && linkLooksSlow(environmentId) ? "webp" : "jpeg";
 
   for (const asset of assets) {
     if (attachments.length >= remainingSlots) {
@@ -642,14 +647,13 @@ async function prepareComposerMedia(
       sourceBytes = null;
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
-    const format = resizeImages !== false && linkLooksSlow() ? "webp" : "jpeg";
-    const header = (n: number) => readLocalImageHeaderBytes(asset.uri, n);
+    const read = (n: number) => readLocalImageHeaderBytes(asset.uri, Math.min(n, sourceBytes ?? 0));
     const originalMimeType =
       mimeType !== undefined &&
-      (format === "jpeg" || !(await canShrinkPhoto(mimeType, header))) &&
       isProviderSendTurnSupportedImageMimeType(mimeType) &&
       sourceBytes !== null &&
       sourceBytes > 0 &&
+      (format === "jpeg" || !(await canShrinkPhoto(mimeType, read))) &&
       sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
         ? mimeType
         : null;

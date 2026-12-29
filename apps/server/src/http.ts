@@ -877,8 +877,8 @@ export const layerAssetRoute = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
     const mutable = asset.kind === "file" && asset.renderIntent === "file-preview";
-    const preview = url.value.searchParams.has("preview");
-    if (preview && /\.png$/i.test(suffix)) asset = yield* previewPng(asset);
+    if (url.value.searchParams.has("preview") && /\.png$/i.test(suffix))
+      asset = yield* previewPng(asset);
     if (asset.kind === "bytes") {
       const digest = yield* Digest.Digest;
       const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
