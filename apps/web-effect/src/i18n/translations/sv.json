@@ -6244,7 +6244,7 @@
   "32579446d2d58b56": "Visa på kartan",
   "5bd3710d01a7adb0": "Filtrera dessa maskiner efter namn",
   "e8d82adfda357fd2": "Filtrera efter namn",
-  "97fbdbbff412a096": [["connected"], " av ", ["total"], " anslutna"],
+  "97fbdbbff412a096": [["connected"], " av ", ["total"], ["connected", "plural", { "=1": " ansluten", "other": " anslutna" }]],
   "d4c276eefad167a3": "Varje linje härifrån är en sparad rutt till en miljö.",
   "c1352e0a5ec0144f": [["count", "plural", { "=0": "Ingen känd dator länkar hit", "one": ["Länkad från ", 0, " dator"], "other": ["Länkad från ", 0, " datorer"] }]],
   "440885a7fd44b6c8": ["Lägg till ", ["label"], " i den här appen för att ansluta."],
