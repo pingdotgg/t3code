@@ -1464,9 +1464,14 @@ const make = Effect.gen(function* () {
     const watchContinuation = (run: OrchestrationV2Run) => {
       Queue.offerUnsafe(continuations, run);
     };
-    const runInterrupts = yield* Queue.sliding<OrchestrationV2Run>(1);
-    const watchRunInterrupt = (run: OrchestrationV2Run) => {
-      Queue.offerUnsafe(runInterrupts, run);
+    // Stopping the cut run or dismissing its question ends the wait without a run update. Offered
+    // once per cut, as the watch replays earlier request updates.
+    const recoveredQuestions = yield* Queue.sliding<RunId>(1);
+    let watchedCutRunId: RunId | undefined;
+    const watchRecoveredQuestion = (run: OrchestrationV2Run) => {
+      if (watchedCutRunId === run.id) return;
+      watchedCutRunId = run.id;
+      Queue.offerUnsafe(recoveredQuestions, run.id);
     };
     // Stop discards an unread steer after its run ended, and a delivery effect settles without an
     // event. Watched only while a steer blocks the wait, as turn items stream constantly.
@@ -1479,9 +1484,8 @@ const make = Effect.gen(function* () {
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
     let targetRunId = selectedRun.id;
-    // Subscriptions are fixed at startup. A continuation can end empty and leave only
-    // the original question's dismissal to wake a named wait.
-    const followsAnswers = input.runId !== undefined && selectedRun.outputSchema !== undefined;
+    // Set once the wait depends on the answer to a cut run's question.
+    let followsAnswers = false;
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
@@ -1580,9 +1584,18 @@ const make = Effect.gen(function* () {
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
       let questionPending = false;
-      const cuts: OrchestrationV2Run[] = [];
-      follow: while (input.runId !== undefined && !claimsOutput(latest)) {
-        if (wasCutOwingOutput(latest)) cuts.push(latest);
+      let cuts: OrchestrationV2Run[] = [];
+      let unansweredCut: OrchestrationV2Run | undefined;
+      follow: while (input.runId !== undefined) {
+        if (latest.output !== undefined) {
+          if (input.untilOutput === true) break;
+          cuts = [];
+        }
+        if (wasCutOwingOutput(latest)) {
+          // Set before looking for answers, so one committed in between is still found.
+          followsAnswers = true;
+          cuts.push(latest);
+        }
         const next = follows(latest)
           ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
           : undefined;
@@ -1591,28 +1604,29 @@ const make = Effect.gen(function* () {
           latest = next;
           continue;
         }
-        // An empty continuation can itself be retried. Only look for answers after
-        // following the whole chain, starting with the most recent interruption.
+        if (claimsOutput(latest)) break;
+        // The continuations ended without the result, so the answer to a cut run's question owes
+        // it. A newer open question must not hide the answer to an older one.
         for (let cut = cuts.pop(); cut !== undefined; cut = cuts.pop()) {
-          questionPending = yield* orchestrator
+          const unanswered = yield* orchestrator
             .recoveredQuestionPending(input.threadId, cut)
             .pipe(Effect.mapError(loadError));
           const answered = yield* readAnswerRuns(cut);
           if (answered !== undefined && !followed.has(answered.answer.id)) {
-            questionPending = false;
             chain = answered.runs;
             latest = answered.answer;
             followed.add(latest.id);
             continue follow;
           }
-          if (questionPending) {
-            latest = cut;
-            break;
-          }
+          if (unanswered) unansweredCut ??= cut;
+        }
+        if (unansweredCut !== undefined) {
+          latest = unansweredCut;
+          questionPending = true;
         }
         break;
       }
-      if (questionPending) watchRunInterrupt(latest);
+      if (questionPending) watchRecoveredQuestion(latest);
       if (input.runId !== undefined && owesOutput(latest)) {
         latest = (yield* rerunWithOutput(followed)) ?? latest;
         followed.add(latest.id);
@@ -1831,7 +1845,7 @@ const make = Effect.gen(function* () {
           .recoveredQuestionPending(input.threadId, resultRun, all.runtimeRequests)
           .pipe(Effect.mapError(loadError))
       ) {
-        watchRunInterrupt(resultRun);
+        watchRecoveredQuestion(resultRun);
         return { resultRun: undefined, runs: records.runs };
       }
       if (dropped.size === 0) {
@@ -1953,7 +1967,7 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
-            ...(input.questionCursor === undefined && !untilDelegatedWorkSettled && !followsAnswers
+            ...(input.questionCursor === undefined && !untilDelegatedWorkSettled
               ? []
               : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
@@ -1989,9 +2003,18 @@ const make = Effect.gen(function* () {
         Stream.fromQueue(continuations).pipe(
           Stream.switchMap((run) => Stream.fromEffect(orchestrator.awaitRestartContinuation(run))),
         ),
-        Stream.fromQueue(runInterrupts).pipe(
-          Stream.switchMap((run) =>
-            Stream.fromEffect(orchestrator.awaitRunInterrupt(input.threadId, run.id)),
+        Stream.fromQueue(recoveredQuestions).pipe(
+          Stream.switchMap((runId) =>
+            Stream.merge(
+              Stream.fromEffect(orchestrator.awaitRunInterrupt(input.threadId, runId)),
+              orchestrator
+                .streamStoredEventsFrom({
+                  threadId: input.threadId,
+                  afterSequence,
+                  eventType: "runtime-request.updated",
+                })
+                .pipe(Stream.mapError(loadError)),
+            ),
           ),
         ),
       ),

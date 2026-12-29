@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
@@ -915,152 +916,250 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect.each([
-  { status: "completed", retry: false },
-  { status: "failed", retry: false },
-  { status: "completed", retry: true },
-  { status: "failed", retry: true },
-] as const)("waitForThread after a $status continuation (retry $retry)", ({ status, retry }) =>
+/** A question a restart left open: its request now takes the answer as a message. */
+const recoveredQuestionEvents = (
+  run: OrchestrationV2Run,
+  name: string,
+  now: DateTime.Utc,
+): ReadonlyArray<OrchestrationV2DomainEvent> => {
+  const nodeId = NodeId.make(`node:${name}`);
+  const requestId = RuntimeRequestId.make(`request:${name}`);
+  return [
+    {
+      id: EventId.make(`${name}-node`),
+      type: "node.updated",
+      threadId: run.threadId,
+      runId: run.id,
+      nodeId,
+      occurredAt: now,
+      payload: {
+        id: nodeId,
+        threadId: run.threadId,
+        runId: run.id,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "user_input_request",
+        status: "waiting",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    },
+    {
+      id: EventId.make(`${name}-request`),
+      type: "runtime-request.updated",
+      threadId: run.threadId,
+      nodeId,
+      occurredAt: now,
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    },
+    turnItemUpdatedEvent(
+      `${name}-question`,
+      makeTurnItem(run.threadId, TurnItemId.make(`question:${name}`), now, {
+        type: "user_input_request",
+        runId: run.id,
+        nodeId,
+        status: "waiting",
+        completedAt: null,
+        requestId,
+        questions: [{ id: name, header: name, question: `Which ${name}?`, options: [] }],
+      }),
+    ),
+  ];
+};
+
+/** A run that a restart cut while its question was open, before it gave its result. */
+const runCutOnQuestion = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const thread = makeThread(ThreadId.make("thread:cut-question"), now);
+  const outputSchema = { type: "object" };
+  const cut = makeRun(thread.id, RunId.make("cut"), now, {
+    status: "cancelled",
+    completedAt: now,
+    outputSchema,
+  });
+  const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+    ordinal: 2,
+    completedAt: now,
+    restartContinuationOfRunId: cut.id,
+    outputSchema,
+  });
+  yield* sink.write({
+    events: [
+      threadCreatedEvent("thread", thread),
+      runEvent("cut", "run.created", cut),
+      ...recoveredQuestionEvents(cut, "color", now),
+    ],
+  });
+  const wait = {
+    threadId: thread.id,
+    projectId: thread.projectId,
+    runId: cut.id,
+    timeoutMs: 15_000,
+  };
+  return { threads, orchestrator, sink, now, thread, outputSchema, cut, continuation, wait };
+});
+
+it.effect.each(["no continuation", "an empty continuation", "a newer open question"] as const)(
+  "waitForThread returns the result of the turn that answered a cut run's question after %s",
+  (after) =>
+    Effect.gen(function* () {
+      const { threads, orchestrator, sink, now, thread, outputSchema, cut, continuation, wait } =
+        yield* runCutOnQuestion;
+      if (after === "an empty continuation") {
+        // A failed start ends the continuation without the result as well.
+        yield* sink.write({
+          events: [runEvent("continued", "run.created", { ...continuation, status: "failed" })],
+        });
+      }
+      if (after === "a newer open question") {
+        const second = makeRun(thread.id, RunId.make("second"), now, {
+          ordinal: 3,
+          completedAt: now,
+          restartContinuationOfRunId: continuation.id,
+          outputSchema,
+        });
+        yield* sink.write({
+          events: [
+            runEvent("continued", "run.created", { ...continuation, status: "cancelled" }),
+            ...recoveredQuestionEvents(continuation, "size", now),
+            runEvent("second", "run.created", second),
+          ],
+        });
+      }
+      const untilOutput = threads.waitForThread({ ...wait, untilOutput: true });
+      const unanswered = yield* untilOutput.pipe(Effect.forkChild);
+      yield* TestClock.adjust(15_000);
+      expect(yield* Fiber.join(unanswered)).toMatchObject({ timedOut: true });
+
+      const waiter = yield* untilOutput.pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("answer"),
+        threadId: thread.id,
+        requestId: RuntimeRequestId.make("request:color"),
+        answers: { color: "Teal" },
+      });
+      const { runId } = yield* threads.submitRunOutput({
+        threadId: thread.id,
+        commandId: CommandId.make("submit"),
+        json: '{"color":"Teal"}',
+      });
+      expect(runId).not.toBe(cut.id);
+      const answer = (yield* orchestrator.getThreadProjection(thread.id)).runs.find(
+        (run) => run.id === runId,
+      )!;
+      yield* sink.write({
+        events: [
+          runEvent("answer-done", "run.updated", {
+            ...answer,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          }),
+        ],
+      });
+      expect(yield* Fiber.join(waiter)).toMatchObject({
+        timedOut: false,
+        run: { id: runId, status: "completed", output: { value: { color: "Teal" } } },
+      });
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread follows a retried continuation past the cut run's open question", () =>
   Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    const thread = makeThread(ThreadId.make("thread:cut-question"), now);
-    const cut = makeRun(thread.id, RunId.make("cut"), now, {
-      status: "cancelled",
+    const { threads, sink, now, thread, continuation, wait } = yield* runCutOnQuestion;
+    const retry = makeRun(thread.id, RunId.make("retry"), now, {
+      ordinal: 3,
       completedAt: now,
-      outputSchema: { type: "object" },
+      restartContinuationOfRunId: continuation.id,
+      output: { value: { color: "Teal" }, submittedAt: DateTime.formatIso(now) },
     });
-    const requestId = RuntimeRequestId.make("request:color");
-    const nodeId = NodeId.make("node:color");
     yield* sink.write({
       events: [
-        threadCreatedEvent("thread", thread),
-        runEvent("cut", "run.created", cut),
-        {
-          id: EventId.make("question-node"),
-          type: "node.updated",
-          threadId: thread.id,
-          runId: cut.id,
-          nodeId,
-          occurredAt: now,
-          payload: {
-            id: nodeId,
-            threadId: thread.id,
-            runId: cut.id,
-            parentNodeId: null,
-            rootNodeId: nodeId,
-            kind: "user_input_request",
-            status: "waiting",
-            countsForRun: false,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            runtimeRequestId: requestId,
-            checkpointScopeId: null,
-            startedAt: now,
-            completedAt: null,
-          },
-        },
-        {
-          id: EventId.make("question-request"),
-          type: "runtime-request.updated",
-          threadId: thread.id,
-          nodeId,
-          occurredAt: now,
-          payload: {
-            id: requestId,
-            nodeId,
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "user_input",
-            status: "pending",
-            responseCapability: { type: "message" },
-            createdAt: now,
-            resolvedAt: null,
-          },
-        },
-        turnItemUpdatedEvent(
-          "question",
-          makeTurnItem(thread.id, TurnItemId.make("question"), now, {
-            type: "user_input_request",
-            runId: cut.id,
-            nodeId,
-            status: "waiting",
-            completedAt: null,
-            requestId,
-            questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
-          }),
-        ),
+        runEvent("continued", "run.created", continuation),
+        runEvent("retry", "run.created", retry),
       ],
     });
-    const wait = threads.waitForThread({
-      threadId: thread.id,
-      projectId: thread.projectId,
-      runId: cut.id,
-      untilOutput: true,
-      timeoutMs: 15_000,
+    expect(yield* threads.waitForThread({ ...wait, untilOutput: true })).toMatchObject({
+      timedOut: false,
+      run: { id: retry.id },
     });
-    const unanswered = yield* wait.pipe(Effect.forkChild);
-    yield* TestClock.adjust(15_000);
-    expect(yield* Fiber.join(unanswered)).toMatchObject({ timedOut: true, run: { id: cut.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
 
-    // The restart continued the turn, but the agent still needed the user's answer.
-    const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
-      ordinal: 2,
-      status,
-      completedAt: now,
-      restartContinuationOfRunId: cut.id,
-      outputSchema: { type: "object" },
-    });
-    yield* sink.write({ events: [runEvent("continued", "run.created", continuation)] });
-    if (retry) {
-      const result = makeRun(thread.id, RunId.make("retry"), now, {
-        ordinal: 3,
-        restartContinuationOfRunId: continuation.id,
-        output: { value: { color: "Teal" }, submittedAt: DateTime.formatIso(now) },
-      });
-      yield* sink.write({ events: [runEvent("retry", "run.created", result)] });
-      const pending = yield* wait.pipe(Effect.forkChild);
-      yield* TestClock.adjust(15_000);
-      expect(yield* Fiber.join(pending)).toMatchObject({
-        timedOut: false,
-        run: { id: result.id },
-      });
-      return;
-    }
-    const waiter = yield* wait.pipe(Effect.forkChild);
-    yield* TestClock.adjust(0);
-    yield* orchestrator.dispatch({
-      type: "runtime-request.respond",
-      commandId: CommandId.make("answer"),
-      threadId: thread.id,
-      requestId,
-      answers: { color: "Teal" },
-    });
-    const { runId } = yield* threads.submitRunOutput({
-      threadId: thread.id,
-      commandId: CommandId.make("submit"),
-      json: '{"color":"Teal"}',
-    });
-    expect(runId).not.toBe(cut.id);
-    const answer = (yield* orchestrator.getThreadProjection(thread.id)).runs.find(
-      (run) => run.id === runId,
-    )!;
+it.effect("waitForThread ends when the question left by an empty continuation is dismissed", () =>
+  Effect.gen(function* () {
+    const { threads, orchestrator, sink, now, thread, continuation, wait } =
+      yield* runCutOnQuestion;
     yield* sink.write({
       events: [
-        runEvent("answer-done", "run.updated", {
-          ...answer,
-          status: "completed",
-          startedAt: now,
-          completedAt: now,
+        runEvent("continued", "run.created", {
+          ...continuation,
+          status: "running",
+          completedAt: null,
         }),
       ],
     });
+    const waiter = yield* threads.waitForThread(wait).pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    yield* sink.write({
+      events: [runEvent("continuation-done", "run.updated", { ...continuation, completedAt: now })],
+    });
+    yield* TestClock.adjust(0);
+    yield* orchestrator.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("dismiss"),
+      threadId: thread.id,
+      requestId: RuntimeRequestId.make("request:color"),
+    });
     expect(yield* Fiber.join(waiter)).toMatchObject({
       timedOut: false,
-      run: { id: runId, status: "completed", output: { value: { color: "Teal" } } },
+      run: { id: continuation.id },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread holds a cut run with a result while its continuation still works", () =>
+  Effect.gen(function* () {
+    const { threads, sink, now, cut, continuation, wait } = yield* runCutOnQuestion;
+    yield* sink.write({
+      events: [
+        runEvent("submitted", "run.updated", {
+          ...cut,
+          output: { value: { color: "Teal" }, submittedAt: DateTime.formatIso(now) },
+        }),
+        runEvent("continued", "run.created", {
+          ...continuation,
+          status: "running",
+          completedAt: null,
+        }),
+      ],
+    });
+    const waiter = yield* threads.waitForThread(wait).pipe(Effect.forkChild);
+    yield* TestClock.adjust(15_000);
+    expect(yield* Fiber.join(waiter)).toMatchObject({
+      timedOut: true,
+      run: { id: continuation.id },
     });
   }).pipe(Effect.provide(makeLayer())),
 );

@@ -9221,7 +9221,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
   });
 
-  // A pending continuation is superseded by the answer. A waiting run only drains its checkpoint.
+  /**
+   * Whether the cut run's result is already given, owed by another run, or stopped, so an answer
+   * does not owe it. A continuation that is only pending does not count, as the answer's run
+   * supersedes it.
+   */
   const cutRunIsCarriedOn = Effect.fn("Orchestrator.cutRunIsCarriedOn")(function* (
     cut: OrchestrationV2Run,
   ) {
