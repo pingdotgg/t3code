@@ -1,6 +1,7 @@
 import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
@@ -109,16 +110,19 @@ export const layer = Layer.effectDiscard(
         run.status !== "queued" &&
         run.providerThreadId !== null &&
         run.providerThreadId !== request.providerThreadId;
+      // Forked: adapters hold the permit their retire callback needs until this dispatch returns.
+      if (startedElsewhere(created)) {
+        yield* Effect.forkScoped(clearWake(request));
+        return;
+      }
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
-      const watchesStart =
-        onRunEndedWithoutStarting !== undefined ||
-        (isBufferedProviderWake(request) && request.clearIfCurrent !== undefined);
+      const watchesQueue = isBufferedProviderWake(request) && created.status === "queued";
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && !watchesStart) return;
+      if (settle === undefined && onRunEndedWithoutStarting === undefined && !watchesQueue) return;
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -138,9 +142,11 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            watchesStart
+            onRunEndedWithoutStarting !== undefined
               ? startedElsewhere(run) || ThreadManagementService.isTerminalRunStatus(run.status)
-              : !isOnItsWay(run),
+              : watchesQueue
+                ? run.status !== "queued"
+                : !isOnItsWay(run),
           ),
           Stream.runHead,
           // A run cancelled in the queue or started on another provider thread never reads the wake; only the request can release the adapter's latch.
@@ -179,6 +185,27 @@ export const layer = Layer.effectDiscard(
       );
     });
 
+    // Only the session that buffered a wake can replay it.
+    const isSuperseded = Effect.fnUntraced(function* (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+      { activeProviderThreadId, modelSelection }: OrchestrationV2AppThread,
+    ) {
+      if (!isBufferedProviderWake(request) || request.providerInstanceId === undefined)
+        return false;
+      if (request.providerInstanceId !== modelSelection.instanceId) return true;
+      if (activeProviderThreadId === null || activeProviderThreadId === request.providerThreadId) {
+        return false;
+      }
+      // After a switch back, the active thread is still the other provider's. Orchestration then
+      // resolves the selected provider's own thread, which can be this one.
+      const { providerThreads } = yield* threads.getThreadRecords(
+        request.threadId,
+        ["providerThreads"],
+        { providerThreadIds: [activeProviderThreadId] },
+      );
+      return providerThreads[0]?.providerInstanceId === modelSelection.instanceId;
+    });
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
@@ -195,33 +222,6 @@ export const layer = Layer.effectDiscard(
             retryAttempts.delete(delegatedCompletionRetryKey(request, request.delegatedCompletion));
           }
           return yield* clearWake(request);
-        }
-        // Only the session that buffered a wake can replay it, so another one gets its text instead.
-        const { activeProviderThreadId, modelSelection } = projection.thread;
-        if (
-          isBufferedProviderWake(request) &&
-          ((activeProviderThreadId !== null &&
-            activeProviderThreadId !== request.providerThreadId) ||
-            (request.providerInstanceId !== undefined &&
-              request.providerInstanceId !== modelSelection.instanceId))
-        ) {
-          yield* Effect.logInfo("orchestration-v2.provider-continuation.stale-provider-thread", {
-            threadId: request.threadId,
-            providerThreadId: request.providerThreadId,
-            activeProviderThreadId,
-          });
-          const current = yield* (request.dispatchIfCurrent ?? Effect.asSome)(Effect.void);
-          yield* clearWake(request);
-          if (request.detail === null || Option.isNone(current)) return;
-          yield* requests.offer({
-            threadId: request.threadId,
-            providerThreadId: request.providerThreadId,
-            driver: request.driver,
-            delivery: "message_text",
-            detail: bufferedWakeText(request.detail),
-            ...(request.notification === undefined ? {} : { notification: request.notification }),
-          });
-          return;
         }
         if (request.delegatedCompletion !== undefined) {
           const completion = request.delegatedCompletion;
@@ -305,22 +305,42 @@ export const layer = Layer.effectDiscard(
           retryAttempts.delete(retryKey);
           return;
         }
-        const messageId =
-          request.messageId ??
-          (yield* ids.allocate.message({
+        let wake = request;
+        if (yield* isSuperseded(request, projection.thread)) {
+          yield* Effect.logInfo("orchestration-v2.provider-continuation.stale-provider-thread", {
             threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+            activeProviderThreadId: projection.thread.activeProviderThreadId,
+          });
+          const current = yield* (request.dispatchIfCurrent ?? Effect.asSome)(Effect.void);
+          yield* clearWake(request);
+          if (request.detail === null || Option.isNone(current)) return;
+          // The session the thread uses now gets the text as a prompt instead.
+          wake = {
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+            driver: request.driver,
+            delivery: "message_text",
+            detail: bufferedWakeText(request.detail),
+            ...(request.notification === undefined ? {} : { notification: request.notification }),
+          };
+        }
+        const messageId =
+          wake.messageId ??
+          (yield* ids.allocate.message({
+            threadId: wake.threadId,
             ordinal: projection.messages.length + 1,
           }));
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
-        const detail = request.detail ?? CONTINUATION_MESSAGE_TEXT;
+        const detail = wake.detail ?? CONTINUATION_MESSAGE_TEXT;
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
             commandId,
-            threadId: request.threadId,
+            threadId: wake.threadId,
             messageId,
-            text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
-            notification: request.notification ?? {
+            text: wake.delivery === "message_text" ? detail : bufferedWakeText(detail),
+            notification: wake.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",
               summary: "Background activity updated",
@@ -329,19 +349,19 @@ export const layer = Layer.effectDiscard(
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
-            creationSource: request.delivery === "message_text" ? "server" : "provider",
+            creationSource: wake.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
-        yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
+          .pipe(Effect.tap((dispatched) => followRun(wake, messageId, dispatched)));
+        yield* (wake.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: (error) =>
               Effect.logInfo("orchestration-v2.provider-continuation.instance-disabled", {
-                threadId: request.threadId,
-                providerThreadId: request.providerThreadId,
+                threadId: wake.threadId,
+                providerThreadId: wake.providerThreadId,
                 projectId: error.projectId,
                 instanceId: error.instanceId,
-              }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+              }).pipe(Effect.andThen(wake.clearIfCurrent?.() ?? Effect.void)),
           }),
         );
       },

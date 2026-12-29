@@ -1291,6 +1291,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         : wake;
     };
     let replaying: Wake | undefined;
+    // A retired wake waits for one of its live shells at a time.
+    const retiredWakeByShell = new Map<
+      string,
+      { readonly state: ThreadState; readonly wake: Wake }
+    >();
 
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
@@ -2911,7 +2916,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const route = state.providerThread.appThreadId;
       if (route === null || wake.messageId === undefined) return;
       const notification = backgroundWorkNotification(wake.reports);
-      const discard = () => lock.withPermit(discardWake(state, wake));
       yield* continuationRequests.offer({
         threadId: route,
         providerThreadId: state.providerThread.id,
@@ -2922,8 +2926,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
-        clearIfCurrent: discard,
-        onRunEndedWithoutStarting: discard,
+        clearIfCurrent: () => lock.withPermit(discardWake(state, wake)),
       });
     });
 
@@ -4157,7 +4160,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           shells.delete(id);
           shellInfo.delete(id);
-          yield* discardWakesOfShell(id);
+          yield* discardWakeOfShell(id);
         }
         return;
       }
@@ -4487,7 +4490,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status: event.type === "shell.deleted" ? "killed" : event.data.status,
             exit: "exit" in event.data ? event.data.exit : undefined,
           });
-        yield* discardWakesOfShell(event.data.id);
+        yield* discardWakeOfShell(event.data.id);
         const shell = shells.get(event.data.id);
         if (shell === undefined || !shell.running || shell.stopping === true) return;
         if (event.type === "shell.exited")
@@ -6277,23 +6280,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (index < 0) return;
       wake.dropped = true;
       // Only the held wake tracks its execution and the shells that started, so it outlasts both.
-      if (
-        wake.running ||
-        [...wake.shellDirectories.keys()].some((id) => shellInfo.get(id)?.status === "running")
-      )
+      if (wake.running) return;
+      const shellId = [...wake.shellDirectories.keys()].find(
+        (id) => shellInfo.get(id)?.status === "running",
+      );
+      if (shellId !== undefined) {
+        retiredWakeByShell.set(shellId, { state, wake });
         return;
+      }
       discardWakes(state, state.wakes.splice(index, 1));
       yield* Effect.forkIn(stopStrays(state), sessionScope);
       yield* syncRosterAncestors(state);
     });
 
-    const discardWakesOfShell = Effect.fnUntraced(function* (shellId: string) {
-      for (const state of threads.values()) {
-        const retired = state.wakes.filter(
-          (wake) => wake.dropped && wake.shellDirectories.has(shellId),
-        );
-        for (const wake of retired) yield* discardWake(state, wake);
-      }
+    const discardWakeOfShell = Effect.fnUntraced(function* (shellId: string) {
+      const retired = retiredWakeByShell.get(shellId);
+      if (retired === undefined) return;
+      retiredWakeByShell.delete(shellId);
+      yield* discardWake(retired.state, retired.wake);
     });
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.

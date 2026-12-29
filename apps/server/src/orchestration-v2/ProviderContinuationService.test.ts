@@ -667,106 +667,120 @@ describe("ProviderContinuationService", () => {
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );
 
-  it.effect.each(["before its wake is dispatched", "while its wake is queued"] as const)(
-    "[#67886] retires the wake of a provider thread superseded %s",
-    (superseded) =>
-      Effect.gen(function* () {
-        yield* createThread(threadId);
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const now = yield* DateTime.now;
-        const activate = (id: ProviderThreadId) =>
-          sink.write({
-            events: [
-              {
-                id: EventId.make(`evt:activate:${id}`),
-                type: "provider-thread.updated",
-                threadId,
-                providerInstanceId: instanceId,
-                occurredAt: now,
-                payload: {
-                  id,
-                  appThreadId: threadId,
-                  providerInstanceId: instanceId,
-                  providerSessionId: ProviderSessionId.make(`provider-session:${id}`),
-                  driver,
-                  ownerNodeId: null,
-                  status: "idle",
-                  nativeThreadRef: { driver, nativeId: `native:${id}`, strength: "strong" },
-                  nativeConversationHeadRef: null,
-                  firstRunOrdinal: null,
-                  lastRunOrdinal: null,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              },
-            ],
-          });
-        const retired = yield* Deferred.make<void>();
-        const offerWake = requests.offer({
-          threadId,
-          providerThreadId,
-          driver,
-          detail: "Background command finished.",
-          clearIfCurrent: () => Deferred.succeed(retired, undefined),
-        });
-        const newerProviderThreadId = ProviderThreadId.make("provider-thread:newer");
-
-        yield* activate(providerThreadId);
-        if (superseded === "before its wake is dispatched") {
-          yield* activate(newerProviderThreadId);
-          const textDelivered = yield* awaitEvent((event) => event.type === "run.created");
-          yield* offerWake;
-          yield* Deferred.await(retired);
-          yield* Fiber.join(textDelivered);
-          const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
-          assert.deepEqual(
-            messages.map(({ creationSource, text }) => ({ creationSource, text })),
-            [{ creationSource: "server", text: "Background command finished." }],
-          );
-          assert.equal(runs[0]?.providerThreadId, newerProviderThreadId);
-          return;
-        }
-
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("dispatch:running"),
-          threadId,
-          messageId: MessageId.make("message:running"),
-          text: "running",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const wakeQueued = yield* awaitEvent(
-          (event) => event.type === "run.created" && event.payload.ordinal === 2,
-        );
-        yield* offerWake;
-        yield* Fiber.join(wakeQueued);
-        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
-        assert.equal(queued.status, "queued");
-        yield* sink.write({
+  it.effect.each([
+    "before its wake is dispatched",
+    "while its wake is queued",
+    "only until a switch back",
+  ] as const)("[#67886] retires the wake of a provider thread superseded %s", (superseded) =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const now = yield* DateTime.now;
+      const activate = (id: ProviderThreadId, providerInstanceId = instanceId) =>
+        sink.write({
           events: [
             {
-              id: EventId.make("evt:wake-started-elsewhere"),
-              type: "run.updated",
+              id: EventId.make(`evt:activate:${id}`),
+              type: "provider-thread.updated",
               threadId,
-              runId: queued.id,
+              providerInstanceId,
               occurredAt: now,
               payload: {
-                ...queued,
-                status: "running",
-                providerThreadId: newerProviderThreadId,
-                startedAt: now,
+                id,
+                appThreadId: threadId,
+                providerInstanceId,
+                providerSessionId: ProviderSessionId.make(`provider-session:${id}`),
+                driver,
+                ownerNodeId: null,
+                status: "idle",
+                nativeThreadRef: { driver, nativeId: `native:${id}`, strength: "strong" },
+                nativeConversationHeadRef: null,
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
               },
             },
           ],
         });
+      const retired = yield* Deferred.make<void>();
+      const offerWake = requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        providerInstanceId: instanceId,
+        detail: "Background command finished.",
+        clearIfCurrent: () => Deferred.succeed(retired, undefined),
+      });
+      const newerProviderThreadId = ProviderThreadId.make("provider-thread:newer");
+
+      yield* activate(providerThreadId);
+      if (superseded === "only until a switch back") {
+        yield* activate(newerProviderThreadId, ProviderInstanceId.make("other"));
+        const started = yield* awaitEvent((event) => event.type === "run.created");
+        yield* offerWake;
+        yield* Fiber.join(started);
+        const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(runs[0]?.providerThreadId, providerThreadId);
+        assert.equal(messages[0]?.creationSource, "provider");
+        assert.isFalse(yield* Deferred.isDone(retired));
+        return;
+      }
+      if (superseded === "before its wake is dispatched") {
+        yield* activate(newerProviderThreadId);
+        const textDelivered = yield* awaitEvent((event) => event.type === "run.created");
+        yield* offerWake;
         yield* Deferred.await(retired);
-      }).pipe(Effect.provide(harnessLayer("continuation-superseded-wake")), Effect.scoped),
+        yield* Fiber.join(textDelivered);
+        const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          messages.map(({ creationSource, text }) => ({ creationSource, text })),
+          [{ creationSource: "server", text: "Background command finished." }],
+        );
+        assert.equal(runs[0]?.providerThreadId, newerProviderThreadId);
+        return;
+      }
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("dispatch:running"),
+        threadId,
+        messageId: MessageId.make("message:running"),
+        text: "running",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const wakeQueued = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.payload.ordinal === 2,
+      );
+      yield* offerWake;
+      yield* Fiber.join(wakeQueued);
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+      assert.equal(queued.status, "queued");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:wake-started-elsewhere"),
+            type: "run.updated",
+            threadId,
+            runId: queued.id,
+            occurredAt: now,
+            payload: {
+              ...queued,
+              status: "running",
+              providerThreadId: newerProviderThreadId,
+              startedAt: now,
+            },
+          },
+        ],
+      });
+      yield* Deferred.await(retired);
+    }).pipe(Effect.provide(harnessLayer("continuation-superseded-wake")), Effect.scoped),
   );
 });
