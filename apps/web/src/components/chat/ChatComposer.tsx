@@ -4580,7 +4580,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!dataTransferHasComposerMention(event.dataTransfer.types)) return;
     event.stopPropagation();
     const nextTarget = event.relatedTarget;
-    if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+    const viewNode = view.document.defaultView?.Node;
+    if (
+      (nextTarget instanceof Node ||
+        (typeof viewNode === "function" && nextTarget instanceof viewNode)) &&
+      event.currentTarget.contains(nextTarget)
+    ) {
+      return;
+    }
     setIsDragOverComposer(false);
   };
 
@@ -4591,9 +4598,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const onWindowDragEnd = () => {
       setIsDragOverComposer(false);
     };
-    window.addEventListener("dragend", onWindowDragEnd);
-    return () => window.removeEventListener("dragend", onWindowDragEnd);
-  }, [isDragOverComposer]);
+    const targets = view === window ? [window] : [view, window];
+    for (const target of targets) target.addEventListener("dragend", onWindowDragEnd);
+    return () => {
+      for (const target of targets) target.removeEventListener("dragend", onWindowDragEnd);
+    };
+  }, [isDragOverComposer, view]);
   const handleInterruptPrimaryAction = () => {
     void onInterrupt();
   };
