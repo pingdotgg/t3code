@@ -38,6 +38,7 @@ function changeKindOf(tr: Transaction): ComposerChangeKind | "replace" | null {
   const inserts = step.slice.size > 0;
   const deletes = step.to > step.from;
   if (inserts && deletes) {
+    // Typing replaces a selection with bare text; whole-draft rewrites replace it with blocks.
     const { content } = step.slice;
     return content.childCount === 1 && content.firstChild?.isText ? "replace" : "other";
   }
