@@ -38,7 +38,7 @@ const DROP_TARGET_ATTRIBUTE = "data-thread-context-drop";
 const DROP_OVER_ATTRIBUTE = "data-thread-context-over";
 
 export interface ThreadContextDragGhost {
-  readonly container: HTMLElement;
+  readonly view: Window;
   readonly x: number;
   readonly y: number;
   readonly title: string;
@@ -50,6 +50,8 @@ const listeners = new Set<() => void>();
 
 function setGhost(next: ThreadContextDragGhost | null) {
   if (ghost === next) return;
+  ghost?.view.removeEventListener("pagehide", endThreadContextDrag);
+  next?.view.addEventListener("pagehide", endThreadContextDrag);
   ghost = next;
   for (const listener of listeners) listener();
 }
@@ -75,6 +77,18 @@ function findDropTarget(view: Window, point: { x: number; y: number }): HTMLElem
   );
 }
 
+/** An event's place in a pop-out, or null if the system doesn't tell where that window is. */
+function placeIn(view: Window, event: PointerEvent) {
+  // Wayland reports every window at 0, 0. Windows misplaces a drag on a display with another scale.
+  const misplaced =
+    !(view.screenX || view.screenY || window.screenX || window.screenY) ||
+    (isWindowsPlatform(navigator.platform) && view.devicePixelRatio !== window.devicePixelRatio);
+  if (misplaced || view.document.hidden) return null;
+  const x = ((event.screenX - view.screenX) * view.innerWidth) / view.outerWidth;
+  const y = ((event.screenY - view.screenY) * view.innerHeight) / view.outerHeight;
+  return { x, y };
+}
+
 /**
  * The pop-out a drag seems to be over, and its place there. The newest comes first, because it's usually
  * in front. A drop can't rely on this: only the system knows which window is really there.
@@ -83,33 +97,16 @@ export function popoutAt(event: PointerEvent) {
   // The press raised this window above the pop-outs. A touch can't drop on one: it ends on release.
   if (event.pointerType === "touch" || document.elementFromPoint(event.x, event.y)) return null;
   for (const { window: view } of useThreadPopoutStore.getState().popouts.toReversed()) {
-    // Wayland reports every window at 0, 0. Windows misplaces a drag on a display with another scale.
-    const misplaced =
-      (view.screenX === window.screenX && view.screenY === window.screenY) ||
-      (isWindowsPlatform(navigator.platform) && view.devicePixelRatio !== window.devicePixelRatio);
-    if (misplaced || view.document.hidden) continue;
-    const x = ((event.screenX - view.screenX) * view.innerWidth) / view.outerWidth;
-    const y = ((event.screenY - view.screenY) * view.innerHeight) / view.outerHeight;
-    if (view.document.elementFromPoint(x, y)) return { view, x, y };
+    const place = placeIn(view, event);
+    if (place && view.document.elementFromPoint(place.x, place.y)) return { view, ...place };
   }
   return null;
 }
-
-let popoutMove: PromiseWithResolvers<PointerEvent | void>;
-const hearPopout = (move: PointerEvent) => popoutMove.resolve(move);
 
 export function moveThreadContextDrag(
   event: PointerEvent,
   label: { title: string; count: number },
 ) {
-  if (!ghost) {
-    // This window holds the pointer until the release. Then the window under it hears it move, even at rest.
-    // On Windows that can take 60 ms, but the page can also handle it before the release. So listen from here.
-    popoutMove = Promise.withResolvers();
-    for (const { window: view } of useThreadPopoutStore.getState().popouts) {
-      view.document.addEventListener("pointermove", hearPopout, { once: true });
-    }
-  }
   const { view, x, y } = popoutAt(event) ?? { view: window, x: event.x, y: event.y };
   const target = findDropTarget(view, { x, y });
   if (target !== overTarget) {
@@ -117,7 +114,7 @@ export function moveThreadContextDrag(
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
   }
-  setGhost({ container: view.document.body, x, y, ...label });
+  setGhost({ view, x, y, ...label });
 }
 
 export function endThreadContextDrag() {
@@ -126,26 +123,31 @@ export function endThreadContextDrag() {
   setGhost(null);
 }
 
-function dropIn(
-  view: Window,
-  point: { x: number; y: number },
-  threads: ReadonlyArray<ThreadContextDropRef>,
-): boolean {
-  const target = findDropTarget(view, point);
+function dropOn(target: HTMLElement | null, threads: ReadonlyArray<ThreadContextDropRef>): boolean {
   if (!target || threads.length === 0) return false;
   target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
   return true;
 }
 
 export function dropThreadContext(
-  point: { x: number; y: number },
+  release: PointerEvent,
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
-  if (dropIn(window, point, threads)) return true;
-  if (!ghost) return false;
-  // The first pop-out to hear the pointer takes the threads.
-  setTimeout(popoutMove.resolve, 250);
-  void popoutMove.promise.then((move) => move?.view && dropIn(move.view, move, threads));
+  if (dropOn(findDropTarget(window, release), threads)) return true;
+  // This window held the pointer until now. Next, the pop-out under it hears it move, even at rest.
+  // On Windows that can take 60 ms. The first pop-out to hear it takes the threads.
+  const { promise, resolve } = Promise.withResolvers<HTMLElement | null>();
+  const signal = AbortSignal.timeout(250);
+  for (const { window: view } of useThreadPopoutStore.getState().popouts) {
+    const place = placeIn(view, release);
+    const target = place && findDropTarget(view, place);
+    // On X11 the page can handle that move before the release. Then the composer is already hovered.
+    // A pop-out is in quirks mode, where a plain :hover only matches links.
+    if (target?.matches(`[${DROP_TARGET_ATTRIBUTE}]:hover`)) resolve(target);
+    const hear = (move: PointerEvent) => resolve(findDropTarget(view, place ?? move));
+    view.document.addEventListener("pointermove", hear, { signal });
+  }
+  void promise.then((target) => dropOn(target, threads));
   return false;
 }
 

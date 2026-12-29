@@ -24,6 +24,6 @@ export function ThreadContextDragGhost() {
         </span>
       ) : null}
     </div>,
-    ghost.container,
+    ghost.view.document.body,
   );
 }
