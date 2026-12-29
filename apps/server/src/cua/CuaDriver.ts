@@ -401,8 +401,9 @@ export const make = Effect.fn("CuaDriver.make")(function* (
     lastFailure: Effect.sync(() => Option.fromNullishOr(lastFailure)),
     status: readStatus,
     ensureInstalled: Effect.fn("CuaDriver.ensureInstalled")(function* (options) {
+      let install: CuaInstallStatus | undefined;
       if (options?.reinstall === true) {
-        yield* Effect.acquireUseRelease(
+        install = yield* Effect.acquireUseRelease(
           Effect.sync(() => {
             reinstallingCount += 1;
           }),
@@ -424,7 +425,7 @@ export const make = Effect.fn("CuaDriver.make")(function* (
                 Effect.andThen(
                   installControls !== undefined
                     ? installControls.ensureInstalled(options)
-                    : Effect.void,
+                    : Effect.undefined,
                 ),
               ),
           () =>
@@ -433,13 +434,15 @@ export const make = Effect.fn("CuaDriver.make")(function* (
             }),
         );
       } else if (installControls !== undefined) {
-        yield* installControls.ensureInstalled(options);
+        install = yield* installControls.ensureInstalled(options);
       }
       if (yield* enabled) {
         yield* acquire.pipe(Effect.ignore);
       }
       notifyStatus();
-      return yield* readStatus;
+      const status = yield* readStatus;
+      // A failed reinstall leaves the old driver installed and running, which would read as success.
+      return install?.state === "error" ? { ...status, install } : status;
     }),
     onStatusChange: (listener) => {
       statusListeners.add(listener);
@@ -580,6 +583,15 @@ export const makeDesktopHostFactory = Effect.fn("CuaDriver.desktopHostFactory")(
     Effect.forkScoped({ startImmediately: true }),
   );
 
+  const reportsClosed = Effect.gen(function* () {
+    const health = yield* receiver.subscribeHealth;
+    if (health.latest.status === "stopped") return;
+    yield* health.changes.pipe(
+      Stream.filter((next) => next.status === "stopped"),
+      Stream.runHead,
+    );
+  }).pipe(Effect.scoped);
+
   // Subscribe once for the service, then allocate a fresh request for each lazy start.
   return Effect.gen(function* () {
     const requestId = yield* random.uuidV4();
@@ -623,7 +635,9 @@ export const makeDesktopHostFactory = Effect.fn("CuaDriver.desktopHostFactory")(
         pending.set(stopId, stopped);
         yield* receiver.requestCuaDriver(stopId, false).pipe(
           Effect.mapError((cause) => new CuaDriverDesktopStopError({ requestId: stopId, cause })),
-          Effect.andThen(Deferred.await(stopped)),
+          // A desktop that quits closes its reports before this server stops, and stops the driver
+          // itself, so no reply can follow.
+          Effect.andThen(Effect.raceFirst(Deferred.await(stopped), reportsClosed)),
           Effect.ensuring(
             Effect.sync(() => {
               pending.delete(stopId);
