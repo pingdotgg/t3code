@@ -121,15 +121,31 @@ type HiddenSpans = { readonly rows: readonly Span[]; readonly columns: readonly 
 
 /** Hidden row spans such as "5:7", or column spans such as "C:D", as the export lists them. */
 export function parseSpans(spans: readonly string[], axis: "rows" | "columns"): Span[] {
-  return spans.flatMap((span) => {
+  const parsed: Span[] = [];
+  let normalized = true;
+  for (const span of spans) {
     const [first = "", last = first] = span.split(":");
     const start = axis === "rows" ? Number(first) - 1 : columnIndex(first);
     const end = axis === "rows" ? Number(last) - 1 : columnIndex(last);
-
-    return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end >= start
-      ? [{ start, end }]
-      : [];
-  });
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start) continue;
+    const prev = parsed[parsed.length - 1];
+    if (prev !== undefined && prev.end + 1 >= start) normalized = false;
+    parsed.push({ start, end });
+  }
+  if (normalized || parsed.length <= 1) return parsed;
+  parsed.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Span[] = [parsed[0]!];
+  for (let i = 1; i < parsed.length; i++) {
+    const current = parsed[i]!;
+    const prev = merged[merged.length - 1]!;
+    if (current.start <= prev.end + 1) {
+      if (current.end > prev.end)
+        merged[merged.length - 1] = { start: prev.start, end: current.end };
+    } else {
+      merged.push(current);
+    }
+  }
+  return merged;
 }
 
 /**
@@ -217,8 +233,36 @@ function columnIndex(letters: string) {
   );
 }
 
+const sortedDisjointSpans = new WeakMap<readonly Span[], boolean>();
+
+function isSortedDisjoint(spans: readonly Span[]): boolean {
+  const cached = sortedDisjointSpans.get(spans);
+  if (cached !== undefined) return cached;
+  let ordered = spans[0]!.start <= spans[0]!.end;
+  for (let i = 1; ordered && i < spans.length; i++) {
+    const prev = spans[i - 1]!;
+    const current = spans[i]!;
+    if (!(current.start <= current.end && prev.end < current.start)) ordered = false;
+  }
+  sortedDisjointSpans.set(spans, ordered);
+  return ordered;
+}
+
 export function hiddenSpan(index: number, spans: readonly Span[]) {
-  return spans.find((candidate) => index >= candidate.start && index <= candidate.end);
+  if (spans.length === 0 || Number.isNaN(index)) return undefined;
+  if (spans.length <= 8 || !isSortedDisjoint(spans)) {
+    return spans.find((candidate) => index >= candidate.start && index <= candidate.end);
+  }
+  let low = 0;
+  let high = spans.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const candidate = spans[mid]!;
+    if (index < candidate.start) high = mid - 1;
+    else if (index > candidate.end) low = mid + 1;
+    else return candidate;
+  }
+  return undefined;
 }
 
 function sameMerge(a: CellAddr, b: CellAddr, merges: readonly CellRange[]) {
