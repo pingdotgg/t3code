@@ -89,6 +89,19 @@ export function PullRequestDiscussionScreen() {
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Replies from "Load more" live only here, outside the activity an edit refreshes. After one
+  // is edited, drop the loaded pages so the next load reads the new body instead of the old one.
+  const extraEdited = useRef(false);
+  useEffect(
+    () =>
+      navigation.addListener("focus", () => {
+        if (!extraEdited.current) return;
+        extraEdited.current = false;
+        setExtra([]);
+        setCursor(undefined);
+      }),
+    [navigation],
+  );
   const refresh = () => appAtomRegistry.refresh(pullRequests.activity(target));
 
   const operation = async (run: () => Promise<string | null>) => {
@@ -246,6 +259,9 @@ export function PullRequestDiscussionScreen() {
             pr={pr}
             comment={{ ...comment, kind: "review-comment" }}
             permissions={permissions}
+            onEdit={() => {
+              if (extra.some((loaded) => loaded.id === comment.id)) extraEdited.current = true;
+            }}
           />
           <View layout={{ height: 1, marginTop: 4 }} style={{ background: theme.separator }} />
         </View>

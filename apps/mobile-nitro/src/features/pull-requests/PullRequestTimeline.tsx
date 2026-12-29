@@ -165,6 +165,7 @@ export function CommentFooter(props: {
     "id" | "kind" | "body" | "author" | "canEdit" | "reactions"
   >;
   readonly permissions: PullRequestPermissions;
+  readonly onEdit?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -189,7 +190,8 @@ export function CommentFooter(props: {
       {canEdit && editableKind !== null ? <View layout={FLEX_1} /> : null}
       {canEdit && editableKind !== null ? (
         <Pressable
-          onPress={() =>
+          onPress={() => {
+            props.onEdit?.();
             navigation.push("PullRequestEdit", {
               ...props.params,
               field: "comment",
@@ -200,8 +202,8 @@ export function CommentFooter(props: {
                 author: comment.author,
                 ...(comment.canEdit === undefined ? {} : { canEdit: comment.canEdit }),
               },
-            })
-          }
+            });
+          }}
           layout={EDIT_BUTTON_LAYOUT}
         >
           <Icon name="pencil" size={13} color={theme.iconMuted} />
