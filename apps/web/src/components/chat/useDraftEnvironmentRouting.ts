@@ -107,7 +107,7 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
  */
 type DraftAttachmentSnapshot = {
   readonly prompt: string;
-  readonly images: ReadonlyArray<{ readonly id: string }>;
+  readonly images: ReadonlyArray<{ readonly id: string; readonly file?: unknown }>;
   readonly files: ReadonlyArray<{
     readonly id: string;
     readonly file: unknown;
@@ -128,7 +128,9 @@ const sameComposerDraftContent = (
     b != null &&
     a.prompt === b.prompt &&
     a.images.length === b.images.length &&
-    a.images.every((img, index) => img.id === b.images[index]?.id) &&
+    a.images.every(
+      (img, index) => img.id === b.images[index]?.id && img.file === b.images[index]?.file,
+    ) &&
     a.files.length === b.files.length &&
     a.files.every(
       (file, index) =>
@@ -169,9 +171,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
-  const hasRestoredFile = draftId
-    ? hasRestoredUploadedFile(useComposerDraftStore.getState().getComposerDraft(draftId))
-    : false;
+  const hasRestoredFile = useComposerDraftStore((state) =>
+    draftId ? hasRestoredUploadedFile(state.getComposerDraft(draftId)) : false,
+  );
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
