@@ -53,7 +53,6 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
@@ -539,7 +538,6 @@ function LocalFolderScreen(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
-  const focused = useIsFocused();
   const environment = useEnvironmentFromParam(workspace?.environmentId ?? props.environmentId);
   const canCreate = useEnvironmentScope(
     environment?.environmentId ?? null,
@@ -596,7 +594,7 @@ function LocalFolderScreen(props: {
       setSubmitting(false);
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else if (focused) {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
       }
       return;
@@ -763,7 +761,7 @@ export function AddProjectDestinationScreen() {
       );
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
         if (handoff.turnItemId === undefined) navigation.goBack();
       }

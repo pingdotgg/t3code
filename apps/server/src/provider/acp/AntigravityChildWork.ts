@@ -1114,6 +1114,51 @@ async function resolveAntigravityInvokeRecord(
   }
 }
 
+const BACKGROUND_TASK_ID = /^(?:([A-Za-z0-9-]{1,64})\/)?task-(\d{1,9})$/;
+const stepToolCallId = safely((payload) =>
+  text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 1),
+);
+
+/** agy names a background task after the session step that started it; that step has the call id. */
+export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
+  "readAntigravityBackgroundTaskToolCallId",
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly taskId: string;
+}) {
+  const parsed = BACKGROUND_TASK_ID.exec(input.taskId);
+  if (parsed === null || !NATIVE_ID.test(input.sessionId)) return undefined;
+  if (parsed[1] !== undefined && parsed[1] !== input.sessionId) return undefined;
+  const read = async () => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return undefined;
+    const file = await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${input.sessionId}.db`],
+      "file",
+    );
+    if (file === undefined) return undefined;
+    const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+    try {
+      const payload = payloadOf(
+        database
+          .prepare(
+            "SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ?",
+          )
+          .get(Number(parsed[2]), MAX_STEP_BYTES),
+      );
+      return payload === undefined ? undefined : stepToolCallId(payload);
+    } finally {
+      database.close();
+    }
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => undefined));
+});
+
 interface SubagentTranscript {
   readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
   readonly model?: string | undefined;
