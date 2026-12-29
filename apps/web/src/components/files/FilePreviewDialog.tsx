@@ -199,8 +199,13 @@ export function FilePreviewDialogHost(props: {
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
-        if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event))
+        // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.repeat || isCodeSearchEscape(eventDetails.event))
+        ) {
           return eventDetails.cancel();
+        }
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);
         closeThreadOverlay(filePreviewDialogAtom);
