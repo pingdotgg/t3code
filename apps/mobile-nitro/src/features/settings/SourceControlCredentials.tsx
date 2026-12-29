@@ -9,9 +9,9 @@ import {
 import {
   credentialDraft,
   credentialSummary,
-  draftForChangedHost,
   hostTokenCredential,
   isCredentialSet,
+  offeredCredentialDraft,
   settleCredential,
   type SourceControlCredential,
   sourceControlCredentials,
@@ -159,6 +159,7 @@ function CredentialForm(props: {
   const sources = isSecretReference(saved)
     ? settingSecretSources(serverConfig, saved, m).filter(({ id }) => id === saved.provider)
     : [];
+  const draft = offeredCredentialDraft(form.value, sources);
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
@@ -188,7 +189,7 @@ function CredentialForm(props: {
       setProblem(m(msg("Enter a host.")));
       return;
     }
-    const settled = settleCredential(credential, form.value, sources, adding, m);
+    const settled = settleCredential(credential, draft, sources, adding, m);
     if ("problem" in settled) setProblem(settled.problem);
     else if (settled.patch === null) leave();
     else void send(settled.patch);
@@ -231,7 +232,7 @@ function CredentialForm(props: {
               verbatim
               disabled={busy}
               onChange={(host) => {
-                setForm((now) => ({ host, value: draftForChangedHost(now.value) }));
+                setForm((now) => ({ ...now, host }));
                 setProblem(undefined);
               }}
             />
@@ -243,7 +244,7 @@ function CredentialForm(props: {
             description:
               access === undefined ? credential.description : m(msg`Give it ${{ access }}.`),
           },
-          draft: form.value,
+          draft,
           sources,
           problem,
           saving: busy,

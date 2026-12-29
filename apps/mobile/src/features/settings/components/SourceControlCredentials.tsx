@@ -1,9 +1,9 @@
 import {
   credentialDraft,
   credentialSummary,
-  draftForChangedHost,
   hostTokenCredential,
   isCredentialSet,
+  offeredCredentialDraft,
   settleCredential,
   type SourceControlCredential,
   sourceControlCredentials,
@@ -105,7 +105,7 @@ export function SourceControlCredentialSheet(props: {
     hostTokenCredential(settings, definition, credentialId ?? target, m);
   // A token for another host never starts on the public host's reference.
   const [opened] = useState(() => (adding ? EMPTY_DRAFT : credentialDraft(credential)));
-  const [draft, setDraft] = useState(opened);
+  const [entered, setEntered] = useState(opened);
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
@@ -115,6 +115,7 @@ export function SourceControlCredentialSheet(props: {
   const sources = isSecretReference(saved)
     ? settingSecretSources(serverConfig, saved, m).filter(({ id }) => id === saved.provider)
     : [];
+  const draft = offeredCredentialDraft(entered, sources);
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
@@ -142,7 +143,8 @@ export function SourceControlCredentialSheet(props: {
     else if (settled.patch === null) setOpen(false);
     else void send(settled.patch);
   };
-  const changed = host !== "" || draft.text !== opened.text || draft.sourceId !== opened.sourceId;
+  const changed =
+    host !== "" || entered.text !== opened.text || entered.sourceId !== opened.sourceId;
   // GitHub's access text is translated; other forges write their own.
   const access =
     definition.kind === "github"
@@ -181,7 +183,6 @@ export function SourceControlCredentialSheet(props: {
               disabled={busy}
               onChangeText={(next) => {
                 setHost(next);
-                setDraft(draftForChangedHost);
                 setProblem(undefined);
               }}
             />
@@ -197,7 +198,7 @@ export function SourceControlCredentialSheet(props: {
           problem={problem}
           saving={busy}
           onChange={(next) => {
-            setDraft(next);
+            setEntered(next);
             setProblem(undefined);
           }}
         />
