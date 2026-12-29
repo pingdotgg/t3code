@@ -138,17 +138,14 @@ export function useScheduledTaskBranches(
     return page === null ? [] : [page];
   });
   const failed = results.find((result) => result._tag === "Failure");
-  const loading = results.length > 0 && pages.length < results.length && failed === undefined;
-  const loadingMore = pages.length > 0 && loading;
-  const nextCursor =
-    !loadingMore && pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
+  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
   return {
     branches: mergeBranchRefPages(pages),
     loaded: pages.length > 0,
-    loading,
+    loading: results.length > 0 && pages.length < results.length && failed === undefined,
     error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,
     loadMore:
-      nextCursor === null || loadingMore || cursors.includes(nextCursor)
+      nextCursor === null
         ? null
         : () =>
             setPagination((current) => {
