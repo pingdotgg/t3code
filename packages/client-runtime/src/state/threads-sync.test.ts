@@ -64,7 +64,6 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { resolveThreadSyncPhase } from "./threadState.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -330,8 +329,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         range,
       ),
     reconcilePendingWork: historyController.reconcilePendingWork(TARGET.environmentId, THREAD_ID),
-    saveLatestThreadPage: (unheld: () => boolean) =>
-      saveLatestThreadPage(THREAD_ID, unheld, { cache, snapshotLoader, historyGap: false }).pipe(
+    saveLatestThreadPage: (unread: () => boolean) =>
+      saveLatestThreadPage(THREAD_ID, unread, { cache, snapshotLoader, historyGap: false }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       ),
     /** The service over this harness's connection, as the one registered environment. */
@@ -2235,7 +2234,7 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("saves a finished thread's latest page only while nothing holds the thread", () =>
+  it.effect("saves a finished thread's latest page unless someone is reading the thread", () =>
     Effect.gen(function* () {
       const latestPage: ThreadSnapshotLoadResult = {
         _tag: "present",
@@ -2248,23 +2247,36 @@ describe("EnvironmentThreads", () => {
         },
         history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
       };
-      const harness = yield* makeHarness({ socketSnapshots: true, httpSnapshot: latestPage });
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        socketSnapshots: true,
+        httpSnapshot: latestPage,
+      });
       yield* awaitSubscriptionCount(harness, 1);
       const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
       const threads = yield* harness.threads;
 
-      // Reading the thread leaves a resume snapshot that the next open paints from.
-      yield* threads.changes(ref).pipe(
-        Stream.filter((value) => value.status === "live"),
-        Stream.runHead,
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const live = yield* Deferred.make<void>();
+          yield* threads.changes(ref).pipe(
+            Stream.filter((value) => value.status === "live"),
+            Stream.runForEach(() => Deferred.succeed(live, undefined)),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(live);
+          const loads = yield* Ref.get(harness.loaderCalls);
+          yield* threads.saveLatestPage(ref);
+          expect(yield* Ref.get(harness.loaderCalls)).toBe(loads);
+        }),
       );
-      const subscriptions = yield* SubscriptionRef.get(harness.subscriptionCount);
-      const loads = yield* Ref.get(harness.loaderCalls);
-      yield* threads.saveLatestPage(ref);
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(loads);
 
-      yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1);
+      // The turn finishes just after the reader leaves, inside the resume TTL. The next open
+      // paints it before the server answers.
+      const subscriptions = yield* SubscriptionRef.get(harness.subscriptionCount);
       yield* threads.saveLatestPage(ref);
+      const reopened = yield* threads.changes(ref).pipe(Stream.runHead);
+      expect(Option.getOrThrow(Option.getOrThrow(reopened).data).thread.title).toBe("Latest page");
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(subscriptions);
       expect(yield* Ref.get(harness.backgroundSaves)).toMatchObject([
         {

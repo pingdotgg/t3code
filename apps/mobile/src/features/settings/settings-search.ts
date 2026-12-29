@@ -165,6 +165,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
     msg("Archive project"),
+    msg("Unarchive project"),
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
@@ -183,6 +184,11 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsThreads: [
     msg("Auto-settle"),
     msg({ context: "settings search keyword" })`new threads`,
+    msg({ context: "settings search keyword" })`default model`,
+    msg({ context: "settings search keyword" })`fallback model`,
+    msg({ context: "settings search keyword" })`thread titles`,
+    msg({ context: "settings search keyword" })`new projects`,
+    msg("Base folder"),
     msg({ context: "settings search keyword" })`default workspace`,
     msg({ context: "settings search keyword" })`default permissions`,
     msg({ context: "settings search keyword" })`access`,
