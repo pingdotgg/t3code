@@ -54,12 +54,19 @@ const readProcessTreeBytes = Effect.fn("DevRunner.readProcessTreeBytes")(functio
   }
   // An agent can run this dev server, so its own scope still counts.
   const ownCgroup = (yield* read(`/proc/${rootPid}/cgroup`)).trim();
+  // systemd can refuse the slice's limit, and then only this one covers agents.
+  const hasOwnLimit = Effect.fnUntraced(function* (cgroup: string) {
+    const end = cgroup.indexOf(`/${AGENT_SLICE}/`);
+    if (end === -1 || cgroup.startsWith(ownCgroup)) return false;
+    const slice = `${cgroup.slice(0, end)}/${AGENT_SLICE}`.replace(/^0::/, "/sys/fs/cgroup");
+    return /^\d+$/.test((yield* read(`${slice}/memory.max`)).trim());
+  });
   let bytes = 0;
   const pending = [rootPid];
   for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
     const cgroup = (yield* read(`/proc/${pid}/cgroup`)).trim();
     // Skips the whole subtree: browsers that agents start move to a scope outside the slice.
-    if (cgroup.includes(`/${AGENT_SLICE}/`) && !cgroup.startsWith(ownCgroup)) continue;
+    if (yield* hasOwnLimit(cgroup)) continue;
     bytes += parseProcStatusBytes(yield* read(`/proc/${pid}/status`));
     pending.push(...(children.get(pid) ?? []));
   }
@@ -69,8 +76,8 @@ const readProcessTreeBytes = Effect.fn("DevRunner.readProcessTreeBytes")(functio
 /**
  * Samples this process and its descendants every 30 seconds and fails once
  * they hold more than `limitBytes` of RAM plus swap. Agents the server starts
- * do not count: their slice has its own limit. Linux only; elsewhere it never
- * completes.
+ * do not count while their slice has its own limit. Linux only; elsewhere it
+ * never completes.
  */
 export const enforceDevMemoryLimit = Effect.fn("DevRunner.enforceDevMemoryLimit")(function* (
   limitBytes: number,
