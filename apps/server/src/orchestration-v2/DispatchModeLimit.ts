@@ -78,7 +78,10 @@ export const runtimeModeCeilingRefusal = (
   const planned = new Map(runtimeModes);
   for (const event of events) {
     if (event.type === "thread.created" || event.type === "thread.runtime-mode-updated") {
-      const { runtimeMode } = event.payload;
+      const runtimeMode =
+        event.type === "thread.runtime-mode-updated"
+          ? (event.payload.pendingRuntimeMode ?? event.payload.runtimeMode)
+          : event.payload.runtimeMode;
       planned.set(event.threadId, runtimeMode);
       if (isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
         return { threadId: event.threadId, runtimeMode, refused: "mode" };

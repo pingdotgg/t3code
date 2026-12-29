@@ -105,6 +105,13 @@ export function useComposerResume(input: ComposerResumeInput) {
     // Commands settle into a result, so this always runs.
     const resume = async () => {
       if (resumableRunId === null) {
+        const saved = await persistThreadSettingsForNextTurn({
+          threadId,
+          createdAt: new Date().toISOString(),
+          runtimeMode,
+          interactionMode: activeThread.interactionMode,
+        });
+        if (saved._tag === "Failure") return saved;
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches

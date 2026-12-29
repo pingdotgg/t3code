@@ -1,12 +1,22 @@
 import { assert, it } from "@effect/vitest";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import { DispatchModeLimit, runtimeModeCeilingRefusal } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -54,6 +64,85 @@ const createThread = (threadId: ThreadId) =>
     });
   });
 
+const setPendingMode = (threadId: ThreadId, pendingRuntimeMode: RuntimeMode) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`event:pending-mode:${threadId}`),
+          type: "thread.runtime-mode-updated",
+          threadId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...thread, pendingRuntimeMode },
+        },
+      ],
+    });
+  });
+
+const askQuestion = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const requestId = RuntimeRequestId.make(`request:${threadId}`);
+    const nodeId = NodeId.make(`node:question:${threadId}`);
+    const occurredAt = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`event:question-item:${threadId}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt,
+          payload: {
+            id: TurnItemId.make(`item:question:${threadId}`),
+            threadId,
+            runId: null,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "waiting",
+            title: null,
+            startedAt: occurredAt,
+            completedAt: null,
+            updatedAt: occurredAt,
+            type: "user_input_request",
+            requestId,
+            questions: [{ id: "choice", header: "Choice", question: "Continue?", options: [] }],
+          },
+        },
+        {
+          id: EventId.make(`event:question:${threadId}`),
+          type: "runtime-request.updated",
+          threadId,
+          occurredAt,
+          payload: {
+            id: requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: occurredAt,
+            resolvedAt: null,
+          },
+        },
+      ],
+    });
+    return {
+      type: "runtime-request.respond" as const,
+      commandId: CommandId.make(`answer:${threadId}`),
+      threadId,
+      requestId,
+      answers: { choice: "Continue" },
+    };
+  });
+
 it.layer(layerTest)("DispatchModeLimit", (it) => {
   it.effect("refuses a limited command on a thread its user raised, and records nothing", () =>
     Effect.gen(function* () {
@@ -89,6 +178,95 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         .dispatch(rename)
         .pipe(Effect.provideService(DispatchModeLimit, supervised));
       assert.equal((yield* projections.getThreadShell(threadId))?.title, "After");
+    }),
+  );
+
+  it.effect("refuses limited changes to what runs next in a pending broader mode", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:limit-pending-queue");
+      yield* createThread(threadId);
+      for (const id of ["running", "second", "third"]) {
+        yield* orchestrator.dispatch({
+          ...sendMessage(threadId, id),
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const [running, second, third] = runs;
+      assert.deepEqual(
+        runs.map((run) => run.status),
+        ["starting", "queued", "queued"],
+      );
+      yield* setPendingMode(threadId, "full-access");
+      const commands = [
+        sendMessage(threadId, "limit-pending"),
+        {
+          type: "queued-run.edit",
+          commandId: CommandId.make("pending:edit"),
+          threadId,
+          runId: second!.id,
+          text: "Do something broader",
+        },
+        {
+          type: "queued-run.reorder",
+          commandId: CommandId.make("pending:reorder"),
+          threadId,
+          runId: third!.id,
+          beforeRunId: second!.id,
+        },
+        {
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("pending:promote"),
+          threadId,
+          queuedRunId: second!.id,
+          targetRunId: running!.id,
+        },
+        yield* askQuestion(threadId),
+        {
+          type: "thread.fork",
+          commandId: CommandId.make("pending:fork"),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make("thread:limit-pending-fork"),
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+      ] as const;
+      const outcomes = yield* Effect.forEach(commands, (command) =>
+        orchestrator.dispatch(command).pipe(
+          Effect.provideService(DispatchModeLimit, supervised),
+          Effect.match({
+            onFailure: (error) => `${command.type}: ${error._tag}`,
+            onSuccess: () => `${command.type}: accepted`,
+          }),
+        ),
+      );
+      assert.deepEqual(
+        outcomes,
+        commands.map(({ type }) => `${type}: OrchestratorThreadAboveModeLimitError`),
+      );
+    }),
+  );
+
+  it.effect("applies a pending stricter mode before an answer starts a run", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:pending-answer");
+      yield* createThread(threadId);
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("raise:pending-answer"),
+        threadId,
+        runtimeMode: "full-access",
+      });
+      yield* setPendingMode(threadId, "approval-required");
+      yield* orchestrator.dispatch(yield* askQuestion(threadId));
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.deepEqual(
+        [runs.map((run) => run.status), thread.runtimeMode, thread.pendingRuntimeMode],
+        [["starting"], "approval-required", null],
+      );
     }),
   );
 
@@ -190,6 +368,47 @@ const raiseBehindPolicy = (threadId: ThreadId) =>
   });
 
 it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
+  it.effect("drops a pending mode the ceiling no longer allows and keeps the current one", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:ceiling-lowered-while-pending");
+      yield* createThread(threadId);
+      yield* setPendingMode(threadId, "full-access");
+      yield* orchestrator.dispatch(sendMessage(threadId, "after-lowering"));
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.deepEqual(
+        [runs.map((run) => run.status), thread.runtimeMode, thread.pendingRuntimeMode],
+        [["starting"], "approval-required", null],
+      );
+    }),
+  );
+
+  it.effect("judges a pending mode, not the mode of the running turn, against the ceiling", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:ceiling-pending");
+      yield* createThread(threadId);
+      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+      const occurredAt = yield* DateTime.now;
+      const refusal = (runtimeMode: RuntimeMode, pendingRuntimeMode: RuntimeMode) =>
+        runtimeModeCeilingRefusal(
+          "auto-accept-edits",
+          [
+            {
+              id: EventId.make("event:ceiling-pending"),
+              type: "thread.runtime-mode-updated",
+              threadId,
+              occurredAt,
+              payload: { ...thread, runtimeMode, pendingRuntimeMode },
+            },
+          ],
+          new Map(),
+        );
+      assert.equal(refusal("approval-required", "full-access")?.runtimeMode, "full-access");
+      assert.isUndefined(refusal("full-access", "approval-required"));
+    }),
+  );
+
   it.effect("refuses the user's own thread and mode changes above the ceiling", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
