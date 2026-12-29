@@ -380,7 +380,6 @@ function RecordingComposer({ cancel }: { cancel: () => void }) {
     },
     disabled: false,
     terminalOpen: false,
-    modelPickerOpen: false,
   });
   return composer("");
 }
