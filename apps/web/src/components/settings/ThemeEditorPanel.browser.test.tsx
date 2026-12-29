@@ -53,9 +53,10 @@ async function renderPanel(appContent?: ReactNode) {
   await using stack = new AsyncDisposableStack();
   // Synthetic pointer ids are not active pointers, so the browser would reject capture.
   stack.use(vi.spyOn(HTMLElement.prototype, "setPointerCapture").mockImplementation(() => {}));
-  // Tailwind is not loaded here; give the panel its fixed, card-sized box.
+  // Tailwind is not loaded here; give the panel its fixed, card-sized box and the sliders a height.
   const style = document.head.appendChild(document.createElement("style"));
-  style.textContent = "[data-theme-editor-panel]{position:fixed;width:400px;height:300px}";
+  style.textContent =
+    "[data-theme-editor-panel]{position:fixed;width:400px;height:300px}[role=slider]{height:24px}";
   stack.defer(() => style.remove());
   const screen = stack.use(
     await render(

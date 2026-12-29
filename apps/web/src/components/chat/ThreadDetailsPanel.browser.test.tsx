@@ -383,11 +383,12 @@ it("opens repository history with and without a branch selector", async () => {
   pins.pin(threadRef, { repositoryPath, name: "nested" });
   try {
     await using screen = await render(<Panel fixture={fixture} draftEnvMode="local" />);
-    const history = page.getByRole("button", { name: "Open Git history in a separate window" });
+    const history = page.getByRole("button", { name: "Open Git window" });
     await expect.element(history).toBeVisible();
     using open = vi.spyOn(window, "open").mockReturnValue(null);
     await history.click();
-    expect(open.mock.calls[0]?.[1]).toContain(encodeURIComponent(repositoryPath));
+    const nestedWindow = open.mock.calls[0]?.[1];
+    expect(nestedWindow).toMatch(/^git-history-/);
 
     await screen.rerender(<Panel fixture={fixture} draftEnvMode="local" isGitRepo />);
     const branch = page.getByRole("combobox", { name: /^Branch:/ });
@@ -399,10 +400,14 @@ it("opens repository history with and without a branch selector", async () => {
     expect(historyBounds.bottom).toBeGreaterThan(branchBounds.top);
 
     pins.pin(threadRef, { repositoryPath: secondPath, name: "second" });
-    await page.getByRole("button", { name: "Git history", exact: true }).click();
+    await page.getByRole("button", { name: "Open Git window", exact: true }).click();
     await expect.element(branch).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("menuitem", { name: /second/ }).click();
-    expect(open.mock.calls.at(-1)?.[1]).toContain(encodeURIComponent(secondPath));
+    expect(open.mock.calls.at(-1)?.[1]).toMatch(/^git-history-/);
+    expect(open.mock.calls.at(-1)?.[1]).not.toBe(nestedWindow);
+    await page.getByRole("button", { name: "Open Git window", exact: true }).click();
+    await page.getByRole("menuitem", { name: /nested/ }).click();
+    expect(open.mock.calls.at(-1)?.[1]).toBe(nestedWindow);
   } finally {
     pins.unpin(threadRef, repositoryPath);
     pins.unpin(threadRef, secondPath);

@@ -315,6 +315,12 @@ it("tells screen readers whether a new project will be published", async () => {
   await expect.element(option).toHaveAttribute("aria-checked", "true");
 });
 
+// Escape steps from the add-project step to its sources, then to the root view, then closes.
+async function closePalette() {
+  await userEvent.keyboard("{Escape}{Escape}{Escape}");
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+}
+
 async function submitProjectAdd(source: string, input: string, draftId?: DraftId) {
   await act(() => openCommandPalette({ open: "add-project", ...(draftId && { draftId }) }));
   await page.getByText(source, { exact: true }).click();
@@ -350,8 +356,7 @@ it.each([
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   const finish = await startLateProjectAdd(source, input);
   const search = page.getByRole("combobox");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
+  await closePalette();
   await act(() => openCommandPalette());
   await search.fill("another search");
 
@@ -416,8 +421,7 @@ it.each([
   try {
     await using screen = await render(<CommandPalette>{null}</CommandPalette>);
     const finish = await startLateProjectAdd("Local folder", "/workspace/added", draftId);
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+    await closePalette();
     await act(() => {
       for (const name of row.selection) moveDraftToProject(draftId, project(name));
     });
@@ -460,8 +464,7 @@ it.each([
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
     for (const name of ["older", "newer"]) {
       await submitProjectAdd("Local folder", `/workspace/${name}`, draftId);
-      await userEvent.keyboard("{Escape}");
-      await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+      await closePalette();
     }
     for (const [index, name] of row.replyOrder.entries()) {
       scopes.waitForProject.mockResolvedValue(project(name));
@@ -494,8 +497,7 @@ it("keeps a reopened palette open after a late folder pick", async () => {
     .focus();
   await userEvent.keyboard("{Enter}");
   expect(pickFolder).toHaveBeenCalledOnce();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
+  await closePalette();
   await act(() => openCommandPalette());
   await search.fill("another search");
 

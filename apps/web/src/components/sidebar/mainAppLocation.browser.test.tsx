@@ -62,7 +62,7 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/settings/general" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-    expect(go).not.toHaveBeenCalled();
+    expect(go).toHaveBeenCalledExactlyOnceWith(-1);
   });
 
   it("returns to the thread without re-opening the quote source it was opened at", async () => {

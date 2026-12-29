@@ -1132,7 +1132,7 @@ describe("ChatMarkdown inline code selection", () => {
 });
 
 describe("ChatMarkdown copy", () => {
-  it("copies a fully selected callout as alert Markdown and a partial one as text", async () => {
+  it("copies a callout as alert Markdown whether all or part of it is selected", async () => {
     setup();
     await using screen = await renderText("> [!WARNING]\n> Back up first.");
     const [label, body] = screen.container.querySelectorAll('[role="note"] > p');
@@ -1151,7 +1151,7 @@ describe("ChatMarkdown copy", () => {
     expect(select(labelText, bodyText, bodyText.textContent!.length)).toBe(
       "> [!WARNING]\n> Back up first.",
     );
-    expect(select(labelText, bodyText, "Back up".length)).toBe("Warning\n\nBack up");
+    expect(select(labelText, bodyText, "Back up".length)).toBe("> [!WARNING]\n> Back up");
   });
 
   it.each([

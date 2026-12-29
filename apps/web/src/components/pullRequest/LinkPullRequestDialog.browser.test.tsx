@@ -94,9 +94,10 @@ it.each([{ isComposing: true }, { keyCode: 229 }, { repeat: true }])(
     await using dialog = await openDialog();
 
     await act(() => dialog.input.element().dispatchEvent(enterEvent(ignoredEnter)));
-    await expect
-      .element(page.getByText("Paste a pull request URL or enter 123 / #123."))
-      .not.toBeInTheDocument();
+    // The description already shows this text; a validation error would repeat it.
+    expect(page.getByText("Paste a pull request URL or enter 123 / #123.").elements()).toHaveLength(
+      1,
+    );
     expect(linking.changeLink).not.toHaveBeenCalled();
 
     await dialog.input.fill(PR_URL);

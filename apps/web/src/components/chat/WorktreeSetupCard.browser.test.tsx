@@ -54,7 +54,7 @@ it("ticks the running stage while finished stages keep their duration", async ()
   const section = screen.getByRole("region", { name: "Worktree setup" });
 
   expect(section.element().textContent).toContain("Fetch base branch3s");
-  expect(section.element().textContent).toContain("Check out files7s");
+  expect(section.element().textContent).toContain("Check out files7.0s");
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_000);

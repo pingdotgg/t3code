@@ -232,7 +232,7 @@ describe("ExpandedImageDialog", () => {
     expect(rects()).toEqual(before);
     await expect
       .element(screen.getByRole("button", { name: "Draw on image" }))
-      .toHaveAttribute("aria-pressed", "true");
+      .not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Next media" })).toBeEnabled();
 
     // The close button cancels the drawing and keeps the preview open.

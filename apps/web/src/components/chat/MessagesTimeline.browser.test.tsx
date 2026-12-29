@@ -971,7 +971,7 @@ describe("MessagesTimeline work rows", () => {
       }) as const;
 
     await using screen = await render(
-      <div>
+      <TimelineRowCtx value={{} as never}>
         <V2LifecycleRow
           environmentId={ENVIRONMENT_ID}
           item={makeItem("remote-connected", "Initial prompt title")}
@@ -984,7 +984,7 @@ describe("MessagesTimeline work rows", () => {
           runs={[]}
           onOpenThread={() => {}}
         />
-      </div>,
+      </TimelineRowCtx>,
     );
 
     const openPopup = () =>
@@ -3956,7 +3956,6 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   }));
   await using screen = await renderTimeline(entries);
   await screen.getByRole("button", { name: /Worked for/ }).click();
-  await screen.getByRole("button", { name: "2 subagents", exact: true }).click();
   using _timers = fakeTimers();
   const first = screen.getByRole("button", { name: "Open Review implementation" });
   const second = screen.getByRole("button", { name: "Open Check edge cases" });

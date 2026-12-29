@@ -302,10 +302,7 @@ describe("EnvironmentProviderSettings routing", () => {
       await using screen = await render(panel({ targetInstanceId: customId }));
       const rename = async (slug: string, name: string) => {
         await userEvent.click(screen.getByRole("button", { name: `Edit ${slug}`, exact: true }));
-        await userEvent.fill(
-          screen.getByRole("textbox", { name: "Display name", exact: true }),
-          name,
-        );
+        await userEvent.fill(screen.getByPlaceholder(slug, { exact: true }), name);
         await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
       };
 
@@ -357,7 +354,7 @@ describe("EnvironmentProviderSettings routing", () => {
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Still offline"))));
     await using screen = await render(panel({ targetInstanceId: customId }));
     await screen.getByRole("button", { name: "Edit model-a", exact: true }).click();
-    const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
+    const displayName = screen.getByPlaceholder("model-a", { exact: true });
     await userEvent.fill(displayName, "Entered A");
     const save = screen.getByRole("button", { name: "Save", exact: true });
     await save.click();
@@ -371,9 +368,10 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await screen.getByRole("button", { name: "Cancel", exact: true }).click();
     await screen.getByRole("button", { name: "Edit model-b", exact: true }).click();
-    await userEvent.fill(displayName, "Entered B");
+    const otherDisplayName = screen.getByPlaceholder("model-b", { exact: true });
+    await userEvent.fill(otherDisplayName, "Entered B");
     await save.click();
-    await expect.element(displayName).not.toBeInTheDocument();
+    await expect.element(otherDisplayName).not.toBeInTheDocument();
     expect(state.mutateProviderInstance.mock.calls[2]?.[0].instance.config.customModels).toEqual([
       first,
       { ...second, name: "Entered B" },

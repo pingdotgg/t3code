@@ -14,6 +14,10 @@ async function renderPicker(ui: ReactNode) {
   await using stack = new AsyncDisposableStack();
   // Synthetic pointer ids are not active pointers, so the browser would reject capture.
   stack.use(vi.spyOn(HTMLElement.prototype, "setPointerCapture").mockImplementation(() => {}));
+  // Tailwind is not loaded here; a drag needs a slider with a height.
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = "[role=slider]{height:24px}";
+  stack.defer(() => style.remove());
   const screen = stack.use(await render(ui));
   const environment = stack.move();
   return Object.assign(screen, {

@@ -2061,7 +2061,7 @@ describe("rendered Markdown scroll position", () => {
 
     let saved: ReturnType<typeof readingPosition>;
     {
-      await using screen = await render(preview("long.md"));
+      await using screen = await render(preview("reading-position.md"));
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
       saved = await scrollDown();
     }
@@ -2070,7 +2070,7 @@ describe("rendered Markdown scroll position", () => {
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
       expect(scroller().scrollTop, "another file opens at the top").toBe(0);
     }
-    await using _screen = await render(preview("long.md"));
+    await using _screen = await render(preview("reading-position.md"));
     await expectReadingPosition(saved);
   });
 

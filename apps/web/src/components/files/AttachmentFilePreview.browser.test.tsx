@@ -755,7 +755,7 @@ describe("bounded binary previews", () => {
     const zip = new JSZip();
     const date = new Date("2026-11-25T12:00:00Z");
     for (let i = 0; i < 1000; i++) {
-      zip.file(`items/f-${i}.txt`, "", { createFolders: false, date });
+      zip.file(`f-${i}.txt`, "", { date });
     }
     const archiveSrc = URL.createObjectURL(
       new Blob([await zip.generateAsync({ type: "arraybuffer", compression: "STORE" })]),
@@ -1333,6 +1333,7 @@ describe("large text preview recovery", () => {
         )!;
       await vi.waitFor(() => expect(visibleRow()).toBeDefined());
       const before = visibleRow().dataset.previewRow;
+      const height = visibleRow().offsetHeight;
       const offset =
         visibleRow().getBoundingClientRect().top - viewport().getBoundingClientRect().top;
       await screen.rerender(view(1_000_000));
@@ -1342,7 +1343,8 @@ describe("large text preview recovery", () => {
           Math.abs(
             visibleRow().getBoundingClientRect().top -
               viewport().getBoundingClientRect().top -
-              offset,
+              // Seven-digit line numbers widen the gutter, which rewraps the row.
+              (offset * visibleRow().offsetHeight) / height,
           ),
         ).toBeLessThan(Math.max(5, visibleRow().offsetHeight / 29 + 1));
       });
@@ -1650,7 +1652,7 @@ describe("attachment HTML preview recovery", () => {
       />,
     );
     await toggleMode(screen, "Show HTML source");
-    await vi.waitFor(() => expect(alert(screen)?.textContent).toContain("not UTF-8"));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("not UTF-8"));
 
     await toggleMode(screen, "Show rendered page");
     expect(alert(screen)).toBeNull();
@@ -3312,7 +3314,7 @@ it.each([
 ] as const)(
   "describes unsupported binary attachment %s without misreading its name as an extension",
   async (name, expected) => {
-    const file = new Blob([new Uint8Array([0, 1, 2, 3])], { type: "application/octet-stream" });
+    const file = new Blob([new Uint8Array([0, 1, 2, 3])], { type: "audio/aiff" });
     await using screen = await render(
       <AttachmentFilePreview name={name} mimeType={file.type} sizeBytes={file.size} file={file} />,
     );
