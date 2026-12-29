@@ -526,3 +526,18 @@ it("saves the effort chosen in the picker over the previously remembered effort"
     options,
   });
 });
+
+it("starts tracked repositories from origin when the project folder is not a repo", async () => {
+  using screen = setup();
+  screen.checkout("", false);
+  mocks.repositoryChoices.mockReturnValue({
+    choices: [{ repositoryPath: "/repo", name: "repo" }],
+    tracksGitRepositories: true,
+    refresh: mocks.refreshRepositoryChoices,
+  });
+  await screen.render(true);
+  act(() => screen.current.setWorkspaceMode("worktree"));
+  expect(screen.current.startFromOrigin).toBe(true);
+  act(() => screen.current.setStartFromOrigin(false));
+  expect(screen.current.startFromOrigin).toBe(false);
+});
