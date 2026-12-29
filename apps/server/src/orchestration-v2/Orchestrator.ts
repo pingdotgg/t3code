@@ -886,6 +886,13 @@ function wakeWorkStartedAt(
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
 
+// Queued messages wait for the destination and do not own the current folder.
+export const projectMoveActivity = {
+  runStatuses: ["preparing", "starting", "running", "waiting"],
+  runtimeRequestStatuses: ["pending"],
+  turnItemTypes: [],
+} as const satisfies ProjectionRecordFilter;
+
 /** The only records `threadHasUnfinishedWork` looks for. */
 export const UNFINISHED_WORK_RECORD_FILTER = {
   runStatuses: ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -3285,6 +3292,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
+        projection.thread.pendingProjectMove !== undefined ||
         // A thread waiting to move, moving or moved starts nothing more here.
         (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
         projection.runs.some(isActiveRun)
@@ -4555,9 +4563,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
     (threadId: ThreadId) =>
-      effectOutbox
-        .hasUnsettledCheckpointCapture(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+      effectOutbox.listUnsettledCheckpointCaptureIds(threadId).pipe(
+        Effect.map((ids) => ids.length > 0),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      ),
   );
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
@@ -6326,13 +6335,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.handoff?.state === "pending") {
         return yield* reject("Cancel the current machine move before changing workspace.");
       }
+      const now = yield* DateTime.now;
+      const setPending = (pendingProjectMove: OrchestrationV2AppThread["pendingProjectMove"]) =>
+        emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, pendingProjectMove },
+        }).pipe(Effect.asVoid);
+      if (command.afterTurn && command.afterTurn !== "request") {
+        if (thread.pendingProjectMove?.projectId !== command.projectId) {
+          return yield* reject("The pending project move changed. Try again.");
+        }
+        if (command.afterTurn === "cancel") return yield* setPending(undefined);
+        if (command.afterTurn === "fail")
+          return yield* setPending({ projectId: command.projectId, failed: true });
+      }
       const records = yield* loadProjectionForCommand(
         command,
         ["runs", "runtimeRequests"],
-        UNFINISHED_WORK_RECORD_FILTER,
+        command.afterTurn === undefined ? UNFINISHED_WORK_RECORD_FILTER : projectMoveActivity,
       );
       const blocker = yield* getWorkspaceMoveBlocker(records);
-      if (blocker !== null) {
+      const defer =
+        command.afterTurn === "request" &&
+        (blocker === "checkpoint-capture" || threadHasUnfinishedWork(records));
+      if (blocker !== null && !defer) {
         return yield* reject(
           blocker === "unfinished-work"
             ? "Finish or stop the thread's current work before moving it."
@@ -6356,6 +6388,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject(`The destination directory is unavailable: ${cwd}`);
       }
+      if (defer) return yield* setPending({ projectId: command.projectId });
       workspaceChanged =
         command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
     } else if (command.type === "thread.metadata.update") {
@@ -6640,6 +6673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            pendingProjectMove: undefined,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
@@ -6804,6 +6838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.workspace.move":
           return {
             ...thread,
+            pendingProjectMove: undefined,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
@@ -10295,7 +10330,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // A send can beat the deferred move after the run ends. Keep it behind that run
+    // until the new workspace and the provider detach have committed.
+    const queueBehindRun =
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      deferredRun ??
+      (projection.thread.pendingProjectMove !== undefined ? (latestRun ?? undefined) : undefined);
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -12989,6 +13031,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      if (thread.pendingProjectMove && (next === "pending" || next === "departing")) {
+        return yield* reject("Cancel the project move before moving to another machine.");
+      }
       if (next === "departing" && projection.runs.length > 0) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
       }
@@ -20921,6 +20966,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
+        ...(command.type === "thread.workspace.move" &&
+        command.expectedProjectId !== command.projectId &&
+        plan.events.some(
+          (event) =>
+            event.type === "thread.metadata-updated" &&
+            event.payload.projectId === command.projectId,
+        )
+          ? { moveThreadTasksTo: command.projectId }
+          : {}),
         events:
           cancelledTask === undefined
             ? plan.events
@@ -21051,6 +21105,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
     }
 
+    if (command.type === "thread.workspace.move" && command.afterTurn !== undefined) {
+      // The move and its scheduled tasks have committed. Subscribers still need the new project.
+      yield* startNextQueuedRun(command.threadId, { latestRunEnded: true }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to start the queue after a workspace move", {
+                threadId: command.threadId,
+                cause,
+              }),
+        ),
+      );
+    }
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&

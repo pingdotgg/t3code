@@ -345,6 +345,7 @@ export class ScheduledTaskService extends Context.Service<
      * ends the unfinished run of a task that opened it.
      */
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
+    readonly notifyThreadTasksMoved: Effect.Effect<void>;
     /** Points tasks bound to these threads at the project the threads moved to. */
     readonly moveThreadTasks: (input: {
       readonly threadIds: ReadonlyArray<ThreadId>;
@@ -1174,9 +1175,8 @@ export const layer = Layer.effect(
         WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
         RETURNING task_id
       `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
-      const shell = yield* threadManagement.getThreadShell(threadId);
-      if (shell === null) return yield* finished;
-      const thread = { projectId: shell.projectId, threadId };
+      if ((yield* threadManagement.getThreadShell(threadId)) === null) return yield* finished;
+      const thread = { projectId: null, threadId };
       const readMessageRunId = threadManagement
         .getProjectThreadRecords(thread, ["messages"], { messageIds: [messageId] })
         .pipe(
@@ -3828,6 +3828,7 @@ export const layer = Layer.effect(
       setEnabled,
       delete: deleteTask,
       deleteForThread,
+      notifyThreadTasksMoved: notifyChanged,
       moveThreadTasks,
       runNow,
       rotateWebhookToken,

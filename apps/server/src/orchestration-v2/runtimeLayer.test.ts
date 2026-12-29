@@ -4029,12 +4029,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId,
           runId: (yield* thread.runFor("dropped")).id,
         });
-        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
         // closeThread runs this in the background; joining it here ends the test on a dropped request.
         const close = yield* threadManagement
           .closeAfterRun({
             action: "settle",
-            projectId,
             threadId,
             runId: (yield* thread.runFor("finish")).id,
           })
@@ -5981,14 +5979,27 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
       yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
       yield* release;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const taskUpdates = yield* Stream.toPull(tasks.subscribeList());
+      yield* taskUpdates;
+      // The queue and its failure handler both need the projection after the move commits.
+      const readFailure = Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
+      const records = vi.spyOn(projections, "getThreadRecords");
+      yield* Effect.addFinalizer(() => Effect.sync(() => records.mockRestore()));
+      const queueRead = vi.spyOn(projections, "canStartQueuedRun").mockImplementationOnce(() => {
+        records.mockReturnValueOnce(readFailure);
+        return readFailure;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => queueRead.mockRestore()));
       const moved = yield* workspace.moveWorkspace({ threadId, target });
+      assert.isTrue(queueRead.mock.calls.length > 0);
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);
       assert.isNull(shell?.worktreePath);
-      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      const saved = (yield* taskUpdates)[0].tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);
 
@@ -6007,8 +6018,130 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
 
-      const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
-      assert.match(error.message, /Finish or stop/);
+      const second = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-after-turn-" });
+      const projectId = ProjectId.make("move-after-turn");
+      yield* projects.create({
+        commandId: CommandId.make("move-after-turn-project"),
+        projectId,
+        title: "Next",
+        workspaceRoot: second,
+      });
+      const move = workspace.moveWorkspace({ threadId, target: { type: "project", projectId } });
+      assert.isTrue((yield* move).deferred);
+      assert.equal((yield* shellOf(threadId))?.pendingProjectMove?.projectId, projectId);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("workspace-moves"), [threadId]);
+      yield* workspace.moveWorkspace({ threadId, target: { type: "cancel", projectId } });
+      assert.isUndefined((yield* shellOf(threadId))?.pendingProjectMove);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("workspace-moves"), []);
+      assert.isTrue((yield* move).deferred);
+      yield* tasks.runNow({ id: task.id });
+      const awaitTask = (state: "queued" | "ended") =>
+        tasks.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) =>
+            state === "queued"
+              ? current?.lastRunQueued === true
+              : current?.lastRunQueued !== true && current?.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+        );
+      yield* awaitTask("queued");
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const run = projection.runs[0]!;
+      const now = yield* DateTime.now;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "fixture supplies completion",
+      });
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make("move-after-turn-end"),
+        events: [
+          {
+            id: EventId.make("move-after-turn-ended"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:checkpoint.capture:${run.id}`,
+            commandId: CommandId.make("move-after-turn-capture"),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: run.id,
+              scopeId: projection.checkpointScopes[0]!.id,
+            },
+          },
+        ],
+      });
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(before.thread.projectId, newProjectId);
+      assert.equal(before.runs.at(-1)?.status, "queued");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("move-after-turn-rebind"),
+        threadId,
+        worktreePath: folder,
+      });
+      // Change the worktree again after the watcher reads it, just before apply takes the lock.
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const dispatch = threads.dispatch;
+      const apply = vi.spyOn(threads, "dispatch").mockImplementationOnce((command) =>
+        orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("move-after-turn-concurrent-rebind"),
+            threadId,
+            worktreePath: destination,
+          })
+          .pipe(Effect.andThen(dispatch(command))),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => apply.mockRestore()));
+      const afterSequence = yield* eventSink.latestSequence({ threadId });
+      yield* outbox.signalCancellations(
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["checkpoint.capture"],
+          reason: "fixture settles checkpoint",
+        }),
+      );
+      yield* eventSink.stream({ threadId, afterSequence }).pipe(
+        Stream.filter(
+          ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+        ),
+        Stream.runHead,
+      );
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.thread.projectId, projectId);
+      assert.isUndefined(after.thread.pendingProjectMove);
+      assert.equal(after.checkpointScopes.at(-1)?.cwd, second);
+      assert.equal((yield* tasks.find(task.id))?.projectId, projectId);
+      const occurrence = after.runs.at(-1)!;
+      const endedAt = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("move-after-turn-occurrence-ended"),
+            type: "run.updated",
+            threadId,
+            runId: occurrence.id,
+            occurredAt: endedAt,
+            payload: {
+              ...occurrence,
+              status: "completed",
+              startedAt: endedAt,
+              completedAt: endedAt,
+            },
+          },
+        ],
+      });
+      yield* awaitTask("ended");
     }).pipe(Effect.scoped),
   );
 

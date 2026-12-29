@@ -506,12 +506,7 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
-      if (
-        canMoveWorkspace &&
-        activeThread != null &&
-        threadCanChangeProject(activeThread) &&
-        threadRuntimeCanArchive(activeThread.runtime)
-      ) {
+      if (canMoveWorkspace && activeThread != null && threadCanChangeProject(activeThread)) {
         actions.push({
           key: "moveWorkspace",
           kind: "action",

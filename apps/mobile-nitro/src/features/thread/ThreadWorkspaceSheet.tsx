@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isolateTextDirection } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -36,6 +37,37 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { projectOrderFamily } from "../keyboard/CommandPalette.tsx";
 import { type MissingWorkspaceState, useCanMoveThreadWorkspace } from "./useThreadWorkspace.ts";
+
+export function PendingProjectMoveCard({
+  thread,
+  move,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly move: NonNullable<EnvironmentThreadShell["pendingProjectMove"]>;
+}) {
+  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const open = () =>
+    navigation.push("ThreadWorkspace", {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      mode: "project",
+    });
+  const m = useMessages();
+  const theme = useTheme();
+  const project = useAtomValue(projectAtomOrNone(thread.environmentId, move.projectId));
+  const machine = isolateTextDirection(project?.title ?? move.projectId);
+  return (
+    <View layout={{ gap: 8, padding: 12 }}>
+      <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+        {move.failed
+          ? m(msg`Could not move to ${{ machine }}`)
+          : m(msg`Moving to ${{ machine }} when this turn ends`)}
+      </Text>
+      {permitted ? <Button label={m(msg("Move to project…"))} compact onPress={open} /> : null}
+    </View>
+  );
+}
 
 export function MissingWorkspaceCard(props: {
   readonly thread: EnvironmentThreadShell;
@@ -114,9 +146,7 @@ export function ThreadWorkspaceSheet() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadWorkspace"];
   const { environmentId, threadId, mode } = params;
-  const thread = useAtomValue(
-    environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
-  );
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
   const current = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const projects = sortProjectsByGroupOrder(
@@ -128,23 +158,31 @@ export function ThreadWorkspaceSheet() {
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingMove = thread?.pendingProjectMove;
+  const pendingProjectId = pendingMove?.projectId;
+  const running = thread?.runtime?.activeRunId != null;
+  const pendingProject = useAtomValue(projectAtomOrNone(environmentId, pendingProjectId));
   const source = thread?.worktreePath ?? current?.workspaceRoot;
 
-  const submit = async () => {
+  const submit = async (cancel = false) => {
     const target =
       mode === "scratch" || selection === "scratch"
         ? ({ type: "scratch" } as const)
         : selection === null
           ? null
           : ({ type: "project", projectId: selection } as const);
-    if (target === null || pending) return;
+    const destination =
+      cancel && pendingProjectId
+        ? { type: "cancel" as const, projectId: pendingProjectId }
+        : target;
+    if (!destination || pending) return;
     impactHaptic();
     setPending(true);
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.moveThreadWorkspace,
-      { environmentId, input: { threadId, target } },
+      { environmentId, input: { threadId, target: destination } },
       { reportFailure: false },
     );
     setPending(false);
@@ -172,6 +210,22 @@ export function ThreadWorkspaceSheet() {
           ? m(msg("This thread will continue in an empty folder. Its conversation stays here."))
           : m(msg("The conversation stays with the thread. Files stay in their current folder."))}
       </Text>
+      {mode === "project" && pendingProjectId ? (
+        <View key="pending" layout={{ gap: 8 }}>
+          <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+            {m(
+              pendingMove?.failed
+                ? msg`Could not move to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }}`
+                : msg`Moving to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }} when this turn ends`,
+            )}
+          </Text>
+          <Button
+            label={m(msg("Keep it here"))}
+            disabled={pending}
+            onPress={() => void submit(true)}
+          />
+        </View>
+      ) : null}
       {mode === "project" && source ? (
         <View key="source" layout={{ gap: 4 }}>
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
@@ -241,7 +295,7 @@ export function ThreadWorkspaceSheet() {
               </Pressable>
             );
           })}
-          {!current?.isScratch ? (
+          {!running && !current?.isScratch ? (
             <Pressable
               key="scratch"
               onPress={() => {
@@ -282,7 +336,9 @@ export function ThreadWorkspaceSheet() {
             ? m(msg("Working…"))
             : mode === "scratch"
               ? m(msg("Continue"))
-              : m(msg("Move thread"))
+              : running && selection !== "scratch"
+                ? m(msg("Move after this turn"))
+                : m(msg("Move thread"))
         }
         tone="primary"
         fullWidth

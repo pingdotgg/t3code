@@ -2143,7 +2143,6 @@ function threadRowMenu(input: {
             id: "move-workspace",
             title: m(msg("Move to project…")),
             image: "folder",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
           },
         ]
       : []),
