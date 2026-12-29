@@ -5,6 +5,7 @@ import {
   Children,
   isValidElement,
   use,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -21,12 +22,41 @@ const focusOnMount = (element: HTMLElement | null) => {
 const armMode = (target: HTMLElement) =>
   target.ownerDocument.activeElement === target ? "focus" : "hover";
 
+const findScrollParent = (element: HTMLElement): HTMLElement | null => {
+  let parent = element.parentElement;
+  while (parent) {
+    const overflowY = element.ownerDocument.defaultView?.getComputedStyle(parent).overflowY;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      parent.scrollHeight > parent.clientHeight
+    ) {
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+  return null;
+};
+
+const preserveSummaryPosition = (trigger: HTMLElement | null) => {
+  if (!trigger) return;
+  const scrollParent = findScrollParent(trigger);
+  if (!scrollParent) return;
+  const topBefore = trigger.getBoundingClientRect().top;
+  requestAnimationFrame(() => {
+    const delta = trigger.getBoundingClientRect().top - topBefore;
+    if (Math.abs(delta) > 0.5) {
+      scrollParent.scrollTop += delta;
+    }
+  });
+};
+
 export function MarkdownDetails({
   children,
   open = false,
   dir,
 }: Pick<ComponentProps<"details">, "children" | "open" | "dir">) {
   const gt = useGT();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [isOpen, setIsOpen] = useState(open);
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
@@ -65,6 +95,7 @@ export function MarkdownDetails({
               flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
+              preserveSummaryPosition(event.currentTarget);
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -85,6 +116,7 @@ export function MarkdownDetails({
       <Collapsible
         open={expanded}
         onOpenChange={(nextOpen) => {
+          preserveSummaryPosition(triggerRef.current);
           setArmed((current) => current ?? "hover");
           setIsOpen(nextOpen);
         }}
@@ -95,7 +127,10 @@ export function MarkdownDetails({
           className="group/details-summary flex w-full items-center gap-2 py-2 text-start text-sm font-medium text-foreground"
           data-markdown-details-summary=""
           // The swap replaced a focused placeholder button.
-          ref={armed === "focus" ? focusOnMount : undefined}
+          ref={(element) => {
+            triggerRef.current = element;
+            if (armed === "focus") focusOnMount(element);
+          }}
         >
           <ChevronRightIcon
             className="size-4 shrink-0 text-muted-foreground transition-transform [&:dir(rtl)]:group-not-data-panel-open/details-summary:rotate-180 group-data-panel-open/details-summary:rotate-90"
