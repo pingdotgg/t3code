@@ -3024,6 +3024,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : yield* makeAcpClientTerminals({
                 defaultCwd: input.runtimePolicy.cwd ?? process.cwd(),
+                providerSessionId: input.providerSessionId,
                 // On the base, so a native child session's terminals get them too.
                 environment:
                   Object.keys(workspaceEnvironment).length === 0
@@ -4329,7 +4330,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : {
                   processEnvironment: {
                     ...mcpContext.processEnvironment,
-                    // Mark this launch only. Client-managed terminals can outlive its replacement.
                     [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
                   },
                 }),

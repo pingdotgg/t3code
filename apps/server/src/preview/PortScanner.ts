@@ -468,18 +468,13 @@ const AGENT_MCP_SERVER_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_MCP_SERVER_ENV}
 const DEVTOOLS_PORT_ARGUMENT = /(?:^|[\s\0])--remote-debugging-port=/;
 
 /** Reads NUL-separated entries, as in `/proc/<pid>/environ`. */
-const environmentValue = (raw: string, name: string) => {
-  const prefix = `${name}=`;
+const parseEnvironThread = (raw: string): ThreadId | null => {
+  const prefix = `${AGENT_THREAD_ENV}=`;
   const value = raw
     .split("\0")
     .find((entry) => entry.startsWith(prefix))
     ?.slice(prefix.length)
     .trim();
-  return value;
-};
-
-const parseEnvironThread = (raw: string): ThreadId | null => {
-  const value = environmentValue(raw, AGENT_THREAD_ENV);
   return value ? ThreadId.make(value) : null;
 };
 
@@ -520,7 +515,9 @@ const parseProcStat = (raw: string): { readonly parent: number; readonly group: 
     : null;
 };
 
-const LISTENER_OWNER_ASSIGNMENT = new RegExp(`(?:^|\\s)${LISTENER_OWNER_ENV}=(\\S+)`);
+/** The value is URI-encoded, so it ends at the NUL of `environ` or the space of `ps`. */
+const LISTENER_OWNER_ASSIGNMENT = new RegExp(`(?:^|[\\s\\0])${LISTENER_OWNER_ENV}=([^\\s\\0]+)`);
+const parseListenerOwner = (raw: string) => LISTENER_OWNER_ASSIGNMENT.exec(raw)?.[1];
 
 interface PsEnvironmentRow {
   readonly owner: string | undefined;
@@ -545,7 +542,7 @@ const parsePsEnvironmentRows = (raw: string): ReadonlyMap<number, PsEnvironmentR
     rows.set(Number(match[1]), {
       parent: Number(match[2]),
       group: Number(match[3]),
-      owner: LISTENER_OWNER_ASSIGNMENT.exec(match[4]!)?.[1],
+      owner: value ? parseListenerOwner(match[4]!) : undefined,
       threadId: value && !isDevTools ? ThreadId.make(value) : null,
       mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(match[4]!),
       isDevTools,
@@ -570,11 +567,12 @@ const windowsAgentListeners = (
   launcherPid?: number,
 ): ReadonlyMap<number, AgentListener | null> =>
   new Map(
-    [...processes].map(([pid, { parentPid, value, commandLine }]) => [
+    [...processes].map(([pid, { parentPid, value, secondValue, commandLine }]) => [
       pid,
       value && !DEVTOOLS_PORT_ARGUMENT.test(commandLine)
         ? {
             threadId: ThreadId.make(value),
+            owner: secondValue ?? undefined,
             isAgentCli:
               isServerSpawnedChild(parentPid, serverPid, launcherPid) || mcpServers.has(pid),
           }
@@ -810,7 +808,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         pid,
         {
           threadId,
-          owner: environmentValue(environ, LISTENER_OWNER_ENV),
+          owner: parseListenerOwner(environ),
           isAgentCli: isAgentCli || startedByAgentCli,
         },
       ] as const;
@@ -838,7 +836,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         rows.set(pid, {
           ...row,
           threadId: parseEnvironThread(raw),
-          owner: environmentValue(raw, LISTENER_OWNER_ENV),
+          owner: parseListenerOwner(raw),
           mcpServer: hasEnvironMcpServer(raw),
         });
       }
@@ -980,6 +978,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       hostEnvironment,
       unread,
       AGENT_THREAD_ENV,
+      LISTENER_OWNER_ENV,
     ).pipe(
       Effect.flatMap((processes) =>
         processes === null
@@ -1504,23 +1503,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 ),
               )
             : (yield* scanUnixListeners(resolveOwners)).owners;
-        const candidates = [...owners].flatMap(([pid, owner]) =>
-          owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId)
-            ? [pid]
-            : [],
-        );
-        if (scope === undefined || candidates.length === 0) return candidates.length > 0;
-        if (hostPlatform === "win32") {
-          const markers = yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
-            processRunner,
-            hostEnvironment,
-            candidates,
-            LISTENER_OWNER_ENV,
-          ).pipe(Effect.orElseSucceed(() => null));
-          return candidates.some((pid) => ownsListener(scope, markers?.get(pid)?.value));
-        }
         const listeners = yield* Ref.get(agentThreadsRef);
-        return candidates.some((pid) => ownsListener(scope, listeners.get(pid)?.owner));
+        return [...owners].some(
+          ([pid, owner]) =>
+            owner.terminal === null &&
+            owner.agent != null &&
+            threadIds.has(owner.agent.threadId) &&
+            (scope === undefined || ownsListener(scope, listeners.get(pid)?.owner)),
+        );
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {

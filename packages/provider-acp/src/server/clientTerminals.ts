@@ -1,4 +1,4 @@
-import { LISTENER_OWNER_ENV } from "@t3tools/provider-core/server/listenerOwner";
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -137,6 +137,8 @@ export interface AcpClientTerminalsOptions {
   /** Devin sends shell source in command, rather than an executable plus args. */
   readonly shellCommands?: boolean | undefined;
   readonly defaultCwd: string;
+  /** The provider session these terminals close with. */
+  readonly providerSessionId: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
   readonly environmentForSession?:
     | ((sessionId: string) => NodeJS.ProcessEnv | undefined)
@@ -185,9 +187,6 @@ function mergeEnvironments(
       variables.set(isWindows ? name.toUpperCase() : name, [name, value]);
     }
   }
-  // Client-managed terminals can outlive a provider launch. Neither the host nor
-  // the terminal request can assign its listener to that launch.
-  variables.delete(LISTENER_OWNER_ENV);
   return Object.fromEntries(variables.values());
 }
 
@@ -278,6 +277,8 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             Object.entries(inheritedEnvironment),
             Object.entries(sessionEnvironment ?? {}),
             (request.env ?? []).map((variable) => [variable.name, variable.value] as const),
+            // Last, so neither the host nor the request can name another session as the owner.
+            [[LISTENER_OWNER_ENV, listenerOwner(options.providerSessionId)]],
           ]);
           // Agents that send shell source write bash; Node's shell on Windows is cmd.exe.
           const gitExecutable =

@@ -1330,19 +1330,10 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 );
               }
               if (input.command.endsWith("powershell.exe")) {
-                if (
-                  Buffer.from(input.args.at(-1)!, "base64")
-                    .toString("utf16le")
-                    .includes("T3CODE_LISTENER_OWNER")
-                ) {
-                  return Effect.succeed(
-                    processOutput("4242\t1\t1\tsession-a/load-1\tnode dev-a.js"),
-                  );
-                }
                 const rows: Record<string, string> = {
                   "4242": reused
                     ? "4242\t1\t0\t\tnode dev-a.js"
-                    : `4242\t1\t1\t${threadA}\tnode dev-a.js`,
+                    : `4242\t1\t1\t${threadA}\tnode dev-a.js\tsession-a/load-1`,
                   "4243": `4243\t1\t1\t${threadB}\tnode dev-b.js`,
                   "4500": "4500\t1\t0\t\tnginx",
                   "4300": `4300\t${process.pid}\t1\t${cliThread}\tclaude`,
