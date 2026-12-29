@@ -8297,5 +8297,5 @@
   "4d7bc9ca9dd38e28": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y En curso, Pospuestos y Resueltos quedan debajo de las carpetas.",
   "8ede16c9decdd640": "Los muestra en la sección En curso.",
   "a0d9305f48cb10ab": "Recuento en curso tras los hilos",
-  "c3c9f072968408b3": "Muestra cuántos hilos de una carpeta abierta están trabajando después de sus hilos, en lugar de bajo su nombre."
+  "c3c9f072968408b3": "Muestra, después de los hilos de una carpeta abierta y no bajo su nombre, cuántos están trabajando."
 }

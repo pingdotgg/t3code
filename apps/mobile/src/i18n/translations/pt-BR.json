@@ -8261,5 +8261,5 @@
   "4d7bc9ca9dd38e28": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Trabalhando, Adiadas e Concluídas ficam abaixo das pastas.",
   "8ede16c9decdd640": "Mostra-as na seção Trabalhando.",
   "a0d9305f48cb10ab": "Contagem em andamento após as threads",
-  "c3c9f072968408b3": "Mostra quantas threads de uma pasta aberta estão trabalhando depois das threads, em vez de abaixo do nome."
+  "c3c9f072968408b3": "Mostra, depois das threads de uma pasta aberta e não abaixo do nome dela, quantas estão trabalhando."
 }

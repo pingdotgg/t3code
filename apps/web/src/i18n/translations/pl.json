@@ -9754,7 +9754,7 @@
   "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
-  "c3c9f072968408b3": "Pokazuje, ile wątków otwartego folderu pracuje, pod jego wątkami zamiast pod jego nazwą.",
+  "c3c9f072968408b3": "Pokazuje pod wątkami otwartego folderu, a nie pod jego nazwą, ile z nich pracuje.",
   "a0d9305f48cb10ab": "Liczba pracujących pod wątkami",
   "ce10c93218c1a0df": "Zabarwia grupę wątków i jej wątki kolorem ikony grupy.",
   "76d55f86413808ad": "Tło w kolorze grupy",

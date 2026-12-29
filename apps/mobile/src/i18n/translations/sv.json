@@ -8056,6 +8056,6 @@
   "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
   "4d7bc9ca9dd38e28": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Arbetar, Snoozade och Klara ligger under mapparna.",
   "8ede16c9decdd640": "Visar dem i avsnittet Arbetar.",
-  "a0d9305f48cb10ab": "Antal som arbetar efter trådarna",
-  "c3c9f072968408b3": "Visar hur många av en öppen mapps trådar som arbetar efter trådarna i stället för under namnet."
+  "a0d9305f48cb10ab": "Antal arbetande under trådarna",
+  "c3c9f072968408b3": "Visar efter trådarna i en öppen mapp, i stället för under mappens namn, hur många av dem som arbetar."
 }
