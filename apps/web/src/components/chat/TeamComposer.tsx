@@ -247,7 +247,7 @@ function ModelField({
       open={open}
       onOpenChange={setOpen}
       disabled={disabled}
-      triggerAriaLabel={label}
+      triggerLabel={label}
       triggerClassName={styles["team-model"] ?? ""}
       {...(automatic
         ? { triggerLabel: label }

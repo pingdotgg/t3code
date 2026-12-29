@@ -1,4 +1,4 @@
-import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderSessionId, ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   latestProviderTurnForAttempt,
@@ -10,10 +10,15 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import {
+  COMPACTION_SUGGESTION_MIN_TOKENS,
+  resumeCompactionAvailableAtMs,
+} from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 
 // Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
@@ -35,6 +40,34 @@ function blocksIdleCompaction(
     task.kind === "background_task" ||
     (task.kind === "command" && task.taskId.startsWith(CLAUDE_SESSION_CRON_TASK_PREFIX))
   );
+}
+
+function latestTokenUsage(
+  providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
+  providerThreadId: ProviderThreadId | null,
+) {
+  return providerTurns
+    .filter((turn) => turn.providerThreadId === providerThreadId && turn.tokenUsage !== undefined)
+    .map((turn) => turn.tokenUsage!)
+    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+}
+
+/**
+ * A request served fully from cache creates no cache entry and reports no TTL, but it still
+ * refreshes the cache. That expiry is unknown, so it is null.
+ */
+function promptCacheEndMs(usage: ReturnType<typeof latestTokenUsage>): number | null {
+  const endMs = Date.parse(usage?.promptCacheExpiresAt ?? "");
+  return Number.isFinite(endMs) ? endMs : null;
+}
+
+export function isPromptCacheWarm(
+  providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
+  providerThreadId: ProviderThreadId | null,
+  nowMs: number,
+): boolean {
+  const endMs = promptCacheEndMs(latestTokenUsage(providerTurns, providerThreadId));
+  return endMs !== null && nowMs < endMs;
 }
 
 export type IdleCompactionRecords = Pick<
@@ -205,20 +238,62 @@ export function idleCompactionWindow(
   const idle = idleContext(records, nowMs);
   if (idle?.providerThread.driver !== "claudeAgent") return null;
   const { providerThread, latestRun, providerTurns, pendingNativeBackgroundWork } = idle;
-  const usages = providerTurns
-    .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
-  // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
-  const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
-  if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
+  const usage = latestTokenUsage(providerTurns, providerThread.id);
+  if ((usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  const endMs = promptCacheEndMs(usage);
+  if (endMs === null || nowMs >= endMs) return null;
   return {
     runId: latestRun.id,
     startMs: endMs - LEAD_MS,
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
   };
+}
+
+/**
+ * Whether a client's "When you return" compaction came from a copy of the thread that is behind:
+ * the thread is busy, or the run that ended last left a conversation that is small or still
+ * cached, so an up-to-date client would have sent the message as is. Reads only that run, which a
+ * dispatch always loads; a run without usage, such as a failed compaction, proves nothing.
+ */
+export function isStaleReturnCompaction(
+  {
+    thread,
+    runs,
+    attempts,
+    providerTurns,
+  }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts" | "providerTurns">,
+  nowMs: number,
+): boolean {
+  if (runs.some((run) => run.status === "queued" || isActiveRun(run))) return true;
+  const latestRun = runs
+    .filter((run) => run.startedAt !== null)
+    .reduce<(typeof runs)[number] | null>(
+      (latest, run) => (latest === null || runRanAfter(run, latest) ? run : latest),
+      null,
+    );
+  // A rewound run's usage describes context the conversation dropped.
+  if (latestRun === null || latestRun.status === "rolled_back") return false;
+  const attemptIds = new Set(
+    attempts.filter((attempt) => attempt.runId === latestRun.id).map((attempt) => attempt.id),
+  );
+  const usage = providerTurns
+    .filter(
+      (turn) =>
+        turn.providerThreadId === thread.activeProviderThreadId &&
+        turn.runAttemptId !== null &&
+        attemptIds.has(turn.runAttemptId),
+    )
+    .flatMap((turn) => (turn.tokenUsage === undefined ? [] : [turn.tokenUsage]))
+    .reduce<(typeof providerTurns)[number]["tokenUsage"]>(
+      (latest, candidate) =>
+        latest === undefined || Date.parse(candidate.updatedAt) >= Date.parse(latest.updatedAt)
+          ? candidate
+          : latest,
+      undefined,
+    );
+  if (usage === undefined) return false;
+  if (usage.usedTokens < MIN_CONTEXT_TOKENS) return true;
+  const availableAt = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
+  return availableAt !== null && nowMs < availableAt;
 }

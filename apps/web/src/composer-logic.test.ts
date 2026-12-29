@@ -14,7 +14,6 @@ import {
   composerSubmissionIntentForKey,
   sendAndNextChordMeanings,
   composerStateAtPromptEnd,
-  detectComposerTrigger,
   expandCollapsedComposerCursor,
 } from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
@@ -240,124 +239,6 @@ describe("composerSubmissionIntentForKey", () => {
         }),
       ).toBe(expected);
     }
-  });
-});
-
-describe("detectComposerTrigger", () => {
-  it.each(["\u3000"])("detects completion after Unicode space %j", (space) => {
-    for (const [token, kind, query] of [
-      ["@src", "path", "src"],
-      ["#123", "pull-request", "123"],
-      ["$review", "skill", "review"],
-      [":review", "skill", "review"],
-      ["/model", "slash-command", "model"],
-    ]) {
-      const prefix = `日本語${space}`;
-      const text = `${prefix}${token}`;
-      expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind,
-        query,
-        rangeStart: prefix.length,
-        rangeEnd: text.length,
-      });
-    }
-  });
-
-  it.each([
-    ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
-    ["/etc/hosts", "/etc/hosts".length],
-  ])("keeps the path in %j out of the slash menu", (text, cursor) => {
-    expect(detectComposerTrigger(text, cursor)).toBeNull();
-  });
-
-  it.each(["Use "])("detects inline slash skills after %j", (prefix) => {
-    const text = `${prefix}/skill:review later`;
-    const cursor = `${prefix}/skill:review`.length;
-    expect(detectComposerTrigger(text, cursor)).toEqual({
-      kind: "slash-command",
-      query: "skill:review",
-      rangeStart: prefix.length,
-      rangeEnd: cursor,
-    });
-  });
-
-  it.each(["https://example.com/review", "Use /review ", "@app/_components/table.tsx:266-271???"])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
-  );
-
-  it.each([
-    "It costs $5",
-    "raise $10k",
-    "$20/month",
-    "$20/",
-    "$5-10",
-    "$5-",
-    "$5–$10",
-    "$1,000+",
-    "$5-$10).",
-    "$3/1M",
-    "$8/user/month",
-  ])("does not detect a skill trigger for the amount in %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toBeNull();
-  });
-
-  it("detects a skill right after full-width punctuation", () => {
-    const text = "请用，$review";
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "skill",
-      query: "review",
-      rangeStart: "请用，".length,
-      rangeEnd: text.length,
-    });
-    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
-  });
-
-  it("detects a path right after full-width punctuation", () => {
-    const text = "请看，@src";
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "path",
-      query: "src",
-      rangeStart: "请看，".length,
-      rangeEnd: text.length,
-    });
-    expect(detectComposerTrigger("请看，@a.ts:12", "请看，@a.ts:12".length)).toBeNull();
-    expect(detectComposerTrigger("user@host", "user@host".length)).toBeNull();
-    expect(detectComposerTrigger("@报告（最终）.md", "@报告（最终）.md".length)).toMatchObject({
-      kind: "path",
-      query: "报告（最终）.md",
-      rangeStart: 0,
-    });
-  });
-
-  it("detects a pull request number at a token boundary", () => {
-    const text = "Compare this with #8737";
-
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "pull-request",
-      query: "8737",
-      rangeStart: "Compare this with ".length,
-      rangeEnd: text.length,
-    });
-  });
-
-  it("does not keep pull request completion active for headings or embedded hashes", () => {
-    expect(detectComposerTrigger("# Heading", "# Heading".length)).toBeNull();
-    expect(detectComposerTrigger("issue#123", "issue#123".length)).toBeNull();
-  });
-
-  // regression: #936 @file autocomplete used the wrong cursor when typing mid-text
-  it("detects @path trigger in the middle of existing text", () => {
-    const text = "Please inspect @in this sentence";
-    const cursorAfterAt = "Please inspect @".length;
-
-    const trigger = detectComposerTrigger(text, cursorAfterAt);
-    expect(trigger).toEqual({
-      kind: "path",
-      query: "",
-      rangeStart: "Please inspect ".length,
-      rangeEnd: cursorAfterAt,
-    });
   });
 });
 

@@ -111,6 +111,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
+    taskUnloadable?: boolean;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -146,7 +148,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
-      const failed = command === control.failCommand;
+      const failed =
+        command === control.failCommand ||
+        (control.taskUnloadable === true &&
+          input.command === SCHTASKS &&
+          input.args[0] === "/Create");
       if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
         control.linger = "yes";
         control.managerReachable ||= control.lingerStartsManager;
@@ -159,7 +165,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         control.enabled = true;
       }
       const taskMissing =
-        input.command === SCHTASKS && input.args[0] !== "/Create" && control.task === undefined;
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Create" &&
+        control.task === undefined &&
+        !(input.args[0] === "/Delete" && control.taskUnloadable === true);
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
           const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
@@ -168,7 +177,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         if (control.task !== undefined && input.args[0] === "/Change") {
           control.task.enabled = input.args.includes("/ENABLE");
         }
-        if (input.args[0] === "/Delete") delete control.task;
+        if (input.args[0] === "/Delete") {
+          delete control.task;
+          control.taskUnloadable = false;
+        }
         // Ending a task that is not registered does not reach a launcher it started.
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
@@ -355,6 +367,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       const failure = yield* Effect.flip(service.install({ allowDowngrade: true }));
       expect(failure.message).toContain("FutureLayout");
+      expect(CliError.getUserMessage(failure)).toBe(failure.message);
       expect(markersAtStop).toEqual([]);
       expect(yield* fs.readFileString(statePath)).toBe(state);
     }),
@@ -378,6 +391,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         });
         expect(error.message).toContain('sudo loginctl enable-linger "$(id -un)"');
         expect(error.message).toContain("last login session ends");
+        expect(CliError.getUserMessage(error)).toBe(error.message);
         expect(yield* fs.exists(before.unitPath)).toBe(false);
         expect(yield* fs.exists(statePath)).toBe(false);
         expect(commands.some((command) => command.includes("__service-preflight"))).toBe(false);
@@ -680,6 +694,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         _tag: "BootServiceUpdatePendingError",
         recoveryCommand: expect.stringContaining("/runtime/versions/1.2.3/t3' __service-launcher"),
       });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);
     }),
   );
@@ -699,6 +714,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         installedVersion: "1.2.4",
         targetVersion: "1.2.3",
       });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(control.stateAfterStop);
       expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
       expect(
@@ -1263,6 +1279,20 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
         `${TASKKILL} /PID 4242 /F`,
       ]);
+    }),
+  );
+
+  it.effect("install replaces a Windows task that Task Scheduler cannot load", () =>
+    Effect.gen(function* () {
+      const { service, control } = yield* makeHarness("win32");
+      yield* service.install();
+      delete control.task;
+      control.taskUnloadable = true;
+
+      const exit = yield* service.install().pipe(Effect.exit);
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(control.task).toMatchObject({ enabled: true });
     }),
   );
 

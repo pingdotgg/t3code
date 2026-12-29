@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CheckpointId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -222,7 +223,12 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
       "transcript.jsonl",
       `${lines.map((l) => encodeJson(l)).join("\n")}\n`,
     );
-  const writeMembers = (workerId: string, wakeMode: "working" | "mentions", name = "author") =>
+  const writeMembers = (
+    workerId: string,
+    wakeMode: "working" | "mentions",
+    name = "author",
+    appliedModel?: string,
+  ) =>
     writeJson(SESSION_ID, "swarm", "members.json", {
       title: "Swarm test",
       members: {
@@ -233,6 +239,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
           desired_state: "RUNNING",
           phase: "RUNNING",
           wake_mode: wakeMode,
+          applied_model: appliedModel,
         },
       },
     });
@@ -2019,6 +2026,34 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #49150 a wake an earlier turn left unread holds every later turn for two minutes
+  it.effect("ends a turn at once when an unread inbox wake predates its prompt", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-orphan-");
+      yield* profile.writeJson(SESSION_ID, "messages", "orphan.json", {
+        id: "orphan",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        sender: `${SESSION_ID}/task-2297`,
+        timestamp: "1969-12-31T00:00:00.000Z",
+      });
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: (_payload, _options, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.msg("OK"))
+              .pipe(Effect.andThen(ctrl.emitSessionUpdate(AGY_USAGE)), Effect.as(END_TURN)),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("reply with OK");
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      assert.equal(outcome, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
@@ -2912,6 +2947,21 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         const afterTurn1 = agy.harness.events().length;
         const turn2 = yield* agy.thread.startTurn("round 2");
+        // regression: #66830 a parked worker's row belongs to the ended run and has no follower.
+        yield* profile.writeMembers("worker-1", "mentions", "author", "gemini-test-switched");
+        yield* agy.send(
+          u.tc("call_swarm_model", "Run swarm", "other", "completed", {
+            action: "model",
+            name: "author",
+            model: "gemini-test-switched",
+          }),
+        );
+        const switched = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.model === "gemini-test-switched",
+        );
+        assert.deepInclude(switched.subagent, { status: "idle", parked: true });
+        assert.isTrue(switched.sessionScoped);
         yield* profile.writeTranscript("worker-1", [
           ...roundOneSteps,
           tStep(
@@ -3109,6 +3159,86 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
         assert.lengthOf(agy.offers, 4);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("running children share one launch lookup, then poll and share reconciles", () =>
+    Effect.gen(function* () {
+      const children = ["call_a", "call_b", "call_c"];
+      const events = yield* Queue.unbounded<string>();
+      const releaseReconcile = yield* Deferred.make<void>();
+      let batches = 0;
+      let polling = false;
+      const reader =
+        (source: string): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
+        ({ nativeTaskId }) =>
+          Queue.offer(events, `${source}:${nativeTaskId}`).pipe(Effect.as({ entries: [] }));
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () =>
+            Effect.succeed(
+              children.map((id) => ({
+                nativeTaskId: id,
+                childSessionId: `session-${id}`,
+                title: id,
+                prompt: "Work",
+                parked: false,
+              })),
+            ),
+          subagentsOutlivingPrompt: () =>
+            Effect.gen(function* () {
+              if (polling) {
+                yield* Queue.offer(events, "reconcile");
+                yield* Deferred.await(releaseReconcile);
+              }
+              return { atWork: children, parked: [], ended: [] };
+            }),
+          readSubagentTranscript: (input) => {
+            polling = true;
+            return reader("single")(input);
+          },
+          makeSubagentTranscriptBatch: () => {
+            const batch = `batch-${++batches}`;
+            return (input) => reader(batch)(input);
+          },
+        },
+      });
+      yield* agy.thread.startTurn("work");
+      const first = yield* Queue.takeN(events, 3);
+      const batch = first[0]!.split(":")[0];
+      assert.match(batch!, /^batch-/);
+      assert.sameMembers(
+        first,
+        children.map((id) => `${batch}:${id}`),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.sameMembers(yield* Queue.takeN(events, 4), [
+        ...children.map((id) => `single:${id}`),
+        "reconcile",
+      ]);
+
+      // The other children asked for a reconcile too, and now the agent asks for a permission.
+      yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_read", kind: "read", title: "Read", status: "pending" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(
+          Effect.andThen(Queue.offer(events, "permission")),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* Deferred.succeed(releaseReconcile, undefined);
+      assert.equal(yield* Queue.take(events), "permission");
+      // The first reconcile spanned 3 s of virtual time, so the next one waits the 2 s cap.
+      yield* TestClock.adjust("1999 millis");
+      assert.equal(yield* Queue.size(events), 0);
+      yield* TestClock.adjust("1 millis");
+      assert.equal(yield* Queue.take(events), "reconcile");
+      // One reconcile answered both waiting children, so the next event is a poll.
+      yield* TestClock.adjust("5 seconds");
+      assert.match(yield* Queue.take(events), /^single:/);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect(
@@ -3604,6 +3734,54 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* Queue.take(agy.promptCallbacks);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #67079 the detached prompt belongs to the session the rewind dropped
+  it.effect("opens a fresh session after a rewind while a detached command still runs", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-detach-rewind-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      yield* agy.harness.session.rollbackThread({
+        providerThread: agy.thread.currentProviderThread(),
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-agy-detach-rewind"),
+          appRunOrdinal: 0,
+        },
+      });
+      const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
+
+      assert.equal(agy.spawnCount(), 1);
+      assert.equal(agy.controller().cancels(), 0);
+      // The command's open prompt still keeps the process from being released.
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      // The dropped session's prompt returns while the edited message is being answered.
+      const edited = yield* fresh.startTurn("turn 1, edited", { runOrdinal: 2 });
+      yield* agy.releaseSteer;
+      assert.equal((yield* edited.awaitTerminal()).status, "completed");
+      assert.equal(agy.prompts.length, 2);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #55866 the wake turn must not keep advertising the command that woke it

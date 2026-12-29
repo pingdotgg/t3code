@@ -558,6 +558,12 @@ const upstreamLatestTail = [
     "RefreshMultilineInlineCodeSearchText",
     () => import("./Migrations/193_RefreshMultilineInlineCodeSearchText.ts"),
   ],
+  [
+    194,
+    "SharedSessionSubagentIndexes",
+    () => import("./Migrations/194_SharedSessionSubagentIndexes.ts"),
+  ],
+  [195, "LaunchNotices", () => import("./Migrations/195_LaunchNotices.ts")],
 ] as const;
 const commonTail = [
   [140, "UsageImports", () => import("./Migrations/140_UsageImports.ts")],

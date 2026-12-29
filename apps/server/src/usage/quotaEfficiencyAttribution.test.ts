@@ -2836,7 +2836,11 @@ describe("readThreadSpend instanceOwnedOnly regression gate", () => {
         const timestamp = "2026-12-10T09:45:00.000Z";
         const malformed = [
           { type: "turn_context", timestamp, payload: { model: "gpt-5.3-codex" } },
-          { type: "event_msg", timestamp, payload: { type: "token_count", info: {} } },
+          {
+            type: "event_msg",
+            timestamp,
+            payload: { type: "token_count", info: { last_token_usage: { input_tokens: "bad" } } },
+          },
         ];
         yield* Effect.promise(() =>
           NodeFSP.appendFile(
