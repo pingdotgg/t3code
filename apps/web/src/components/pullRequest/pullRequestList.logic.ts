@@ -711,9 +711,22 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
-  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
-  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
+  const branch = foldPullRequestCompletionSearch(entry.headBranch);
+  if (branch.includes(needle)) return 60;
+  const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
+  if (author.includes(needle)) return 50;
+  const repository = foldPullRequestCompletionSearch(entry.repository);
+  if (repository.includes(needle)) return 40;
+  if (terms.length > 1) {
+    const reference = `#${entry.number}`;
+    const shown = (term: string) =>
+      title.includes(term) ||
+      branch.includes(term) ||
+      author.includes(term) ||
+      repository.includes(term) ||
+      reference.includes(term);
+    if (terms.every(shown)) return 35;
+  }
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }

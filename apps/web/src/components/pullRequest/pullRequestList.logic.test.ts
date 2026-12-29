@@ -27,6 +27,7 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
+  scorePullRequestMatch,
   sortPullRequestGroups,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
@@ -133,6 +134,34 @@ describe("ranking what a search found", () => {
       ).toEqual([1, 2]);
     },
   );
+
+  it("ranks a search whose words sit in different row fields as a visible match", () => {
+    const julius = { login: "julius", name: null, avatarUrl: null };
+    const hidden = row({ number: 1, title: "Unrelated work", updatedAt: "2026-08-03T00:00:00Z" });
+    const partial = row({ number: 2, title: "Layout notes", updatedAt: "2026-08-02T00:00:00Z" });
+    const spread = row({
+      number: 3,
+      title: "Fix sidebar layout",
+      author: julius,
+      updatedAt: "2026-07-01T00:00:00Z",
+    });
+    const offTitle = row({
+      number: 47,
+      title: "Unrelated work",
+      headBranch: "fix/layout",
+      author: julius,
+      updatedAt: "2026-06-01T00:00:00Z",
+    });
+
+    expect(
+      rankPullRequestMatches([hidden, partial, spread, offTitle], "layout julius").map(
+        (entry) => entry.number,
+      ),
+    ).toEqual([3, 47, 2, 1]);
+    expect(scorePullRequestMatch(offTitle, "layout julius")).toBeGreaterThan(10);
+    expect(scorePullRequestMatch(offTitle, "#47 julius")).toBeGreaterThan(10);
+    expect(scorePullRequestMatch(hidden, "layout julius")).toBe(10);
+  });
 
   it("keeps loaded partial-word matches the host's whole-word search missed, after its answer", () => {
     const bilal = { login: "bilal", name: null, avatarUrl: null };
