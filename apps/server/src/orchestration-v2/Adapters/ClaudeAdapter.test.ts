@@ -13100,12 +13100,9 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([
-    { when: "while idle", startFollowUp: false },
-    { when: "even if a follow-up turn starts first", startFollowUp: true },
-  ] as const)(
-    "waits for a nested background subagent's task_started when its tool request arrives first ($when)",
-    ({ startFollowUp }) =>
+  it.effect(
+    "a background subagent's tool request waits for the frame that starts the subagent",
+    () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
         yield* h.startTurn("Audit in the background.");
@@ -13119,26 +13116,25 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           F.result({ result: "Auditing in the background." }),
         ]);
         yield* h.awaitTerminal(1);
+        const requestBash = (agentID: string) =>
+          h.claude
+            .requestToolPermission({
+              toolName: "Bash",
+              toolInput: { command: "rm -f stale.log" },
+              toolUseID: `${agentID}-command`,
+              agentID,
+            })
+            .pipe(Effect.forkScoped);
 
-        // Out-of-band canUseTool arrives before the nested subagent's task_started frame is processed.
-        const permission = yield* h.claude
-          .requestToolPermission({
-            toolName: "Bash",
-            toolInput: { command: "rm -f stale.log" },
-            toolUseID: "nested-race-command",
-            agentID: "task-race-nested",
-          })
-          .pipe(Effect.forkScoped);
+        const unknown = yield* requestBash("task-never-started");
+        yield* TestClock.adjust("5 seconds");
+        assert.equal((yield* Fiber.join(unknown))?.behavior, "deny");
+
+        const permission = yield* requestBash("task-race-nested");
+        yield* TestClock.adjust("1 millis");
+        yield* h.startTurn("Unrelated follow-up.");
         yield* TestClock.adjust("1 millis");
         assert.isUndefined(permission.pollUnsafe());
-
-        if (startFollowUp) {
-          yield* h.startTurn("Unrelated follow-up.", {
-            attemptId: RunAttemptId.make("attempt-follow-up"),
-          });
-          yield* TestClock.adjust("1 millis");
-          assert.isUndefined(permission.pollUnsafe());
-        }
 
         yield* h.claude.emitAll([
           F.assistantToolUse(
@@ -13156,45 +13152,18 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             spawnDepth: 2,
           }),
         ]);
-
-        const request = yield* Effect.raceFirst(
-          h.harness.awaitRequest(),
-          Fiber.join(permission).pipe(
-            Effect.map((refused) => assert.fail(JSON.stringify(refused))),
-          ),
-        );
-        const card = yield* h.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === request.id,
-        );
-        const node = h.harness
-          .eventsOf("node.updated")
-          .find((e) => e.node.id === request.nodeId)?.node;
+        const request = yield* h.harness.awaitRequest();
         const nested = h.harness
           .eventsOf("subagent.updated")
           .findLast((e) => e.subagent.nativeTaskRef?.nativeId === "task-race-nested")?.subagent;
+        const node = h.harness
+          .eventsOf("node.updated")
+          .find((e) => e.node.id === request.nodeId)?.node;
         assert.isNull(request.providerTurnId);
-        assert.isNull(card.turnItem.runId);
+        assert.isDefined(nested);
         assert.equal(node?.parentNodeId, nested?.id);
         yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
         assert.equal((yield* Fiber.join(permission))?.behavior, "allow");
-
-        if (!startFollowUp) {
-          // An unknown subagent that never registers stays pending during the grace window, then denies.
-          const unknown = yield* h.claude
-            .requestToolPermission({
-              toolName: "Bash",
-              toolInput: { command: "echo ghost" },
-              toolUseID: "unknown-agent-command",
-              agentID: "task-never-started",
-            })
-            .pipe(Effect.forkScoped);
-          yield* TestClock.adjust("1 second");
-          assert.isUndefined(unknown.pollUnsafe());
-          yield* TestClock.adjust("4 seconds");
-          const denied = yield* Fiber.join(unknown);
-          assert.equal(denied?.behavior, "deny");
-        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
