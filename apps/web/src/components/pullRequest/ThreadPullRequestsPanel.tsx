@@ -418,6 +418,8 @@ function LinkRowImpl({
           // The fade also cuts the button's touch area, and its padding would take taps meant for the
           // link; the date is padded clear of the button.
           "pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
+          // Ends the button's 44px touch area with its own row; centered, it reached under the next one.
+          "pointer-coarse:[&>button]:after:-bottom-[3px]",
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
