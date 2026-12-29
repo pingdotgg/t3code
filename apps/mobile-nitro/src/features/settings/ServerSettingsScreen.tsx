@@ -6,8 +6,16 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  TEXT_SETTINGS,
+  type TextSettingKey,
+  textSettingValue,
+} from "@t3tools/client-runtime/settings-text";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -46,14 +54,23 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { alert, prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
-import { ChoiceMenuRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import {
+  ChoiceMenuRow,
+  Note,
+  ScopedToggleRow,
+  SETTINGS_SECTION_GAP,
+  SettingsPage,
+  ToggleRow,
+  ValueRow,
+} from "./controls.tsx";
 import {
   type SettingsTarget,
   SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
+import { type KeepsSetting, ModelSettingRow } from "./ModelSettingRow.tsx";
 import {
   clampAutoSettleDays,
   managedSettingReason,
@@ -66,12 +83,12 @@ import {
 } from "./scopedServerSettings.ts";
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
-import { saveSettingsWrites } from "./saveSettingsWrites.ts";
+import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
+import { saveSettingsWrites } from "./settingsWrites.ts";
 import { SettingSwitch } from "./SettingSwitch.tsx";
+import { SourceControlSections } from "./SourceControlScreens.tsx";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
-import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
-import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -82,12 +99,16 @@ export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = 
 
 const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
+    "defaultModelSelection",
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
+    "sidebarAutoSettleKeepPullRequests",
+    "textGenerationModelSelection",
+    "threadTitleInstructions",
   ],
   "source-control": [
     "sourceControlWritingStyle",
@@ -483,11 +504,12 @@ export function ServerSettingsScreen() {
   const [pendingTargets, setPendingTargets] = useState<
     readonly ScopedMobileSettingsTarget<SettingsTarget>[] | null
   >(null);
-  const [error, setError] = useState<string | null>(null);
   const writeInFlight = useRef(false);
-  const queuedPatch = useRef<{ readonly key: string; readonly patch: ServerSettingsPatch } | null>(
-    null,
-  );
+  const queuedPatch = useRef<{
+    readonly key: string;
+    readonly patch: ServerSettingsPatch;
+    readonly keeps?: KeepsSetting | undefined;
+  } | null>(null);
 
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const reference = displayTargets[0] ?? null;
@@ -511,9 +533,10 @@ export function ServerSettingsScreen() {
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    setError(null);
     void saveSettingsWrites(targets, plan)
-      .then(setError)
+      .then((failure) => {
+        if (failure !== null) alert(failure.title, failure.message);
+      })
       .finally(() => {
         writeInFlight.current = false;
         setPendingTargets(null);
@@ -522,12 +545,14 @@ export function ServerSettingsScreen() {
       });
   };
 
-  const write = (patch: ServerSettingsPatch) => {
+  /** Saves to every target but the ones `keeps` picks out. */
+  const write = (patch: ServerSettingsPatch, keeps?: KeepsSetting) => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
       queuedPatch.current = {
         key: targetsKey,
         patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
+        keeps,
       };
       return;
     }
@@ -540,11 +565,15 @@ export function ServerSettingsScreen() {
       return;
     }
     const plan = (current: typeof targets) =>
-      planServerSettingsWrites(current, projectSelected, patch);
+      planServerSettingsWrites(
+        keeps === undefined ? current : current.filter((target) => !keeps(target)),
+        projectSelected,
+        patch,
+      );
     executeWrites(plan, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
+      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch }, queued.keeps);
     });
   };
 
@@ -578,7 +607,8 @@ export function ServerSettingsScreen() {
 
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
-  const isMixed = (key: keyof ServerSettings) => scopedSettingsAreMixed(displayTargets, [key]);
+  const isMixed = (key: keyof ServerSettings) =>
+    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
@@ -629,33 +659,32 @@ export function ServerSettingsScreen() {
           })),
         );
 
-  const choices = <K extends keyof ServerSettings>(
+  /** One setting with a few choices: its value, and a menu that explains each of them. */
+  const choiceRow = <K extends keyof ServerSettings>(
     key: K,
-    title: string,
+    icon: string | undefined,
+    label: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
-    nullable = false,
+    denial?: (value: ServerSettings[K]) => string | undefined,
   ) => {
-    const mixed = !pending && (nullable ? isMixed(key) : uniform(key) === null);
-    const filtered =
-      nullable && projectSelected ? options.filter((o) => o.value !== null) : options;
-    const chosen =
-      nullable && isMixed(key)
-        ? undefined
-        : filtered.find((option) => option.value === uniform(key));
+    const offered = options.filter((option) => option.value !== null || !projectSelected);
     return (
-      <GroupedSection {...footerOf(managed(key))}>
-        <ChoiceMenuRow
-          label={title}
-          options={filtered.map((option) => ({ ...option, id: String(option.value) }))}
-          selected={chosen === undefined ? null : String(chosen.value)}
-          {...(mixed ? { unselected: m(msg("Mixed")) } : {})}
-          disabled={disabledFor(key)}
-          onSelect={(id) => {
-            const option = filtered.find(({ value }) => String(value) === id);
-            if (option) write({ [key]: option.value } as ServerSettingsPatch);
-          }}
-        />
-      </GroupedSection>
+      <ChoiceMenuRow
+        {...(icon === undefined ? {} : { icon })}
+        label={label}
+        options={offered.map((option) => ({
+          ...option,
+          id: String(option.value),
+          denied: denial?.(option.value),
+        }))}
+        selected={isMixed(key) ? null : String(reference.settings[key])}
+        unselected={m(msg({ context: "values differ across targets" })`Mixed`)}
+        disabled={disabledFor(key)}
+        onSelect={(id) => {
+          const option = offered.find(({ value }) => String(value) === id);
+          if (option) write({ [key]: option.value } as ServerSettingsPatch);
+        }}
+      />
     );
   };
 
@@ -677,8 +706,61 @@ export function ServerSettingsScreen() {
     );
   };
 
+  const switchRow = (
+    key: BooleanSettingKey,
+    icon: string,
+    title: string,
+    description: string,
+    rowTargets: ReadonlyArray<ScopedMobileSettingsTarget> = displayTargets,
+  ) => (
+    <ScopedToggleRow
+      icon={icon}
+      title={title}
+      description={description}
+      state={{
+        ...settingSwitch(rowTargets, (settings) => settings[key], managed(key), m),
+        disabled: disabledFor(key),
+      }}
+      saving={false}
+      onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
+    />
+  );
+
+  const modelRow = (setting: ModelSettingKey, icon: string, label: string) => (
+    <ModelSettingRow
+      icon={icon}
+      setting={setting}
+      label={label}
+      targets={displayTargets}
+      disabled={disabledFor(setting)}
+      onChange={write}
+    />
+  );
+  const textRow = (setting: TextSettingKey, icon: string) => (
+    <ValueRow
+      icon={icon}
+      label={m(TEXT_SETTINGS[setting].title)}
+      value={textSettingValue(displayTargets, setting, m)}
+      chevron="right"
+      disabled={disabledFor(setting)}
+      onPress={() => navigation.push("TextSetting", { setting })}
+    />
+  );
+
   const firstTarget = selectedTargets[0] ?? null;
-  const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
+  const inactiveDays = autoSettleTargets.flatMap(
+    ({ settings }) => settings.sidebarAutoSettleAfterDays ?? [],
+  );
+  /** The first count in use, so turning it on for the rest keeps what is already set. */
+  const afterDays = inactiveDays[0] ?? AUTO_SETTLE_DEFAULT_DAYS;
+  const settlesInactive = inactiveDays.length === autoSettleTargets.length;
+  // An older environment would settle these threads anyway.
+  const offersKeepPullRequests =
+    inactiveDays.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
+    );
 
   return (
     <View layout={{ flex: 1 }}>
@@ -729,81 +811,148 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
-            {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
-            {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
-            {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
-            {projectSelected ? null : (
-              <GroupedSection>
-                {toggle(
-                  "promptSuggestionsEnabled",
-                  m(msg("Suggest next prompt")),
-                  m(
-                    msg(
-                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
-                    ),
-                  ),
-                )}
-              </GroupedSection>
-            )}
-            <GroupedSection title={m(msg("Preview browser"))}>
-              {toggle(
+            <GroupedSection
+              separated
+              title={m(msg("New threads"))}
+              {...footerOf(
+                managed(
+                  "defaultModelSelection",
+                  "fallbackModelSelection",
+                  "defaultThreadEnvMode",
+                  "defaultRuntimeMode",
+                ) ??
+                  (projectSelected
+                    ? undefined
+                    : m(msg("The fallback is used when the model's provider is out of usage."))),
+              )}
+            >
+              {modelRow("defaultModelSelection", "brain", m(msg("Model")))}
+              {projectSelected
+                ? null
+                : modelRow(
+                    "fallbackModelSelection",
+                    "arrow.triangle.2.circlepath",
+                    m(msg("Fallback model")),
+                  )}
+              {choiceRow("defaultThreadEnvMode", "folder", m(msg("Workspace")), WORKSPACE_CHOICES)}
+              {choiceRow(
+                "defaultRuntimeMode",
+                "exclamationmark.shield",
+                m(msg("Permissions")),
+                RUNTIME_MODE_CHOICES,
+                (mode) =>
+                  displayTargets
+                    .map(({ environment }) =>
+                      managedRuntimeModeDenial(environment.serverConfig.managedPolicy, mode, m),
+                    )
+                    .find((denied) => denied !== undefined),
+              )}
+            </GroupedSection>
+            <GroupedSection
+              separated
+              title={m(msg("Agents"))}
+              {...footerOf(
+                [
+                  projectSelected
+                    ? undefined
+                    : m(msg("Each suggested prompt costs an extra request on your plan.")),
+                  managed("responseStreamingMode"),
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined,
+              )}
+            >
+              {choiceRow(
+                "responseStreamingMode",
+                "text.alignleft",
+                m(msg({ context: "when an agent's answer appears" })`Streaming`),
+                STREAMING_CHOICES,
+              )}
+              {projectSelected
+                ? null
+                : switchRow(
+                    "promptSuggestionsEnabled",
+                    "text.bubble",
+                    m(msg("Suggest next prompt")),
+                    m(msg("After each turn")),
+                  )}
+              {switchRow(
                 "enableAgentBrowserAccess",
+                "globe",
                 m(msg("Agent browser access")),
-                m(msg("Allow agents to use the in-app preview browser.")),
+                m(msg("Let agents use the browser")),
               )}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Usage limits"))}>
-                {toggle(
-                  "autoResumeLimitedThreads",
-                  m(msg("Resume after usage limits")),
-                  m(
-                    msg(
-                      "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
-                    ),
+              <GroupedSection
+                separated
+                title={m(msg("Usage limits"))}
+                footer={m(
+                  msg(
+                    "Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.",
                   ),
                 )}
-                {toggle(
+              >
+                {switchRow(
+                  "autoResumeLimitedThreads",
+                  "clock",
+                  m(msg("Resume threads")),
+                  m(msg("When their limits reset")),
+                  autoSettleTargets,
+                )}
+                {switchRow(
                   "snoozeLimitedThreads",
-                  m(msg("Snooze until limits reset")),
-                  m(
-                    msg(
-                      "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-                    ),
-                  ),
+                  "alarm",
+                  m(msg("Snooze threads")),
+                  m(msg("Until their limits reset")),
+                  autoSettleTargets,
                 )}
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Auto-settle"))}>
-                <ToggleRow
-                  title={m(msg("Auto-settle merged threads"))}
-                  value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
-                  disabled={disabledFor("sidebarAutoSettleOnMerge")}
-                  onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
+              <GroupedSection separated title={m(msg("Auto-settle"))}>
+                {switchRow(
+                  "sidebarAutoSettleOnMerge",
+                  "arrow.triangle.merge",
+                  m(msg("Merged threads")),
+                  m(msg("When the pull request merges")),
+                  autoSettleTargets,
+                )}
+                <ScopedToggleRow
+                  icon="clock"
+                  title={m(msg("Inactive threads"))}
+                  description={m(msg("After days without activity"))}
+                  state={{
+                    ...settingSwitch(
+                      autoSettleTargets,
+                      (settings) => settings.sidebarAutoSettleAfterDays !== null,
+                      managed("sidebarAutoSettleAfterDays"),
+                      m,
+                    ),
+                    disabled: disabledFor("sidebarAutoSettleAfterDays"),
+                  }}
+                  saving={false}
+                  onChange={(on) => write({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
                 />
-                <ToggleRow
-                  title={m(msg("Auto-settle inactive threads"))}
-                  value={afterDays !== null}
-                  disabled={disabledFor("sidebarAutoSettleAfterDays")}
-                  onChange={(value) =>
-                    write({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-                  }
-                />
-                {afterDays !== null ? (
+                {settlesInactive ? (
                   <View
                     layout={{
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 12,
                       minHeight: 52,
-                      paddingLeft: 18,
+                      paddingLeft: 54,
                       paddingRight: 18,
                       paddingTop: 8,
                       paddingBottom: 8,
                     }}
                   >
-                    <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                    <Text
+                      fontSize={17}
+                      color={theme.foreground}
+                      numberOfLines={1}
+                      layout={{ flex: 1 }}
+                    >
                       {m(msg("Inactive days"))}
                     </Text>
                     <AutoSettleDaysField
@@ -813,6 +962,15 @@ export function ServerSettingsScreen() {
                     />
                   </View>
                 ) : null}
+                {offersKeepPullRequests
+                  ? switchRow(
+                      "sidebarAutoSettleKeepPullRequests",
+                      "arrow.triangle.pull",
+                      m(msg("Keep threads with a PR")),
+                      m(msg("Until it merges or closes")),
+                      autoSettleTargets,
+                    )
+                  : null}
               </GroupedSection>
             ) : null}
             {!pending && autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (
@@ -836,6 +994,22 @@ export function ServerSettingsScreen() {
                 </View>
               </GroupedSection>
             ) : null}
+            <GroupedSection
+              separated
+              title={m(msg("Text generation"))}
+              {...footerOf(managed("textGenerationModelSelection", "threadTitleInstructions"))}
+            >
+              {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
+              {textRow("threadTitleInstructions", "textformat")}
+            </GroupedSection>
+            {projectSelected ? null : (
+              <GroupedSection
+                title={m(msg("New projects"))}
+                {...footerOf(managed("addProjectBaseDirectory"))}
+              >
+                {textRow("addProjectBaseDirectory", "folder")}
+              </GroupedSection>
+            )}
           </>
         ) : null}
 
@@ -976,7 +1150,9 @@ export function ServerSettingsScreen() {
                 ),
               )}
             </GroupedSection>
-            {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
+            <GroupedSection {...footerOf(managed("worktreeSubmodules"))}>
+              {choiceRow("worktreeSubmodules", undefined, m(msg("Submodules")), SUBMODULE_CHOICES)}
+            </GroupedSection>
             <BranchNamingSettings
               key={targetsKey}
               mode={uniform("branchNamingMode")}
@@ -1003,8 +1179,6 @@ export function ServerSettingsScreen() {
             targets={selectedTargets}
           />
         ) : null}
-
-        {error === null ? null : <Note tone="danger">{error}</Note>}
       </SettingsPage>
     </View>
   );

@@ -90,7 +90,6 @@ export function SettingsModelPickerRouteScreen({
       onUpdateOptionSelections={(options) => {
         if (selection) pick({ ...selection, options });
       }}
-      runtimeMode={null}
       onClose={() => navigation.goBack()}
     />
   );
