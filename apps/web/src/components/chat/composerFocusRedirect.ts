@@ -1,4 +1,5 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { OPEN_MODAL_DIALOG_SELECTOR, OPEN_SHEET_SELECTOR } from "~/lib/openModal";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 
@@ -25,16 +26,6 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   '[role="switch"]',
   '[role="tab"]',
 ].join(",");
-// Closed popups can stay mounted; match only open or closing layers.
-const OPEN_MODAL_DIALOG_SELECTOR = [
-  '[role="dialog"][aria-modal="true"]',
-  '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="media-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
-].join(",");
-const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
 export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   OPEN_MODAL_DIALOG_SELECTOR,
