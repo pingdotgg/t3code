@@ -200,7 +200,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    ...(yearComplete ? { yearComplete: 1 } : {}),
+    yearComplete: yearComplete ? 1 : 0,
     ...(isComplete ? { namesRetired: 1 } : {}),
   } satisfies WrappedHistory;
 });

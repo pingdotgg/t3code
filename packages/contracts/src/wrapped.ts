@@ -86,8 +86,8 @@ export const WrappedHistory = Schema.Struct({
       ),
     }),
   ),
-  /** Only histories read after the full UTC year ended can be reused indefinitely. */
-  yearComplete: Schema.optionalKey(Schema.Literal(1)),
+  /** Absent on legacy histories ending December 21 UTC. Only 1 can be reused indefinitely. */
+  yearComplete: Schema.optionalKey(Schema.Literals([0, 1])),
   /** Set by a client that read an older server's threads. The server's own answer replaces it. */
   fromThreads: Schema.optionalKey(Schema.Literal(1)),
   /**

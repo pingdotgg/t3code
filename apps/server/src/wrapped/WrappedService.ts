@@ -353,9 +353,10 @@ const make = Effect.gen(function* () {
         inflight = entry;
         // Detach so caller interruption cannot stall other concurrent waiters.
         yield* compute(aliases).pipe(
-          Effect.map((history) =>
-            now >= WRAPPED_UNTIL_MS ? { ...history, yearComplete: 1 as const } : history,
-          ),
+          Effect.map((history): WrappedHistory => ({
+            ...history,
+            yearComplete: now >= WRAPPED_UNTIL_MS ? 1 : 0,
+          })),
           Effect.tap((value) =>
             Effect.gen(function* () {
               if (value.spend === undefined) return;

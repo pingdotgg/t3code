@@ -8,7 +8,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
-import { WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
+import { COMPARED_UNTIL, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import {
   type WrappedMachineSource,
   wrappedMachines,
@@ -46,7 +46,7 @@ const canReadWrapped = (session: Extract<SessionState, { readonly _tag: "Success
   sessionGrantsScope(session.value, AuthOrchestrationReadScope);
 
 /**
- * What a machine can add to Wrapped. `outdated` runs a T3 Code from before Wrapped, and `denied`
+ * What a machine can add to Wrapped. `outdated` cannot supply full-year history, and `denied`
  * is connected without permission to read its history.
  */
 export type WrappedMachineStatus =
@@ -180,8 +180,10 @@ const PATIENCE = "5 seconds";
 /** A first scan of every agent's history can take minutes. The story starts without it after this. */
 const USAGE_PATIENCE = "8 seconds";
 
-const LAST_AT = Date.parse(WRAPPED_UNTIL) - 1;
 const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)));
+
+const lastDay = utcDay(Date.parse(WRAPPED_UNTIL) - 1);
+const legacyLastDay = utcDay(Date.parse(COMPARED_UNTIL) - 1);
 
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
   return Atom.family((timeZone: string) => {
@@ -228,7 +230,9 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             usage: null,
             hasUnreadAgents: false,
           });
-          return isConnected && result.waiting ? "loading" : "ready";
+          if (isConnected && result.waiting) return "loading";
+          if (history.yearComplete === undefined) return isConnected ? "outdated" : "offline";
+          return "ready";
         }
         if (session === null) {
           // A manual retry starts at "connecting". Background backoff can last indefinitely.
@@ -269,12 +273,12 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (source.history.fromThreads === 1) return null;
         const session = get(options.sessionStateAtom(environmentId));
         if (session._tag === "Success" && !canReadWrapped(session)) return null;
-        // As with its history, a machine that is offline counts what was read from it before.
+        // Match the saved history's range so an offline upgrade can still load its usage key.
+        const untilDay = source.history.yearComplete === undefined ? legacyLastDay : lastDay;
         const result = get(
           options.server.usageSummary({
             environmentId,
-            // Keep the UTC range stable so offline machines can reuse yesterday's saved summary.
-            input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
+            input: { sinceDay: utcDay(sinceAt), untilDay, timeZone: "UTC" },
           }),
         );
         if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {

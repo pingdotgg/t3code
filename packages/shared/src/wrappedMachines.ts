@@ -131,8 +131,9 @@ export function wrappedMachines(
         isComplete:
           spend.size > 0 &&
           !sources.some(
-            ({ environmentId, hasUnreadAgents }) =>
-              hasUnreadAgents && environmentIds.includes(environmentId),
+            ({ environmentId, hasUnreadAgents, history }) =>
+              (hasUnreadAgents || history.yearComplete === undefined) &&
+              environmentIds.includes(environmentId),
           ) &&
           // History that lacks what T3 Code itself ran was deleted or not read, and so may be the rest.
           Array.from(inT3).every(
