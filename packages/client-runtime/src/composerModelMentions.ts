@@ -77,9 +77,8 @@ export interface ComposerModelMentionOccurrence {
 const INSTANCE_ID = "([a-zA-Z][a-zA-Z0-9_-]*)";
 // A curly quote that opens a mention ends it too, as a straight one does. Elsewhere it may belong to a custom slug.
 const MODEL_MENTION_PATTERN = new RegExp(
-  `(?<![^\\s,(["'\\u200E\\u200F])model:${INSTANCE_ID}\\/([^\\s,"']+)` +
-    `|(?<=“)model:${INSTANCE_ID}\\/([^\\s,"'”]+)` +
-    `|(?<=‘)model:${INSTANCE_ID}\\/([^\\s,"'’]+)`,
+  `(?<![^\\s,(["'\\u200E\\u200F][\\u200E\\u200F]*)model:${INSTANCE_ID}\\/([^\\s,"']+)` +
+    `|(?<=“[\\u200E\\u200F]*)model:${INSTANCE_ID}\\/([^\\s,"'”]+)|(?<=‘[\\u200E\\u200F]*)model:${INSTANCE_ID}\\/([^\\s,"'’]+)`,
   "gu",
 );
 const CURLY_TAIL = /[.;:!?]*(?:’s|[”’])$/u;
@@ -166,9 +165,9 @@ export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string 
     .map(escapeRegExp)
     .join("|");
   const closed = (open: string, close: string) =>
-    `${LINK_TAIL}*(?<=${open}model:[^\\s,"'${open}${close}]{1,256})${close}`;
+    `${LINK_TAIL}*(?<=${open}[\\u200E\\u200F]{0,8}model:[^\\s,"'${open}${close}]{1,256})${close}`;
   // LRM and RLM can open a paragraph whose first word runs against the text direction.
-  return `(?<![^\\s,(\\["'“‘\\u200E\\u200F])(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
+  return `(?<![^\\s,(\\["'“‘\\u200E\\u200F][\\u200E\\u200F]{0,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
 }
 
 /** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
