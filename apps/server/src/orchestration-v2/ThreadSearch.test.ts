@@ -777,6 +777,26 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         assert.deepEqual(yield* threadIds("переплетное"), [threadId]);
         assert.deepEqual(yield* threadIds("ее дело"), [threadId]);
+        // Truncating tokens with four+ е/ё must still filter by the full token before the hit limit.
+        const crowded = ThreadId.make("thread:crowded-russian");
+        yield* Effect.forEach(
+          [
+            thread(crowded, project),
+            message(crowded, "older-exact", "user", "Найти пересечение здесь"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          )
+          SELECT 'prefix-crowd-' || i, ${drafts}, 'user', 0,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"Линии пересечены"}'
+          FROM n
+        `;
+        assert.deepEqual(yield* threadIds("пересечение"), [crowded]);
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.

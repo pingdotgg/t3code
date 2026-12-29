@@ -261,6 +261,9 @@ function buildMessageSearch(
       })
       .join(" AND ");
   };
+  const truncatedLong = indexed
+    ? long.filter((token) => (token.match(/[её]/g)?.length ?? 0) > 3)
+    : [];
   return {
     match: indexed ? indexedMatch() : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
@@ -268,7 +271,7 @@ function buildMessageSearch(
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
     substrings: (indexed
-      ? narrowing
+      ? [...truncatedLong, ...narrowing]
       : [...long.filter((token) => token.length > 2 || !cjkWords.includes(token)), ...narrowing]
     ).map((token) => ({
       token,
