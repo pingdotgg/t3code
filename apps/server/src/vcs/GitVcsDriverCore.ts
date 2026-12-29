@@ -4088,13 +4088,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ?.split("\t")[0];
       if (tip === undefined) return true;
       if (!/^[\da-f]+$/.test(tip)) return false;
-      const ancestry = yield* executeGit(
+      // Only a tip strictly behind the source counts: a shallow clone can hold a newer tip
+      // without the commits that link it to the source.
+      const divergence = yield* executeGit(
         "GitVcsDriver.pushCurrentBranch.remoteBranchNeedsPush",
         cwd,
-        ["merge-base", "--is-ancestor", source, tip],
+        ["rev-list", "--left-right", "--count", `${source}...${tip}`],
         { allowNonZeroExit: true },
       );
-      return ancestry.exitCode === 1;
+      return divergence.exitCode === 0 && /^[1-9]\d*\t0$/.test(divergence.stdout.trim());
     },
     Effect.orElseSucceed(() => false),
   );
