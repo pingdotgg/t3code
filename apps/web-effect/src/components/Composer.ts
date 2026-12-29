@@ -3835,7 +3835,11 @@ function ComposerFooter(
     shortcut: dictationShortcut,
     // Another draft's recording dims this mic in place, so the footer keeps its width.
     disabled: voiceBlocked || model.voiceTarget !== "prompt" || model.voiceBusyElsewhere,
-    buttonClass: buttonClass({ variant: "ghost", size: "icon-sm" }),
+    // apps/web: as large as Send beside it; Stop reads as a secondary button.
+    buttonClass: buttonClass({
+      variant: micVoice === "recording" ? "secondary" : "ghost",
+      size: "icon-pill",
+    }),
     onStart: ComposerMessage.PressedVoice(),
     onStop: ComposerMessage.PressedFinishVoice(),
     onPrewarm: ComposerMessage.ReachedVoiceMic(),

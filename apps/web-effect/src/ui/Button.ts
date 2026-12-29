@@ -48,6 +48,7 @@ export const BUTTON_SIZES = [
   "icon-xs",
   "icon-sm",
   "icon",
+  "icon-pill",
   "icon-sm-pill",
   "icon-xs-pill",
   "icon-sm-round",
@@ -133,6 +134,7 @@ const SIZES: Record<ButtonSize, string> = {
     "size-7 sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
   "icon-sm": "size-8 sm:size-7",
   icon: "size-9 sm:size-8",
+  "icon-pill": "size-9 rounded-full before:rounded-full sm:size-8",
   "icon-sm-pill": "size-8 rounded-full before:rounded-full sm:size-7",
   "icon-xs-pill":
     "size-6 rounded-full before:rounded-full sm:size-5 [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
