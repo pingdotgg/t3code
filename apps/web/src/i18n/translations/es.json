@@ -9384,7 +9384,7 @@
   "7e4d1ce9725c2327": "Sigue un repositorio o una carpeta en cualquier lugar del equipo de este proyecto.",
   "477d4252dc7c3df4": "Ruta de la carpeta",
   "d00aa47a947923ee": "Cargando carpetas…",
-  "a4203e75586b0b84": [{ "i": 1, "v": "v" }, " más. Sigue escribiendo para acotar la lista."],
+  "522bf49a1beaa703": [{ "i": 1, "v": "v" }, " más. Sigue escribiendo para acotar la lista."],
   "f08b0edca3adb547": "Esta conexión no puede explorar carpetas. Introduce una ruta absoluta.",
   "0aed6e958d5fffcd": "No se pudo guardar la regla de agrupación",
   "15acc9e2fc4d0919": ["Regla de agrupación de ", ["path"], " en ", ["environment"]],

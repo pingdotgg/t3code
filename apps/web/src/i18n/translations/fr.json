@@ -9436,7 +9436,7 @@
   "7e4d1ce9725c2327": "Suivez un dépôt ou un dossier situé n’importe où sur la machine de ce projet.",
   "477d4252dc7c3df4": "Chemin du dossier",
   "d00aa47a947923ee": "Chargement des dossiers…",
-  "a4203e75586b0b84": [{ "i": 1, "v": "v" }, " de plus. Continuez à taper pour affiner la liste."],
+  "522bf49a1beaa703": [{ "i": 1, "v": "v" }, " de plus. Continuez à taper pour affiner la liste."],
   "f08b0edca3adb547": "Cette connexion ne peut pas parcourir les dossiers. Saisissez un chemin absolu.",
   "0aed6e958d5fffcd": "Impossible d’enregistrer la règle de regroupement",
   "15acc9e2fc4d0919": ["Règle de regroupement de ", ["path"], " sur ", ["environment"]],
