@@ -177,6 +177,10 @@ export function IssuesScreen(
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
+  // Only a pull shows the refresh control: on iOS, a contentInset change while it spins (as at
+  // mount, when the column is measured) drops the spinner's inset, and the list ends too high.
+  const [pulled, setPulled] = useState(false);
+  if (pulled && !list.isPending) setPulled(false);
   const reconnecting =
     useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;
 
@@ -411,8 +415,11 @@ export function IssuesScreen(
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
-            refreshing={list.isPending && (list.answers.length > 0 || !list.awaitingFirstAnswer)}
-            onRefresh={list.refresh}
+            refreshing={pulled && (list.answers.length > 0 || !list.awaitingFirstAnswer)}
+            onRefresh={() => {
+              list.refresh();
+              setPulled(true);
+            }}
             // The list already accounts for the navigation header in its content inset.
             progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
           />
