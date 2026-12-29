@@ -328,14 +328,13 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
           msg("Update T3 Code on this environment to pair directly."),
         );
       }
-      // This device may pair with another key than T3 Connect uses, so the code is bound to that
-      // one where the host can.
+      // A device with a separate key for pairings has the code bound to it, where the host can.
       const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
       const pairingKey =
         prepared.descriptor?.capabilities.pairingKeyBinding === true && Option.isSome(signer)
           ? yield* signer.value.deviceKeys.pipe(
               Stream.runHead,
-              Effect.map(Option.map(([connect, pairing]) => pairing ?? connect)),
+              Effect.map(Option.flatMap(([, pairing]) => Option.fromUndefinedOr(pairing))),
               Effect.orElseSucceed(() => Option.none<string>()),
             )
           : Option.none<string>();
