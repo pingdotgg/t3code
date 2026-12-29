@@ -9,18 +9,27 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import { OpenCodeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/OpenCodeAdapter.testkit.ts";
 import {
   OPENCODE2_HTTP_PROTOCOL,
   OpenCode2OrchestratorReplayHarness,
 } from "../src/orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
+import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
-import type { OrchestratorV2ScenarioStep } from "../testkit/OrchestratorScenario.ts";
+import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
+import {
+  runOrchestratorV2Scenario,
+  type OrchestratorV2ScenarioStep,
+} from "../testkit/OrchestratorScenario.ts";
 import {
   findReplayFixture,
   itRunsReplayFixtures,
@@ -28,7 +37,11 @@ import {
   runReplayFixture,
   type ReplayFixtureCase,
 } from "../testkit/ProviderReplayFixtures.ts";
-import { runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
+import {
+  enabledInstanceSettings,
+  layerProviderReplay,
+  runOrchestratorV2ProviderReplayScenario,
+} from "../testkit/ProviderReplayHarness.ts";
 
 // OpenCode fixtures are recorded against either the v1 or the v2 HTTP protocol.
 function runOpenCodeReplayFixture(input: ReplayFixtureCase) {
@@ -174,6 +187,84 @@ describe("OpenCode replay fixtures", () => {
         },
       });
     },
+  );
+
+  it.effect("publishes a suggested next prompt from a recorded OpenCode session", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("opencode2_simple");
+      const provider = fixture?.providers[0];
+      assert.isDefined(fixture);
+      assert.isDefined(provider);
+      const name = "opencode2-prompt-suggestion";
+      const cwd = yield* checkpointWorkspace(name);
+      const recorded = yield* readProviderReplayTranscript(provider.transcriptFile);
+      const sessionID = recorded.metadata?.["nativeSessionId"];
+      assert.isString(sessionID);
+      const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript({
+        ...recorded,
+        scenario: name,
+        entries: recorded.entries.flatMap((entry): ReadonlyArray<ProviderReplayEntry> => {
+          if (entry.type !== "emit_inbound" || entry.label !== "session.execution.succeeded") {
+            return [entry];
+          }
+          return [
+            entry,
+            out("session.generate", {
+              sessionID,
+              prompt: PROMPT_SUGGESTION_INSTRUCTION,
+            }),
+            reply("session.generate", {
+              data: { text: "Add a test for the next prime." },
+            }),
+          ];
+        }),
+      });
+      const fixtureInput = fixture.buildInput();
+      const materialized = yield* materializeFixtureInput({
+        scenario: name,
+        fixtureInput,
+        driver: provider.driver,
+        modelSelection: provider.modelSelection,
+      }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+      const threadId = materialized.projectionThreadIds[0];
+      assert.isDefined(threadId);
+      const scenario = {
+        name,
+        transcript,
+        commands: materialized.commands,
+        steps: materialized.steps,
+        projectionThreadIds: materialized.projectionThreadIds,
+        runtimePolicyOverride: {
+          ...provider.runtimePolicyOverride,
+          cwd,
+        },
+      };
+      return yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const suggestion = yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.filter((value) => value !== null),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const result = yield* runOrchestratorV2Scenario(scenario);
+        const predicted = yield* Fiber.join(suggestion);
+        assert.isTrue(Option.isSome(predicted));
+        if (Option.isSome(predicted)) {
+          assert.equal(predicted.value.text, "Add a test for the next prime.");
+          assert.equal(predicted.value.runId, result.projections.get(threadId)?.runs[0]?.id);
+        }
+      }).pipe(
+        Effect.provide(
+          layerProviderReplay(scenario, OpenCode2OrchestratorReplayHarness, {
+            settings: {
+              ...enabledInstanceSettings(provider),
+              promptSuggestionsEnabled: true,
+            },
+          }),
+        ),
+        Effect.scoped,
+      );
+    }).pipe(Effect.provide(layerReplayDeps)),
   );
 
   it.effect.each(
