@@ -587,19 +587,29 @@ export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
-  // Asked only about a link inside a closed code block, so the records need no index here.
+  // Built on the first link that needs it: one inside a closed code block, or any that counts.
+  let index: Map<ComposerContextId, ComposerContextRecord | undefined> | undefined;
+  const records = () => {
+    if (index) return index;
+    index = new Map();
+    for (const record of input.records) {
+      index.set(record.contextId, index.has(record.contextId) ? undefined : record);
+    }
+    return index;
+  };
   const occurrences = collectComposerContextReferences(input.text, {
-    has: (contextId) => input.records.some((record) => record.contextId === contextId),
+    has: (contextId) => records().has(contextId),
   });
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
-  const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
-  for (const record of input.records) {
-    recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
-  }
-  // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = codeRanges(input.text, "inline");
+  const recordsById = records();
+  // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example,
+  // so the text is parsed for inline code only when a link has no record.
+  let inline: ReturnType<typeof codeRanges> | undefined;
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
-    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
+    !recordsById.has(contextId) &&
+    (inline ??= codeRanges(input.text, "inline")).some(
+      (code) => code.start <= start && end <= code.end,
+    );
   const body = expandAssistantCitationsForProvider(
     replaceOccurrences(input.text, occurrences, (occurrence) =>
       isExample(occurrence)

@@ -35,6 +35,7 @@ import type {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   collectComposerContextIds,
+  replaceComposerContextReferences,
   replaceEveryComposerContextReference,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -308,20 +309,25 @@ export function composerDraftKey(ref: ThreadRef): string {
   return edit === null ? key : queuedEditDraftKey(key, edit.runId);
 }
 
-/** `text` without the chips of the queued message's attachments that `dropped` picks. */
+/**
+ * `text` without the links to the queued message's attachments that `dropped` picks. Without
+ * `dropped` the message keeps them all, so only chips go: a link quoted in a code block is the
+ * user's text and stays as an example.
+ */
 function withoutAttachmentChips(
   text: string,
   edit: QueuedRunEdit,
-  dropped: (attachmentId: string) => boolean = () => true,
+  dropped?: (attachmentId: string) => boolean,
 ): string {
   const chipIds = new Set(
     edit.context?.records.flatMap((record) =>
-      "attachmentId" in record && dropped(record.attachmentId) ? [record.contextId] : [],
+      "attachmentId" in record && (dropped?.(record.attachmentId) ?? true)
+        ? [record.contextId]
+        : [],
     ),
   );
-  return replaceEveryComposerContextReference(text, (reference) =>
-    chipIds.has(reference.contextId) ? "" : reference.source,
-  );
+  const replace = dropped ? replaceEveryComposerContextReference : replaceComposerContextReferences;
+  return replace(text, (reference) => (chipIds.has(reference.contextId) ? "" : reference.source));
 }
 
 /** The queued message's attachments that `text` links to, also from inside a code block. */

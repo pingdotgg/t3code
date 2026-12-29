@@ -224,6 +224,38 @@ describe("beginQueuedRunEdit", () => {
     paste.finish();
   });
 
+  it("recovers a changed edit without the started message's chip, keeping its quoted link", async () => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = "env-exit:thread-quoted";
+    const attachment: ChatAttachment = {
+      type: "file",
+      id: ChatAttachmentId.make("notes"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 10,
+    };
+    const link = record(attachment, 0);
+    const chip = formatComposerContextReference(link);
+    const queued: QueuedRunEdit = {
+      ...edit([attachment]),
+      originalText: `Read ${chip}`,
+      context: { version: 1, records: [link] },
+    };
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: queued.runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, queued, runs);
+    const sample = `~~~js\nconst sample = "${chip}";\n~~~`;
+    setComposerDraftText(queuedEditDraftKey(threadKey, queued.runId), `Read ${chip}\n${sample}`);
+
+    appAtomRegistry.set(runs, [{ id: queued.runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    const recovered = getComposerDraftSnapshot(threadKey);
+    expect(recovered.text).toBe(`Read \n${sample}`);
+    expect(referencedComposerContext(recovered.text, recovered.context)).toBeUndefined();
+  });
+
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
     const threadKey = "env-exit:thread-exit";
     const runId = RunId.make("run-1");

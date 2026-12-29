@@ -7,7 +7,7 @@ import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
-  replaceEveryComposerContextReference,
+  replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -114,8 +114,12 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
   );
-  const recoveredText = replaceEveryComposerContextReference(editDraft.text, (ref) =>
+  // A link quoted in a code block is the user's text; without the record it stays an example.
+  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
+  );
+  const recoveredRecords = editDraft.context?.records.filter(
+    (record) => !startedIds.has(record.contextId),
   );
   const importing = hasComposerAttachmentImports(editDraftKey);
   const editRestorable =
@@ -144,7 +148,9 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     mergeComposerDraftContent(threadKey, {
       text: recoveredText,
       attachments: editDraft.attachments,
-      ...(editDraft.context ? { context: editDraft.context } : {}),
+      ...(editDraft.context && recoveredRecords?.length
+        ? { context: { ...editDraft.context, records: recoveredRecords } }
+        : {}),
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });

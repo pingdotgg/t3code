@@ -300,7 +300,9 @@ it("keeps a queued message's existing mention when the run starts during the edi
     mimeType: "text/plain",
     sizeBytes: 10,
   };
-  const text = `Read ${formatComposerContextReference(record)}\n\`\`\`md\n${formatComposerContextReference(fileRecord)}\n\`\`\``;
+  const fileLink = formatComposerContextReference(fileRecord);
+  const quoted = `\`\`\`md\n${fileLink}\n\`\`\``;
+  const text = `Read ${formatComposerContextReference(record)} ${fileLink}\n${quoted}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
   beginQueuedRunEdit(target, {
@@ -312,13 +314,14 @@ it("keeps a queued message's existing mention when the run starts during the edi
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
-  const revised = `${text} and summarize`;
+  const revised = `${text}\nand summarize`;
   setComposerDraftText(composerDraftKey(target), revised);
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
 
   expect(composerDraftKey(target)).toBe(threadKey);
+  // The started message keeps its file: the chip goes, the quoted link stays as text.
   expect(readComposerDraft(threadKey).text).toBe(
-    `Read ${formatComposerContextReference(record)}\n\`\`\`md\n\n\`\`\` and summarize`,
+    `Read ${formatComposerContextReference(record)} \n${quoted}\nand summarize`,
   );
   expect(composerDraftContext(threadKey, readComposerDraft(threadKey).text)).toEqual([record]);
 });

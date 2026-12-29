@@ -297,6 +297,17 @@ describe("queued message file edits", () => {
     expect(movedPreparingImageThread(preparing)).toEqual(threadTarget);
   });
 
+  it("recovers an edit without the started message's chip, keeping its link quoted in code", () => {
+    const store = useComposerDraftStore.getState();
+    const link = "[notes.txt](t3-context://v1/file/file_log)";
+    const sample = `~~~js\nconst sample = "${link}";\n~~~`;
+    store.setPrompt(editTarget, `Read ${link}\n${sample}`);
+    expect(
+      recoverQueuedMessageEdit({ ...originalMessage, existingAttachmentContextIds: ["file_log"] }),
+    ).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe(`Read\n${sample}`);
+  });
+
   it("does not move an edit onto a thread draft holding only a preparing screenshot", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(editTarget, "Edited message");

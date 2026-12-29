@@ -353,7 +353,8 @@ export function recoverQueuedMessageEdit(input: {
   const strippedPrompt =
     draft && (input.existingAttachmentContextIds?.length ?? 0) > 0
       ? input.existingAttachmentContextIds!.reduce(
-          (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
+          // The started message keeps the attachment: its chip goes, a link quoted in code stays.
+          (prompt, contextId) => removeInlineContextReference(prompt, contextId, "chips").prompt,
           draft.prompt,
         )
       : draft?.prompt;
