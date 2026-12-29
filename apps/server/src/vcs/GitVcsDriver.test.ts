@@ -2686,9 +2686,19 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     );
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
-    // A submodule initialized after the capture has no checkpoint; its edits and branch stay.
+    // Under submodule.recurse, a submodule removed since the capture comes back with its edits.
     const libraryCheckout = path.join(root, "library");
     yield* git(root, ["config", "submodule.recurse", "true"]);
+    for (const removed of [path.join(libraryCheckout, "nested"), libraryCheckout]) {
+      yield* fileSystem.remove(removed, { recursive: true });
+      yield* driver.checkpoints.restoreCheckpoint({ cwd: root, checkpointRef });
+      assert.deepStrictEqual(
+        yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
+        ["original\n", "captured\n", "original\n"],
+      );
+    }
+
+    // A submodule initialized after the capture has no checkpoint; its edits and branch stay.
     yield* git(libraryCheckout, ["update-ref", "-d", checkpointRef]);
     yield* git(libraryCheckout, ["checkout", "-b", "local-work"]);
     yield* fileSystem.writeFileString(files[0]!, "changed\n");
