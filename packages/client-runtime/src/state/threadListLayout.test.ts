@@ -19,7 +19,7 @@ import {
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
-  threadTitleActions,
+  threadTitleMenuState,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -31,11 +31,38 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
 
-it("offers the matching pin action in the title menu only for eligible threads", () => {
+it("offers the title the menu of the row the thread has, only for eligible threads", () => {
   const thread = active!;
-  expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
-  expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
-  expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+  expect(threadTitleMenuState(thread, NOW)).toEqual({
+    variant: "card",
+    snoozed: false,
+    snoozable: true,
+    wakesFromCard: false,
+  });
+  const settled = { ...thread, settledOverride: "settled" as const };
+  expect(threadTitleMenuState(settled, NOW)?.variant).toBe("slim");
+  expect(threadTitleMenuState(settled, NOW, true)?.variant).toBe("card");
+  expect(threadTitleMenuState({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+
+  const resetAt = "2026-06-02T01:00:00.000Z";
+  const { runId } = thread.latestRun!;
+  const limited = {
+    ...thread,
+    snoozedUntil: resetAt,
+    snoozedAt: NOW,
+    runtime: {
+      ...thread.runtime!,
+      status: "failed" as const,
+      lastErrorClass: "usage_limit" as const,
+      usageLimitResetAt: resetAt,
+    },
+    limitRecovery: { runId, resetAt, snooze: true, autoResume: false },
+  };
+  expect(threadTitleMenuState(limited, NOW)).toMatchObject({ snoozed: true, wakesFromCard: true });
+  expect(threadTitleMenuState({ ...limited, limitRecovery: null }, NOW)).toMatchObject({
+    snoozed: true,
+    wakesFromCard: false,
+  });
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

@@ -30,7 +30,6 @@ import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./model
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
-import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
   createMemoizedSectionThreadSorters,
   createMemoizedSettledThreadSorter,
@@ -132,42 +131,28 @@ export function canSettleSnoozedThread(input: {
   return input.settlementSupported && input.settledOverride !== "settled";
 }
 
-export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
+/** Which row menu an open thread's title offers, or null for a thread that lists leave out. */
+export function threadTitleMenuState(
+  thread: EnvironmentThreadShell,
+  now: string,
+  /** A message waits to be sent, which lists a settled thread as active. */
+  queued = false,
+) {
   if (
     thread.archivedAt !== null ||
     !isListedThreadLineage(thread.lineage) ||
-    isProviderNativeSubagentThread(thread.source) ||
-    threadHandoffClosesComposer(thread.handoff)
+    isProviderNativeSubagentThread(thread.source)
   )
     return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
   return {
-    pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
-    primary: snoozed
-      ? "unsnoozeThread"
-      : thread.settledOverride === "settled"
-        ? "unsettleThread"
-        : "settleThread",
-    snooze: !snoozed && canSnooze(thread, { now }),
-    settleSnoozed:
-      snoozed &&
-      canSettleSnoozedThread({
-        settledOverride: thread.settledOverride,
-        settlementSupported: true,
-      }),
+    variant: thread.settledOverride === "settled" && !queued ? "slim" : "card",
+    snoozed,
+    snoozable: !snoozed && canSnooze(thread, { now }),
+    /** The usage-limit card on the thread has this snooze's Wake now, so the title offers none. */
+    wakesFromCard: snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now)),
   } as const;
-}
-
-export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
-  const shown = resolveSnoozePresets(now, { presets }, resolve);
-  return shown.map(({ id, label, whenLabel }) => ({
-    id,
-    title: label,
-    subtitle: whenLabel,
-    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
-  }));
 }
 
 /**

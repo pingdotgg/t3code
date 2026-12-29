@@ -56,6 +56,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
 }));
 
 import { AppBar } from "./AppBar";
+import { appBarMenuItemsFromActions } from "./menuActionItems";
 
 let root: Root | null = null;
 
@@ -79,4 +80,31 @@ it("turns swipe-back on again when a guarded form has nothing left to lose", () 
 
   render(false);
   expect(header.options).toMatchObject({ gestureEnabled: true, headerBackVisible: true });
+});
+
+it("gives the native title menu only the keys it accepts", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const appBarRoot = createRoot(document.createElement("div"));
+  root = appBarRoot;
+  const items = appBarMenuItemsFromActions(
+    [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }],
+    () => {},
+  );
+  act(() => appBarRoot.render(<AppBar title="Thread" titleMenu={{ items, paneWidth: 400 }} />));
+
+  expect(header.options.headerTitleMenu).toMatchObject({
+    children: [
+      {
+        id: expect.stringMatching(/:delete$/),
+        type: "menuItem",
+        itemType: "action",
+        title: "Delete",
+        icon: { type: "sfSymbol", name: "trash" },
+        destructive: true,
+        state: "off",
+        onPress: expect.any(Function),
+      },
+    ],
+  });
+  expect(JSON.stringify(header.options.headerTitleMenu)).not.toMatch(/selected|iconColor/);
 });

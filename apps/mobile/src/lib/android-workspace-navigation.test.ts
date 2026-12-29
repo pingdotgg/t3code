@@ -4,7 +4,11 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import { linkedThreadStep, returnToAndroidWorkspaceList } from "./android-workspace-navigation";
+import {
+  leaveRemovedThread,
+  linkedThreadStep,
+  returnToAndroidWorkspaceList,
+} from "./android-workspace-navigation";
 import type { RootStackResetAction } from "./root-stack-reset";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -25,6 +29,7 @@ const options = {
     "Home",
     "Thread",
     "ThreadFiles",
+    "ThreadReviewComment",
     "ThreadTerminal",
     "GitOverview",
     "PullRequest",
@@ -131,6 +136,25 @@ describe("Android workspace navigation", () => {
     );
     back();
     expect(state.routes).toEqual(parent.routes);
+
+    // A removed thread takes its Files page along, and nothing that opened since.
+    state = apply(
+      apply(parent, StackActions.push("Thread", child)),
+      StackActions.push("ThreadFiles", child),
+    );
+    leaveRemovedThread(navigation, child);
+    expect(state.routes).toEqual(parent.routes);
+    leaveRemovedThread(navigation, child);
+    expect(state.routes).toEqual(parent.routes);
+    const comment = apply(parent, StackActions.push("ThreadReviewComment", thread.params));
+    state = apply(comment, StackActions.push("ThreadFiles", thread.params));
+    leaveRemovedThread(navigation, thread.params);
+    expect(state.routes).toEqual(comment.routes);
+    leaveRemovedThread(navigation, thread.params);
+    expect(state.routes).toEqual(comment.routes);
+    back();
+    leaveRemovedThread(navigation, thread.params);
+    expect(names(state)).toEqual(["Home"]);
   });
 
   it("opens a linked thread above the current one so Back returns to it", () => {

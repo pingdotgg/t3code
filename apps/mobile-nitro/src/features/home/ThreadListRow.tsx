@@ -60,7 +60,6 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
@@ -83,7 +82,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
-import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -444,7 +443,7 @@ const snoozePresetsBySettings = new WeakMap<
   }
 >();
 
-function rowSnoozeMenu(
+export function rowSnoozeMenu(
   minute: string,
   settings: ReadonlyArray<SnoozePresetSetting> | undefined,
   resolve: MessageResolver,
@@ -719,8 +718,9 @@ function toMenuEntry(action: ThreadListMenuGroup<RowMenuAction>): MenuEntry {
   };
 }
 
-function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boolean) {
-  return entries.filter((entry) => keep(entry.id));
+/** All a menu offers until the host answers. */
+export function triageMenu(entries: ReadonlyArray<MenuEntry>) {
+  return entries.filter((entry) => TRIAGE_ACTION_IDS.has(entry.id));
 }
 
 type CardContext = Pick<
@@ -1341,51 +1341,6 @@ function ThreadListRowView(props: ThreadRowData) {
       case "select":
         context.onStartMultiSelect(thread);
         return;
-      case "new-thread-on-branch":
-        beginNewChat();
-        updateNewChat({
-          environmentId: thread.environmentId,
-          projectId: thread.projectId,
-          workspaceMode: thread.worktreePath == null ? "local" : "worktree",
-          baseBranch: thread.branch,
-        });
-        selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
-        return;
-      case "copy-thread":
-        copyText(
-          threadChipCopyTarget(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            thread.title,
-            undefined,
-            m,
-          ).value,
-        );
-        return;
-      case "copy-thread-id":
-        copyText(thread.id);
-        return;
-      case "settle":
-        return Actions.settleThread(thread);
-      case "unsettle":
-        return Actions.unsettleThread(thread);
-      case "unsnooze":
-        return Actions.unsnoozeThread(thread);
-      case "archive":
-        return Actions.archiveThread(thread);
-      case "delete":
-        return Actions.confirmDeleteThread(thread);
-      case "pin":
-        void Actions.pinThread(thread);
-        return;
-      case "unpin":
-        void Actions.unpinThread(thread);
-        return;
-      case "auto-settle:enabled":
-        void Actions.setThreadAutoSettle(thread, true);
-        return;
-      case "auto-settle:disabled":
-        void Actions.setThreadAutoSettle(thread, false);
-        return;
       case "move-up":
         void Actions.moveThread(thread, "up");
         return;
@@ -1394,43 +1349,6 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "arrange":
         navigation.push("ThreadArrangement", undefined);
-        return;
-      case "rename":
-        void Actions.renameThread(thread);
-        return;
-      case "regenerate-title":
-        void Actions.regenerateThreadTitle(thread);
-        return;
-      case "mark-unread":
-        Actions.markThreadUnread(thread);
-        return;
-      case "share-guest":
-        navigation.push("ThreadGuestShare", {
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        });
-        return;
-      case "move-workspace":
-        navigation.push("ThreadWorkspace", {
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-          mode: "project",
-        });
-        return;
-      case "continue-elsewhere":
-        navigation.push("ThreadHandoff", {
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        });
-        return;
-      case "turn-into-project":
-        void Actions.turnThreadIntoProject(thread);
-        return;
-      case "group:new":
-        void addThreadToNewGroup(thread);
-        return;
-      case "group:remove":
-        removeThreadFromGroup(thread);
         return;
       case "snooze": {
         const menu = resolveSnoozeMenu(resolveSwipeActions());
@@ -1447,88 +1365,36 @@ function ThreadListRowView(props: ThreadRowData) {
         });
         return;
       }
-      case "snooze:custom":
-        return Actions.chooseCustomSnooze().then((snoozedUntil) =>
-          snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
-        );
     }
-    if (id.startsWith("group:join:")) {
-      const groupId = id.slice("group:join:".length);
-      const group = appAtomRegistry
-        .get(environmentThreadShells.listedThreadGroupsAtom)
-        .find((candidate) => candidate.id === groupId);
-      if (group) joinThreadGroup(thread, group);
-      return;
-    }
-    const selection = resolveThreadListSnoozeMenuSelection({
-      event: id,
-      displayedPresets,
-      now: new Date(),
-      presets: context.snoozePresets,
+    return runThreadMenuAction(id, {
+      thread,
+      navigation,
+      splitRole,
+      shownPresets: displayedPresets,
+      presetSettings: context.snoozePresets,
+      snooze: (snoozedUntil) => Actions.snoozeThread(thread, snoozedUntil),
       resolve: m,
     });
-    if (selection._tag === "selected") {
-      return Actions.snoozeThread(thread, selection.preset.snoozedUntil);
-    }
-    if (selection._tag === "expired") {
-      alert(
-        m(msg("Could not snooze thread")),
-        m(msg("That snooze time has passed. Choose another time.")),
-      );
-      return Promise.resolve(false);
-    }
   };
 
   const menuItems = () => {
-    const swipeActions = resolveSwipeActions();
-    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
-    const sharePermitted = appAtomRegistry.get(
-      serverEnvironment.createGuestShare.permissionAtom(thread.environmentId),
-    );
-    const handoffPermitted = appAtomRegistry.get(
-      threadHandoffEnvironment.start.permissionAtom(thread.environmentId),
-    );
-    const moveWorkspacePermitted = appAtomRegistry.get(
-      projectEnvironment.moveThreadWorkspace.permissionAtom(thread.environmentId),
-    );
-    const canMoveWorkspace =
-      moveWorkspacePermitted &&
-      config?.environment.capabilities.threadWorkspaceMoves === true &&
-      threadCanChangeProject(thread) &&
-      thread.archivedAt === null;
-    const canContinueElsewhere =
-      handoffPermitted &&
-      offersLinkedEnvironments(config) &&
-      thread.handoff?.state !== "departed" &&
-      thread.handoff?.state !== "departing";
-    const canGroupThreads = canOperate && config?.settings.threadGroupsEnabled === true;
-    const threadGroups = canGroupThreads
-      ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
-      : [];
-    const snoozeEntries = showSnoozeMenu("menu", resolveSnoozeMenu(swipeActions));
-    const menu = threadRowMenu({
+    const snoozeMenu = resolveSnoozeMenu(resolveSwipeActions());
+    const snoozeEntries = showSnoozeMenu("menu", snoozeMenu);
+    const menu = threadMenu({
       thread,
       variant,
       snoozed: snoozedRow,
       context,
-      regenerating,
-      snoozeSecondary: swipeActions.secondary === "snooze",
-      snoozeEntries,
-      canMoveUp: item.canMoveUp,
-      canMoveDown: item.canMoveDown,
-      canShareWithGuest: canShareWithGuest(sharePermitted, config),
-      canMoveWorkspace,
-      canContinueElsewhere,
-      canTurnIntoProject:
-        thread.lineage.sideChat !== true &&
-        thread.worktreePath !== null &&
-        project?.isScratch === true &&
-        config?.environment.capabilities.threadProjectFromScratch === true,
-      canGroupThreads,
-      threadGroups,
+      canOperate,
+      snoozeEntries: snoozeMenu && snoozeEntries,
+      list: {
+        canMoveUp: item.canMoveUp,
+        canMoveDown: item.canMoveDown,
+        reorderSupported: context.reorderSupported,
+      },
       resolve: m,
     });
-    return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
+    return triageOnly ? triageMenu(menu) : menu;
   };
 
   const customButtons = hasDefaultThreadSwipes(context.threadSwipes)
@@ -1999,26 +1865,190 @@ function prColor(theme: Theme, pr: NonNullable<ReturnType<typeof threadPrBadge>>
   return pr.state === "open" ? theme.online : pr.state === "closed" ? theme.closed : theme.merged;
 }
 
+/** Runs a choice from `threadMenu` for the row or title that showed it. */
+export function runThreadMenuAction(
+  id: string,
+  input: {
+    readonly thread: EnvironmentThreadShell;
+    readonly navigation: StackNavigationProp<DetailRoutes>;
+    readonly splitRole: ReturnType<typeof useSplitRole>;
+    /** The snooze times the menu showed, which a choice is read against. */
+    readonly shownPresets: RowSnoozePresets;
+    readonly presetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+    readonly snooze: (snoozedUntil: string) => Promise<boolean>;
+    readonly resolve: MessageResolver;
+  },
+): void | Promise<boolean> {
+  const { thread, navigation, splitRole, shownPresets, presetSettings, snooze, resolve: m } = input;
+  switch (id) {
+    case "new-thread-on-branch":
+      beginNewChat();
+      updateNewChat({
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+        workspaceMode: thread.worktreePath == null ? "local" : "worktree",
+        baseBranch: thread.branch,
+      });
+      selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
+      return;
+    case "copy-thread":
+      copyText(
+        threadChipCopyTarget(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          thread.title,
+          undefined,
+          m,
+        ).value,
+      );
+      return;
+    case "copy-thread-id":
+      copyText(thread.id);
+      return;
+    case "settle":
+      return Actions.settleThread(thread);
+    case "unsettle":
+      return Actions.unsettleThread(thread);
+    case "unsnooze":
+      return Actions.unsnoozeThread(thread);
+    case "archive":
+      return Actions.archiveThread(thread);
+    case "delete":
+      return Actions.confirmDeleteThread(thread);
+    case "pin":
+      void Actions.pinThread(thread);
+      return;
+    case "unpin":
+      void Actions.unpinThread(thread);
+      return;
+    case "auto-settle:enabled":
+      void Actions.setThreadAutoSettle(thread, true);
+      return;
+    case "auto-settle:disabled":
+      void Actions.setThreadAutoSettle(thread, false);
+      return;
+    case "rename":
+      void Actions.renameThread(thread);
+      return;
+    case "regenerate-title":
+      void Actions.regenerateThreadTitle(thread);
+      return;
+    case "mark-unread":
+      Actions.markThreadUnread(thread);
+      return;
+    case "share-guest":
+      navigation.push("ThreadGuestShare", {
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
+      return;
+    case "move-workspace":
+      navigation.push("ThreadWorkspace", {
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+        mode: "project",
+      });
+      return;
+    case "continue-elsewhere":
+      navigation.push("ThreadHandoff", {
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
+      return;
+    case "turn-into-project":
+      void Actions.turnThreadIntoProject(thread);
+      return;
+    case "group:new":
+      void addThreadToNewGroup(thread);
+      return;
+    case "group:remove":
+      removeThreadFromGroup(thread);
+      return;
+    case "snooze:custom":
+      return Actions.chooseCustomSnooze().then((snoozedUntil) =>
+        snoozedUntil === undefined ? false : snooze(snoozedUntil),
+      );
+  }
+  if (id.startsWith("group:join:")) {
+    const groupId = id.slice("group:join:".length);
+    const group = appAtomRegistry
+      .get(environmentThreadShells.listedThreadGroupsAtom)
+      .find((candidate) => candidate.id === groupId);
+    if (group) joinThreadGroup(thread, group);
+    return;
+  }
+  const selection = resolveThreadListSnoozeMenuSelection({
+    event: id,
+    displayedPresets: shownPresets,
+    now: new Date(),
+    presets: presetSettings,
+    resolve: m,
+  });
+  if (selection._tag === "selected") {
+    return snooze(selection.preset.snoozedUntil);
+  }
+  if (selection._tag === "expired") {
+    alert(
+      m(msg("Could not snooze thread")),
+      m(msg("That snooze time has passed. Choose another time.")),
+    );
+    return Promise.resolve(false);
+  }
+}
+
 /** apps/mobile's row menu, nested the way it nests it on iOS. */
-function threadRowMenu(input: {
+export function threadMenu(input: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListVariant;
   readonly snoozed: boolean;
-  readonly context: ThreadRowContext;
-  readonly regenerating: boolean;
-  readonly snoozeSecondary: boolean;
-  readonly snoozeEntries: ReadonlyArray<MenuEntry>;
-  readonly canMoveUp: boolean;
-  readonly canMoveDown: boolean;
-  readonly canShareWithGuest: boolean;
-  readonly canMoveWorkspace: boolean;
-  readonly canContinueElsewhere: boolean;
-  readonly canTurnIntoProject: boolean;
-  readonly canGroupThreads: boolean;
-  readonly threadGroups: ReadonlyArray<ThreadGroup>;
+  readonly context: Pick<
+    ThreadRowContext,
+    | "settlementSupported"
+    | "pinningSupported"
+    | "autoSettleOptOutSupported"
+    | "titleRegenerationSupported"
+  >;
+  readonly canOperate: boolean;
+  /** The choices under Snooze, or null while the thread can't be snoozed. */
+  readonly snoozeEntries: ReadonlyArray<MenuEntry> | null;
+  /** Adds the entries that act on the list, such as Select and Arrange. */
+  readonly list?: Pick<ThreadListThreadRow, "canMoveUp" | "canMoveDown" | "reorderSupported">;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
-  const { thread, context, resolve: m } = input;
+  const { thread, context, canOperate, list, resolve: m } = input;
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
+  const sharePermitted = appAtomRegistry.get(
+    serverEnvironment.createGuestShare.permissionAtom(thread.environmentId),
+  );
+  const handoffPermitted = appAtomRegistry.get(
+    threadHandoffEnvironment.start.permissionAtom(thread.environmentId),
+  );
+  const moveWorkspacePermitted = appAtomRegistry.get(
+    projectEnvironment.moveThreadWorkspace.permissionAtom(thread.environmentId),
+  );
+  const canMoveWorkspace =
+    moveWorkspacePermitted &&
+    config?.environment.capabilities.threadWorkspaceMoves === true &&
+    threadCanChangeProject(thread) &&
+    thread.archivedAt === null;
+  const canContinueElsewhere =
+    handoffPermitted &&
+    offersLinkedEnvironments(config) &&
+    thread.handoff?.state !== "departed" &&
+    thread.handoff?.state !== "departing";
+  const canGroupThreads = canOperate && config?.settings.threadGroupsEnabled === true;
+  const threadGroups = canGroupThreads
+    ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
+    : [];
+  const canTurnIntoProject =
+    thread.lineage.sideChat !== true &&
+    thread.worktreePath !== null &&
+    config?.environment.capabilities.threadProjectFromScratch === true &&
+    appAtomRegistry.get(
+      environmentProjects.projectAtom({
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+      }),
+    )?.isScratch === true;
   const DELETE: RowMenuAction = {
     id: "delete",
     title: m(msg({ context: "verb, thread action" })`Delete`),
@@ -2031,11 +2061,15 @@ function threadRowMenu(input: {
     image: "archivebox",
   };
   const quickTail: RowMenuAction[] = [
-    {
-      id: "select",
-      title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
-      image: "checkmark.circle",
-    },
+    ...(list
+      ? [
+          {
+            id: "select",
+            title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+            image: "checkmark.circle",
+          },
+        ]
+      : []),
     {
       id: "rename",
       title: m(msg({ context: "verb, thread action" })`Rename`),
@@ -2047,18 +2081,18 @@ function threadRowMenu(input: {
     title: m(msg("Arrange threads")),
     image: "line.3.horizontal",
   };
-  const reorder: RowMenuAction[] = context.reorderSupported
+  const reorder: RowMenuAction[] = list?.reorderSupported
     ? [
         arrangeAction,
-        { id: "move-up", title: m(msg("Move up")), image: "arrow.up", disabled: !input.canMoveUp },
+        { id: "move-up", title: m(msg("Move up")), image: "arrow.up", disabled: !list.canMoveUp },
         {
           id: "move-down",
           title: m(msg("Move down")),
           image: "arrow.down",
-          disabled: !input.canMoveDown,
+          disabled: !list.canMoveDown,
         },
       ]
-    : context.pinningSupported
+    : list && context.pinningSupported
       ? [arrangeAction]
       : [];
   const pin: RowMenuAction[] = context.pinningSupported
@@ -2101,16 +2135,19 @@ function threadRowMenu(input: {
       ? [
           {
             id: "regenerate-title",
-            title: input.regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
+            title:
+              thread.titleRegeneration != null
+                ? m(msg("Regenerating…"))
+                : m(msg("Regenerate title")),
             image: "arrow.clockwise",
-            disabled: input.regenerating,
+            disabled: thread.titleRegeneration != null,
           },
         ]
       : []),
   ];
   const groupMenuItems: RowMenuAction[] = (() => {
-    if (!input.canGroupThreads) return [];
-    const joinable = input.threadGroups.filter((group) => group.id !== thread.group?.id);
+    if (!canGroupThreads) return [];
+    const joinable = threadGroups.filter((group) => group.id !== thread.group?.id);
     const grouped = thread.group != null;
     if (grouped && Platform.OS === "ios") {
       return [
@@ -2149,7 +2186,7 @@ function threadRowMenu(input: {
   const groupsUnderMore = Platform.OS === "ios";
   const organizeBase: RowMenuAction[] = [
     ...(groupsUnderMore ? [] : groupMenuItems),
-    ...(input.canMoveWorkspace
+    ...(canMoveWorkspace
       ? [
           {
             id: "move-workspace",
@@ -2159,7 +2196,7 @@ function threadRowMenu(input: {
           },
         ]
       : []),
-    ...(input.canTurnIntoProject
+    ...(canTurnIntoProject
       ? [
           {
             id: "turn-into-project",
@@ -2180,7 +2217,7 @@ function threadRowMenu(input: {
       : []),
   ];
   const handOff: RowMenuAction[] = [
-    ...(input.canContinueElsewhere
+    ...(canContinueElsewhere
       ? [
           {
             id: "continue-elsewhere",
@@ -2190,7 +2227,7 @@ function threadRowMenu(input: {
           },
         ]
       : []),
-    ...(input.canShareWithGuest
+    ...(canShareWithGuest(sharePermitted, config)
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
       : []),
   ];
@@ -2255,7 +2292,7 @@ function threadRowMenu(input: {
       trailing: trailingWithArchive,
     });
   }
-  const snooze = input.snoozeSecondary
+  const snooze = input.snoozeEntries
     ? [
         {
           id: "snooze",
@@ -2272,6 +2309,6 @@ function threadRowMenu(input: {
   });
   // The snooze submenu lists the same choices as the swipe's.
   return entries.map((entry) =>
-    entry.id === "snooze" ? { ...entry, children: input.snoozeEntries } : entry,
+    entry.id === "snooze" ? { ...entry, children: input.snoozeEntries ?? [] } : entry,
   );
 }

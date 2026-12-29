@@ -46,7 +46,19 @@ function titleMenu(items: ReadonlyArray<AppBarMenuItem>, id: string): StackHeade
       const icon = item.icon ? { type: "sfSymbol" as const, name: item.icon } : undefined;
       return "items" in item
         ? { ...titleMenu(item.items, childId), title: item.title, icon }
-        : { ...item, id: childId, type: "menuItem", itemType: "action", icon };
+        : {
+            // iOS debug builds crash on a key the native menu doesn't know, so none are spread in.
+            id: childId,
+            type: "menuItem",
+            itemType: "action",
+            title: item.title,
+            subtitle: item.subtitle,
+            icon,
+            disabled: item.disabled,
+            destructive: item.destructive,
+            state: item.selected ? "on" : "off",
+            onPress: item.onPress,
+          };
     }),
   };
 }

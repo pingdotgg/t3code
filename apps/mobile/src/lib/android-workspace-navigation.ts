@@ -1,6 +1,6 @@
 import type { NavigationState } from "@react-navigation/native";
 import { isSettingsRoute } from "../features/settings/settings-navigation";
-import { resetRootStack, type RootStackNavigation } from "./root-stack-reset";
+import { resetRootStack, rootStackState, type RootStackNavigation } from "./root-stack-reset";
 
 // Back follows history; Git confirmations can stack copies of the current thread, so skip those too.
 function androidWorkspaceBackTarget(state: NavigationState) {
@@ -65,6 +65,34 @@ export function returnToAndroidWorkspaceList(
   if (!state || index < 0) return resetAndroidWorkspace(navigation);
   if (index === state.index - 1) return navigation.goBack();
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
+}
+
+/** The routes that show a thread itself. Its other routes, such as a review comment, can hold unsent text. */
+const THREAD_PAGES = new Set(["Thread", "ThreadFiles", "ThreadFile", "ThreadInspectorFullscreen"]);
+
+/** Closes the pages of a thread that was archived or deleted, unless something else is on top. */
+export function leaveRemovedThread(
+  navigation: RootStackNavigation & { readonly goBack: () => void },
+  thread: NonNullable<ReactNavigation.RootParamList["Thread"]>,
+) {
+  const state = rootStackState(navigation);
+  if (!state) return;
+  const kept = state.routes.slice(0, state.index + 1).findLastIndex((route) => {
+    const params = route.params as ReactNavigation.RootParamList["Thread"] | undefined;
+    return (
+      !THREAD_PAGES.has(route.name) ||
+      params?.environmentId !== thread.environmentId ||
+      params?.threadId !== thread.threadId
+    );
+  });
+  if (kept === state.index) return;
+  if (kept < 0) return resetAndroidWorkspace(navigation);
+  if (kept === state.index - 1) return navigation.goBack();
+  resetRootStack(navigation, () => ({
+    ...state,
+    index: kept,
+    routes: state.routes.slice(0, kept + 1),
+  }));
 }
 
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane
