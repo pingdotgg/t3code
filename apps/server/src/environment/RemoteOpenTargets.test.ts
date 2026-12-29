@@ -169,7 +169,12 @@ describe("RemoteOpenTargets", () => {
           username: "t3-user",
         });
         expect(targets).toEqual(
-          lan ? [{ kind: "mdns", host: "studio.local", username: "t3-user" }] : [],
+          lan
+            ? [
+                { kind: "mdns", host: "studio.local", username: "t3-user" },
+                { kind: "lan", host: LAN_ADDRESS, username: "t3-user" },
+              ]
+            : [],
         );
       }),
   );
@@ -222,7 +227,10 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
-      expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
+      expect(targets).toEqual([
+        { kind: "mdns", host: "bb-1.local", username: "t3-user" },
+        { kind: "lan", host: LAN_ADDRESS, username: "t3-user" },
+      ]);
     }),
   );
 
@@ -236,7 +244,10 @@ describe("RemoteOpenTargets", () => {
         username: "t3-user",
         tunnelAddresses: [VPN_TUNNEL_ADDRESS],
       });
-      expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
+      expect(targets).toEqual([
+        { kind: "mdns", host: "bb-1.local", username: "t3-user" },
+        { kind: "lan", host: LAN_ADDRESS, username: "t3-user" },
+      ]);
     }),
   );
 
@@ -269,7 +280,14 @@ describe("RemoteOpenTargets", () => {
           username: "t3-user",
           extraAddresses: bridgeGateways,
         });
-        expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
+        expect(targets).toEqual([
+          { kind: "mdns", host: "bb-1.local", username: "t3-user" },
+          ...[LAN_ADDRESS, ...bridgeGateways.slice(0, 3)].map((host) => ({
+            kind: "lan",
+            host,
+            username: "t3-user",
+          })),
+        ]);
         expect(peakInFlight).toBeLessThanOrEqual(4);
         expect(dials).toBeLessThanOrEqual(4);
       }),

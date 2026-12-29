@@ -1,5 +1,7 @@
 import {
+  connectionRouteId,
   connectionRoutes,
+  routeHttpBaseUrl,
   type ConnectionRoute,
   type ConnectionTarget,
 } from "@t3tools/client-runtime/connection";
@@ -20,6 +22,7 @@ import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { environmentSession } from "~/state/session";
 
 export interface RemoteOpenHost {
   readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
@@ -54,20 +57,21 @@ function parseHostname(url: string): string | null {
   }
 }
 
-function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
-  for (const route of routes) {
-    const profile = Option.getOrNull(route.profile);
-    if (profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0) {
-      return profile.target;
-    }
-  }
-  return null;
+function sshProfileTarget(route: ConnectionRoute | undefined) {
+  const profile = route === undefined ? null : Option.getOrNull(route.profile);
+  return profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0
+    ? profile.target
+    : null;
 }
+
+const normalizeHost = (host: string) => host.toLowerCase().replace(/\.$/, "");
 
 export function resolveRemoteOpenState(input: {
   readonly target: ConnectionTarget | null;
   /** The environment's saved routes, preferred route first. */
   readonly routes: ReadonlyArray<ConnectionRoute>;
+  /** The id of the route the client is connected through, if any. */
+  readonly activeRouteId: string | null;
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
@@ -89,7 +93,14 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
-  const sshTarget = firstSshTarget(input.routes);
+  const activeRoute =
+    input.activeRouteId === null
+      ? undefined
+      : input.routes.find((route) => connectionRouteId(route.target) === input.activeRouteId);
+  const sshTarget =
+    sshProfileTarget(activeRoute) ??
+    input.routes.map(sshProfileTarget).find((candidate) => candidate !== null) ??
+    null;
   if (sshTarget !== null) {
     const { alias } = sshTarget;
     const userSeparator = alias.lastIndexOf("@");
@@ -105,7 +116,16 @@ export function resolveRemoteOpenState(input: {
       },
     };
   }
-  const advertised = input.remoteOpenTargets?.[0];
+  const activeUrl = activeRoute === undefined ? null : routeHttpBaseUrl(activeRoute);
+  const activeHost = activeUrl === null ? null : parseHostname(activeUrl);
+  const advertised =
+    (activeHost === null
+      ? undefined
+      : input.remoteOpenTargets?.find(
+          (candidate) => normalizeHost(candidate.host) === normalizeHost(activeHost),
+        )) ??
+    // A LAN address is reachable only from the networks that already reach the server on it.
+    input.remoteOpenTargets?.find((candidate) => candidate.kind !== "lan");
   if (advertised !== undefined) {
     return { mode: "remote-links", host: advertised };
   }
@@ -134,6 +154,10 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
       state: resolveRemoteOpenState({
         target: entry.target,
         routes: connectionRoutes(entry),
+        activeRouteId: Option.match(
+          get(environmentSession.preparedConnectionValueAtom(environmentId)),
+          { onNone: () => null, onSome: (prepared) => connectionRouteId(prepared.target) },
+        ),
         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
         isDesktopRenderer: window.desktopBridge !== undefined,
         hostEnvironmentId: get(hostEnvironmentIdAtom),

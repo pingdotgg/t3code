@@ -1,5 +1,10 @@
+import * as NodeNet from "node:net";
 import type { RemoteOpenTarget } from "@t3tools/contracts/editor";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isTailnetHost,
+} from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { readTailscaleSshEnabled, readTailscaleStatus } from "@t3tools/tailscale";
@@ -7,7 +12,7 @@ import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -57,12 +62,20 @@ export const make = Effect.gen(function* () {
     return hostname.split(".")[0]?.trim() ?? "";
   });
 
-  const sshdListensOnAny = (addresses: Iterable<string>) =>
-    Effect.findFirst(Arr.chunksOf(Arr.fromIterable(addresses), SSH_PROBE_BATCH), (batch) =>
-      Effect.forEach(batch, (address) => net.hasListenerOnHost(SSH_PORT, address), {
-        concurrency: "unbounded",
-      }).pipe(Effect.map((listening) => listening.includes(true))),
-    ).pipe(Effect.map(Option.isSome));
+  // Stops at the first batch with a listener, so it reports only the listeners in that batch.
+  const firstSshdListeners = Effect.fn("RemoteOpenTargets.firstSshdListeners")(function* (
+    addresses: Iterable<string>,
+  ) {
+    for (const batch of Arr.chunksOf(Arr.fromIterable(addresses), SSH_PROBE_BATCH)) {
+      const listening = yield* Effect.filter(
+        batch,
+        (address) => net.hasListenerOnHost(SSH_PORT, address),
+        { concurrency: "unbounded" },
+      );
+      if (listening.length > 0) return listening;
+    }
+    return [];
+  });
 
   const discoverTargets = Effect.gen(function* () {
     const username = yield* HostProcess.Username;
@@ -86,7 +99,7 @@ export const make = Effect.gen(function* () {
     // loopback, the LAN or the tailnet alone, and Tailscale SSH needs no sshd.
     if (magicDnsName !== null) {
       const sshRoute =
-        (yield* sshdListensOnAny(tailnetAddresses)) ||
+        (yield* firstSshdListeners(tailnetAddresses)).length > 0 ||
         (yield* readTailscaleSshEnabled.pipe(
           Effect.orElseSucceed(() => false),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -109,15 +122,22 @@ export const make = Effect.gen(function* () {
         !tailnetAddresses.has(address) &&
         !tunnelAddresses.has(address),
     );
-    if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
+    // IPv4 first, so the addresses advertised as `lan` targets are probed in the first batch.
+    const lanListeners = yield* firstSshdListeners(
+      Arr.sortWith(lanAddresses, (address) => (NodeNet.isIPv4(address) ? 0 : 1), Order.Number),
+    );
+    if (lanListeners.length === 0) return targets;
 
+    const user = username === null ? {} : { username };
     const mdnsHostLabel = yield* readMdnsHostLabel;
     if (mdnsHostLabel.length > 0) {
-      targets.push({
-        kind: "mdns",
-        host: `${mdnsHostLabel}.local`,
-        ...(username === null ? {} : { username }),
-      });
+      targets.push({ kind: "mdns", host: `${mdnsHostLabel}.local`, ...user });
+    }
+    // Clients pick one only when it is the address they reach this server on.
+    for (const address of lanListeners) {
+      if (NodeNet.isIPv4(address) && isPrivateNetworkHost(address)) {
+        targets.push({ kind: "lan", host: address, ...user });
+      }
     }
 
     return targets;
