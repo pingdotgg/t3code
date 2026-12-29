@@ -24,21 +24,16 @@ import {
   type SpeechBenchmarkTier,
 } from "@t3tools/contracts/speech";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import {
-  type AttachmentAddition,
-  beginAttachmentAddition,
-  endAttachmentAddition,
-} from "@t3tools/client-runtime/state/attachments";
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { downloadMediaBlob } from "../components/media/mediaContent";
 import { toastManager } from "../components/ui/toast";
 
 import {
@@ -110,6 +105,9 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
+  readonly attachStoredAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void)
+    | undefined;
   readonly open: () => void;
 };
 
@@ -157,16 +155,6 @@ type HookInput = {
    */
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
-
-function requireAudioAttachment(input: HookInput | null) {
-  if (!input?.attachAudio || input.disabled) {
-    throw new VoiceTranscriptionError({
-      code: "unavailable",
-      ...translatableMessage(msg("This draft is no longer available.")),
-    });
-  }
-  return input.attachAudio;
-}
 
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
@@ -446,37 +434,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? (uri, { signal }) => {
-            // The recording has ended: what joins the draft while it is read goes behind it.
-            const addition = beginAttachmentAddition();
-            const attach = async () => {
-              const response = await fetch(uri, { signal });
-              const samples = new Float32Array(await response.arrayBuffer());
-              signal.throwIfAborted();
-              const wav = encodeSpeechWav(samples);
-              try {
-                const attachAudio = requireAudioAttachment(live() ? latestRef.current.input : null);
-                await attachAudio(wav, addition);
-              } catch (error) {
-                if (!signal.aborted) {
-                  const file = new File([wav], `recording-${Date.now()}.wav`, {
-                    type: "audio/wav",
-                  });
-                  toastManager.add({
-                    type: "error",
-                    title: m(msg("Could not finish voice recording.")),
-                    description: file.name,
-                    timeout: 0,
-                    actionProps: {
-                      children: m(msg("Download")),
-                      onClick: () => downloadMediaBlob(file, file.name),
-                    },
-                  });
-                }
-                throw error;
-              }
-            };
-            return attach().finally(() => endAttachmentAddition(addition));
+        ? async (wav, addition) => {
+            const current = latestRef.current.input;
+            if (live()) {
+              if (!current.disabled && current.attachAudio)
+                return current.attachAudio(wav, addition);
+            } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
+              return persistent.attachStoredAudio(wav, addition);
+            }
+            throw new VoiceTranscriptionError({
+              code: "unavailable",
+              ...translatableMessage(msg("This draft is no longer available.")),
+            });
           }
         : null,
       label: latestRef.current.input.label ?? null,
