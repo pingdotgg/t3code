@@ -755,13 +755,17 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
     pageDialog("Opening", { type: "prompt", message: "Your code?", defaultPrompt: "123456" });
     yield* settle;
     const status = request(socket, { threadId: "thread-a", tabId, operation: "status", input: {} });
-    assert.deepInclude((yield* responseTo(socket, status)).result, { dialog: null });
+    assert.deepInclude((yield* responseTo(socket, status)).result, {
+      url: null,
+      title: null,
+      dialog: null,
+    });
     pageDialog("Closed", {});
     yield* settle;
 
     // The request answers before it would time out, and the tab stays the user's.
     yield* TestClock.adjust("12 seconds");
-    assert.deepInclude((yield* responseTo(socket, first)).result, { resumed: false });
+    assert.deepInclude((yield* responseTo(socket, first)).result, { resumed: false, url: null });
     handBack("guess");
     assert.isFalse((yield* navigate()).ok);
 

@@ -167,9 +167,11 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
       const offered = tabs.flatMap(({ tabId, threadId, handedOver, url, title }) =>
         handedOver && threadId === null ? [{ tabId, url, title, note: HANDED_TAB_NOTE }] : [],
       );
-      const own = tabs.flatMap(({ tabId, threadId, url, title }) =>
-        threadId === scope.thread.threadId ? [{ tabId, url, title }] : [],
-      );
+      // Nor is where the user goes while they have a tab, as to sign in.
+      const own = tabs.flatMap(({ tabId, threadId, url, title, controller }) => {
+        if (threadId !== scope.thread.threadId) return [];
+        return [controller === "you" ? { tabId, url: null, title: null } : { tabId, url, title }];
+      });
       return [
         {
           ...host,

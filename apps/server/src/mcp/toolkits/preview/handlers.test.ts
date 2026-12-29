@@ -171,6 +171,7 @@ const connectRecordingHost = Effect.fn(function* (
   /** Tabs the browser reports, by the thread that has each; handed over by the user unless `handedOver` is false. */
   tabs: Readonly<Record<string, string | null>> = {},
   handedOver = true,
+  controller: "agent" | "you" = "agent",
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -212,6 +213,7 @@ const connectRecordingHost = Effect.fn(function* (
       tabId: PreviewTabId.make(tabId),
       threadId: owner === null ? null : ThreadId.make(owner),
       handedOver,
+      controller,
       url: "https://shop.example/cart",
       title: "Cart",
       active: true,
@@ -348,6 +350,7 @@ it.effect(
         Effect.void,
         { "ext:firefox-mac": "thread-1" },
         false,
+        "you",
       );
       const url = "https://example.com";
       yield* callTool("preview_open", { url, browserHostId: "chrome-mac" });
@@ -366,8 +369,9 @@ it.effect(
       expect(operations(firefox)).toEqual(["open"]);
       expect(yield* callTool("preview_status", {})).toMatchObject({
         externalHosts: [
-          { clientId: "chrome-mac", tabs: [{ tabId: "ext:chrome-mac" }] },
-          { clientId: "firefox-mac", tabs: [{ tabId: "ext:firefox-mac" }] },
+          { tabs: [{ tabId: "ext:chrome-mac", url: "https://shop.example/cart" }] },
+          // The user has this one, as to sign in, so the agent is not told where they are.
+          { tabs: [{ tabId: "ext:firefox-mac", url: null, title: null }] },
         ],
       });
 
