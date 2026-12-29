@@ -5,6 +5,7 @@ import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
+  threadTitleWarning,
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
@@ -734,6 +735,7 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
+  readonly titleWarning: ReactNode;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
@@ -926,6 +928,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
           </Pressable>
         ) : undefined
       }
+      titleWarning={live?.titleWarning}
       topTrailing={
         props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
           <>
@@ -1158,6 +1161,7 @@ function defaultThreadCard(
         ) : (
           <View layout={FLEX_ONE_LAYOUT} />
         )}
+        {live.titleWarning}
         <Pressable
           isUserInteractionEnabled={pr !== null}
           onPress={() => {
@@ -1624,7 +1628,30 @@ function ThreadListRowView(props: ThreadRowData) {
             if (issue) openIssue(issue);
           });
         };
+  const warning = threadTitleWarning(thread, m);
+  const openTitleActions = async () => {
+    if (!warning) return;
+    if (!canOperate || !context.titleRegenerationSupported) return alert(warning, "");
+    const index = await chooseOption(warning, [
+      { title: m(msg({ context: "verb, thread action" })`Rename`), selected: false },
+      { title: m(msg("Regenerate title")), selected: false },
+    ]);
+    if (index === 0) Actions.renameThread(thread);
+    if (index === 1) void Actions.regenerateThreadTitle(thread);
+  };
   const live: ThreadCardLive = {
+    titleWarning:
+      warning && !selectionMode ? (
+        <Pressable accessibilityTitle={warning} onPress={openTitleActions} layout={{ padding: 3 }}>
+          {variant === "card" ? (
+            <Text fontSize={12} color={theme.warningForeground} numberOfLines={1}>
+              {m(msg("Title generation failed."))}
+            </Text>
+          ) : (
+            <Icon name="exclamationmark.circle" size={14} color={theme.warningForeground} />
+          )}
+        </Pressable>
+      ) : null,
     hostPressure,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
@@ -1803,6 +1830,7 @@ function ThreadListRowView(props: ThreadRowData) {
             />
           )}
         </View>
+        {live.titleWarning}
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}

@@ -1,5 +1,4 @@
 import {
-  CommandId,
   EnvironmentId,
   ProjectId,
   RunId,
@@ -16,7 +15,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -96,43 +95,6 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
-  it("offers a batched initial title failure once even if the pending row never arrived", () => {
-    using _now = vi.spyOn(Date, "now").mockReturnValue(DateTime.toEpochMillis(v2Now));
-    const { registry, threads, snapshotAtom } = makeHarness();
-    const ref = { environmentId, threadId: v2ThreadShell.id };
-    const failure = threads.titleFailureAtom(ref);
-    const notices: string[] = [];
-    const release = registry.subscribe(failure, (notice) => {
-      if (notice) notices.push(notice.thread.title);
-    });
-    try {
-      const thread = {
-        ...v2ThreadShell,
-        title: "First prompt",
-        lastTitleRegeneration: {
-          status: "failed",
-          initialFailure: "other",
-          requestId: CommandId.make("title"),
-          completedAt: v2Now,
-        },
-      } satisfies OrchestrationV2ThreadShell;
-      const publish = (row: OrchestrationV2ThreadShell) =>
-        registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [row] });
-      publish(thread);
-      publish({ ...thread, itemCount: 2 });
-      publish({
-        ...thread,
-        titleRegeneration: { requestId: CommandId.make("retry"), startedAt: v2Now },
-      });
-      publish(thread);
-      expect(notices).toEqual(["First prompt"]);
-      expect(registry.get(failure)).toBeNull();
-    } finally {
-      release();
-      registry.dispose();
-    }
-  });
-
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,

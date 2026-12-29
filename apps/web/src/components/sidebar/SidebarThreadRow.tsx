@@ -26,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  threadTitleWarning,
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
   workingDurationShownMs,
@@ -934,7 +935,7 @@ type SidebarThreadRowProps = {
   renamingTitle: string;
   onContextMenu: (
     threadRef: ScopedThreadRef,
-    position: { x: number; y: number },
+    position: { x: number; y: number; titleWarning?: string },
     source: ContextMenuSource,
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
@@ -1016,6 +1017,31 @@ const NO_INTENT_PREFETCH = {
   onPointerLeave: undefined,
   onPointerDown: undefined,
 } as const;
+
+function titleWarningButton(
+  thread: SidebarThreadSummary,
+  m: MessageResolver,
+  menu: SidebarThreadRowProps["onContextMenu"],
+  compact = true,
+) {
+  const warning = threadTitleWarning(thread, m);
+  if (!warning) return null;
+  const open = (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    const { left: x, bottom: y } = event.currentTarget.getBoundingClientRect();
+    const ref = scopeThreadRef(thread.environmentId, thread.id);
+    menu(ref, { x, y, titleWarning: warning }, contextMenuSourceOf(event));
+  };
+  const className =
+    "inline-flex min-w-3.5 cursor-pointer items-center gap-1 text-xs text-warning-foreground";
+  const button = <button type="button" className={className} aria-label={warning} onClick={open} />;
+  return (
+    <SharedTooltipTrigger label={warning} render={button}>
+      <CircleAlertIcon className="size-3.5 shrink-0" />
+      {!compact && <span className="truncate">{m(msg("Title generation failed."))}</span>}
+    </SharedTooltipTrigger>
+  );
+}
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
@@ -1862,6 +1888,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
   // The pin sits after a leading project icon, where it sat before the line could be arranged.
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
+  const inlineWarning = variant !== "card" || bottomFolds || titleLine === "bottom";
+  const titleWarning =
+    !isRenaming &&
+    !props.preview &&
+    titleWarningButton(thread, messages, onContextMenu, inlineWarning);
   const metaLine = bottomFolds ? null : (
     <div
       className={cn(
@@ -1875,6 +1906,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
+      {!inlineWarning && titleWarning}
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
@@ -2025,6 +2057,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               titleLineItems
             ) : null}
             {pinIndicator}
+            {titleWarning}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2249,6 +2282,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              {inlineWarning && titleWarning}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
@@ -2398,7 +2432,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   onSelect: (thread: SidebarThreadSummary) => void;
   onContextMenu: (
     threadRef: ScopedThreadRef,
-    position: { x: number; y: number },
+    position: { x: number; y: number; titleWarning?: string },
     source: ContextMenuSource,
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
@@ -2580,6 +2614,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            {titleWarningButton(thread, messages, props.onContextMenu)}
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}

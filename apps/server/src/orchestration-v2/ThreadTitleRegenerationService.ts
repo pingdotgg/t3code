@@ -73,11 +73,12 @@ const isRetryableFailure = (error: unknown) =>
   !isTextGenerationError(error) ||
   !(PROVIDER_REFUSAL.test(error.detail) || USAGE_LIMIT.test(error.detail));
 
-function failureMessage(cause: Cause.Cause<unknown>, initial: boolean): string {
+function failureDetail(cause: Cause.Cause<unknown>) {
   const error = Cause.squash(cause);
-  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
-  // The last line may only be a request ID. Classify the full detail for automatic failures.
-  if (initial) return output;
+  return isTextGenerationError(error) ? error.detail.trimEnd() : "";
+}
+
+function failureMessage(output: string): string {
   if (output.length === 0) return "Title generation failed.";
   const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
@@ -102,6 +103,7 @@ const make = Effect.gen(function* () {
     readonly requestId: CommandId;
     readonly kind: { readonly type: "initial" | "regenerate" };
     readonly outcome: Outcome;
+    readonly retryingTitle: boolean;
   }) =>
     threads
       .dispatch({
@@ -114,7 +116,12 @@ const make = Effect.gen(function* () {
           ? {
               outcome: {
                 status: input.outcome.status,
-                ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
+                ...(input.outcome.status === "failed"
+                  ? {
+                      message: failureMessage(input.outcome.message),
+                      ...(input.retryingTitle ? initialFailure(input.outcome.message) : {}),
+                    }
+                  : {}),
               },
             }
           : input.outcome.status === "failed"
@@ -170,6 +177,7 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    let retryingTitle = false;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -182,6 +190,7 @@ const make = Effect.gen(function* () {
         return { status: "stale" as const };
       }
 
+      retryingTitle = projection.thread.lastTitleRegeneration?.initialFailure !== undefined;
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
@@ -275,19 +284,14 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(
-              Effect.as({
-                status: "failed" as const,
-                message: failureMessage(cause, input.kind.type === "initial"),
-              }),
-            ),
+            }).pipe(Effect.as({ status: "failed" as const, message: failureDetail(cause) })),
       ),
     );
 
     if (outcome.status === "stale") {
       return;
     }
-    yield* complete({ ...input, outcome });
+    yield* complete({ ...input, outcome, retryingTitle });
   });
 
   return ThreadTitleRegenerationService.of({ execute });

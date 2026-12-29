@@ -44,8 +44,7 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type SetStateAction, use, useEffect, useEffectEvent, useRef, useState } from "react";
-import { HiddenThreadContext } from "./backgroundThread";
+import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -95,7 +94,7 @@ import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
@@ -123,7 +122,6 @@ interface ThreadLifecycleInput {
   readonly clientSettingsHydrated: boolean;
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadId: ThreadId | null;
-  readonly hostThreadRef?: ScopedThreadRef | undefined;
   readonly activeThreadRef: ScopedThreadRef | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   readonly threadDetailRef: ScopedThreadRef | null;
@@ -235,33 +233,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   });
 
   const serverConfigLoaded = serverConfig !== null;
-  const canRetry = canOperateThread && serverConfigLoaded && !use(HiddenThreadContext);
-  const failed = useAtomValue(
-    environmentThreadShells.titleFailureAtom(canRetry ? threadDetailRef : null),
-  );
-  const showFailure = useEffectEvent((notice: NonNullable<typeof failed>) => {
-    if (!activeThreadRef) return;
-    const label = input.hostThreadRef ? notice.thread.title : null;
-    const detail = notice.detail && messages(notice.detail);
-    const id = toastManager.add({
-      type: "warning",
-      title: gt`Title generation failed.`,
-      description: [label, detail].filter(Boolean).join(" · "),
-      timeout: 0,
-      data: { threadRef: input.hostThreadRef ?? activeThreadRef, dismissAfterVisibleMs: 10_000 },
-      actionProps: {
-        children: gt`Regenerate title`,
-        onClick: (event) => {
-          event.currentTarget.disabled = true;
-          toastManager.close(id);
-          retryTitle();
-        },
-      },
-    });
-    return () => toastManager.close(id);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remove the retry when the thread or its failure changes
-  useEffect(() => (failed ? showFailure(failed) : undefined), [failed]);
   const activeThreadPinned = serverConfigLoaded && activeThreadShell?.pinnedAt != null;
   // A clock read in render would stay frozen in the compiler's cache, so the
   // snooze checks read a snapshot that moves when the wake time changes or passes.
@@ -874,20 +845,15 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       if (activeThreadShell.titleRegeneration != null) return;
-      retryTitle();
+      void regenerateThreadTitle({
+        environmentId: activeThreadRef.environmentId,
+        input: { threadId: activeThreadRef.threadId },
+      }).then((result) => {
+        const toast = titleRegenerationToast([result], messages);
+        if (toast) toastManager.add(toast);
+      });
     },
   } satisfies ChatShortcutCommands;
-
-  function retryTitle() {
-    if (!activeThreadRef) return;
-    void regenerateThreadTitle({
-      environmentId: activeThreadRef.environmentId,
-      input: { threadId: activeThreadRef.threadId },
-    }).then((result) => {
-      const toast = titleRegenerationToast([result], messages);
-      if (toast) toastManager.add(toast);
-    });
-  }
   return {
     shortcuts,
     acknowledgeActiveThreadWoke,

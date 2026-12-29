@@ -6667,8 +6667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : []),
                   ],
                 }),
-            ...(thread.lastTitleRegeneration?.initialFailure &&
-            (command.regenerateTitle !== undefined || command.title !== undefined)
+            ...(thread.lastTitleRegeneration?.initialFailure && command.title !== undefined
               ? { lastTitleRegeneration: null }
               : {}),
             ...(command.regenerateTitle === true

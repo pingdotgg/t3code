@@ -158,15 +158,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { Button } from "../../ui/Button.tsx";
-import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import { useDeadlinePassed } from "../../state/threadList.ts";
-import { regenerateThreadTitle } from "../home/threadListActions.ts";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  sendMessage,
-} from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -462,7 +454,6 @@ function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
 
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
-  readonly children?: React.ReactNode;
   readonly icon: string;
   readonly text: string;
   readonly detail?: string;
@@ -493,7 +484,6 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
-      {props.children}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -905,12 +895,6 @@ export const Composer = memo(function Composer(props: {
     (presentation) => presentation?.connection.phase === "connected",
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const focused = useIsFocused();
-  const canRetry = useAppForeground() && focused && canOperate && props.run;
-  const failure = useAtomValue(
-    environmentThreadShells.titleFailureAtom(canRetry ? props.threadRef : null),
-  );
-  const expired = useDeadlinePassed(failure?.until ?? null);
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
@@ -2029,19 +2013,6 @@ export const Composer = memo(function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
-      {failure && !expired ? (
-        <ComposerNotice
-          icon="exclamationmark.triangle"
-          text={m(msg("Title generation failed."))}
-          {...(failure.detail && { detail: m(failure.detail) })}
-        >
-          <Button
-            tone="text"
-            label={m(msg("Regenerate title"))}
-            onPress={() => void regenerateThreadTitle(failure.thread)}
-          />
-        </ComposerNotice>
-      ) : null}
       {dictation.state.error !== null ? (
         dictation.state.errorCode === "no-speech" ? (
           <ComposerNotice icon="mic" text={dictation.state.error} />

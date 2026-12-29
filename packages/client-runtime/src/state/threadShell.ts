@@ -15,7 +15,6 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { toServerClock } from "../clock.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
@@ -41,12 +40,6 @@ import {
   threadKey,
   threadRefsEqual,
 } from "./entities.ts";
-
-export type TitleFailure = {
-  readonly thread: EnvironmentThreadShell;
-  readonly detail: string | null;
-  readonly until: number;
-};
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
@@ -967,40 +960,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
-  // A fast refusal can arrive in the first shell of a new thread, or during reconnect.
-  const recentTitleFailureMs = 60_000;
-  const titleFailureDetails = {
-    timeout: msg("Timed out"),
-    "usage-limit": msg("Usage limit reached."),
-    other: null,
-  };
-  const seenTitleFailure = Atom.family((_key: string) =>
-    Atom.make<string | null>(null).pipe(Atom.setIdleTTL(recentTitleFailureMs)),
-  );
-  const titleFailure = Atom.family((key: string | null) =>
-    Atom.make((get) => {
-      if (!key) return null;
-      const thread = get(threadShellAtomFamily(key));
-      const last = thread?.source.lastTitleRegeneration;
-      if (!thread || last?.status !== "failed" || !last.initialFailure) return null;
-      const row = thread.source;
-      if (row.archivedAt || row.deletedAt || row.latestRunStopRequested || row.titleRegeneration)
-        return null;
-      if (row.status === "interrupted" || row.status === "cancelled") return null;
-      if (get(input.connectionPhaseAtom(thread.environmentId)) !== "connected") return null;
-      const previous = Option.getOrNull(get.self<TitleFailure | null>());
-      if (previous?.thread.source.lastTitleRegeneration?.requestId === last.requestId)
-        return previous.thread.title === thread.title ? previous : null;
-      const seen = seenTitleFailure(key);
-      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-      const age =
-        toServerClock(thread.environmentId, now) - DateTime.toEpochMillis(last.completedAt);
-      if (Math.abs(age) > recentTitleFailureMs || get.once(seen) === last.requestId) return null;
-      get.set(seen, last.requestId);
-      return { thread, detail: titleFailureDetails[last.initialFailure], until: now + 10_000 };
-    }).pipe(Atom.setIdleTTL(0)),
-  );
-
   // Keeps the previous shell while only recorded opens or (during a run) streaming
   // ticks changed; anything that needs live opens or counts reads threadShellAtom.
   const quietThreadShellAtomFamily = Atom.family((key: string) => {
@@ -1487,7 +1446,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     pendingSubagentRequestsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
-    titleFailureAtom: (ref: ScopedThreadRef | null) => titleFailure(ref && threadKey(ref)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),

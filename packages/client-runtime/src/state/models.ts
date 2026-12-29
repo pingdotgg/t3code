@@ -286,6 +286,14 @@ export interface EnvironmentThreadShell {
   readonly source: OrchestrationV2ThreadShell;
 }
 
+export function threadTitleWarning(thread: EnvironmentThreadShell, m: M) {
+  const failure = thread.source.lastTitleRegeneration?.initialFailure;
+  if (!failure || thread.titleRegeneration) return null;
+  const title = m(msg("Title generation failed."));
+  if (failure === "usage-limit") return title + " " + m(msg("Usage limit reached."));
+  return failure === "timeout" ? title + " " + m(msg("Timed out")) : title;
+}
+
 function iso(value: DateTime.Utc): string {
   return DateTime.formatIso(value);
 }

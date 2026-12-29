@@ -3387,7 +3387,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
-      position: { x: number; y: number },
+      { titleWarning, ...position }: { x: number; y: number; titleWarning?: string },
       source: ContextMenuSource,
       fromSearch = false,
     ) => {
@@ -3398,6 +3398,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const selectionState = useThreadSelectionStore.getState();
         // Search results are not selectable rows, so they always act on their own thread.
         if (
+          !titleWarning &&
           !fromSearch &&
           selectionState.hasSelection() &&
           selectionState.selectedThreadKeys.has(threadKey)
@@ -3455,6 +3456,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threadCanStartHandoff(thread.handoff) &&
                   readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+                titleWarning,
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),

@@ -24,6 +24,7 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | GroupMenuId
   | "rename"
+  | "title-warning"
   | "regenerate-title"
   | "mark-unread"
   | "organize"
@@ -157,6 +158,7 @@ export type SidebarThreadMenuState = Omit<
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  readonly titleWarning?: string | undefined;
 };
 
 /**
@@ -531,6 +533,13 @@ export function buildSidebarThreadMenuItems(
       },
     ],
   ]);
+  if (state.titleWarning) {
+    const actions = groupedItems.filter(({ id }) => id === "regenerate-title" || id === "rename");
+    return [
+      { id: "title-warning", label: state.titleWarning, header: true, disabled: true },
+      ...(state.canOperate ? actions : []),
+    ];
+  }
   const items = withShortcutDetails(groupedItems, state.shortcutLabel);
   return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
 }
