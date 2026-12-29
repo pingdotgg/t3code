@@ -125,29 +125,46 @@ export async function readMediaPng(src: string): Promise<Blob> {
         { cause },
       );
     }
-    const m = await getMessages();
-    const { naturalWidth: width, naturalHeight: height } = image;
-    if (width <= 0 || height <= 0 || width * height > 64_000_000) {
-      throw new Error(
-        m(msg("This image is too large or has no usable dimensions. Try saving it instead.")),
-      );
-    }
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error(m(msg("Image copying is unavailable in this browser.")));
-    context.drawImage(image, 0, 0);
-    return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (png) =>
-          png
-            ? resolve(png)
-            : reject(new Error(m(msg("The image could not be converted to PNG.")))),
-        "image/png",
-      );
-    });
+    return await mediaPng(image, await getMessages());
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export function canCopyVideoFrame(video: HTMLVideoElement | null): boolean {
+  return (
+    video !== null &&
+    video.readyState >= video.HAVE_CURRENT_DATA &&
+    video.videoWidth > 0 &&
+    video.videoHeight > 0 &&
+    !video.error &&
+    (video.crossOrigin !== null ||
+      !/^https?:/i.test(video.currentSrc) ||
+      new URL(video.currentSrc).origin === video.ownerDocument.location.origin)
+  );
+}
+
+export function mediaPng(image: HTMLImageElement | HTMLVideoElement, m: M): Promise<Blob> {
+  const [width, height] =
+    "videoWidth" in image
+      ? [image.videoWidth, image.videoHeight]
+      : [image.naturalWidth, image.naturalHeight];
+  if (width <= 0 || height <= 0 || width * height > 64_000_000) {
+    throw new Error(
+      m(msg("This image is too large or has no usable dimensions. Try saving it instead.")),
+    );
+  }
+  const canvas = image.ownerDocument.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error(m(msg("Image copying is unavailable in this browser.")));
+  context.drawImage(image, 0, 0);
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (png) =>
+        png ? resolve(png) : reject(new Error(m(msg("The image could not be converted to PNG.")))),
+      "image/png",
+    );
+  });
 }
