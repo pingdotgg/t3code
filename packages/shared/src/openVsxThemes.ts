@@ -373,7 +373,6 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
       if (
         USED_WORKBENCH_COLORS.has(key) &&
         typeof color === "string" &&
-        color.trim().length > 0 &&
         color.length <= MAX_COLOR_VALUE_LENGTH
       ) {
         colors[key] = color;
@@ -419,23 +418,22 @@ const TEXTMATE_THEME_COLORS = [
   ["selection", "editor.selectionBackground"],
 ] as const;
 
+const TEXTMATE_HEX_COLOR = /^#?(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
 function isTextMateThemeSource(path: string, source: string): boolean {
   return (
     /\.(?:tmtheme|plist)$/i.test(path) ||
-    /^<(?:(?:\?xml\b)|(?:!DOCTYPE\s+plist\b)|(?:plist\b))/i.test(source.trimStart())
+    /^<(?:\?xml|!DOCTYPE\s+plist|plist)\b/i.test(source.trimStart())
   );
+}
+
+function isBlankScope(value: unknown): boolean {
+  return value == null || (typeof value === "string" && !value.replaceAll(",", "").trim());
 }
 
 function isUnscopedTextMateRule(rule: Record<string, unknown>): boolean {
   const { scope } = rule;
-  if (scope === undefined || scope === null) return true;
-  if (typeof scope !== "string" && !Array.isArray(scope)) return false;
-  return [scope]
-    .flat()
-    .every(
-      (entry) =>
-        entry === undefined || (typeof entry === "string" && !entry.replaceAll(",", "").trim()),
-    );
+  return isBlankScope(scope) || (Array.isArray(scope) && scope.every(isBlankScope));
 }
 
 function extractTextMateColors(tokenColors: ReadonlyArray<unknown>): Record<string, string> {
@@ -446,7 +444,7 @@ function extractTextMateColors(tokenColors: ReadonlyArray<unknown>): Record<stri
       const raw = rule.settings[textMateKey];
       if (typeof raw !== "string" || raw.length > MAX_COLOR_VALUE_LENGTH) continue;
       const trimmed = raw.trim();
-      if (trimmed) colors[workbenchKey] = trimmed;
+      if (TEXTMATE_HEX_COLOR.test(trimmed)) colors[workbenchKey] = trimmed;
     }
   }
   return colors;
@@ -727,10 +725,11 @@ async function loadThemeObject(
       textMateCache.set(tokenColorsPath, tokenColors);
     }
     value.tokenColors = tokenColors;
-    // Explicit JSON workbench colors take precedence over TextMate unscoped defaults.
+    // VS Code applies a TextMate file's unscoped background, foreground,
+    // caret, and selection colors after this file's own workbench colors.
     value.colors = {
-      ...extractTextMateColors(tokenColors),
       ...(isRecord(value.colors) ? value.colors : {}),
+      ...extractTextMateColors(tokenColors),
     };
   }
   if (typeof value.include !== "string") {
