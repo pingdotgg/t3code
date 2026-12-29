@@ -391,7 +391,7 @@ function claudePromptCacheTtlMs(
 const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
 
 // Copying or compacting a large session can take minutes; either one still running after this is stuck.
-const CLAUDE_FORK_OR_COMPACTION_TIMEOUT = "20 minutes";
+const CLAUDE_SESSION_COPY_TIMEOUT = "20 minutes";
 
 // The SDK's forkSession loads the file with readFile, which Node refuses from 2 GiB, and then
 // reports the session as not found.
@@ -7660,6 +7660,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const locateClaudeTranscriptFor = Effect.fnUntraced(function* (
     cwd: string | null,
     nativeThreadId: string,
+    options?: { readonly skipEmpty?: boolean },
   ) {
     const projectsDir = yield* claudeProjectsDirFor(cwd);
     let newest: { readonly path: string; readonly mtime: number } | undefined;
@@ -7676,6 +7677,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     );
     for (const { candidate, info } of candidates) {
       if (Option.isNone(info) || info.value.type !== "File") continue;
+      if (options?.skipEmpty && info.value.size === 0n) continue;
       const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
       if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
     }
@@ -16982,8 +16984,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
 
         const claudeProjectsDir = claudeProjectsDirFor(session.cwd);
-        const locateClaudeTranscript = (nativeThreadId: string) =>
-          locateClaudeTranscriptFor(session.cwd, nativeThreadId);
+        const locateClaudeTranscript = (
+          nativeThreadId: string,
+          options?: { readonly skipEmpty?: boolean },
+        ) => locateClaudeTranscriptFor(session.cwd, nativeThreadId, options);
 
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
@@ -18922,9 +18926,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Long sessions reach hundreds of MB, so a transcript is streamed and never held whole.
         const readTranscript = Effect.fn("ClaudeAdapter.readTranscript")(function* (
           nativeThreadId: string,
-          options?: ClaudeTranscriptReadOptions & { readonly maxBytes?: number },
+          options?: ClaudeTranscriptReadOptions & {
+            readonly maxBytes?: number;
+            readonly path?: string | undefined;
+          },
         ) {
-          const transcriptPath = yield* locateClaudeTranscript(nativeThreadId);
+          const transcriptPath = options?.path ?? (yield* locateClaudeTranscript(nativeThreadId));
           if (transcriptPath === undefined) return undefined;
           if (
             options?.maxBytes !== undefined &&
@@ -18997,11 +19004,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           nativeThreadId: string,
           cursor: string,
           visited?: ReadonlySet<string>,
+          transcriptPath?: string,
         ) => Effect.Effect<string | undefined> = Effect.fn("ClaudeAdapter.resolveCopiedCursor")(
-          function* (nativeThreadId: string, cursor: string, visited = new Set<string>()) {
+          function* (
+            nativeThreadId: string,
+            cursor: string,
+            visited = new Set<string>(),
+            transcriptPath?: string,
+          ) {
             if (visited.has(nativeThreadId)) return undefined;
             const seen = new Set(visited).add(nativeThreadId);
-            const transcript = yield* readTranscript(nativeThreadId);
+            const transcript = yield* readTranscript(nativeThreadId, { path: transcriptPath });
             if (transcript === undefined) return undefined;
             const found = claudeCursorInTranscript(transcript.entries, cursor);
             if (found.uuid !== undefined) return found.uuid;
@@ -19050,6 +19063,73 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // A child of the session's scope, so closing the session also ends a copy's process.
         const scopedInSession = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.flatMap(Scope.fork(sessionScope), (scope) => effect.pipe(Scope.use(scope)));
+
+        // The SDK reports a copy's id only once it is written, too late for a worker that is
+        // stopped. In a Claude home of its own, whatever the worker wrote can be found. The home
+        // goes with the scope; `keep` puts the finished copy next to its source.
+        const forkInOwnHome = Effect.fn("ClaudeAdapter.forkInOwnHome")(function* (
+          sourcePath: string,
+          fork: Pick<ClaudeAgentSdkSessionForkInput, "sessionId" | "options" | "threadId">,
+        ) {
+          const projectDir = path.dirname(sourcePath);
+          // Windows refuses makeTempDirectory in a long project folder.
+          const home = path.join(projectDir, `t3-copy-${yield* random.uuidV4()}`);
+          yield* Effect.acquireRelease(fileSystem.makeDirectory(home, { mode: 0o700 }), () =>
+            fileSystem.remove(home, { recursive: true, force: true }).pipe(
+              // Windows refuses while another program holds a file.
+              Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
+              Effect.ignore({ log: "Warn" }),
+            ),
+          );
+          const copyDir = path.join(home, "projects", "c");
+          yield* fileSystem.makeDirectory(copyDir, { recursive: true });
+          const linkedSource = path.join(copyDir, path.basename(sourcePath));
+          // Windows allows symbolic links only to some users.
+          yield* Effect.firstSuccessOf([
+            fileSystem.symlink(sourcePath, linkedSource),
+            fileSystem.link(sourcePath, linkedSource),
+            // Some file systems have neither. An interrupted copy would keep writing into the
+            // removed home.
+            Effect.suspend(() => fileSystem.copyFile(sourcePath, linkedSource)).pipe(
+              Effect.uninterruptible,
+            ),
+          ]);
+          const forked = yield* queryRunner
+            .forkSession({
+              ...fork,
+              environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
+              timeout: CLAUDE_SESSION_COPY_TIMEOUT,
+              providerSessionId: input.providerSessionId,
+            })
+            .pipe(Effect.forkScoped, Effect.flatMap(Fiber.join), scopedInSession);
+          const copy = path.join(copyDir, `${forked.sessionId}.jsonl`);
+          const kept = path.join(projectDir, `${forked.sessionId}.jsonl`);
+          return {
+            ...forked,
+            // Only a new file is ours to discard, even on a volume without hard links.
+            keep: fileSystem.link(copy, kept).pipe(
+              Effect.catchIf(
+                (error) => error.reason._tag !== "AlreadyExists",
+                () =>
+                  Effect.tryPromise({
+                    try: () => NodeFSP.copyFile(copy, kept, NodeFSP.constants.COPYFILE_EXCL),
+                    catch: (cause) =>
+                      PlatformError.systemError({
+                        _tag:
+                          cause instanceof Error && "code" in cause && cause.code === "EEXIST"
+                            ? "AlreadyExists"
+                            : "Unknown",
+                        module: "FileSystem",
+                        method: "copyFile",
+                        pathOrDescriptor: kept,
+                        cause,
+                      }),
+                  }),
+              ),
+              Effect.as(kept),
+            ),
+          };
+        });
 
         // Runs /compact on a fork in its own process, opened like the live one.
         const compactCopy = Effect.fnUntraced(function* (
@@ -19140,72 +19220,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return { compacted, afterTokenCount, tokensAtCut, exited: query.exited };
         }, scopedInSession);
 
-        // A side chat must still work on a volume without links. Neither path may
-        // replace an existing session, even if the worker returns an id already in use.
-        const linkOrCopy = (from: string, to: string) =>
-          fileSystem.link(from, to).pipe(
-            Effect.catchIf(
-              (error) => error.reason._tag !== "AlreadyExists",
-              () =>
-                Effect.tryPromise({
-                  try: () => NodeFSP.copyFile(from, to, NodeFSP.constants.COPYFILE_EXCL),
-                  catch: (cause) =>
-                    PlatformError.systemError({
-                      _tag: "Unknown",
-                      module: "FileSystem",
-                      method: "copyFile",
-                      pathOrDescriptor: to,
-                      cause,
-                    }),
-                }),
-            ),
-          );
-
-        const stageFork = Effect.fn("ClaudeAdapter.stageFork")(function* (
-          sourcePath: string,
-          sessionId: string,
-          threadId: ThreadId,
-          options: ClaudeAgentSdkSessionForkInput["options"],
-        ) {
-          const projectDir = path.dirname(sourcePath);
-          // The SDK reports a copy's id only once it is written, too late for a worker that is
-          // stopped. In a Claude home of its own, whatever the worker wrote can be found.
-          // Windows refuses makeTempDirectory in a long project folder.
-          const home = path.join(projectDir, `t3-copy-${yield* random.uuidV4()}`);
-          yield* Effect.acquireRelease(fileSystem.makeDirectory(home, { mode: 0o700 }), () =>
-            fileSystem.remove(home, { recursive: true, force: true }).pipe(
-              // Windows refuses while another program holds a file.
-              Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
-              Effect.ignore({ log: "Warn" }),
-            ),
-          );
-          const copyDir = path.join(home, "projects", "c");
-          yield* fileSystem.makeDirectory(copyDir, { recursive: true });
-          const linkedSource = path.join(copyDir, path.basename(sourcePath));
-          // Windows allows symbolic links only to some users.
-          yield* fileSystem
-            .symlink(sourcePath, linkedSource)
-            .pipe(Effect.catch(() => linkOrCopy(sourcePath, linkedSource)));
-          const forked = yield* queryRunner
-            .forkSession({
-              sessionId,
-              options,
-              environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
-              timeout: CLAUDE_FORK_OR_COMPACTION_TIMEOUT,
-              threadId,
-              providerSessionId: input.providerSessionId,
-            })
-            .pipe(Effect.forkScoped, Effect.flatMap(Fiber.join), scopedInSession);
-          const copyName = `${forked.sessionId}.jsonl`;
-          const destination = path.join(projectDir, copyName);
-          // Publish only once the worker has finished writing the transcript.
-          return {
-            forked,
-            destination,
-            publish: linkOrCopy(path.join(copyDir, copyName), destination),
-          };
-        });
-
         const prepareCompaction = Effect.fn("ClaudeAdapter.prepareCompaction")(
           function* (prepareInput: {
             readonly providerThread: OrchestrationV2ProviderThread;
@@ -19278,20 +19292,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (cutPoint === undefined) return null;
             const scope = yield* Effect.scope;
             const prepared = yield* Effect.gen(function* () {
-              const { forked, publish } = yield* stageFork(
-                source.path,
-                sourceNativeThreadId,
-                threadId,
-                {
+              const { sessionId, keep } = yield* forkInOwnHome(source.path, {
+                sessionId: sourceNativeThreadId,
+                options: {
                   upToMessageId: cutPoint,
                   title: CLAUDE_COMPACTION_TITLE,
                   readHead: false,
                 },
-              );
+                threadId,
+              });
               return yield* Effect.acquireRelease(
-                publish.pipe(
-                  Effect.as({ nativeThreadId: forked.sessionId, sourceNativeThreadId, cutPoint }),
-                ),
+                keep.pipe(Effect.as({ nativeThreadId: sessionId, sourceNativeThreadId, cutPoint })),
                 (copy, exit) =>
                   Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
               ).pipe(Scope.provide(scope));
@@ -19306,7 +19317,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* detachCopyTasks(copy.path, sourceNativeThreadId);
             }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
-              Effect.timeout(CLAUDE_FORK_OR_COMPACTION_TIMEOUT),
+              Effect.timeout(CLAUDE_SESSION_COPY_TIMEOUT),
             );
             if (!compaction.compacted) {
               return yield* backgroundCompactionError("Claude did not compact the copy");
@@ -20339,40 +20350,54 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
               yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
               const recordedCursor = yield* resolveClaudeForkUpToMessageId(forkInput);
+              // A moved project still has its transcript under the original cwd, so find it by ID
+              // within this Claude home. Like the SDK, pass over an empty file.
+              const sourcePath = yield* locateClaudeTranscript(sourceNativeThreadId, {
+                skipEmpty: true,
+              }).pipe(Effect.orElseSucceed(() => undefined));
               const upToMessageId =
                 recordedCursor === undefined
                   ? undefined
-                  : ((yield* resolveCopiedCursor(sourceNativeThreadId, recordedCursor)) ??
-                    recordedCursor);
-              // A moved project still has its transcript under the original cwd.
-              const source = yield* locateClaudeTranscript(sourceNativeThreadId);
-              if (source === undefined) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: `Claude session ${sourceNativeThreadId} has no transcript to fork.`,
-                });
-              }
-              // Cancellation can arrive while the staging directory is being removed.
-              // Keep ownership of the published transcript until that cleanup finishes.
+                  : ((yield* resolveCopiedCursor(
+                      sourceNativeThreadId,
+                      recordedCursor,
+                      undefined,
+                      sourcePath,
+                    )) ?? recordedCursor);
+              const forkOptions: ForkSessionOptions =
+                upToMessageId === undefined ? {} : { upToMessageId };
+              const fork = {
+                sessionId: sourceNativeThreadId,
+                options: forkOptions,
+                threadId: forkInput.targetThreadId,
+              };
+              // The caller can still cancel while the inner scope removes the temporary home.
               const scope = yield* Effect.scope;
-              const forked = yield* Effect.gen(function* () {
-                const staged = yield* stageFork(
-                  source,
-                  sourceNativeThreadId,
-                  forkInput.targetThreadId,
-                  upToMessageId === undefined ? {} : { upToMessageId },
-                );
-                return yield* Effect.acquireRelease(
-                  staged.publish.pipe(Effect.as(staged.forked)),
-                  (_, exit) =>
-                    Exit.isFailure(exit)
-                      ? fileSystem
-                          .remove(staged.destination, { force: true })
-                          .pipe(Effect.ignore({ log: "Warn" }))
-                      : Effect.void,
-                ).pipe(Scope.provide(scope));
-              }).pipe(Effect.scoped);
-              yield* markOpenedNativeThread(forked.sessionId);
+              const forked =
+                sourcePath === undefined
+                  ? // Nothing to copy; the SDK reports the missing session.
+                    yield* queryRunner.forkSession({
+                      ...fork,
+                      environment: adapterOptions.environment,
+                      providerSessionId: input.providerSessionId,
+                    })
+                  : yield* forkInOwnHome(sourcePath, fork).pipe(
+                      Effect.tap(({ keep }) =>
+                        Effect.acquireRelease(keep, (kept, exit) =>
+                          Exit.isFailure(exit)
+                            ? fileSystem
+                                .remove(kept, { force: true })
+                                .pipe(Effect.ignore({ log: "Warn" }))
+                            : Effect.void,
+                        ).pipe(Scope.provide(scope)),
+                      ),
+                      Effect.scoped,
+                    );
+              yield* Ref.update(openedNativeThreads, (current) => {
+                const updated = new Set(current);
+                updated.add(forked.sessionId);
+                return updated;
+              });
               const now = yield* DateTime.now;
               // Native forks retain document/image history. Inherit full current
               // usage even at an earlier fork point; this is conservative.

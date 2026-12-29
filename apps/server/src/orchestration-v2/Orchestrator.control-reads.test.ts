@@ -44,6 +44,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -4733,8 +4734,6 @@ it.effect.each<{
   "forks a long thread from its source run: %j",
   (scenario) => {
     const providerCalls: Array<unknown> = [];
-    const copying = Deferred.makeUnsafe<ProviderSessionId>();
-    const copied = Deferred.makeUnsafe<void>();
     const layer = makeTestLayer(undefined, {
       ...liveSessionAdapter,
       openSession: (input) =>
@@ -4742,9 +4741,7 @@ it.effect.each<{
           Effect.map((session) => ({
             ...session,
             forkThread: (fork) =>
-              Effect.gen(function* () {
-                yield* Deferred.succeed(copying, input.providerSessionId);
-                yield* Deferred.await(copied);
+              Effect.sync(() => {
                 providerCalls.push({
                   forkedFromTurnId: fork.providerTurnId,
                   sourceTurnIds: fork.sourceProviderTurns?.map((turn) => turn.id),
@@ -4760,7 +4757,18 @@ it.effect.each<{
                     strength: "strong" as const,
                   },
                 };
-              }),
+                // A slow copy must not cost the start its idle session, nor keep other turns on the
+                // checkout from starting.
+              }).pipe(
+                Effect.tap(() => TestClock.adjust("5 minutes")),
+                Effect.tap(() =>
+                  withTurnStartLease("/repo", Effect.succeed("checkout free")).pipe(
+                    Effect.timeoutOption("3 seconds"),
+                    TestClock.withLive,
+                    Effect.map((lease) => providerCalls.push(Option.getOrNull(lease))),
+                  ),
+                ),
+              ),
             startTurn: (turn) =>
               Effect.sync(() => {
                 providerCalls.push({
@@ -4776,6 +4784,13 @@ it.effect.each<{
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
       const { threadId, run } = yield* forkSourceThread();
+      yield* sql`INSERT INTO projection_projects (
+          project_id, title, has_custom_title, workspace_root, default_thread_env_mode, auto_pull,
+          scripts_json, tracked_folders_json, created_at, updated_at
+        ) VALUES (
+          'project:fork-source', 'Fork source', 0, '/repo', 'local', 0,
+          '[]', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
       (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
       SELECT 'before-source', thread_id, provider_thread_id, node_id, 1, status,
@@ -4847,19 +4862,13 @@ it.effect.each<{
       });
       // The source's own start is still queued; only the fork's first turn is under test.
       yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}`;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const draining = yield* worker.drain().pipe(Effect.forkChild);
-      const sessionId = yield* Deferred.await(copying);
-      yield* TestClock.adjust("3 minutes");
-      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      assert.isTrue(yield* sessions.isLive(sessionId));
-      yield* Deferred.succeed(copied, undefined);
-      yield* Fiber.join(draining);
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
       assert.deepEqual(providerCalls, [
         {
           forkedFromTurnId: "provider-turn:fork-source",
           sourceTurnIds: ["before-source", "provider-turn:fork-source"],
         },
+        "checkout free",
         { startedText: "What changed?", nativeThreadId: "native:forked" },
       ]);
     }).pipe(Effect.provide(layer));
