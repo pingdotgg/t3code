@@ -1437,6 +1437,8 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+// Bumps only when a reused pre-parsed tree (e.g. FileMarkdownPreview) updates authored link syntax.
+const ChatMarkdownLinkRevisionContext = React.createContext(0);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -2025,6 +2027,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const label = nodeToPlainText(children);
+    use(ChatMarkdownLinkRevisionContext);
     const source = authoredMarkdownLinkSource(node);
     const copyMarkdown =
       source.startsWith("[") && source.includes("](")
@@ -2599,8 +2602,14 @@ const MarkdownSource = memo(function MarkdownSource({
   const entry = render.parse(text, offset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
-    if (cache) render.remember(entry);
-  }, [render, entry, cache]);
+    if (cache) {
+      render.remember(entry);
+      render.release(entry);
+      return;
+    }
+    render.retain(text, offset, entry);
+    return () => render.release(entry);
+  }, [render, entry, cache, text, offset]);
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
@@ -2705,10 +2714,12 @@ function ChatMarkdown({
           streamingBlocks.tail.includes("★ Insight")
         : text.includes("★ Insight")),
   });
-  if (tree) recordMarkdownLinkSources(tree, text);
+  const linkRevision = tree ? recordMarkdownLinkSources(tree, text) : 0;
   const sources = tree ? (
     <ChatMarkdownTextContext value={text}>
-      {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
+      <ChatMarkdownLinkRevisionContext value={linkRevision}>
+        {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
+      </ChatMarkdownLinkRevisionContext>
     </ChatMarkdownTextContext>
   ) : streamingBlocks === null ? (
     [
