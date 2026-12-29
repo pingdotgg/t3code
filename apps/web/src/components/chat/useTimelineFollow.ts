@@ -288,7 +288,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineAnchorMessageId !== null && laidOutAnchor !== timelineAnchorMessageId;
   const viewportRef = useRef<TimelineViewport | null>(null);
   const releaseFollowForNavigation = () => {
-    const { before } = followStore.dispatch(visit, { type: "navigated" });
+    const { before } = followStore.dispatch(visit, {
+      type: "navigated",
+      atEnd: resolveTimelineIsAtEnd(legendListRef.current?.getState()) !== false,
+    });
     if (before.mode === "following") viewportRef.current?.followReleased();
     const scroll = visitScroll();
     stopAnchorPositioning(scroll);

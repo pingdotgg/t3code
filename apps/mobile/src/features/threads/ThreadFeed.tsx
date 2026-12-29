@@ -5143,7 +5143,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
       list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey });
+      list.anchorVisibleContent({ key: anchorKey, releaseAtEnd: true });
     }
     if (list && !working && !reduceMotion) {
       const state = list.getState();

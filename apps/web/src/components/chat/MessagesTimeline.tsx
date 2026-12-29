@@ -599,7 +599,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const list = listRef.current;
       if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
       list.cancelScroll();
-      list.anchorVisibleContent({ key: anchorKey });
+      list.anchorVisibleContent({ key: anchorKey, releaseAtEnd: true });
     },
   );
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
@@ -1686,7 +1686,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           const rowId = frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
           if (rowId && list) {
             list.cancelScroll();
-            list.anchorVisibleContent({ key: rowId });
+            list.anchorVisibleContent({ key: rowId, releaseAtEnd: true });
           }
         })
       : null;

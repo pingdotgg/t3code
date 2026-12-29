@@ -329,7 +329,7 @@ export type TimelineFollow =
   | { readonly mode: "released"; readonly atEnd: boolean };
 
 export type TimelineFollowEvent =
-  | { readonly type: "navigated" }
+  | { readonly type: "navigated"; readonly atEnd: boolean }
   | { readonly type: "followEnd" }
   | { readonly type: "reachedEnd" }
   | { readonly type: "leftEnd" };
@@ -346,7 +346,9 @@ export function transitionTimelineFollow(
 ): TimelineFollow {
   switch (event.type) {
     case "navigated":
-      return state.mode === "released" ? state : { mode: "released", atEnd: true };
+      // A press on a row that grew while following releases away from the end with no scroll
+      // to report leaving it, so the release records where the viewport is.
+      return state.mode === "released" ? state : { mode: "released", atEnd: event.atEnd };
     case "followEnd":
       return FOLLOWING;
     case "reachedEnd":

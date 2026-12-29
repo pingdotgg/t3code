@@ -30,8 +30,11 @@ describe("transitionTimelineFollow", () => {
   const releasedAway: TimelineFollow = { mode: "released", atEnd: false };
 
   it("releases on navigation and stays released", () => {
-    expect(transitionTimelineFollow(FOLLOWING, { type: "navigated" })).toEqual(releasedAtEnd);
-    expect(transitionTimelineFollow(releasedAway, { type: "navigated" })).toBe(releasedAway);
+    const navigated = (atEnd: boolean) => ({ type: "navigated", atEnd }) as const;
+    expect(transitionTimelineFollow(FOLLOWING, navigated(true))).toEqual(releasedAtEnd);
+    expect(transitionTimelineFollow(releasedAway, navigated(true))).toBe(releasedAway);
+    const away = transitionTimelineFollow(FOLLOWING, navigated(false));
+    expect(transitionTimelineFollow(away, { type: "reachedEnd" })).toBe(FOLLOWING);
   });
 
   it("ignores the end band flicker while following", () => {
