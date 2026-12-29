@@ -32,6 +32,7 @@ import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
   composerFilesHaveSameBytes,
+  composerImageDedupKey,
   composerImageSourceKey,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
@@ -193,7 +194,11 @@ export function useComposerAttachmentIntake(input: {
       /** Opened by a caller whose own preparation (a recording, a file read) came first. */
       readonly addition?: AttachmentAddition;
     },
-  ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
+  ): Promise<{
+    readonly inserted: boolean;
+    readonly staged: number;
+    readonly alreadyAttached?: boolean;
+  }> => {
     const notStaged = { inserted: false, staged: 0 };
     if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return notStaged;
     if (
@@ -704,6 +709,12 @@ export function useComposerAttachmentIntake(input: {
     if (movedThread && storedImages.length > 0) {
       const serialized = await serializeComposerImages(storedImages, []);
       await draftStore.appendPersistedAttachments(movedThread, storedImages, serialized);
+    }
+    if (!movedThread && stagedCount === 0 && files.length === 1 && nextImages[0]) {
+      const key = composerImageDedupKey(nextImages[0]);
+      if (composerImagesRef.current.some((image) => composerImageDedupKey(image) === key)) {
+        return { inserted: false, staged: 0, alreadyAttached: true };
+      }
     }
     return { inserted: insertedAny, staged: stagedCount };
   };
