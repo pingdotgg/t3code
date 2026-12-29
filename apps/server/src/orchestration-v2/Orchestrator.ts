@@ -1296,6 +1296,16 @@ const ANSWER_MESSAGE_PREFIX = "async-answer:";
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 /** Restarts in a row that each cut a turn with a question open; more than this is not followed. */
 const CUT_RUN_SOURCE_HOPS = 8;
+const COVERED = { covered: true, owedBy: undefined } as const;
+
+/** The agent's turn is over, a draining `waiting` run included, and it handed in no result. */
+function endedOwingOutput(run: OrchestrationV2Run): boolean {
+  return (
+    (run.status === "completed" || run.status === "waiting") &&
+    run.outputSchema !== undefined &&
+    run.output === undefined
+  );
+}
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -9239,11 +9249,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
-   * Whether the cut run's result is given or still coming, so an answer joins that work. Counted
-   * across the cut runs this one carried on, their restart continuations and the runs answers to
-   * their questions started; a run that ended without the result counts only if Stop ended it.
+   * Whether the cut run's result is given or still coming, so an answer joins that work, and
+   * else the run that ended last still owing it. Counted across the cut runs this one carried
+   * on, their restart continuations and the runs answers to their questions started.
    */
-  const cutRunResultIsCovered = Effect.fn("Orchestrator.cutRunResultIsCovered")(function* (
+  const cutRunResult = Effect.fn("Orchestrator.cutRunResult")(function* (
     command: OrchestrationV2ServerCommand,
     cut: OrchestrationV2Run,
   ) {
@@ -9289,14 +9299,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runIds: answerRunIds,
             includeRestartContinuations: true,
           })).runs;
+    let owedBy: OrchestrationV2Run | undefined;
     for (const run of [...chain, ...answerRuns]) {
       if (run.id === cut.id || run.outputSchema === undefined) continue;
-      if (run.output !== undefined || run.status === "queued" || isLiveRun(run)) return true;
+      if (run.output !== undefined || run.status === "queued" || isLiveRun(run)) return COVERED;
+      // A run that ended without the result gives nothing, unless Stop ended it.
       if (run.status === "interrupted" && (yield* stopReachedRun(command, threadId, run.id))) {
-        return true;
+        return COVERED;
       }
+      if (endedOwingOutput(run) && run.ordinal > (owedBy?.ordinal ?? -1)) owedBy = run;
     }
-    return false;
+    return { covered: false, owedBy } as const;
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -9348,8 +9361,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const askingProviderThreadId = askingSession?.id;
     const launchNotice = isLaunchCompletion(command);
     let stoppedFollowUp = false;
+    let steerSource: OrchestrationV2Run | undefined;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+      steerSource = source;
       stoppedFollowUp =
         source !== undefined && (yield* stopReachedRun(command, command.threadId, source.id));
       if (
@@ -9926,10 +9941,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A run that continues one cut short still owes that run's result.
     // An answer that missed its steer comes back without the run that asked. Looked up only when
     // the turn it missed was asked for a result and ended without one.
-    const missedTurn =
-      options?.answeredRunId !== undefined || command.steerFollowUpOfRunId === undefined
-        ? undefined
-        : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+    const missedTurn = options?.answeredRunId === undefined ? steerSource : undefined;
     const missedAnswerRunId =
       missedTurn?.outputSchema === undefined || missedTurn.output !== undefined
         ? undefined
@@ -9943,11 +9955,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (yield* projectionStore
             .getRun(command.threadId, missedAnswerRunId)
             .pipe(mapDispatchError(command))));
-    const answersCutRun =
+    const cutResult =
       answeredRun !== undefined &&
       wasCutOwingOutput(answeredRun) &&
-      !(yield* stopReachedRun(command, command.threadId, answeredRun.id)) &&
-      !(yield* cutRunResultIsCovered(command, answeredRun).pipe(mapDispatchError(command)));
+      !(yield* stopReachedRun(command, command.threadId, answeredRun.id))
+        ? yield* cutRunResult(command, answeredRun).pipe(mapDispatchError(command))
+        : COVERED;
+    const answersCutRun = answeredRun !== undefined && !cutResult.covered;
     const continuedRunId =
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId ??
@@ -9970,7 +9984,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const output = outputSchema === undefined ? {} : { outputSchema };
+    const outputOwedByRunId = answersCutRun ? cutResult.owedBy?.id : undefined;
+    const output =
+      outputSchema === undefined
+        ? {}
+        : { outputSchema, ...(outputOwedByRunId === undefined ? {} : { outputOwedByRunId }) };
     if (
       (freshContext || command.outputSchema !== undefined || answersCutRun) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -15563,10 +15581,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const projection = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs"], {
-        runIds:
-          command.owedRunId === undefined ? [command.runId] : [command.runId, command.owedRunId],
-      })
+      .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
       .pipe(mapDispatchError(command));
     if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
@@ -15578,7 +15593,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `Thread ${command.threadId} is archived.`,
       });
     }
-    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    const run = projection.runs[0];
     if (run?.outputSchema === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -15604,19 +15619,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} was stopped and takes no result.`,
       });
     }
-    // The ended turn that still owed this result takes it too, so a wait on that turn returns it.
-    const owed = projection.runs.find(
-      (candidate) =>
-        candidate.id === command.owedRunId &&
-        candidate.id !== run.id &&
-        candidate.status === "completed" &&
-        candidate.outputSchema !== undefined &&
-        candidate.output === undefined,
-    );
-    const takers =
-      owed === undefined || (yield* stopReachedRun(command, command.threadId, owed.id))
-        ? [run]
-        : [run, owed];
+    // The ended runs that owed this result before `run` take it too, so a wait on one returns it.
+    const takers = [run];
+    for (let owedById = run.outputOwedByRunId; owedById !== undefined;) {
+      const owedBy = takers.some((taker) => taker.id === owedById)
+        ? undefined
+        : yield* projectionStore.getRun(command.threadId, owedById).pipe(mapDispatchError(command));
+      if (
+        owedBy === undefined ||
+        !endedOwingOutput(owedBy) ||
+        (yield* stopReachedRun(command, command.threadId, owedBy.id))
+      ) {
+        break;
+      }
+      takers.push(owedBy);
+      owedById = owedBy.outputOwedByRunId;
+    }
     const now = yield* DateTime.now;
     for (const taker of takers) {
       yield* emit(

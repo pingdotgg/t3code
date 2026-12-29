@@ -1027,6 +1027,8 @@ export const OrchestrationV2Run = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   /** The JSON Schema of the result this run was asked to return as data. */
   outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+  /** The ended run that owed this run's result before it, and takes the result when it is given. */
+  outputOwedByRunId: Schema.optional(RunId),
   /**
    * Its own field, written by its own event: lifecycle writers hold a copy of the run from when
    * the turn started, and their updates must not put an unanswered run back.
@@ -4288,8 +4290,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
-    // An earlier turn that ended still owing the same result.
-    owedRunId: Schema.optional(RunId),
     value: Schema.Json,
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.

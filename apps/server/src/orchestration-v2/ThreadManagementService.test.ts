@@ -1035,8 +1035,12 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect.each([{ continuation: "ended without the result" }, { continuation: "none" }] as const)(
-  "a result is asked for once across the cuts of a restart chain ($continuation)",
+it.effect.each([
+  { continuation: "ended without the result", submits: "the answer's turn" },
+  { continuation: "ended without the result", submits: "a later wake" },
+  { continuation: "none", submits: "the answer's turn" },
+] as const)(
+  "a result from $submits is asked for once across a restart chain (continuation: $continuation)",
   (input) =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -1056,6 +1060,10 @@ it.effect.each([{ continuation: "ended without the result" }, { continuation: "n
         ordinal: 3,
         outputSchema,
         restartContinuationOfRunId: second.id,
+      });
+      const unrelated = makeRun(thread.id, RunId.make("unrelated"), now, {
+        ordinal: 4,
+        outputSchema,
       });
       const question = (run: typeof first, id: string) => {
         const requestId = RuntimeRequestId.make(`request:${id}`);
@@ -1124,6 +1132,8 @@ it.effect.each([{ continuation: "ended without the result" }, { continuation: "n
           runEvent("first", "run.created", first),
           runEvent("second", "run.created", second),
           ...(input.continuation === "none" ? [] : [runEvent("ended", "run.created", ended)]),
+          // Another request on the thread that ended without its result: not this chain's.
+          runEvent("unrelated", "run.created", unrelated),
           ...question(first, "color"),
           ...question(second, "size"),
         ],
@@ -1144,36 +1154,50 @@ it.effect.each([{ continuation: "ended without the result" }, { continuation: "n
         requestId: RuntimeRequestId.make("request:color"),
         answers: { color: "Teal" },
       });
-      const { runId } = yield* threads.submitRunOutput({
+      const readAnswer = orchestrator
+        .getThreadProjection(thread.id)
+        .pipe(
+          Effect.map(({ runs }) =>
+            runs.find((run) => run.userMessageId === "async-answer:request:color")!,
+          ),
+        );
+      const asked = yield* readAnswer;
+      const answerDone = runEvent("answer-done", "run.updated", {
+        ...asked,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      });
+      const submit = threads.submitRunOutput({
         threadId: thread.id,
         commandId: CommandId.make("submit"),
         json: '{"color":"Teal"}',
       });
-      const answer = (yield* orchestrator.getThreadProjection(thread.id)).runs.find(
-        (run) => run.userMessageId === "async-answer:request:color",
-      )!;
-      expect(answer).toMatchObject({
-        id: runId,
-        outputSchema,
-        output: { value: { color: "Teal" } },
-      });
-      // An ended continuation owed the result too, so it takes it and the wait finds it there.
+      if (input.submits === "a later wake") {
+        // The answer's turn ended without the result, and a later turn hands it in.
+        const wake = makeRun(thread.id, RunId.make("wake"), now, {
+          status: "running",
+          ordinal: asked.ordinal + 1,
+        });
+        yield* sink.write({ events: [answerDone, runEvent("wake", "run.created", wake)] });
+        expect(yield* submit).toEqual({ runId: asked.id });
+        yield* sink.write({
+          events: [runEvent("wake-done", "run.updated", { ...wake, status: "completed" })],
+        });
+      } else {
+        expect(yield* submit).toEqual({ runId: asked.id });
+        yield* sink.write({ events: [answerDone] });
+      }
+      const answer = yield* readAnswer;
+      expect(answer).toMatchObject({ outputSchema, output: { value: { color: "Teal" } } });
+      // An ended continuation owed the result before the answer, so it takes it too and the wait
+      // finds it there.
       const teal = {
         run: {
           id: input.continuation === "none" ? answer.id : ended.id,
           output: { value: { color: "Teal" } },
         },
       };
-      yield* sink.write({
-        events: [
-          runEvent("answer-done", "run.updated", {
-            ...answer,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          }),
-        ],
-      });
       expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, ...teal });
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
@@ -1185,6 +1209,7 @@ it.effect.each([{ continuation: "ended without the result" }, { continuation: "n
       const { runs } = yield* orchestrator.getThreadProjection(thread.id);
       expect(runs.at(-1)).toMatchObject({ userMessageId: "async-answer:request:size" });
       expect(runs.at(-1)?.outputSchema).toBeUndefined();
+      expect(runs.find((run) => run.id === unrelated.id)?.output).toBeUndefined();
       expect(yield* wait).toMatchObject({ timedOut: false, ...teal });
     }).pipe(Effect.provide(makeLayer())),
 );
