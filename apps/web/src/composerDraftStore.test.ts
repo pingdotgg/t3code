@@ -871,6 +871,108 @@ describe("composerDraftStore context persistence", () => {
       expect(sharedStorage.getItem(pictureKey)).toBeNull();
     });
 
+    const file = (id: string) => ({
+      type: "file" as const,
+      id,
+      name: `${id}.pdf`,
+      mimeType: "application/pdf",
+      sizeBytes: 1,
+      file: null,
+    });
+    const attach = (tab: DraftActions, id: string) =>
+      tab.addFiles(threadRef, [file(id)], { appendReference: true });
+    const typeMore = (tab: DraftStore, text: string) => {
+      const prompt = tab.getState().draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt ?? "";
+      tab.getState().setPrompt(threadRef, `${prompt}${text}`);
+    };
+    const reloadedDraft = async () => (await openStore()).getState().getComposerDraft(threadRef);
+
+    it("keeps a file the other tab attached when this tab edits the prompt", async () => {
+      const { uploader, editorStore } = await openTabs((tab) => {
+        tab.setPrompt(threadRef, "draft");
+        attach(tab, "first");
+      });
+      attach(uploader, "second");
+      await vi.advanceTimersByTimeAsync(300);
+      typeMore(editorStore, " edited");
+      await vi.advanceTimersByTimeAsync(300);
+      const reloaded = await reloadedDraft();
+      expect(reloaded?.files.map(({ id }) => id)).toEqual(["first", "second"]);
+      expect(reloaded?.prompt).toContain("edited");
+      expect(reloaded?.prompt).toContain("second.pdf");
+    });
+
+    it.each([
+      ["beside text", "draft"],
+      ["from a draft with nothing else", ""],
+    ])(
+      "does not bring back a file the other tab removed %s when this tab edits the prompt",
+      async (_name, text) => {
+        const { uploader, editorStore } = await openTabs((tab) => {
+          tab.setPrompt(threadRef, text);
+          attach(tab, "first");
+        });
+        uploader.removeFile(threadRef, "first");
+        await vi.advanceTimersByTimeAsync(300);
+        typeMore(editorStore, " typed");
+        await vi.advanceTimersByTimeAsync(300);
+        const reloaded = await reloadedDraft();
+        expect(reloaded?.files).toEqual([]);
+        expect(reloaded?.prompt).toContain("typed");
+        expect(reloaded?.prompt).not.toContain("first.pdf");
+      },
+    );
+
+    it("does not bring back a removed file when the removing tab types before the other tab", async () => {
+      const { uploader, editorStore } = await openTabs((tab) => attach(tab, "first"));
+      uploader.removeFile(threadRef, "first");
+      await vi.advanceTimersByTimeAsync(300);
+      uploader.setPrompt(threadRef, "typed here");
+      await vi.advanceTimersByTimeAsync(300);
+      typeMore(editorStore, " typed there");
+      await vi.advanceTimersByTimeAsync(300);
+      expect((await reloadedDraft())?.files).toEqual([]);
+    });
+
+    it("keeps a file whose removal was undone when the other tab edits the prompt", async () => {
+      const { uploader, editorStore } = await openTabs((tab) => {
+        tab.setPrompt(threadRef, "draft");
+        attach(tab, "first");
+      });
+      uploader.removeFile(threadRef, "first");
+      await vi.advanceTimersByTimeAsync(300);
+      attach(uploader, "first");
+      await vi.advanceTimersByTimeAsync(300);
+      typeMore(editorStore, " edited");
+      await vi.advanceTimersByTimeAsync(300);
+      expect((await reloadedDraft())?.files.map(({ id }) => id)).toEqual(["first"]);
+    });
+
+    it("keeps this tab's file when the other tab typed its own message over saved settings", async () => {
+      const { uploader, editorStore } = await openTabs(seedSettings);
+      uploader.setPrompt(threadRef, "first message");
+      attach(uploader, "first");
+      await vi.advanceTimersByTimeAsync(300);
+      editorStore.getState().setPrompt(threadRef, "second message");
+      await vi.advanceTimersByTimeAsync(300);
+      uploader.setPrompt(threadRef, "first message, continued");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toMatchObject({
+        prompt: "first message, continued",
+        files: [{ id: "first" }],
+      });
+    });
+
+    it("does not give the other tab's file to a follow-up typed right after a send", async () => {
+      const { uploader, editor } = await openTabs(seedText);
+      attach(uploader, "first");
+      await vi.advanceTimersByTimeAsync(300);
+      editor.clearComposerContent(threadRef);
+      editor.setPrompt(threadRef, "follow-up");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toEqual({ prompt: "follow-up", attachments: [] });
+    });
+
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {
       const editor = await openEditorBeforeUpload(seedSettings);
       editor.setPrompt(threadRef, "sent message");
