@@ -1699,6 +1699,50 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #68776 a direct child announced while its parent is idle has no turn to project it
+  it.effect("shows a v2 subagent announced after the parent turn ended", () =>
+    Effect.gen(function* () {
+      const listed = (...ids: ReadonlyArray<string>) => ({
+        background: ids.map((sessionId) => ({ type: "subagent", sessionId })),
+      });
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/local-acp" },
+        runtime: {
+          onPrompt: emitPrompt(
+            ...claudeAccept(1),
+            u.child("build", "running", { title: "Build" }),
+            ["build", u.msg("delegate-build", ROOT, "build")],
+            u.chunk("Build is running.", "reply-1"),
+            u.idle("end_turn", listed("build")),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
+      yield* emit(
+        reg.controller(),
+        u.child("late", "running", { title: "Late" }),
+        ["late", u.msg("delegate-late", ROOT, "late")],
+        u.idle("end_turn", listed("build", "late")),
+        ["late", u.read("read-late")],
+        ["late", u.tool("read-late", { status: "completed" })],
+      );
+      yield* reg.awaitMarker("after late child");
+      // Either way of showing it is fine: directly, or through a continuation run.
+      if (reg.offers.length > 0) {
+        yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* reg.thread.startTurn("test prompt", reg.continuation);
+        yield* reg.awaitMarker("after continuation");
+      }
+      const late = reg.harness.subagents().find((subagent) => subagent.title === "Late");
+      assert.isDefined(late);
+      assert.isTrue(
+        reg.harness
+          .turnItems()
+          .some((i) => i.type === "dynamic_tool" && i.threadId === late?.childThreadId),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #54448 ACP v2 lists background work in the state_update `background` snapshot
   it.effect("keeps a terminal the agent lists as background work pending after idle", () =>
     Effect.gen(function* () {
