@@ -10437,7 +10437,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(worktreePath, `app/node_modules/${name}/index.js`, name);
       });
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       "removes a worktree containing a Btrfs subvolume snapshot",
       () =>
         Effect.gen(function* () {
@@ -10459,7 +10459,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux" || process.getuid?.() === 0)(
       "keeps a worktree whole when a Btrfs snapshot hits a mount, protected file, ENOSPC, or wrong fs",
       () =>
         Effect.gen(function* () {
@@ -10551,7 +10551,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       "never follows a snapshot directory swapped for a symlink pointing outside the worktree",
       () =>
         Effect.gen(function* () {
@@ -10588,7 +10588,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       "stops without rollback or further deletion when a bind mount appears inside a snapshot mid-delete",
       () =>
         Effect.gen(function* () {
@@ -10643,7 +10643,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       "leaves an older Btrfs snapshot aside when a newer folder took its place before rollback",
       () =>
         Effect.gen(function* () {
@@ -10685,7 +10685,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "rejects a Btrfs snapshot root whose parent was swapped to a symlink outside the worktree",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const outside = yield* makeTmpDir("outside-parent-");
+          const secret = pathService.join(outside, "node_modules", "pkg", "secret.txt");
+          yield* writeTextFile(outside, "node_modules/pkg/secret.txt", "keep me");
+          const worktreePath = pathService.join(root, "my tree");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* seedSnapshotWorktree(worktreePath);
+          const fs = process.getBuiltinModule("node:fs");
+          const { openSync, renameSync, symlinkSync } = fs;
+          let swapped = false;
+          const restore = mockBtrfsSnapshot(fs, pathService, {
+            open: (target, flags) => {
+              if (!swapped && target.endsWith(pathService.join("app", "node_modules"))) {
+                swapped = true;
+                const parentDir = pathService.dirname(target);
+                renameSync(parentDir, `${parentDir}.real`);
+                symlinkSync(outside, parentDir);
+              }
+              return openSync(target, flags);
+            },
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(restore));
+
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /changed before deletion/,
+          );
+          assert.equal(fs.readFileSync(secret, "utf8"), "keep me");
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       "never restores a partially deleted Btrfs snapshot after the first file is unlinked",
       () =>
         Effect.gen(function* () {
@@ -10701,12 +10737,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               assert.isFalse(fs.existsSync(mark));
               if (++count === 2) throw new Error("EIO: i/o error");
             },
+            rm: (target) => {
+              if (target !== mark) assert.fail(`fell through to deleteTree: ${target}`);
+            },
           });
           yield* Effect.addFinalizer(() => Effect.sync(restore));
 
-          removeWorktreeContents(worktreePath, mark, process.pid);
-
-          assert.deepEqual(fs.readdirSync(root), []);
+          assert.throws(
+            () => removeWorktreeContents(worktreePath, mark, process.pid),
+            /EIO: i\/o error.*The rest was not deleted/,
+          );
+          assert.isFalse(fs.existsSync(worktreePath));
+          assert.isFalse(fs.existsSync(mark));
+          const [aside] = fs.readdirSync(root);
+          assert.match(aside!, /^my tree\.removing-/);
         }),
     );
 

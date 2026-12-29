@@ -60,6 +60,7 @@ function openDirNoFollow(
   openPath: string,
   logicalPath: string,
   parentDev: number | undefined,
+  expectedIdentity?: { readonly dev: number; readonly ino: number },
 ) {
   const flags =
     fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
@@ -67,6 +68,11 @@ function openDirNoFollow(
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isDirectory()) throw new Error(`'${logicalPath}' is not a directory`);
+    if (
+      expectedIdentity !== undefined &&
+      (stat.dev !== expectedIdentity.dev || stat.ino !== expectedIdentity.ino)
+    )
+      throw new Error(`'${logicalPath}' changed before deletion`);
     if (
       parentDev !== undefined &&
       stat.dev !== parentDev &&
@@ -133,15 +139,26 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
-  // Where each Btrfs subvolume snapshot that moved as one is now.
-  const movedWhole = new Set<string>();
+  // Where each Btrfs subvolume snapshot that moved as one is now, with its `(dev, ino)` identity.
+  const movedWhole = new Map<string, { readonly dev: number; readonly ino: number }>();
   let movingBack = false;
   let leftAside = 0;
   let snapshotDeleteBegun = false;
   let snapshotStuck = false;
-  const assertSnapshotDeletable = (openPath: string, logicalPath: string, parentDev?: number) => {
+  const assertSnapshotDeletable = (
+    openPath: string,
+    logicalPath: string,
+    parentDev?: number,
+    expectedIdentity?: { readonly dev: number; readonly ino: number },
+  ) => {
     refuseMountPoints(fs, logicalPath);
-    const { fd, dir, stat } = openDirNoFollow(fs, openPath, logicalPath, parentDev);
+    const { fd, dir, stat } = openDirNoFollow(
+      fs,
+      openPath,
+      logicalPath,
+      parentDev,
+      expectedIdentity,
+    );
     try {
       fs.fchmodSync(fd, stat.mode);
       fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
@@ -160,10 +177,17 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     logicalPath: string,
     parentDev: number | undefined,
     removeSelf: () => void,
+    expectedIdentity?: { readonly dev: number; readonly ino: number },
     retries = SNAPSHOT_DELETE_RETRIES,
   ): void => {
     refuseMountPoints(fs, logicalPath);
-    const { fd, dir, stat } = openDirNoFollow(fs, openPath, logicalPath, parentDev);
+    const { fd, dir, stat } = openDirNoFollow(
+      fs,
+      openPath,
+      logicalPath,
+      parentDev,
+      expectedIdentity,
+    );
     try {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const childOpen = NodePath.join(dir, entry.name);
@@ -186,7 +210,14 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     } catch (cause) {
       // A process that still had a file open here may have added one.
       if (retries === 0 || (cause as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw cause;
-      removeSnapshotFolder(openPath, logicalPath, parentDev, removeSelf, retries - 1);
+      removeSnapshotFolder(
+        openPath,
+        logicalPath,
+        parentDev,
+        removeSelf,
+        expectedIdentity,
+        retries - 1,
+      );
     }
   };
   const moveTree = (from: string, to: string, { mode, dev } = fs.lstatSync(from)) => {
@@ -202,14 +233,15 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       const target = NodePath.join(to, entry.name);
       const existing = movingBack ? fs.lstatSync(target, { throwIfNoEntry: false }) : undefined;
       const folder = entry.isDirectory() ? fs.lstatSync(source) : undefined;
+      const tracked = movedWhole.get(source);
       // Only a real directory is entered: a link in its place can lead outside the worktree.
       // A snapshot that moved whole cannot be merged into a newer folder of the same name.
-      if (existing && (movedWhole.has(source) || !(entry.isDirectory() && existing.isDirectory())))
+      if (existing && (tracked !== undefined || !(entry.isDirectory() && existing.isDirectory())))
         leftAside++;
-      else if (movedWhole.has(source) || (folder && isBtrfsSnapshot(fs, source, folder, dev))) {
-        if (!movedWhole.has(source)) refuseMountPoints(fs, source);
+      else if (tracked !== undefined || (folder && isBtrfsSnapshot(fs, source, folder, dev))) {
+        if (tracked === undefined) refuseMountPoints(fs, source);
         fs.renameSync(source, target);
-        movedWhole.add(target);
+        movedWhole.set(target, tracked ?? { dev: folder!.dev, ino: folder!.ino });
       } else if (folder?.isDirectory()) moveTree(source, target, folder);
       else {
         fs.renameSync(source, target);
@@ -260,31 +292,43 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     }
     // Delete moved snapshots first, while everything else can still roll back whole.
     if (movedWhole.size > 0) {
-      const snapshotFolders = [...movedWhole];
-      for (const folder of snapshotFolders) assertSnapshotDeletable(folder, folder);
+      const snapshotFolders = [...movedWhole.entries()];
+      for (const [folder, identity] of snapshotFolders)
+        assertSnapshotDeletable(folder, folder, undefined, identity);
       // A partly deleted snapshot must not come back, so stop undo from here on.
       fs.rmSync(mark, { force: true });
       unmarked = true;
       try {
-        for (const folder of snapshotFolders) {
-          removeSnapshotFolder(folder, folder, undefined, () => {
-            fs.rmdirSync(folder);
-            snapshotDeleteBegun = true;
-          });
+        for (const [folder, identity] of snapshotFolders) {
+          removeSnapshotFolder(
+            folder,
+            folder,
+            undefined,
+            () => {
+              fs.rmdirSync(folder);
+              snapshotDeleteBegun = true;
+            },
+            identity,
+          );
         }
       } catch (cause) {
         if (!snapshotDeleteBegun) throw cause;
-        for (const folder of snapshotFolders) {
+        snapshotStuck = true;
+        for (const [folder] of snapshotFolders) {
           try {
             if (fs.existsSync(folder)) refuseMountPoints(fs, folder);
           } catch (mounted) {
-            snapshotStuck = true;
             throw new Error(
               `${(mounted as Error).message}. The rest was not deleted and is beside it, in '${folder}'`,
               { cause: mounted },
             );
           }
         }
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        throw new Error(
+          `${detail}. The rest was not deleted and is beside it, in '${asides[0]!}'`,
+          { cause },
+        );
       }
     }
   } catch (cause) {
