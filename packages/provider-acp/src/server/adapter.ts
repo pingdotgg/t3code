@@ -4173,7 +4173,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
         });
-        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
+        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (
+          openTurnSessionId?: string,
+        ) {
           pendingWirePrompts.clear();
           yield* endReleasedTools("failed");
           agentRequests.clear();
@@ -4221,7 +4223,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A settled turn's snapshot is still cached as active; only an open turn still runs.
           const active = yield* Ref.get(activeTurn);
           yield* clearStoppedBackgroundThreads(
-            active === null || active.finalized ? undefined : active.nativeThreadId,
+            openTurnSessionId ??
+              (active === null || active.finalized ? undefined : active.nativeThreadId),
           );
         });
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
@@ -11212,8 +11215,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
+          const threadDisposition = options?.threadDisposition ?? "reusable";
           const keepsHeldWork =
-            options?.keepsBackgroundWork === true && hasDeferredBackgroundWork(context);
+            threadDisposition !== "broken" &&
+            options?.keepsBackgroundWork === true &&
+            hasDeferredBackgroundWork(context);
           if (keepsHeldWork) {
             yield* keepAwaitingTools(
               context,
@@ -11224,7 +11230,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const settledStatus = context.interrupted ? "interrupted" : status;
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
-          const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
           yield* cancelUnsettledReplyVerification(context);
@@ -11232,6 +11237,44 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.inactivityWatchdog = undefined;
           if (watchdog !== undefined) {
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
+          }
+          if (threadDisposition === "broken") {
+            // A broken history cannot accept late reports or answers, so end open work as if the
+            // agent had exited and quarantine late traffic; otherwise replacement is blocked.
+            yield* Ref.set(stoppedRunQuarantine, true);
+            yield* requireRuntimeRestart;
+            if (followsAgentWorkState) {
+              const interrupted = settledStatus === "interrupted" || settledStatus === "cancelled";
+              agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
+              rootForegroundWork = undefined;
+              for (const child of nativeChildren.values()) {
+                if (child.status !== "running") continue;
+                child.status = interrupted ? "cancelled" : "failed";
+                child.result = null;
+              }
+              for (const child of nativeChildren.values()) {
+                if (
+                  child.subagent === undefined ||
+                  acpSubagentStatusIsTerminal(child.subagent.task.status)
+                )
+                  continue;
+                child.result = null;
+                yield* publishNativeChildStatus(child, interrupted ? "interrupted" : "failed");
+              }
+              nativeChildren.clear();
+            }
+            yield* clearTerminatedBackgroundWork(context.nativeThreadId);
+            if (settledStatus === "failed") {
+              for (const tool of context.tools.values()) {
+                if (
+                  toolStatus(tool.status) === "waiting" &&
+                  extractSubagentUpdate(tool) === undefined
+                ) {
+                  yield* emitTool(context, tool, "failed");
+                }
+              }
+              yield* terminalizeOpenSubagents(context, "failed");
+            }
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
           const readTranscript = flavor.makeSubagentTranscriptBatch?.();
@@ -11441,6 +11484,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
+            threadDisposition !== "broken" &&
             (options?.childTurnsContinue === true ||
               (followsAgentWorkState &&
                 rootSessionId !== null &&
