@@ -22,7 +22,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentsWithScope } from "../../state/server.ts";
 import { issueTrackerEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -124,6 +124,7 @@ export function IssueTrackerOverview(props: {
   const { rows, checking, failures } = useTrackerRows(props.environments);
   const showFailures = useShowFailures();
   const theme = useTheme();
+  const writable = useEnvironmentsWithScope(props.environments, AuthSettingsWriteScope);
   const row = rows.find((entry) => entry.tracker === props.tracker);
   if (row === undefined) {
     return (
@@ -140,9 +141,7 @@ export function IssueTrackerOverview(props: {
       </GroupedSection>
     );
   }
-  const connect = issueTrackerConnectTargets(row, (id) =>
-    readEnvironmentScope(id, AuthSettingsWriteScope),
-  );
+  const connect = issueTrackerConnectTargets(row, (id) => writable.has(id));
   const open = ({ environment, connection }: IssueTrackerCell) => {
     const { environmentId } = environment;
     if (connection !== undefined) {

@@ -8373,7 +8373,7 @@
   "9f86255871a73930": "Proposer pour les projets",
   "7d3851dabe9e608f": "À l'ajout ou la publication",
   "1ff3df2e46b0cb8b": ["Déconnecter ", ["tracker"], " ?"],
-  "d5a3ecee09c702a3": ["L’identifiant et ses projets associés seront supprimés de ", ["environment"], "."],
+  "d5a3ecee09c702a3": ["L’identifiant et ses liens avec les projets seront supprimés de ", ["environment"], "."],
   "0b0f57c90ecf9e63": "Identifiant refusé",
   "a61bfb1d0cb752e3": ["Connecté en tant que ", ["account"]],
   "8a5d555e3af13dd3": ["Mixte · connecté sur ", ["environment"]],

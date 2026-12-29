@@ -187,7 +187,7 @@ export const sourceControlOfferTargets = (
 ): ReadonlyArray<SwitchTarget<SourceControlEnvironment>> =>
   environments.map((environment) => {
     const { settings, managedPolicy } = environment.serverConfig;
-    const reason = isManagedSettingPath(managedPolicy, "offeredSourceControlProviders")
+    const reason = isManagedSettingPath(managedPolicy, `offeredSourceControlProviders.${kind}`)
       ? msg`Managed by ${{ organization: managedPolicy?.organization }}.`
       : canWrite(environment.environmentId)
         ? null

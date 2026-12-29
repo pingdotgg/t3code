@@ -20,7 +20,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentsWithScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -135,14 +135,13 @@ function OfferSwitch(props: {
 }) {
   const m = useMessages();
   const { kind, environments } = props;
+  const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
   return (
     <ScopedSettingSwitch
       icon="folder.badge.plus"
       title={m(msg("Offer for projects"))}
       description={m(msg("When you add or publish one"))}
-      targets={sourceControlOfferTargets(kind, environments, (id) =>
-        readEnvironmentScope(id, AuthSettingsWriteScope),
-      )}
+      targets={sourceControlOfferTargets(kind, environments, (id) => writable.has(id))}
       write={({ environmentId }, on) =>
         runAtomCommand(
           appAtomRegistry,
