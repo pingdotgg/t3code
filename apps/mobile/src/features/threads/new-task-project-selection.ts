@@ -188,6 +188,8 @@ export function resolveDraftProjectSelection(
     readonly lastProject?: ProjectRef | undefined;
     /** The project the draft displays, which may be a fallback nobody chose. */
     readonly shownProject?: EnvironmentProject | null | undefined;
+    /** Whether a draft in this project can take everything that was shared. */
+    readonly acceptsShare: (project: EnvironmentProject) => boolean;
   },
 ): DraftProjectSelectionResolution {
   const hasExplicitProjectSelection =
@@ -198,7 +200,6 @@ export function resolveDraftProjectSelection(
   if (hasExplicitProjectSelection) {
     return { kind: "preserve" };
   }
-  // A share draft holds content the user sent here, so cancelling the picker must not drop it.
   if (draft.pickerClosed && selectedProjectKey === null && draft.incomingShareId === undefined) {
     return { kind: "dismiss" };
   }
@@ -227,6 +228,10 @@ export function resolveDraftProjectSelection(
     projectScopes.length > 1 && draft.shownProject && isPickableProjectMember(draft.shownProject)
       ? draft.shownProject
       : firstScope.representative;
+  // Importing uses up the inbox copy, so a project nobody chose must not drop part of it.
+  if (draft.pickerClosed && !draft.acceptsShare(shown)) {
+    return { kind: "dismiss" };
+  }
   return { kind: "select", project: shown };
 }
 

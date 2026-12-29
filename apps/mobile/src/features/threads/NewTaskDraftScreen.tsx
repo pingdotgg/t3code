@@ -70,6 +70,7 @@ import {
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { shownConnectionPhaseAtom } from "../../state/threads";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { serverEnvironment } from "../../state/server";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -102,6 +103,7 @@ import {
   noHandedShareIdAtom,
   useIncomingShare,
 } from "../sharing/IncomingShareProvider";
+import { serverAcceptsWholeShare } from "../sharing/incoming-share-model";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -430,9 +432,10 @@ export function NewTaskDraftScreen(props: {
   );
   // A failed import waits in a modal alert, and a cancel finishes its undo even
   // after the route leaves, so neither holds the route: the cancel can leave as
-  // soon as it is done.
+  // soon as it is done. Without a draft nothing is importing yet.
   const isIncomingShareHoldingRoute =
     isIncomingShareTransferPending &&
+    flow.draftKey !== null &&
     shareImportPhase !== "failed" &&
     shareImportPhase !== "cancelling";
   const contextImports = useAtomValue(composerContextImportsAtom);
@@ -561,6 +564,14 @@ export function NewTaskDraftScreen(props: {
         useLastProject: saved?.useLastProjectForNewThreads,
         lastProject: saved?.lastThreadProject,
         shownProject: selectedProject,
+        acceptsShare: (project) =>
+          incomingShare === null ||
+          serverAcceptsWholeShare({
+            attachments: incomingShare.attachments,
+            serverConfig: appAtomRegistry.get(
+              serverEnvironment.configValueAtom(readNewThreadProject(project).environmentId),
+            ),
+          }),
       },
     );
     if (selection.kind === "preserve") {
@@ -585,6 +596,7 @@ export function NewTaskDraftScreen(props: {
   }, [
     goBack,
     hasExplicitProject,
+    incomingShare,
     isFocused,
     projectScopes,
     projects,

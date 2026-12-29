@@ -1,16 +1,50 @@
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import { IncomingShareInbox } from "../sharing/incoming-share-inbox";
-import type { IncomingShareDraft } from "../sharing/incoming-share-model";
+import {
+  selectIncomingShareAttachmentsForServer,
+  serverAcceptsWholeShare,
+  type IncomingShareDraft,
+} from "../sharing/incoming-share-model";
 import { undoComposerDraftMergeState, type ComposerDraft } from "../../state/use-composer-drafts";
+import type { HomeProjectScope } from "../home/homeThreadList";
+import { resolveDraftProjectSelection } from "./new-task-project-selection";
 import {
   makeIncomingShareImports,
   type ShareImportDeps,
   type ShareImportPhase,
   type ShareImportTarget,
 } from "./incomingShareImport";
+
+function openProject(environmentId: string): EnvironmentProject {
+  return {
+    environmentId: EnvironmentId.make(environmentId),
+    id: ProjectId.make("project"),
+    title: environmentId,
+    workspaceRoot: `/work/${environmentId}`,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+function scopeOf(project: EnvironmentProject): HomeProjectScope {
+  return {
+    key: project.environmentId,
+    title: project.title,
+    representative: project,
+    projects: [project],
+    projectRefs: [{ environmentId: project.environmentId, projectId: project.id }],
+    pinned: false,
+    archived: false,
+  };
+}
 
 const destination = { environmentId: "env-1", projectId: "project-1" };
 
@@ -222,6 +256,47 @@ describe("incoming share imports", () => {
 
     expect(watched.phase()).toBe("cancelled");
     expect(stored).toEqual([share()]);
+  });
+
+  it("keeps a file the shown server rejects until a server that takes it is chosen", async () => {
+    const file = { ...fileAttachment("report"), sizeBytes: 6 * 1024 * 1024 };
+    const { deps, drafts, inbox, imports, watch } = setup({
+      selectAttachments: (incoming, environmentId) =>
+        selectIncomingShareAttachmentsForServer({
+          attachments: incoming.attachments,
+          serverConfig: serverWithLimit(environmentId),
+        }),
+    });
+    const serverWithLimit = (environmentId: string) => ({
+      environment: {
+        capabilities: {
+          fileAttachments: { maxUploadBytes: (environmentId === "small" ? 5 : 10) * 1024 * 1024 },
+        },
+      },
+    });
+    inbox.set("share-1", share([file]));
+    const [small, large] = [openProject("small"), openProject("large")];
+    const cancelPicker = (shownProject: EnvironmentProject) =>
+      resolveDraftProjectSelection(null, [small, large], [scopeOf(small), scopeOf(large)], {
+        incomingShareId: "share-1",
+        pickerClosed: true,
+        shownProject,
+        acceptsShare: ({ environmentId }) =>
+          serverAcceptsWholeShare({
+            attachments: [file],
+            serverConfig: serverWithLimit(environmentId),
+          }),
+      });
+
+    expect(cancelPicker(small)).toEqual({ kind: "dismiss" });
+    expect(cancelPicker(large)).toEqual({ kind: "select", project: large });
+
+    const target = importTarget({ destination: { environmentId: "large", projectId: "project" } });
+    const watched = watch(target);
+    await imports.settled(target);
+    expect(watched.phase()).toBe("done");
+    expect(drafts.get("draft-a")?.attachments).toEqual([file]);
+    expect(deps.releaseUnusedAttachments).toHaveBeenCalledWith([]);
   });
 
   it("stops before consuming once its route leaves the stack", async () => {

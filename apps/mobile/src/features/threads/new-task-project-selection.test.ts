@@ -144,7 +144,7 @@ describe("resolveEnvironmentProjectMatch", () => {
 
 describe("resolveDraftProjectSelection", () => {
   const projects = [makeProject("t3code"), makeProject("t3code-2")];
-  const draft = { incomingShareId: undefined, pickerClosed: false };
+  const draft = { incomingShareId: undefined, pickerClosed: false, acceptsShare: () => true };
 
   it("selects the only logical project for shared content", () => {
     expect(
@@ -171,7 +171,7 @@ describe("resolveDraftProjectSelection", () => {
         null,
         [archived, ...projects],
         projects.map((project) => makeScope([project])),
-        { incomingShareId: "share", pickerClosed: true, shownProject },
+        { ...draft, incomingShareId: "share", pickerClosed: true, shownProject },
       );
     expect(resolve(projects[1]!)).toEqual({ kind: "select", project: projects[1] });
     expect(resolve(archived)).toEqual({ kind: "select", project: projects[0] });
