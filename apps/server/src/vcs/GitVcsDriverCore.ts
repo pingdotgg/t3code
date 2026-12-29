@@ -180,6 +180,7 @@ const truncateReviewSubject = (subject: string) => {
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
+const CONTEXT_PATCH_ARGS = ["--no-ext-diff", "--no-textconv", ...PATCH_RENDER_PREFIX_ARGS];
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
 const REVIEW_DIFF_ARGS = [
   ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -5434,8 +5435,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "diff.relative=false",
               "diff",
               "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
+              ...CONTEXT_PATCH_ARGS,
               "--cached",
               "--patch",
               "--minimal",
@@ -6475,8 +6475,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "diff.relative=false",
             "diff",
             "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
+            ...CONTEXT_PATCH_ARGS,
             "--patch",
             "--minimal",
             "--end-of-options",

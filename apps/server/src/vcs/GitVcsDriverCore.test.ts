@@ -6834,6 +6834,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "diff.mnemonicPrefix", "true"]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const header = "%PDF-1.4\n" + "1 0 obj << /Type /Catalog >> endobj\n".repeat(250);
         const body = new Uint8Array(4000).map((_, index) => (index % 40 === 39 ? 10 : index % 7));
