@@ -199,7 +199,6 @@ export function useBrowserViewportResize(options: {
     dragVersionRef.current += 1;
     const { pointerId, pointerType } = event;
     const target = event.currentTarget;
-    const ownerWindow = target.ownerDocument.defaultView ?? window;
     const startX = event.clientX;
     const startY = event.clientY;
     const startWidth = effectiveViewport.width;
@@ -246,9 +245,9 @@ export function useBrowserViewportResize(options: {
       setDragViewport({ sourceKey: sourceViewportKey, ackKeys, width, height, direction });
     };
     function cleanup() {
-      ownerWindow.removeEventListener("pointermove", move);
-      ownerWindow.removeEventListener("pointerup", finish);
-      ownerWindow.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
       dragCleanupRef.current = null;
       pointerDragRef.current = null;
       try {
@@ -278,9 +277,9 @@ export function useBrowserViewportResize(options: {
       clearDrag();
     }
     dragCleanupRef.current = cleanup;
-    ownerWindow.addEventListener("pointermove", move, { passive: false });
-    ownerWindow.addEventListener("pointerup", finish);
-    ownerWindow.addEventListener("pointercancel", cancel);
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
   };
 
   return {

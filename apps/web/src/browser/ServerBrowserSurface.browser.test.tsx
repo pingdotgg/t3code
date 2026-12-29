@@ -180,10 +180,12 @@ describe("ServerBrowserSurface frames", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("pauses frame streaming while document.hidden is true without detaching the viewer", async () => {
+  it("pauses frame streaming while the window is hidden without detaching the viewer", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => (hidden ? "hidden" : "visible"));
     const onNoFrames = vi.fn();
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
@@ -233,7 +235,9 @@ describe("ServerBrowserSurface frames", () => {
   it("releases held mouse buttons and keys before pausing when document becomes hidden", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => (hidden ? "hidden" : "visible"));
     const { screen, input, canvas } = await renderSurface("you");
     await using _screen = screen;
     canvas.width = 400;
@@ -546,7 +550,7 @@ describe("ServerBrowserSurface frame cap", () => {
 });
 
 describe("ServerBrowserSurface thread pop-out", () => {
-  it("tracks visibility, DPR cap, and Basic Auth focus in the owning pop-out window", async () => {
+  it("tracks visibility, DPR cap changes, and cross-realm IME input in the owning pop-out window", async () => {
     setup();
     const popout = window.open("about:blank", "", "popup,width=640,height=480");
     if (!popout) throw new Error("expected a pop-out window");
@@ -555,12 +559,27 @@ describe("ServerBrowserSurface thread pop-out", () => {
     host.style.cssText = "width: 400px; height: 300px; display: flex;";
     popout.document.body.appendChild(host);
 
-    let popoutHidden = false;
-    using _hidden = vi
-      .spyOn(popout.document, "hidden", "get")
-      .mockImplementation(() => popoutHidden);
-    using _dpr = vi.spyOn(popout, "devicePixelRatio", "get").mockReturnValue(3);
+    let popoutVisibility: DocumentVisibilityState = "visible";
+    using _visibility = vi
+      .spyOn(popout.document, "visibilityState", "get")
+      .mockImplementation(() => popoutVisibility);
+    let popoutDpr = 3;
+    using _dpr = vi.spyOn(popout, "devicePixelRatio", "get").mockImplementation(() => popoutDpr);
     using _mainDpr = vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(1);
+    const dprQueries: EventTarget[] = [];
+    const origMatchMedia = popout.matchMedia.bind(popout);
+    using _matchMedia = vi.spyOn(popout, "matchMedia").mockImplementation((query) => {
+      if (!query.startsWith("(resolution:")) return origMatchMedia(query);
+      const target = new EventTarget();
+      dprQueries.push(target);
+      return Object.assign(target, {
+        matches: true,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }) as unknown as MediaQueryList;
+    });
 
     await using _screen = await render(
       createPortal(
@@ -588,46 +607,71 @@ describe("ServerBrowserSurface thread pop-out", () => {
       paused: false,
     });
 
-    popoutHidden = true;
+    // Moving the pop-out to a 1x display without resizing updates the stream cap.
+    {
+      using _timers = fakeTimers({ shouldAdvanceTime: true });
+      popoutDpr = 1;
+      dprQueries.at(-1)?.dispatchEvent(new Event("change"));
+      await act(() => vi.advanceTimersByTime(500));
+    }
+    expect(mocks.setFrameCap).toHaveBeenLastCalledWith(
+      Math.round(rect.width),
+      Math.round(rect.height),
+    );
+
+    popoutVisibility = "hidden";
     await act(() => {
       popout.document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
 
-    popoutHidden = false;
+    popoutVisibility = "visible";
     await act(() => {
       popout.document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(mocks.setPaused).toHaveBeenLastCalledWith(false);
 
+    // Cross-realm InputEvents from the pop-out window preserve IME composition and inputType.
     const handlers = mocks.createClient.mock.calls[0]![1];
     await act(() =>
       handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
     );
+    mocks.sent.length = 0;
     const textarea = host.querySelector("textarea")!;
-    using _activeEl = vi.spyOn(popout.document, "activeElement", "get").mockReturnValue(textarea);
-    const focusedInputs: HTMLInputElement[] = [];
-    const origFocus = (popout as typeof window).HTMLInputElement.prototype.focus;
-    using _focusSpy = vi
-      .spyOn((popout as typeof window).HTMLInputElement.prototype, "focus")
-      .mockImplementation(function (this: HTMLInputElement, ...args) {
-        focusedInputs.push(this);
-        return origFocus.apply(this, args);
-      });
-    await act(() =>
-      handlers.onControl?.({
-        canOperate: true,
-        controller: "you",
-        generation: 2,
-        dialog: {
-          dialogId: "dialog-popout-auth",
-          authChallengeId: "auth-popout-1",
-          type: "auth",
-          message: "Sign in to preview",
-          defaultValue: "",
-        },
-      }),
-    );
-    expect(focusedInputs.map((input) => input.getAttribute("aria-label"))).toEqual(["Username"]);
+    const PopoutInputEvent = (popout as typeof window).InputEvent;
+    textarea.value = "\u200bに";
+    await act(() => {
+      textarea.dispatchEvent(
+        new PopoutInputEvent("input", {
+          bubbles: true,
+          isComposing: true,
+          inputType: "insertCompositionText",
+          data: "に",
+        }),
+      );
+    });
+    expect(mocks.sent).toEqual([]);
+    expect(textarea.value).toBe("\u200bに");
+
+    await act(() => {
+      textarea.dispatchEvent(
+        new PopoutInputEvent("input", {
+          bubbles: true,
+          isComposing: false,
+          inputType: "deleteContentBackward",
+        }),
+      );
+    });
+    expect(keys()).toEqual([
+      {
+        type: "key",
+        action: "down",
+        key: "Backspace",
+        code: "Backspace",
+        keyCode: 8,
+        modifiers: 0,
+      },
+      { type: "key", action: "up", key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 },
+    ]);
   });
 });

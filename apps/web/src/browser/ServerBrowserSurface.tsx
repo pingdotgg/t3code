@@ -43,6 +43,7 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
@@ -80,10 +81,6 @@ const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
-const subscribeDocumentVisibility = (doc: Document, onStoreChange: () => void) => {
-  doc.addEventListener("visibilitychange", onStoreChange);
-  return () => doc.removeEventListener("visibilitychange", onStoreChange);
-};
 const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
@@ -176,7 +173,7 @@ async function copyPageText(text: string) {
   }
 }
 
-function offerDownload(download: PreviewStreamDownload, m: M, ownerDocument: Document) {
+function offerDownload(download: PreviewStreamDownload, m: M) {
   const id = toastManager.add({
     type: "info",
     title: m(msg`Downloaded ${{ fileName: download.fileName }}`),
@@ -184,7 +181,7 @@ function offerDownload(download: PreviewStreamDownload, m: M, ownerDocument: Doc
       children: m(msg({ context: "verb, saves a downloaded file" })`Save`),
       onClick: () => {
         toastManager.close(id);
-        const anchor = ownerDocument.createElement("a");
+        const anchor = document.createElement("a");
         anchor.href = download.url;
         anchor.download = download.fileName;
         anchor.click();
@@ -272,8 +269,8 @@ export function ServerBrowserSurface(props: {
   const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const view = useOwnerWindow();
   const documentHidden = useSyncExternalStore(
-    (onStoreChange) => subscribeDocumentVisibility(view.document, onStoreChange),
-    () => view.document.hidden,
+    (onStoreChange) => subscribeWindowInView(onStoreChange, view),
+    () => !isWindowInView(view),
     getServerDocumentHidden,
   );
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
@@ -297,7 +294,7 @@ export function ServerBrowserSurface(props: {
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const downloadReady = useEffectEvent((download: PreviewStreamDownload) =>
-    offerDownload(download, resolve, view.document),
+    offerDownload(download, resolve),
   );
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const [framesStalled, setFramesStalled] = useState(false);
@@ -521,7 +518,7 @@ export function ServerBrowserSurface(props: {
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);
     };
-  }, [followSize, view]);
+  }, [followSize]);
 
   // The bar has no button until the stream reports control, so its height before that is not final.
   const measuresControlBar = onControlBarHeight !== undefined && control !== null;
@@ -562,7 +559,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: view.document.hidden,
+        paused: !isWindowInView(view),
       },
       {
         onFrame: (jpeg) => {
@@ -631,7 +628,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(view.document.hidden);
+            syncNoFrameTimer(!isWindowInView(view));
             return;
           }
           syncNoFrameTimer(true);
@@ -969,11 +966,10 @@ export function ServerBrowserSurface(props: {
   };
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
-    const native = event.nativeEvent;
-    if ("isComposing" in native && native.isComposing === true) return;
+    const native = event.nativeEvent as InputEvent;
+    if (native.isComposing) return;
     const textarea = event.currentTarget;
-    const inputType =
-      "inputType" in native && typeof native.inputType === "string" ? native.inputType : "";
+    const inputType = native.inputType;
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);

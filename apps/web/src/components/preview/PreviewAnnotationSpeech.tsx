@@ -16,7 +16,6 @@ import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useDictationShortcut, type DictationKeyHandlers } from "~/speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { useProject } from "~/state/entities";
@@ -50,19 +49,18 @@ export function PreviewAnnotationSpeech({
   const draft = useRef({ text: "", cursor: 0, selectionEnd: 0 });
   const keys = useRef<DictationKeyHandlers | null>(null);
   const guestFocused = useRef(false);
-  const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notices focus returning from the preview guest to this window
   useEffect(() => {
     const onFocus = () => {
       guestFocused.current = false;
     };
-    view.addEventListener("focus", onFocus);
-    view.addEventListener("focusin", onFocus);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("focusin", onFocus);
     return () => {
-      view.removeEventListener("focus", onFocus);
-      view.removeEventListener("focusin", onFocus);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focusin", onFocus);
     };
-  }, [view]);
+  }, []);
   const speech = useEnvironmentSpeechInput({
     environmentId: threadRef.environmentId,
     projectId,
