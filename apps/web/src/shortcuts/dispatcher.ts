@@ -75,7 +75,11 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+function scopeCommandHandler(
+  scope: CommandScope,
+  event: KeyboardEvent,
+  contextOverrides?: Partial<ShortcutMatchContext>,
+) {
   if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
@@ -83,7 +87,11 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
       matchCommand: (candidate) => commands[candidate] !== undefined,
-      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
+      readContext: () => ({
+        ...readFocusContext(event),
+        ...options.context?.(),
+        ...contextOverrides,
+      }),
     },
   );
   return command === null ? undefined : commands[command];
@@ -103,13 +111,16 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * Whether a bubble-phase command is bound to this keydown, for widgets that would otherwise
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
-export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+export function hasCommandForKeyDown(
+  event: KeyboardEvent,
+  context?: Partial<ShortcutMatchContext>,
+): boolean {
   const view = event.view ?? window;
   return globalScopes.some(
     (scope) =>
       (scope.options.view ?? window) === view &&
       (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event) !== undefined,
+      scopeCommandHandler(scope, event, context) !== undefined,
   );
 }
 

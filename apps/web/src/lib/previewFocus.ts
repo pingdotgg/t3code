@@ -1,3 +1,5 @@
+import { isTerminalFocused } from "./terminalFocus";
+
 export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
 export const COMPOSER_FILE_PREVIEW_DIALOG_ID = "composer-file-preview-dialog";
 
@@ -17,10 +19,11 @@ export function isPreviewFocused(doc: Document = document): boolean {
   if (activeElement.tagName.toLowerCase() === "webview") return true;
   // Page overlays of a sheet-hosted browser render outside the panel, above its webview.
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;
-  // A side chat shares the preview's right panel but is a chat, not the preview.
+  // Side chats and terminals share the preview's right panel, but are not previews.
   return (
     activeElement.closest("[data-preview-panel-mode]") !== null &&
-    activeElement.closest("[data-side-chat-pane]") === null
+    activeElement.closest("[data-side-chat-pane]") === null &&
+    !isTerminalFocused(doc)
   );
 }
 
