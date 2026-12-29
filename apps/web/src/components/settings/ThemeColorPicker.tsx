@@ -70,7 +70,7 @@ function themeRgbToHex(value: string): string | null {
 }
 
 function isShortHexColor(value: string): boolean {
-  return /^#?[0-9a-f]{3,4}$/i.test(value.trim());
+  return /^#[0-9a-f]{3,4}$/i.test(value.trim());
 }
 
 function themeRgbValue(hex: string) {
