@@ -4830,6 +4830,16 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           ),
           `${prefix}\n${atBoundary ? "" : " "}${tail}`,
         );
+        // A restarted server asks the same record through the adapter, with no session open.
+        const providerTurnId = h.lastProviderTurn().id;
+        assert.deepEqual(
+          yield* h.adapter.readSteers!({
+            cwd: null,
+            providerThread: h.providerThread,
+            steers: [recorded, queued].map((messageId) => ({ providerTurnId, messageId })),
+          }),
+          atBoundary ? [recorded] : [],
+        );
         yield* h.runtime.interruptTurn({
           providerThread: h.providerThread,
           providerTurnId: h.lastProviderTurn().id,
