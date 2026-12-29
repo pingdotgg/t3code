@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
+import { isKeyForDialog } from "~/lib/openModal";
 
 import { Button } from "../ui/button";
 import * as format from "./format";
@@ -48,24 +49,6 @@ import {
 import { WRAPPED_CSS } from "./styles";
 
 const lookOf = (id: SlideId): SlideLook => (id === "finale" ? ENDING : LOOKS[id]);
-
-const OPEN_MODAL_OVERLAY_SELECTOR = [
-  '[role="dialog"][aria-modal="true"]:not([data-closed]):not([hidden])',
-  '[role="alertdialog"]:not([data-closed]):not([hidden])',
-  '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="media-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])',
-].join(", ");
-
-export function hasOpenWrappedOverlay(target: EventTarget | null): boolean {
-  if (target instanceof Element && target.closest('[role="dialog"], [role="alertdialog"]')) {
-    return true;
-  }
-  const doc = target instanceof Element ? target.ownerDocument : document;
-  return doc.querySelector(OPEN_MODAL_OVERLAY_SELECTOR) !== null;
-}
 
 const slideVars = (look: SlideLook, vp: Vp) =>
   cssVars({
@@ -200,7 +183,7 @@ export function WrappedStory({
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       // The command palette and other dialogs open over the story and keep their own keys.
-      if (hasOpenWrappedOverlay(event.target)) return;
+      if (isKeyForDialog(event)) return;
       if (event.key === "Escape") close();
       else if (event.key === "ArrowRight") step(1);
       else if (event.key === "ArrowLeft") step(-1);

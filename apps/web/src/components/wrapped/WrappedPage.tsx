@@ -19,6 +19,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useTheme } from "~/hooks/useTheme";
+import { isKeyForDialog } from "~/lib/openModal";
 import { cn } from "~/lib/utils";
 import { useRelayEnvironmentDiscovery } from "~/state/environments";
 import { relayEnvironmentDiscovery } from "~/state/relay";
@@ -35,7 +36,7 @@ import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
 import { ENDING } from "./slides";
 import { cssVars } from "./stage";
-import { hasOpenWrappedOverlay, WrappedStory } from "./WrappedStory";
+import { WrappedStory } from "./WrappedStory";
 
 const MARK_BOX = `${T3_WORDMARK_VIEWBOX.x} ${T3_WORDMARK_VIEWBOX.y} ${T3_WORDMARK_VIEWBOX.width} ${T3_WORDMARK_VIEWBOX.height}`;
 
@@ -245,7 +246,7 @@ function StartPage({
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     // An open dialog has its own Escape and Enter.
-    if (asksForUsage || hasOpenWrappedOverlay(event.target)) return;
+    if (asksForUsage || isKeyForDialog(event)) return;
     if (event.key === "Escape") close();
     else if (
       event.key === "Enter" &&
