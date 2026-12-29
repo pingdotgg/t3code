@@ -30,7 +30,7 @@ import {
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -43,13 +43,13 @@ import { useManagedPolicy } from "../../state/managedPolicy";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { Alert, AlertDescription } from "../ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { Radio, RadioGroup } from "../ui/radio-group";
+import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
@@ -181,6 +181,7 @@ function ProviderOptionGrid({
   );
 }
 
+/** Codex runs on the CLI. The ChatGPT connection stays reachable, as the limited choice it is. */
 function CodexAccountChoice({
   value,
   environmentLabel,
@@ -191,38 +192,35 @@ function CodexAccountChoice({
   readonly onChange: (value: "cli" | "chatgpt") => void;
 }) {
   const gt = useGT();
-  const options = [
-    {
-      value: "cli",
-      title: gt`Codex CLI`,
-      description: gt`Uses the Codex CLI on ${{ environment: environmentLabel }} and its sign-in.`,
-    },
-    {
-      value: "chatgpt",
-      title: gt`ChatGPT account`,
-      description: gt`T3 Code installs its own copy of Codex and signs it in with your browser.`,
-    },
-  ] as const;
-  return (
-    <RadioGroup
-      aria-label={gt`How to run Codex`}
-      value={value}
-      onValueChange={(next) => onChange(next === "chatgpt" ? "chatgpt" : "cli")}
-      className="grid grid-cols-1 sm:grid-cols-2"
-    >
-      {options.map((option) => (
-        <label
-          key={option.value}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/60 bg-card/40 p-3 has-data-checked:border-primary has-data-checked:bg-primary/8"
-        >
-          <Radio value={option.value} className="mt-0.5" />
-          <span className="min-w-0">
-            <span className="block text-sm font-medium text-foreground">{option.title}</span>
-            <span className="mt-0.5 block text-xs text-muted-foreground">{option.description}</span>
-          </span>
-        </label>
-      ))}
-    </RadioGroup>
+  return value === "cli" ? (
+    <p className="text-xs text-muted-foreground">
+      {gt`Uses the Codex CLI on ${{ environment: environmentLabel }} and its sign-in.`}{" "}
+      <InlineButton onClick={() => onChange("chatgpt")}>
+        <T>Connect a ChatGPT account instead</T>
+      </InlineButton>
+    </p>
+  ) : (
+    <Alert variant="warning" role="note">
+      <AlertTriangleIcon />
+      <AlertTitle>
+        <span className="text-foreground">
+          <T>Use Codex CLI instead</T>
+        </span>
+      </AlertTitle>
+      <AlertDescription>
+        <p className="text-muted-foreground">
+          <T>
+            With a ChatGPT account, T3 Code installs its own copy of Codex and signs it in with your
+            browser.
+          </T>
+        </p>
+      </AlertDescription>
+      <AlertAction>
+        <Button size="xs" variant="outline" onClick={() => onChange("cli")}>
+          <T>Use the Codex CLI</T>
+        </Button>
+      </AlertAction>
+    </Alert>
   );
 }
 
