@@ -225,7 +225,8 @@ async function odfHtml(
   const decorate = (value: string) =>
     decorations.reduceRight(
       (inner, mark) => `<${mark}>${inner}</${mark}>`,
-      caps ? `<span data-odf-caps>${value}</span>` : value,
+      // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
+      caps && !symbol ? `<span data-odf-caps>${value}</span>` : value,
     );
   // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
   const slideField = !odfSlide
@@ -302,7 +303,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps)}`;
   }
   if (
     [
