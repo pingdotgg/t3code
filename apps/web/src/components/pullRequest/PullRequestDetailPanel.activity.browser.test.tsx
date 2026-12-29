@@ -342,12 +342,22 @@ it("shows the header Approve action on GitLab once currentApprovers is confirmed
   const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
     AsyncResult.success(gitLabDetail),
   );
+  const head1Commit = {
+    oid: "head-sha-1",
+    messageHeadline: "Initial commit",
+    committedDate: "2026-12-29T00:00:00Z",
+  };
+  const head2Commit = {
+    oid: "head-sha-2",
+    messageHeadline: "Follow-up commit",
+    committedDate: "2026-12-29T01:00:00Z",
+  };
   let currentActivity: AsyncResult.AsyncResult<PullRequestActivity, unknown> = AsyncResult.success({
     comments: [],
     commentCount: 0,
     commentsTruncated: false,
     reviewThreads: [],
-    commits: [],
+    commits: [head1Commit],
     reactions: [],
   });
   const activityAtom = Atom.readable(() => currentActivity);
@@ -388,7 +398,7 @@ it("shows the header Approve action on GitLab once currentApprovers is confirmed
   await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("img", { name: "You approved" })).not.toBeInTheDocument();
 
-  // Confirmed existing approval shows "You approved" even when approval system notes are absent.
+  // Confirmed existing approval for the shown head shows "You approved" even without system notes.
   await act(() => {
     currentActivity = AsyncResult.success({
       comments: [],
@@ -396,7 +406,7 @@ it("shows the header Approve action on GitLab once currentApprovers is confirmed
       commentsTruncated: true,
       currentApprovers: [{ login: "reviewer", name: null, avatarUrl: null }],
       reviewThreads: [],
-      commits: [],
+      commits: [head1Commit],
       reactions: [],
     });
     appAtomRegistry.refresh(activityAtom);
@@ -404,7 +414,22 @@ it("shows the header Approve action on GitLab once currentApprovers is confirmed
   await expect.element(screen.getByRole("img", { name: "You approved" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 
-  // Confirmed empty approver list offers the two-click Approve action and submits against headSha.
+  // Advancing shownHeadSha before fresh activity arrives hides the stale approval confirmation.
+  await act(() => {
+    appAtomRegistry.set(
+      detailAtom,
+      AsyncResult.success({
+        ...gitLabDetail,
+        headSha: "head-sha-2",
+        updatedAt: "2026-12-29T01:00:00Z",
+      }),
+    );
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Load new commits" }));
+  await expect.element(screen.getByRole("img", { name: "You approved" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+  // Confirmed empty approver list for the new head offers Approve and submits against head-sha-2.
   await act(() => {
     currentActivity = AsyncResult.success({
       comments: [],
@@ -412,7 +437,7 @@ it("shows the header Approve action on GitLab once currentApprovers is confirmed
       commentsTruncated: true,
       currentApprovers: [],
       reviewThreads: [],
-      commits: [],
+      commits: [head1Commit, head2Commit],
       reactions: [],
     });
     appAtomRegistry.refresh(activityAtom);
@@ -430,7 +455,7 @@ it("shows the header Approve action on GitLab once currentApprovers is confirmed
         input: expect.objectContaining({
           repository: "acme/web",
           number: 11,
-          expectedHeadSha: "head-sha-1",
+          expectedHeadSha: "head-sha-2",
           verdict: "approve",
           body: "",
           comments: [],

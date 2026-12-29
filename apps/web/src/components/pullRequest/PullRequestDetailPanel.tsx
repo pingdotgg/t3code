@@ -1713,20 +1713,25 @@ export function PullRequestDetailPanel({
     : detail
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
+  // `currentApprovers` is confirmed against `commits.at(-1)?.oid`, so require the shown head to
+  // match before trusting retained activity after a push.
+  const approversMatchShownHead =
+    detail !== null &&
+    detail.currentApprovers !== undefined &&
+    shownHeadSha !== undefined &&
+    detail.commits.at(-1)?.oid === shownHeadSha;
   const reviewOutcomes =
-    detail &&
-    activity !== null &&
-    (!detail.commentsTruncated || detail.currentApprovers !== undefined)
+    detail && activity !== null && (!detail.commentsTruncated || approversMatchShownHead)
       ? latestPullRequestReviewOutcomes(detail)
       : null;
   const approvalCount =
     reviewOutcomes?.filter((entry) => entry.outcome === "approved" && !entry.stale).length ?? 0;
-  // Without full verdict history (or confirmed current approvers on hosts that omit verdicts),
+  // Without full verdict history (or confirmed current approvers for the shown head),
   // an existing approval would read as missing or a stale one as current.
   const viewerReview =
     detail &&
     reviewOutcomes !== null &&
-    (!hostClient?.omitsReviewVerdicts || detail.currentApprovers !== undefined)
+    (!hostClient?.omitsReviewVerdicts || approversMatchShownHead)
       ? resolvePullRequestViewerReview({
           viewer: detail.viewer,
           author: detail.author,
