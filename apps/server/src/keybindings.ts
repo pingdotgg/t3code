@@ -88,9 +88,13 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
 
 // Settings sends replace/remove targets in its own normalized spelling, which can differ from a
 // hand-edited file ("cmd+k" vs "meta+k", "a&&b" vs "a && b"), so compare parsed forms.
-function keybindingRuleIdentity(rule: KeybindingRule): string {
+function normalizedShortcut(rule: KeybindingRule): string {
   const shortcut = parseKeybindingShortcut(rule.key);
-  const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
+  return (shortcut && encodeShortcut(shortcut)) ?? rule.key;
+}
+
+function keybindingRuleIdentity(rule: KeybindingRule): string {
+  const key = normalizedShortcut(rule);
   if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
   const whenAst = parseKeybindingWhenExpression(rule.when);
   return JSON.stringify([rule.command, key, whenAst ? encodeWhenAst(whenAst) : rule.when]);
@@ -111,6 +115,7 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly match: KeybindingRule;
   /** Skips commands with any saved rule besides `match`, since the user changed those. */
   readonly onlyStock?: true;
+  readonly onlyIfShortcutUnused?: true;
   readonly add?: KeybindingRule;
   readonly replaceWith?: KeybindingRule;
 }> = [
@@ -137,6 +142,13 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     match: defaultKeybinding("thread.previous", "mod+shift+["),
     onlyStock: true,
     add: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  {
+    id: "preview.refresh:f5",
+    match: defaultKeybinding("preview.refresh", "mod+r"),
+    onlyStock: true,
+    onlyIfShortcutUnused: true,
+    add: defaultKeybinding("preview.refresh", "f5"),
   },
   {
     id: "composer.sendBackground:mod+enter",
@@ -590,11 +602,12 @@ const make = Effect.gen(function* () {
             )
           ),
       );
-      for (const { add } of matchedDefaults) {
+      for (const { add, onlyIfShortcutUnused } of matchedDefaults) {
         if (
           add &&
           !customConfig.some(
             (entry) =>
+              (onlyIfShortcutUnused && normalizedShortcut(entry) === normalizedShortcut(add)) ||
               hasSameShortcutContext(entry, add) ||
               isSameKeybindingRule(entry, { ...add, when: "false" }),
           )

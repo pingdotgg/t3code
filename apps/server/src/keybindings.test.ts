@@ -338,6 +338,50 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("adds F5 once to the saved preview refresh default and respects later removal", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const saved = { key: "mod+r", command: "preview.refresh", when: "previewFocus" } as const;
+      const f5 = { ...saved, key: "f5", when: "previewFocus && !isMac" };
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [saved]);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const refreshRules = readKeybindingsConfig(keybindingsConfigPath).pipe(
+        Effect.map((rules) => rules.filter((rule) => rule.command === saved.command)),
+      );
+      assert.deepEqual(yield* refreshRules, [f5, saved]);
+
+      yield* keybindings.removeKeybindingRule(f5);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(yield* refreshRules, [saved]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect.each([
+    { key: "F5", command: "script.build.run" },
+    { key: "f5", command: "preview.refresh", when: "previewFocus && !isMac" },
+    { key: "f5", command: "preview.refresh", when: "false" },
+    { key: "f8", command: "preview.refresh", when: "previewFocus" },
+  ] as const)("keeps saved preview shortcuts with %o", (existing) =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const saved: readonly KeybindingRule[] = [
+        { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
+        existing,
+      ];
+      yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter(
+          (rule) => rule.command === "preview.refresh" || rule.command === existing.command,
+        ),
+        saved,
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;

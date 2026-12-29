@@ -631,6 +631,11 @@ describe("PreviewManager", () => {
   effectIt.effect.each([
     ["darwin", true, false, "r", "KeyR", true],
     ["linux", false, true, "r", "KeyR", true],
+    ["win32", false, false, "F5", "F5", true],
+    ["linux", false, false, "f5", "F5", true],
+    ["darwin", false, false, "F5", "F5", false],
+    ["linux", false, true, "F5", "F5", false],
+    ["linux", true, false, "F5", "F5", false],
     ["linux", false, true, "к", "KeyR", true],
     ["linux", false, true, "p", "KeyR", false],
     ["linux", false, true, "'", "KeyR", false],
@@ -656,6 +661,53 @@ describe("PreviewManager", () => {
       ),
   );
 
+  effectIt.effect("respects forwarded F5 and ignores modified, composing and repeated input", () =>
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const send = vi.fn();
+          Object.assign(preview.webContents, {
+            hostWebContents: { isDestroyed: () => false, send, focus: vi.fn() },
+            focusedFrame: {},
+          });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_f5");
+          yield* manager.registerWebview("tab_f5", 42);
+          const beforeInput = preview.listeners.get("before-input-event")!;
+          const preventDefault = vi.fn();
+          const press = (overrides: Partial<Electron.Input>) =>
+            beforeInput(
+              { preventDefault } as never,
+              {
+                type: "keyDown",
+                key: "F5",
+                code: "F5",
+                meta: false,
+                control: false,
+                shift: false,
+                alt: false,
+                ...overrides,
+              } as never,
+            );
+          press({ shift: true });
+          press({ alt: true });
+          press({ type: "keyUp" });
+          press({ isComposing: true });
+          expect(preventDefault).not.toHaveBeenCalled();
+          press({ isAutoRepeat: true });
+          expect(preventDefault).toHaveBeenCalledTimes(1);
+          yield* manager.setForwardedShortcuts([
+            { command: "preview.focusUrl", shortcut: parseKeybindingShortcut("f5")! },
+          ]);
+          press({});
+          expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", "preview.focusUrl");
+          expect(preview.reload).not.toHaveBeenCalled();
+        }),
+      "win32",
+    ),
+  );
+
   effectIt.effect.each([
     "navigate",
     "reload",
@@ -664,83 +716,88 @@ describe("PreviewManager", () => {
     "refresh",
     "hardReload",
     "keyboard refresh",
+    "F5",
   ] as const)("%s stops a page script that never yields before it navigates", (operation) =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const preview = makeFaviconWebContents();
-        // As in Chromium: the hung renderer answers nothing, and a terminate reaches it only
-        // while no navigation is pending.
-        let stopped = false;
-        const probed = yield* Deferred.make<void>();
-        const navigationFinished = yield* Deferred.make<void>();
-        const navigatedAfterStop: Array<boolean> = [];
-        const navigated = () => {
-          navigatedAfterStop.push(stopped);
-          Deferred.doneUnsafe(navigationFinished, Effect.void);
-        };
-        const sendCommand = async (method: string) => {
-          if (method === "Runtime.evaluate") {
-            Deferred.doneUnsafe(probed, Effect.void);
-            await new Promise(() => {});
-          }
-          if (method === "Runtime.terminateExecution") stopped = true;
-        };
-        Object.assign(preview.webContents, {
-          getURL: () => "http://localhost:5173/busy",
-          reload: navigated,
-          reloadIgnoringCache: navigated,
-          loadURL: async () => navigated(),
-          navigationHistory: {
-            canGoBack: () => true,
-            canGoForward: () => true,
-            getActiveIndex: () => 1,
-            getEntryAtIndex: () => ({ url: "http://localhost:5173/" }),
-            goBack: navigated,
-            goForward: navigated,
-          },
-          debugger: {
-            isAttached: () => false,
-            attach: vi.fn(),
-            sendCommand,
-            on: vi.fn(),
-            off: vi.fn(),
-          },
-        });
-        fromId.mockReturnValue(preview.webContents);
-        yield* manager.createTab("tab_busy");
-        yield* manager.registerWebview("tab_busy", 42);
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          // As in Chromium: the hung renderer answers nothing, and a terminate reaches it only
+          // while no navigation is pending.
+          let stopped = false;
+          const probed = yield* Deferred.make<void>();
+          const navigationFinished = yield* Deferred.make<void>();
+          const navigatedAfterStop: Array<boolean> = [];
+          const navigated = () => {
+            navigatedAfterStop.push(stopped);
+            Deferred.doneUnsafe(navigationFinished, Effect.void);
+          };
+          const sendCommand = async (method: string) => {
+            if (method === "Runtime.evaluate") {
+              Deferred.doneUnsafe(probed, Effect.void);
+              await new Promise(() => {});
+            }
+            if (method === "Runtime.terminateExecution") stopped = true;
+          };
+          Object.assign(preview.webContents, {
+            getURL: () => "http://localhost:5173/busy",
+            reload: navigated,
+            reloadIgnoringCache: navigated,
+            loadURL: async () => navigated(),
+            navigationHistory: {
+              canGoBack: () => true,
+              canGoForward: () => true,
+              getActiveIndex: () => 1,
+              getEntryAtIndex: () => ({ url: "http://localhost:5173/" }),
+              goBack: navigated,
+              goForward: navigated,
+            },
+            debugger: {
+              isAttached: () => false,
+              attach: vi.fn(),
+              sendCommand,
+              on: vi.fn(),
+              off: vi.fn(),
+            },
+          });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_busy");
+          yield* manager.registerWebview("tab_busy", 42);
 
-        const leaving = yield* (
-          operation === "navigate"
-            ? manager.navigate("tab_busy", "http://localhost:5173/next")
-            : operation === "reload"
-              ? manager.navigate("tab_busy", "http://localhost:5173/busy")
-              : operation === "keyboard refresh"
-                ? Effect.gen(function* () {
-                    preview.listeners.get("before-input-event")!(
-                      { preventDefault() {} } as never,
-                      {
-                        type: "keyDown",
-                        key: "r",
-                        meta: true,
-                        control: false,
-                        shift: false,
-                        alt: false,
-                      } as never,
-                    );
-                    yield* Deferred.await(navigationFinished);
-                  })
-                : manager[operation]("tab_busy")
-        ).pipe(Effect.forkChild);
-        const probing = yield* Effect.raceFirst(
-          Deferred.await(probed).pipe(Effect.as(true)),
-          Fiber.await(leaving).pipe(Effect.as(false)),
-        );
-        if (probing) yield* TestClock.adjust(1_000);
-        yield* Fiber.join(leaving);
+          const leaving = yield* (
+            operation === "navigate"
+              ? manager.navigate("tab_busy", "http://localhost:5173/next")
+              : operation === "reload"
+                ? manager.navigate("tab_busy", "http://localhost:5173/busy")
+                : operation === "keyboard refresh" || operation === "F5"
+                  ? Effect.gen(function* () {
+                      const preventDefault = vi.fn();
+                      preview.listeners.get("before-input-event")!(
+                        { preventDefault } as never,
+                        {
+                          type: "keyDown",
+                          key: operation === "F5" ? "F5" : "r",
+                          meta: operation !== "F5",
+                          control: false,
+                          shift: false,
+                          alt: false,
+                        } as never,
+                      );
+                      expect(preventDefault).toHaveBeenCalledOnce();
+                      yield* Deferred.await(navigationFinished);
+                    })
+                  : manager[operation]("tab_busy")
+          ).pipe(Effect.forkChild);
+          const probing = yield* Effect.raceFirst(
+            Deferred.await(probed).pipe(Effect.as(true)),
+            Fiber.await(leaving).pipe(Effect.as(false)),
+          );
+          if (probing) yield* TestClock.adjust(1_000);
+          yield* Fiber.join(leaving);
 
-        expect(navigatedAfterStop).toEqual([true]);
-      }),
+          expect(navigatedAfterStop).toEqual([true]);
+        }),
+      operation === "F5" ? "win32" : "darwin",
     ),
   );
 

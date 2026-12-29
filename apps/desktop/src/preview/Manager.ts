@@ -1718,8 +1718,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (isPreviewRefreshShortcut(input, hostPlatform)) {
+      const plainF5 =
+        hostPlatform !== "darwin" &&
+        input.type === "keyDown" &&
+        input.key.toLowerCase() === "f5" &&
+        !input.control &&
+        !input.meta &&
+        !input.shift &&
+        !input.alt &&
+        !input.isComposing;
+      if (plainF5 || isPreviewRefreshShortcut(input, hostPlatform)) {
         event.preventDefault();
+        if (plainF5 && input.isAutoRepeat) return;
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(

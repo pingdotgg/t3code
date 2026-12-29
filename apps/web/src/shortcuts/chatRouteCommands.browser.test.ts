@@ -43,6 +43,15 @@ const CHAT: Match[] = [
   { routeId: "/_chat", pathname: "/" },
 ];
 
+const THREAD: Match[] = [
+  ...CHAT,
+  {
+    routeId: "/_chat/$environmentId/$threadId",
+    pathname: "/local/thread-1",
+    params: { environmentId: "local", threadId: "thread-1" },
+  },
+];
+
 function pressEscape(): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
   window.dispatchEvent(event);
@@ -111,15 +120,54 @@ describe("chat route commands", () => {
       expect(pressMod(key).defaultPrevented).toBe(true);
   });
 
+  it.each(["Win32", "Linux x86_64", "MacIntel"])(
+    "refreshes only a focused browser with plain F5 on non-Mac platforms (%s)",
+    (platform) => {
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+      using stack = new DisposableStack();
+      stack.defer(installChatRouteCommands(routerAt(THREAD).router));
+      const actions: PreviewAction[] = [];
+      stack.defer(subscribePreviewAction((action) => actions.push(action)));
+      const panel = document.createElement("div");
+      panel.setAttribute("data-preview-panel-mode", "maximized");
+      const browser = document.createElement("div");
+      browser.setAttribute("data-preview-view", "");
+      const refresh = document.createElement("button");
+      refresh.textContent = "Refresh";
+      browser.append(refresh);
+      const files = document.createElement("button");
+      files.textContent = "Files";
+      panel.append(files);
+      document.body.append(panel);
+      stack.defer(() => panel.remove());
+      const pressF5 = (modifiers: KeyboardEventInit = {}) => {
+        const event = new KeyboardEvent("keydown", {
+          key: "F5",
+          bubbles: true,
+          cancelable: true,
+          ...modifiers,
+        });
+        document.activeElement?.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      expect(pressF5()).toBe(false);
+      files.focus();
+      expect(pressF5()).toBe(false);
+      panel.replaceChildren(browser);
+      refresh.focus();
+      expect(pressF5({ shiftKey: true })).toBe(false);
+      expect(pressF5({ ctrlKey: true })).toBe(false);
+      expect(pressF5({ altKey: true })).toBe(false);
+      expect(pressF5({ metaKey: true })).toBe(false);
+      expect(actions).toEqual([]);
+      expect(pressF5()).toBe(platform !== "MacIntel");
+      expect(actions).toEqual(platform === "MacIntel" ? [] : ["refresh"]);
+    },
+  );
+
   it("leaves Find unclaimed on Diff but routes it to Files and Browser on a thread", () => {
-    const { router } = routerAt([
-      ...CHAT,
-      {
-        routeId: "/_chat/$environmentId/$threadId",
-        pathname: "/local/thread-1",
-        params: { environmentId: "local", threadId: "thread-1" },
-      },
-    ]);
+    const { router } = routerAt(THREAD);
     using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
