@@ -41,6 +41,7 @@ export function toneColor(theme: Theme, tone: EnvironmentTone): string {
 
 const NAME_TEXT = { fontSize: 26, fontWeight: "bold", textAlign: "center" } as const;
 const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
+const ICON_LAYER = { ...FILL, alignItems: "center", justifyContent: "center" } as const;
 
 /**
  * The machine on top of its page: its icon and name, both changed right where they are. It is as
@@ -78,18 +79,29 @@ function MachineIcon() {
     <>
       <View
         ref={tile}
-        layout={{ width: 72, height: 72, alignItems: "center", justifyContent: "center" }}
+        layout={{ width: 72, height: 72 }}
         style={{
           background: picking ? theme.iconTile : theme.groupedCard,
           cornerRadius: 18,
           opacity: entry.enabled ? 1 : 0.5,
         }}
       >
-        <Icon
-          name={MACHINE_SYMBOLS[resolveEnvironmentMachineKind(serverConfig)]}
-          size={34}
-          color={theme.foreground}
-        />
+        <View layout={ICON_LAYER}>
+          <Icon
+            name={MACHINE_SYMBOLS[resolveEnvironmentMachineKind(serverConfig)]}
+            size={34}
+            color={theme.foreground}
+          />
+        </View>
+        {/* Android decodes an icon for each pixel size it is drawn in, and shows nothing until then.
+            Drawn here while one is picked, the new icon is ready when it takes the old one's place. */}
+        {picking
+          ? Object.values(MACHINE_SYMBOLS).map((name) => (
+              <View key={name} layout={ICON_LAYER} style={{ opacity: 0 }}>
+                <Icon name={name} size={34} color={theme.foreground} />
+              </View>
+            ))
+          : null}
       </View>
       {access.canRename || access.canChangeIcon ? (
         <View
