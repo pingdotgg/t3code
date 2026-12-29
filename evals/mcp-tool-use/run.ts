@@ -800,6 +800,16 @@ const NATIVE_SCHEMAS: Readonly<Record<string, Omit<ApiTool, "name">>> = {
   },
 };
 
+// Claude Code sends no schema for tools it only names. Web tools get their usual one, the
+// rest load open.
+const namedTool = (name: string): ApiTool => ({
+  name,
+  ...(NATIVE_SCHEMAS[name] ?? {
+    description: name,
+    input_schema: { type: "object", additionalProperties: true },
+  }),
+});
+
 /** Rebuilds the parts of a captured request that every case shares. */
 export const buildBase = (
   template: typeof MessagesRequest.Type,
@@ -869,11 +879,6 @@ export const buildBase = (
   );
   // gitStatus names a real repo state. Each case gets one built from its fake world instead.
   const gitStatusAt = reminders.findIndex((value) => value.includes("# gitStatus"));
-  // Claude Code sends no schema for tools it only names. Web tools get their usual one, the
-  // rest load open.
-  const open = { type: "object", additionalProperties: true };
-  const nativeSchema = (name: string) =>
-    NATIVE_SCHEMAS[name] ?? { description: name, input_schema: open };
   return {
     model,
     system: system.map(text),
@@ -891,7 +896,7 @@ export const buildBase = (
     ],
     /** Tools ToolSearch loads: T3 tools from source, and native tools the template only names. */
     t3,
-    deferred: [...t3, ...nativeDeferred.map((name) => ({ name, ...nativeSchema(name) }))],
+    deferred: [...t3, ...nativeDeferred.map(namedTool)],
   };
 };
 
@@ -1378,9 +1383,15 @@ const gitStatus = ({ setup }: McpToolUseCase) => {
   ].join("\n");
 };
 
-const findTool = (base: Base, bare: string) =>
-  [...base.nativeTools, ...base.deferred].find((tool) => normalizeToolName(tool.name) === bare) ??
-  (base.codex ? { name: bare } : undefined);
+const findTool = (base: Base, bare: string): ApiTool | undefined => {
+  const known = [...base.nativeTools, ...base.deferred].find(
+    (tool) => normalizeToolName(tool.name) === bare,
+  );
+  if (known !== undefined) return known;
+  if (base.codex) return { name: bare };
+  // The template has no other MCP servers, so a case gives their tools by full name.
+  return bare.startsWith("mcp__") && !isT3Name(bare) ? namedTool(bare) : undefined;
+};
 
 /** Adds deferred schemas to `tools` and returns the ToolSearch result Claude Code sends. */
 const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTool>): Block => {
@@ -2109,6 +2120,7 @@ const EVAL_ENVIRONMENT_ID = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeee
 const unsavedSecretNote = (SecretRequest as Record<string, unknown>).SECRET_REQUEST_UNSAVED_NOTE as
   | Readonly<Record<string, string>>
   | undefined;
+const secretFileNote = (SecretRequest as Record<string, unknown>).SECRET_FILE_NOTE;
 
 const isCreationSource = Schema.is(OrchestrationV2CreationSource);
 const isRelationshipToParent = Schema.is(
@@ -2204,7 +2216,12 @@ const withProductFields = (
       : value;
   switch (name) {
     case "request_secret": {
-      const note = typeof value.status === "string" ? unsavedSecretNote?.[value.status] : undefined;
+      const note =
+        value.file !== undefined || value.files !== undefined
+          ? secretFileNote
+          : typeof value.status === "string"
+            ? unsavedSecretNote?.[value.status]
+            : undefined;
       return note === undefined || value.note !== undefined ? value : { ...value, note };
     }
     case "delegate_task":
