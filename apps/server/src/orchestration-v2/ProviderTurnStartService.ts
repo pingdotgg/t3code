@@ -40,7 +40,9 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -265,6 +267,60 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
 const CUT_TURN_SETTLED = "cut-turn-settled" as const;
 const EARLIER_TURN_ENDED = "earlier-turn-ended" as const;
 const RETRY_ADMISSION = "retry-admission" as const;
+const NATIVE_FORK_PENDING = "native-fork-pending" as const;
+
+/**
+ * Runs a start's native fork in the caller's scope. Copying a long conversation takes minutes and
+ * does not touch the checkout, so a slow one outlives the start, which gives up its checkout lease
+ * and picks the same copy up when it starts again.
+ */
+const makeNativeFork = Effect.fnUntraced(function* (
+  holdForTurnStart: ProviderSessionManager.ProviderSessionManagerV2Shape["holdForTurnStart"],
+) {
+  type Session = ProviderAdapter.ProviderAdapterSessionRuntime;
+  type Fork = ReturnType<Session["forkThread"]>;
+  const scope = yield* Effect.scope;
+  let current:
+    | {
+        readonly session: Session;
+        readonly result: Deferred.Deferred<Effect.Success<Fork>, Effect.Error<Fork>>;
+        readonly fiber: Fiber.Fiber<unknown, unknown>;
+      }
+    | undefined;
+  return {
+    isFor: (session: Session) => current?.session === session,
+    /** None while the copy is still being made. */
+    run: Effect.fnUntraced(function* (
+      session: Session,
+      hold: Parameters<typeof holdForTurnStart>[0],
+      fork: Fork,
+    ) {
+      if (current?.session !== session) {
+        if (current !== undefined) yield* Fiber.interrupt(current.fiber);
+        const result = yield* Deferred.make<Effect.Success<Fork>, Effect.Error<Fork>>();
+        // The session must not be released as idle before the start picks the copy up.
+        const fiber = yield* holdForTurnStart(
+          hold,
+          fork.pipe(
+            Effect.onExit((exit) => Deferred.done(result, exit)),
+            Effect.andThen(Effect.never),
+          ),
+        ).pipe(Effect.forkIn(scope));
+        current = { session, result, fiber };
+      }
+      const { result, fiber } = current;
+      const settled = yield* Deferred.await(result).pipe(
+        Effect.result,
+        Effect.timeoutOption("5 seconds"),
+      );
+      if (Option.isSome(settled)) yield* Fiber.interrupt(fiber);
+      return settled;
+    }),
+    settled: Effect.suspend(() =>
+      current === undefined ? Effect.void : Deferred.await(current.result).pipe(Effect.exit),
+    ),
+  };
+});
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -1121,6 +1177,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
+      nativeFork: Effect.Success<ReturnType<typeof makeNativeFork>>,
     ) {
       const { runId, threadId } = input;
       let projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -2758,19 +2815,26 @@ export const layer: Layer.Layer<
           );
           let nativeForkFailure: string | undefined;
           if (
-            (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
-            (!sourceBusy ||
-              canForkBusySourceNatively(
-                session.providerSession.capabilities,
-                sourceProviderTurn?.nativeTurnRef != null,
-              ))
+            nativeFork.isFor(session) ||
+            ((sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+              (!sourceBusy ||
+                canForkBusySourceNatively(
+                  session.providerSession.capabilities,
+                  sourceProviderTurn?.nativeTurnRef != null,
+                )))
           ) {
             const sourceMessage = (yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
               ["messages"],
               { messageIds: [sourceRun.userMessageId] },
             )).messages.find((message) => message.id === sourceRun.userMessageId);
-            const forked = yield* Effect.result(
+            const settledFork = yield* nativeFork.run(
+              session,
+              {
+                providerSessionId,
+                providerThreadId: providerThread.id,
+                runOrdinal: run.ordinal,
+              },
               session.forkThread({
                 sourceProviderThread,
                 sourceRunHasAssistantMessage: projectionStore
@@ -2793,6 +2857,8 @@ export const layer: Layer.Layer<
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
+            if (Option.isNone(settledFork)) return NATIVE_FORK_PENDING;
+            const forked = settledFork.value;
             if (forked._tag === "Success") return forked.success;
             if (input.willRetry === true) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
@@ -3263,6 +3329,11 @@ export const layer: Layer.Layer<
       });
       const loadedProviderThread = yield* loadProviderThread;
       if (loadedProviderThread === undefined) return;
+      if (loadedProviderThread === NATIVE_FORK_PENDING) {
+        // The repeated start captures the same baseline; never let the two write at once.
+        yield* baseline;
+        return NATIVE_FORK_PENDING;
+      }
       if (!(yield* isCurrentAttemptInStatus("starting"))) {
         return;
       }
@@ -4143,6 +4214,7 @@ export const layer: Layer.Layer<
           }
           const admissionValid = admission?.valid;
           let policyPaths: ReadonlyArray<string> = [];
+          const nativeFork = yield* makeNativeFork(providerSessions.holdForTurnStart);
           const withLease = Effect.gen(function* () {
             const project =
               thread.worktreePath === null
@@ -4152,7 +4224,13 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startAttempt = start(
+              input,
+              captureStartingRun,
+              admissionValid,
+              shared?.paths,
+              nativeFork,
+            );
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
             // stopped turn, follows an earlier turn's reported end or uses up a prepared
             // compaction, so the thread's turns bound it.
@@ -4176,11 +4254,15 @@ export const layer: Layer.Layer<
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
+            providerTurn === NATIVE_FORK_PENDING ||
             (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
+            } else if (providerTurn === NATIVE_FORK_PENDING) {
+              yield* nativeFork.settled;
+              thread = (yield* projectionStore.getThreadRecords(input.threadId, [])).thread;
             } else if (providerTurn.retryCheckout !== undefined) {
               thread = providerTurn.retryCheckout.thread;
               // A policy override can name a cwd outside the project. Lease it on retry, but
