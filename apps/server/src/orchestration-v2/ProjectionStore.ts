@@ -7936,7 +7936,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "edit-holds":
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status = 'queued' AND json_extract(payload_json, '$.editHeld') IS 1
+                WHERE status = 'queued' AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.editHeld') IS 1
+                  ELSE 0 END
               `;
             case "queued-runs":
               return sql`
