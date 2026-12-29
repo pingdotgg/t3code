@@ -177,8 +177,7 @@ function setQueuedMessageRetrying(queuedMessageId: MessageId, retrying: boolean)
 }
 
 function beginDispatchingQueuedMessage(queuedMessageId: MessageId): void {
-  // An attempt in flight is sending, even while its retry count is kept.
-  setQueuedMessageRetrying(queuedMessageId, false);
+  // Keep retries in Unsent until delivery settles. Dispatching tracks the in-flight attempt.
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {
     ...appAtomRegistry.get(dispatchingQueuedMessageIdsAtom),
     [queuedMessageId]: true,

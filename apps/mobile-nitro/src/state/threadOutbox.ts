@@ -150,13 +150,19 @@ const sendableChatsAtom = Atom.make((get) => {
   );
 });
 
-/** The chats the outbox is sending now; the list shows them as launching threads. */
-export const launchingChatsAtom = Atom.make((get) => {
+const attempts = new Map<MessageId, number>();
+
+const dispatchableChatsAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
   return get(sendableChatsAtom).filter(
     (chat) => retrying[chat.messageId] !== true && get(environmentReadyAtom(chat.environmentId)),
   );
-}).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
+}).pipe(Atom.withLabel("nitro:thread-outbox:dispatchable"));
+
+/** Keep the same Unsent row throughout automatic retries, including in-flight attempts. */
+export const launchingChatsAtom = Atom.make((get) =>
+  get(dispatchableChatsAtom).filter((chat) => !attempts.has(chat.messageId)),
+).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
@@ -263,7 +269,6 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
   });
 }
 
-const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
 /**
@@ -552,7 +557,7 @@ export function startThreadOutbox(): Promise<boolean> {
         },
         { immediate: true },
       );
-      appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+      appAtomRegistry.subscribe(dispatchableChatsAtom, drain, { immediate: true });
       return true;
     },
     () => {
