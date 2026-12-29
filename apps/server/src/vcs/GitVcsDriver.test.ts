@@ -2099,11 +2099,13 @@ it.effect.each(["full", "targeted"] as const)(
 );
 
 it.effect.each([
-  { workspace: ".", restore: "full" },
-  { workspace: "pkg", restore: "prepared" },
+  { workspace: ".", restore: "full", rules: ".gitignore", staged: true },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: true },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: false },
+  { workspace: ".", restore: "prepared", rules: "app/.gitignore", staged: false },
 ] as const)(
-  "a $restore restore of $workspace keeps a local file staged after the turn dropped its ignore rule",
-  ({ workspace, restore }) =>
+  "a $restore restore of $workspace keeps a local file the turn stopped ignoring in $rules (staged: $staged)",
+  ({ workspace, restore, rules, staged }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2111,18 +2113,18 @@ it.effect.each([
       const cwd = path.join(root, workspace);
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
-      yield* fs.makeDirectory(cwd, { recursive: true });
+      yield* fs.makeDirectory(path.join(cwd, "app"), { recursive: true });
       yield* fs.writeFileString(path.join(root, ".gitignore"), "*.local\n");
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "before\n");
       yield* git(["add", "-A"]);
       yield* git(["commit", "-qm", "rules"]);
-      yield* fs.writeFileString(path.join(cwd, "overrides.local"), "theme=red\n");
+      yield* fs.writeFileString(path.join(cwd, "app", "overrides.local"), "theme=red\n");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "dist/\n");
+      yield* fs.writeFileString(path.join(root, rules), "!*.local\n");
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
-      yield* git(["add", "-A"]);
+      if (staged) yield* git(["add", "-A"]);
 
       const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
@@ -2138,7 +2140,10 @@ it.effect.each([
           ...(prepared === undefined ? {} : { currentCheckpointRef, prepared }),
         }),
       );
-      assert.equal(yield* fs.readFileString(path.join(cwd, "overrides.local")), "theme=red\n");
+      assert.equal(
+        yield* fs.readFileString(path.join(cwd, "app", "overrides.local")),
+        "theme=red\n",
+      );
       assert.equal(yield* fs.readFileString(path.join(cwd, "tracked.txt")), "before\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

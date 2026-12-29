@@ -1357,6 +1357,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     cwd: string,
     args: ReadonlyArray<string>,
     onLine: (line: string) => void,
+    env?: NodeJS.ProcessEnv,
   ) => {
     let pending = "";
     return vcsProcess
@@ -1365,7 +1366,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         command: "git",
         cwd,
         args,
-        env: { GIT_OPTIONAL_LOCKS: "0" },
+        env: { GIT_OPTIONAL_LOCKS: "0", ...env },
         maxOutputBytes: 1,
         outputMode: "truncate",
         onStdoutChunk: (chunk) => {
@@ -1384,6 +1385,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     cwd: string,
     excludePaths: ReadonlyArray<string> | undefined,
     workTree?: string,
+    env?: NodeJS.ProcessEnv,
   ) {
     const paths = new Set<string>();
     yield* streamLines(
@@ -1405,9 +1407,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       (line) => {
         if (line.length > 0) paths.add(line);
       },
+      env,
     );
     return paths;
   });
+
+  // The files clean would delete. Quoted, from the repository root; nested repositories end in "/".
+  const listUntrackedPaths = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    scope: ReadonlyArray<string>,
+  ) {
+    const paths = new Set<string>();
+    yield* streamLines(
+      operation,
+      cwd,
+      [
+        ...longPaths,
+        "-c",
+        "core.quotePath=true",
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        ...scope,
+      ],
+      (line) => {
+        if (line.length > 0 && !/\/"?$/.test(line)) paths.add(line);
+      },
+    );
+    return paths;
+  });
+
+  // Entries that only hold names in an index; no command here reads their object.
+  const placeholderEntries = (oid: string, paths: Iterable<string>) =>
+    Array.from(paths, (entry) => `100644 ${oid}\t${entry}\n`).join("");
 
   const listIgnoredAtCheckpoint = Effect.fnUntraced(function* (
     operation: string,
@@ -1424,13 +1459,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd,
         args: ["rev-parse", "--show-prefix"],
       })).stdout.replace(/\n$/, "");
-    const ignoreFiles = [":(glob,icase)**/.gitignore", ...excludedPathspecs(excludePaths)];
+    const parentIgnoreFiles: string[] = [];
     let parent = "";
     for (const folder of prefix.split("/")) {
       if (!folder) break;
-      ignoreFiles.push(`:(top,literal,icase)${parent}.gitignore`);
+      parentIgnoreFiles.push(`:(top,literal,icase)${parent}.gitignore`);
       parent += `${folder}/`;
     }
+    const excluded = excludedPathspecs(excludePaths);
+    const ignoreFiles = [":(glob,icase)**/.gitignore", ...excluded, ...parentIgnoreFiles];
     // Even ls-files --cached reads ignore rules from disk. An unstaged edit can expose a
     // local file to an ordinary git add.
     const changes = yield* execute({
@@ -1448,7 +1485,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       maxOutputBytes: 1,
       outputMode: "truncate",
     });
-    if (!changes.stdoutTruncated) return undefined;
+    const untracked = yield* listUntrackedPaths(operation, cwd, [
+      ".",
+      ...excluded,
+      ...parentIgnoreFiles,
+    ]);
+    const addsRules = [...untracked].some((entry) => /(?:^"?|\/)\.gitignore"?$/i.test(entry));
+    if (!changes.stdoutTruncated && !addsRules) return undefined;
 
     // A required checkout filter can run a script relative to the repository root.
     // Keep Git there and redirect only the output of checking out the ignore files.
@@ -1494,6 +1537,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       env,
     });
     const paths = yield* listIgnoredIndexPaths(operation, cwd, undefined, workTree);
+    if (untracked.size > 0) {
+      const untrackedEnv = { GIT_INDEX_FILE: path.join(directory, "untracked") };
+      yield* execute({
+        operation,
+        cwd,
+        args: [...longPaths, "update-index", "--add", "--index-info"],
+        stdin: placeholderEntries(commitOid, untracked),
+        env: untrackedEnv,
+      });
+      const ignored = yield* listIgnoredIndexPaths(
+        operation,
+        cwd,
+        undefined,
+        workTree,
+        untrackedEnv,
+      );
+      for (const entry of ignored) paths.add(entry);
+    }
     // A pathspec excluding a file also excludes everything below it. A checkpoint directory
     // must replace the turn's file at that name, including in a nested workspace.
     if (prefix && paths.size > 0) {
@@ -3979,14 +4040,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const onSpawn = () => {
         mutationStarted = true;
       };
-      let stagedUntouched = false;
+      let indexNeedsReset = false;
       const keepUntouched = Effect.gen(function* () {
         if (prepared === undefined) return;
-        if (yield* stageUntouched(operation, input.cwd, prepared, onSpawn)) stagedUntouched = true;
+        if (yield* stageUntouched(operation, input.cwd, prepared, onSpawn)) indexNeedsReset = true;
       });
       // Queued commands preserve user staging; spawned children stop before this scope resets it.
       yield* Effect.addFinalizer((exit) =>
-        (stagedUntouched && Exit.isFailure(exit)) || (mutationStarted && Exit.hasInterrupts(exit))
+        (indexNeedsReset && Exit.isFailure(exit)) || (mutationStarted && Exit.hasInterrupts(exit))
           ? resetIndex.pipe(Effect.ignore)
           : Effect.void,
       );
@@ -4155,6 +4216,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
       // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
       // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
+      const ignoredAtCheckpoint = yield* checkpointIgnores;
       const stagedIgnored = new Set<string>();
       let nestedIgnored: ReadonlySet<string> | undefined;
       const addedArgs = [
@@ -4179,12 +4241,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       // Listing ignored paths costs ten times as much, and usually nothing is added.
       if (added.stdout.length > 0) {
-        const [ignored, ignoredAtCheckpoint] = yield* Effect.all(
-          [listIgnoredIndexPaths(operation, input.cwd, input.excludePaths), checkpointIgnores],
-          {
-            concurrency: "unbounded",
-          },
-        );
+        const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         if (ignoredAtCheckpoint?.prefix) nestedIgnored = ignoredAtCheckpoint.paths;
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
           if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) return;
@@ -4367,6 +4424,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
             });
           }
+        }
+      }
+      // The turn's ignore rules can still apply here: in a new file clean has yet to remove, or above
+      // a nested workspace. A file they expose is in no checkpoint, so it stays indexed through clean.
+      if (ignoredAtCheckpoint !== undefined && ignoredAtCheckpoint.paths.size > 0) {
+        const exposed = [...(yield* listUntrackedPaths(operation, input.cwd, scope))].filter(
+          (entry) => ignoredAtCheckpoint.paths.has(entry),
+        );
+        if (exposed.length > 0) {
+          indexNeedsReset = true;
+          yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...longPaths, "update-index", "--add", "--index-info"],
+            stdin: placeholderEntries(commitOid, exposed),
+            onSpawn,
+          });
         }
       }
       const clean = execute({
