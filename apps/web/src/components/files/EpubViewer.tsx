@@ -81,7 +81,7 @@ function ReadingFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return an enlarged fixed-layout page to where the reader had panned it.
   useLayoutEffect(() => {
     const position = restoringPan.current;
-    if (!position || size.width === 0) return;
+    if (!position || size.width === 0 || size.height === 0) return;
     restoringPan.current = null;
     container.current?.scrollTo({ ...position, behavior: "instant" });
   }, [size]);
