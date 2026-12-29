@@ -107,3 +107,28 @@ it.each(["niri"] as const)(
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
   },
 );
+
+it("records modified Escape shortcuts and consumes repeated keys while recording", async () => {
+  using _env = setup();
+  await using screen = await renderConfig("niri");
+
+  await userEvent.click(screen.recorder());
+  await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
+  const windowKeyDown = vi.fn();
+  window.addEventListener("keydown", windowKeyDown);
+  try {
+    await userEvent.keyboard("{Enter>2/}");
+    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
+    await userEvent.keyboard("{ >2/}");
+    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
+    expect(windowKeyDown).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Control>}{Shift>}{Escape}{/Shift}{/Control}");
+    await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.recorder().getAttribute("aria-label")).toBe(
+      "Record snapshot shortcut, currently Ctrl+Shift+Esc",
+    );
+  } finally {
+    window.removeEventListener("keydown", windowKeyDown);
+  }
+});
