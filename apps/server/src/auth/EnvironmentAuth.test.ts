@@ -293,6 +293,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
+    it.effect(
+      "spreads T3 Connect lifetimes over devices, and keeps a device's newest login last",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const lifetime = ({ thumbprint: proofKeyThumbprint }: ReturnType<typeof makeDpopKey>) =>
+            serverAuth.issueConnectCredential({ proofKeyThumbprint, requireApproval: false }).pipe(
+              Effect.flatMap(({ credential }) =>
+                serverAuth.exchangeBootstrapCredentialForAccessToken(
+                  credential,
+                  undefined,
+                  requestMetadata,
+                  { proofKeyThumbprint },
+                ),
+              ),
+              Effect.map((login) => login.expires_in),
+            );
+          const devices = Array.from({ length: 20 }, makeDpopKey);
+          const first = yield* Effect.forEach(devices, lifetime);
+          expect(Math.min(...first)).toBeGreaterThanOrEqual(50 * 60);
+          expect(Math.max(...first)).toBeLessThanOrEqual(60 * 60);
+          expect(new Set(first).size).toBeGreaterThan(10);
+          // A shorter second login would close the device's socket while its app counts on the first.
+          expect(yield* Effect.forEach(devices, lifetime)).toEqual(first);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("renews a pairing-link DPoP session in place while its device keeps using it", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
