@@ -1,6 +1,5 @@
 import { savedTextSetting, TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 import { msg } from "gt-i18n";
@@ -57,9 +56,9 @@ export function TextSettingScreen() {
     return navigation.addListener("beforeRemove", (event) => {
       if (leavingRef.current) return;
       const { action } = event.data;
-      // As on a provider's page: UIKit reports a closed sheet once it is gone, so Keep editing
-      // opens it again with the text.
-      const closed = Platform.OS === "ios" && action.type === "POP";
+      // Both systems report a closed sheet once it is gone, so Keep editing opens it again with
+      // the text.
+      const closed = action.type === "POP";
       if (!closed) event.preventDefault();
       void showAlert(m(msg("Discard changes?")), m(msg("Your unsaved changes will be lost.")), [
         { title: m(msg("Keep editing")), style: "cancel" },
