@@ -1,6 +1,4 @@
 import {
-  BearerConnectionProfile,
-  BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionProfile,
@@ -23,30 +21,14 @@ const primaryTarget = (httpBaseUrl: string) =>
     wsBaseUrl: httpBaseUrl.replace("http", "ws"),
   });
 
-const sshRoute = (
-  target: { readonly alias: string; readonly username: string | null },
-  connectionId = "ssh-1",
-) => ({
-  target: new SshConnectionTarget({ environmentId, label: "sol", connectionId }),
+const sshRoute = (target: { readonly alias: string; readonly username: string | null }) => ({
+  target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
   profile: Option.some(
     new SshConnectionProfile({
-      connectionId,
+      connectionId: "ssh-1",
       environmentId,
       label: "sol",
       target: { ...target, hostname: "sol.tail1234.ts.net", port: null },
-    }),
-  ),
-});
-
-const directRoute = (connectionId: string, httpBaseUrl: string) => ({
-  target: new BearerConnectionTarget({ environmentId, label: "sol", connectionId }),
-  profile: Option.some(
-    new BearerConnectionProfile({
-      connectionId,
-      environmentId,
-      label: "sol",
-      httpBaseUrl,
-      wsBaseUrl: httpBaseUrl.replace("http", "ws"),
     }),
   ),
 });
@@ -62,7 +44,7 @@ describe("resolveRemoteOpenState", () => {
       resolveRemoteOpenState({
         target: primaryTarget("http://127.0.0.1:8000"),
         routes: [],
-        activeRouteId: null,
+        activeConnection: null,
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
         hostEnvironmentId: null,
@@ -75,7 +57,7 @@ describe("resolveRemoteOpenState", () => {
       resolveRemoteOpenState({
         target: primaryTarget("https://sol.tail1234.ts.net"),
         routes: [],
-        activeRouteId: null,
+        activeConnection: null,
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
         hostEnvironmentId: null,
@@ -90,7 +72,7 @@ describe("resolveRemoteOpenState", () => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
       routes: [sshRoute({ alias: "sol", username: null })],
-      activeRouteId: "ssh-1",
+      activeConnection: null,
       isDesktopRenderer: true,
       remoteOpenTargets: [
         { kind: "tailscale", host: "sol.tail1234.ts.net", username: "server-user" },
@@ -119,7 +101,7 @@ describe("resolveRemoteOpenState", () => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "server", connectionId: "ssh-1" }),
       routes: [sshRoute(sshTarget)],
-      activeRouteId: "ssh-1",
+      activeConnection: null,
       isDesktopRenderer: true,
       remoteOpenTargets: TAILSCALE_TARGETS,
       hostEnvironmentId: null,
@@ -139,81 +121,13 @@ describe("resolveRemoteOpenState", () => {
     );
   });
 
-  describe("with several routes", () => {
-    const routes = [
-      directRoute("tailnet", "http://100.64.1.2:3773"),
-      directRoute("lan", "http://192.168.10.20:3773"),
-      directRoute("mdns", "http://SOL.local:3773"),
-    ];
-    const remoteOpenTargets = [
-      ...TAILSCALE_TARGETS,
-      { kind: "lan", host: "192.168.10.20" },
-    ] as const;
-
-    it.each([
-      { activeRouteId: "lan", host: { kind: "lan", host: "192.168.10.20" } },
-      { activeRouteId: "mdns", host: { kind: "mdns", host: "sol.local" } },
-      { activeRouteId: "tailnet", host: TAILSCALE_TARGETS[0] },
-      { activeRouteId: "relay", host: TAILSCALE_TARGETS[0] },
-      { activeRouteId: null, host: TAILSCALE_TARGETS[0] },
-    ])("links to the host of the route in use ($activeRouteId)", ({ activeRouteId, host }) => {
-      expect(
-        resolveRemoteOpenState({
-          target: routes[0]!.target,
-          routes,
-          activeRouteId,
-          isDesktopRenderer: false,
-          remoteOpenTargets,
-          hostEnvironmentId: null,
-        }),
-      ).toEqual({ mode: "remote-links", host });
-    });
-
-    it("never falls back to a LAN address the client does not reach the server on", () => {
-      expect(
-        resolveRemoteOpenState({
-          target: routes[0]!.target,
-          routes,
-          activeRouteId: "tailnet",
-          isDesktopRenderer: false,
-          remoteOpenTargets: [{ kind: "lan", host: "192.168.10.20" }],
-          hostEnvironmentId: null,
-        }),
-      ).toEqual({ mode: "remote-unavailable" });
-    });
-
-    it("prefers the SSH route in use over an earlier saved one", () => {
-      const sshRoutes = [
-        sshRoute({ alias: "sol.local", username: null }, "ssh-home"),
-        sshRoute({ alias: "sol.tail1234.ts.net", username: null }, "ssh-tailnet"),
-      ];
-      const resolve = (activeRouteId: string | null) =>
-        resolveRemoteOpenState({
-          target: sshRoutes[0]!.target,
-          routes: sshRoutes,
-          activeRouteId,
-          isDesktopRenderer: true,
-          remoteOpenTargets,
-          hostEnvironmentId: null,
-        });
-      expect(resolve("ssh-tailnet")).toEqual({
-        mode: "remote-links",
-        host: { kind: "ssh-alias", host: "sol.tail1234.ts.net" },
-      });
-      expect(resolve(null)).toEqual({
-        mode: "remote-links",
-        host: { kind: "ssh-alias", host: "sol.local" },
-      });
-    });
-  });
-
   it("reports unavailable when a remote environment advertises no hosts", () => {
     for (const remoteOpenTargets of [[], undefined] as const) {
       expect(
         resolveRemoteOpenState({
           target: new RelayConnectionTarget({ environmentId, label: "sol" }),
           routes: [],
-          activeRouteId: null,
+          activeConnection: null,
           isDesktopRenderer: false,
           remoteOpenTargets,
           hostEnvironmentId: null,

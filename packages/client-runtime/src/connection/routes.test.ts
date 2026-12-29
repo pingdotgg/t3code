@@ -6,11 +6,13 @@ import type { M } from "gt-i18n";
 
 import {
   BearerConnectionProfile,
+  SshConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
+import { selectRemoteOpenHost } from "./remoteOpenHost.ts";
 import {
   canEditRouteAddress,
   connectionRouteId,
@@ -361,5 +363,88 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+});
+
+describe("selectRemoteOpenHost", () => {
+  const ssh = (id: string, alias: string): ConnectionRoute => ({
+    target: new SshConnectionTarget({
+      environmentId: ENVIRONMENT_ID,
+      label: "Desk",
+      connectionId: id,
+    }),
+    profile: Option.some(
+      new SshConnectionProfile({
+        connectionId: id,
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        target: { alias, hostname: alias, username: null, port: null },
+      }),
+    ),
+  });
+  const connectedOver = (route: ConnectionRoute, httpBaseUrl: string) => ({
+    target: route.target,
+    httpBaseUrl,
+  });
+  const remoteOpenTargets = [
+    { kind: "tailscale", host: "desk.tail1234.ts.net" },
+    { kind: "mdns", host: "Desk.local" },
+    { kind: "lan", host: "192.168.1.10" },
+  ] as const;
+
+  it.each([
+    { route: LAN, url: "http://192.168.1.10:3773/", expected: remoteOpenTargets[2] },
+    { route: LAN, url: "http://desk.local:3773/", expected: remoteOpenTargets[1] },
+    { route: LAN, url: "http://192.168.1.99:3773/", expected: remoteOpenTargets[0] },
+    { route: RELAY, url: "https://relay.example.com/", expected: remoteOpenTargets[0] },
+  ])("links to $expected.host when connected over $url", ({ route, url, expected }) => {
+    expect(
+      selectRemoteOpenHost({
+        routes: [TAILNET, route],
+        activeConnection: connectedOver(route, url),
+        remoteOpenTargets,
+      }),
+    ).toEqual(expected);
+  });
+
+  it("keeps the LAN host after the learned route in use leaves the catalog", () => {
+    const route = learned("learned-lan", "http://192.168.1.10:3773/");
+    const routes = mergeLearnedRoutes({
+      entry: entryWithRoutes({ ...TAILNET, enabled: true }, [TAILNET, route]),
+      activeRoute: route,
+      reported: [],
+      allowInsecure: true,
+    });
+    expect(routes).toEqual([TAILNET]);
+    expect(
+      selectRemoteOpenHost({
+        routes: routes ?? [],
+        activeConnection: connectedOver(route, "http://192.168.1.10:3773/"),
+        remoteOpenTargets,
+      }),
+    ).toEqual(remoteOpenTargets[2]);
+  });
+
+  it("offers no LAN address to a client connected another way", () => {
+    expect(
+      selectRemoteOpenHost({
+        routes: [RELAY],
+        activeConnection: connectedOver(RELAY, "https://relay.example.com/"),
+        remoteOpenTargets: [remoteOpenTargets[2]],
+      }),
+    ).toBeNull();
+  });
+
+  it("prefers the SSH route in use over one saved ahead of it", () => {
+    const home = ssh("ssh-home", "desk.local");
+    const tailnet = ssh("ssh-tailnet", "desk.tail1234.ts.net");
+    const select = (route: ConnectionRoute) =>
+      selectRemoteOpenHost({
+        routes: [home, tailnet, LAN],
+        activeConnection: connectedOver(route, "http://127.0.0.1:49152/"),
+        remoteOpenTargets,
+      });
+    expect(select(tailnet)).toEqual({ kind: "ssh-alias", host: "desk.tail1234.ts.net" });
+    expect(select(LAN)).toEqual({ kind: "ssh-alias", host: "desk.local" });
   });
 });
