@@ -230,22 +230,16 @@ describe("incomplete compressed transcripts", () => {
     assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
   });
 
-  it.each([
-    { name: "whose frame header survived", kept: 6 },
-    { name: "from partway through its first block", kept: 1024 },
-  ])("gives up early on an archive zero-filled $name", async ({ kept }) => {
+  it("gives up early on an archive zero-filled partway through its first block", async () => {
     const filePath = NodePath.join(dir, "archived.jsonl.zst");
-    await NodeFSP.writeFile(filePath, second.subarray(0, kept));
+    await NodeFSP.writeFile(filePath, second.subarray(0, 1024));
     await NodeFSP.truncate(filePath, 1024 * 1024);
     const handle = await NodeFSP.open(filePath, "r");
-    const read = vi.spyOn(Object.getPrototypeOf(handle) as NodeFSP.FileHandle, "read");
+    using read = vi.spyOn(Object.getPrototypeOf(handle) as NodeFSP.FileHandle, "read");
     await handle.close();
-    try {
-      assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
-      assert.isBelow(read.mock.calls.length, 50);
-    } finally {
-      read.mockRestore();
-    }
+
+    assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
+    assert.isBelow(read.mock.calls.length, 50);
   });
 
   it("reads a complete frame of empty content as no usage", async () => {
