@@ -280,6 +280,7 @@ export function createAnnotationDrawing(options: {
         input.focus({ preventScroll: true });
         refresh();
       } else if (tool !== "erase" && tool !== "select" && tool !== "marquee") {
+        svg.setPointerCapture(event.pointerId);
         active = beginStroke(
           svg,
           tool,

@@ -1397,6 +1397,7 @@ function startAnnotation(
       document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
     },
   });
+  svg.addEventListener("lostpointercapture", drawing.cancelStroke);
 
   const clampEditorPosition = (left: number, top: number): { left: number; top: number } => {
     const margin = 8;
@@ -1619,7 +1620,7 @@ function startAnnotation(
   };
 
   const onPointerMove = (event: PointerEvent): void => {
-    if (isAnnotationNode(event.target as Element)) {
+    if (!drawing.active && isAnnotationNode(event.target as Element)) {
       clearHoverOutline();
       return;
     }
