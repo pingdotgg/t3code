@@ -2234,13 +2234,11 @@ function acpRootSessionUpdateIngestsOutput(
   }
 }
 
-/** Bounds the search of a reply chunk for visible text, so a huge blank chunk costs no more. */
-const ACP_BLANK_REPLY_CHUNK_SCAN_LIMIT = 4096;
-
+/** Judges the text the reply shows, so a chunk with any visible text is progress. */
 const acpIsBlankReplyChunk = (update: EffectAcpSchema.SessionUpdate) =>
   update.sessionUpdate === "agent_message_chunk" &&
   update.content.type === "text" &&
-  !/\S/.test(update.content.text.slice(0, ACP_BLANK_REPLY_CHUNK_SCAN_LIMIT));
+  !/\S/.test(boundedContentText(update.content.text));
 
 /** Monitor wakes arrive as their own chunk led by a tagged `<monitor-event task_id=…>`; bare mentions are content. */
 const acpIsMonitorChatter = (text: string) =>
@@ -11884,19 +11882,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         /**
          * A reply that trails whitespace forever must still end, so blank chunks do not move the
-         * deadline. They do while an earlier turn's command still runs, which retirement would
-         * kill, and then for one more timeout at most.
+         * deadline. They do while an earlier turn's command still runs: retirement would kill it.
          */
         const promptInactivityDeadline = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           timeoutMillis: number,
+          now: number,
         ) {
           const deadline = context.lastProgressAt + timeoutMillis;
-          if (context.lastBlankReplyAt <= context.lastProgressAt) return deadline;
-          if (!(yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId))) {
-            return deadline;
-          }
-          return Math.min(context.lastBlankReplyAt, deadline) + timeoutMillis;
+          if (deadline > now || context.lastBlankReplyAt <= context.lastProgressAt) return deadline;
+          return (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId))
+            ? context.lastBlankReplyAt + timeoutMillis
+            : deadline;
         });
 
         /**
@@ -11922,7 +11919,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if ((yield* Ref.get(activeTurn)) !== context) return "done" as const;
               if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
               const now = yield* Clock.currentTimeMillis;
-              if ((yield* promptInactivityDeadline(context, timeoutMillis)) > now) {
+              if ((yield* promptInactivityDeadline(context, timeoutMillis, now)) > now) {
                 return "rearm" as const;
               }
               const previousTokens = context.lastBackgroundProgressTokens;
@@ -12008,7 +12005,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           while (context.promptDispatched === dispatched) {
             const sliceStartedAt = yield* Clock.currentTimeMillis;
             const remaining =
-              (yield* promptInactivityDeadline(context, timeoutMillis)) - sliceStartedAt;
+              (yield* promptInactivityDeadline(context, timeoutMillis, sliceStartedAt)) -
+              sliceStartedAt;
             if (remaining > 0) {
               const slice = Math.min(remaining, ACP_PROMPT_INACTIVITY_SLICE_MILLIS);
               yield* Effect.sleep(Duration.millis(slice));

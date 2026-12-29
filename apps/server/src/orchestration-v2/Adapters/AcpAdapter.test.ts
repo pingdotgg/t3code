@@ -3776,6 +3776,18 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("counts a chunk whose visible text follows a long blank run as progress", () =>
+    Effect.gen(function* () {
+      const acp = yield* openInactivityHarness();
+      yield* acp.thread.startTurn("turn 1");
+      yield* acp.controller().emitSessionUpdate(u.msg("Starting"));
+      yield* TestClock.adjust("890 seconds");
+      yield* acp.controller().emitSessionUpdate(u.msg(`${" ".repeat(4096)}Fetched.`));
+      yield* TestClock.adjust("14 minutes");
+      assert.isTrue(yield* acp.nextTurnRejected());
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "extends the prompt inactivity deadline while background activity progresses or holds the deadline, and retires once it stops or defects",
     () =>
