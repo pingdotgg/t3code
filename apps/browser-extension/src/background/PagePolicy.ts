@@ -1,4 +1,8 @@
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import {
+  isMachineLocalUrlHost,
+  isPrivateNetworkHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 
 import { LOCAL_NETWORK_SETTING } from "../shared/PopupRpc.ts";
@@ -21,12 +25,18 @@ const isControlPage = (page: URL, controlBaseUrls: ReadonlyArray<string>) =>
   page.origin === HOSTED_APP_ORIGIN ||
   controlBaseUrls.some((baseUrl) => {
     const control = new URL(baseUrl);
-    // `localhost` and `127.0.0.1` name the same server under two origins.
+    if (control.port !== page.port) return false;
+    if (normalizeHostname(control.hostname) === normalizeHostname(page.hostname)) return true;
+    // One server has many names: `localhost`, `app.localhost`, `[::1]`, `0.0.0.0`.
+    if (isMachineLocalUrlHost(control.hostname) && isMachineLocalUrlHost(page.hostname)) {
+      return true;
+    }
+    // Its addresses on the local network cannot be told from another machine's, so any with its
+    // port counts as T3 Code. The default ports say nothing: half the network answers on them.
     return (
-      control.origin === page.origin ||
-      (control.port === page.port &&
-        isLocalLoopbackHost(control.hostname) &&
-        isLocalLoopbackHost(page.hostname))
+      control.port !== "" &&
+      isPrivateNetworkHost(control.hostname) &&
+      isPrivateNetworkHost(page.hostname)
     );
   });
 
