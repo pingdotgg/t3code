@@ -255,9 +255,9 @@ describe("makeSharedAcpProcesses", () => {
   );
 
   it.effect.each([
-    { answer: "failure", late: { error: { code: -32603, message: "closed" } } },
-    { answer: "success", late: { result: {} } },
-  ])("keeps a reopened session after the late $answer of an abandoned attempt", ({ late }) =>
+    { answer: "failure", late: { error: { code: -32603, message: "no" } }, closed: [] },
+    { answer: "success", late: { result: {} }, closed: [{ sessionId: "saved" }] },
+  ])("reopens a session only after the late $answer of an abandoned attempt", ({ late, closed }) =>
     Effect.gen(function* () {
       const { agents, connect } = yield* setup((message, count) =>
         message.method === "session/resume" ? undefined : answerLikeAnAgent(message, count),
@@ -269,12 +269,21 @@ describe("makeSharedAcpProcesses", () => {
       yield* abandoned.runtime.start().pipe(Effect.forkChild({ startImmediately: true }));
       const first = yield* agent.next("session/resume");
       yield* abandoned.close;
+
       const again = yield* connect("a", "saved");
       const started = yield* again.runtime
         .start()
         .pipe(Effect.forkChild({ startImmediately: true }));
-      const second = yield* agent.next("session/resume");
+      yield* again.resuming;
+      yield* other.runtime
+        .prompt({ prompt: [] })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* agent.next("session/prompt");
+      expect(agent.sent("session/resume")).toHaveLength(1);
+
       yield* agent.say({ id: first.id, ...late });
+      const second = yield* agent.next("session/resume");
+      expect(agent.sent("session/close").map(({ params }) => params)).toEqual(closed);
       yield* agent.say({ id: second.id, result: {} });
       yield* Fiber.join(started);
       yield* agent.say(chunk("saved", "mine"));

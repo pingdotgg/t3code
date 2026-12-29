@@ -121,11 +121,21 @@ const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceErro
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
-/** An update, sign-in or workspace variable that differs needs a process of its own. */
+/**
+ * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
+ * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
+ */
 const sharedProcessKey = (
   executable: AntigravityInstallation.AntigravityExecutable,
   environment: NodeJS.ProcessEnv,
-) => JSON.stringify([executable.executablePath, executable.version, environment]);
+  httpMcpServers: AntigravityAdapterRuntimeInput["httpMcpServers"] = [],
+) =>
+  JSON.stringify([
+    executable.executablePath,
+    executable.version,
+    environment,
+    httpMcpServers.flatMap((server) => ("url" in server ? [server.url] : [])).toSorted(),
+  ]);
 
 const RememberedRuntimeModes = Schema.fromJsonString(
   Schema.Struct({ authMethod: Schema.String, modes: Schema.Array(RuntimeMode) }),
@@ -851,7 +861,7 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared.process),
+                  key: sharedProcessKey(executable, shared.process, runtimeInput.httpMcpServers),
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.
