@@ -67,12 +67,14 @@ func cocoaPoint(_ p: CGPoint) -> NSPoint {
 
 func pointerLocation() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-/// Where the user is working: their pointer's display, else the front app's window, else the main one.
+/// Where the user is working: the front app's window, else their pointer's display, else the main one.
 func activeDisplay() -> Display {
   let all = displays()
-  func display(at p: CGPoint) -> Display? { all.first { $0.bounds.contains(p) } }
-  if let found = display(at: pointer.userLocation) { return found }
-  if let center = frontWindowCenter(), let found = display(at: center) { return found }
+  if let index = workingDisplayIndex(
+    focused: frontWindowCenter(), pointer: pointer.userLocation, in: all.map(\.bounds))
+  {
+    return all[index]
+  }
   let main = CGMainDisplayID()
   return Display(id: main, bounds: CGDisplayBounds(main), main: true)
 }
@@ -550,7 +552,7 @@ func handle(_ line: String) async {
   case "answer":
     let name = request["name"] as? String ?? "answer"
     let text = request["text"] as? String ?? ""
-    onMain { inkEngine.answer(text, name: name, below: launcher.replyAnchor) }
+    onMain { inkEngine.answer(text, name: name, below: launcher.replyAnchor, on: activeDisplay().id) }
     answer([:])
   case "reader":
     let title = request["title"] as? String ?? ""

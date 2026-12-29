@@ -507,6 +507,30 @@ if displayIndex(of: CGRect(x: -100, y: 0, width: 300, height: 300), in: screensF
   failures += 1
   print("FAIL - display choice")
 }
+// 2026-12-28: Slack was focused on one display, but the reply showed by the pill on another, where the
+// pointer had stayed. With the pointer there, only the focused window tells them apart.
+let slackWindow = CGPoint(x: -1700, y: 300)
+let pointerByPill = CGPoint(x: 800, y: 33)
+if workingDisplayIndex(focused: slackWindow, pointer: pointerByPill, in: screensForTest) == 1,
+  workingDisplayIndex(focused: nil, pointer: slackWindow, in: screensForTest) == 1,
+  workingDisplayIndex(
+    focused: CGPoint(x: 9000, y: 0), pointer: pointerByPill, in: screensForTest) == 0,
+  workingDisplayIndex(focused: nil, pointer: CGPoint(x: 9000, y: 0), in: screensForTest) == nil
+{
+  print("ok - replies go to the focused window's display, else the pointer's")
+} else {
+  failures += 1
+  print("FAIL - working display")
+}
+if !reusesAnswerCard(id: 2, display: 1, lastAnswered: 2, working: 3),
+  reusesAnswerCard(id: 2, display: 1, lastAnswered: 2, working: 1),
+  reusesAnswerCard(id: 5, display: 1, lastAnswered: 2, working: 3)
+{
+  print("ok - an answered card on another display is left; a newly drawn one is filled")
+} else {
+  failures += 1
+  print("FAIL - answer card reuse")
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

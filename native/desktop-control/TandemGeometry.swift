@@ -44,6 +44,21 @@ func movedRect(_ window: CGRect, from source: CGRect, to target: CGRect) -> CGRe
   )
 }
 
+/// The index of the display the user works on: the focused window's, else their pointer's. The focused
+/// window comes first because the pointer often stays by the pill, on another display.
+func workingDisplayIndex(focused: CGPoint?, pointer: CGPoint, in displays: [CGRect]) -> Int? {
+  focused.flatMap { point in displays.firstIndex { $0.contains(point) } }
+    ?? displays.firstIndex { $0.contains(pointer) }
+}
+
+/// Whether a reply goes into the open answer card. A card already answered in stays on its display,
+/// so a reply only reuses it there; one the agent just drew is where it wants this reply.
+func reusesAnswerCard(
+  id: Int, display: CGDirectDisplayID, lastAnswered: Int?, working: CGDirectDisplayID
+) -> Bool {
+  id != lastAnswered || display == working
+}
+
 /// The index of the rectangle covering most of `window`; the nearest one when none does.
 func displayIndex(of window: CGRect, in displays: [CGRect]) -> Int {
   let areas = displays.map { display -> CGFloat in
