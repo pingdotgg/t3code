@@ -97,25 +97,75 @@ const putBack = Effect.fnUntraced(function* (
 ): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  let emptied = true;
-  for (const { name, type } of yield* fileSystem.readDirectoryEntries(from)) {
-    const source = path.join(from, name);
-    const target = path.join(to, name);
-    const existing = yield* fileSystem
-      .lstat(target)
-      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
-    if (existing === null) yield* fileSystem.rename(source, target);
-    else if (
-      type !== "Directory" ||
-      existing.type !== "Directory" ||
-      // Files cannot be renamed into or out of a Btrfs subvolume, which has its own device number.
-      (yield* fileSystem.lstat(source)).dev !== existing.dev ||
-      !(yield* putBack(source, target))
-    )
-      emptied = false;
-  }
-  if (emptied) yield* fileSystem.remove(from, { recursive: true });
-  return emptied;
+  const entries = yield* fileSystem.readDirectoryEntries(from);
+  let fromModeToRestore: number | undefined;
+  let toModeToRestore: number | undefined;
+  let removedFrom = false;
+  return yield* Effect.gen(function* () {
+    if (entries.length > 0) {
+      const fromMode = (yield* fileSystem.lstat(from)).mode;
+      if (!(fromMode & 0o200)) {
+        yield* fileSystem.chmod(from, fromMode | 0o200);
+        fromModeToRestore = fromMode;
+      }
+      const toMode = (yield* fileSystem.lstat(to)).mode;
+      if (!(toMode & 0o200)) {
+        yield* fileSystem.chmod(to, toMode | 0o200);
+        toModeToRestore = toMode;
+      }
+    }
+    let emptied = true;
+    for (const { name, type } of entries) {
+      const source = path.join(from, name);
+      const target = path.join(to, name);
+      const existing = yield* fileSystem
+        .lstat(target)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+      if (existing === null) {
+        const sourceMode =
+          type === "Directory" ? (yield* fileSystem.lstat(source)).mode : undefined;
+        if (sourceMode !== undefined && !(sourceMode & 0o200)) {
+          yield* fileSystem.chmod(source, sourceMode | 0o200);
+          let moved = false;
+          yield* fileSystem.rename(source, target).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                moved = true;
+              }),
+            ),
+            Effect.ensuring(
+              Effect.suspend(() =>
+                fileSystem.chmod(moved ? target : source, sourceMode).pipe(Effect.ignore),
+              ),
+            ),
+          );
+        } else {
+          yield* fileSystem.rename(source, target);
+        }
+      } else if (
+        type !== "Directory" ||
+        existing.type !== "Directory" ||
+        // Files cannot be renamed into or out of a Btrfs subvolume, which has its own device number.
+        (yield* fileSystem.lstat(source)).dev !== existing.dev ||
+        !(yield* putBack(source, target))
+      )
+        emptied = false;
+    }
+    if (emptied) {
+      yield* fileSystem.remove(from, { recursive: true });
+      removedFrom = true;
+    }
+    return emptied;
+  }).pipe(
+    Effect.ensuring(
+      Effect.gen(function* () {
+        if (!removedFrom && fromModeToRestore !== undefined)
+          yield* fileSystem.chmod(from, fromModeToRestore).pipe(Effect.ignore);
+        if (toModeToRestore !== undefined)
+          yield* fileSystem.chmod(to, toModeToRestore).pipe(Effect.ignore);
+      }),
+    ),
+  );
 });
 
 /**
