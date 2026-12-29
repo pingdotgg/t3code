@@ -168,6 +168,40 @@ describe("parseBinaryCookies", () => {
     ).toEqual(["three", "one", "two"]);
     expect(() => parseBinaryCookies(withOffsets([third!, first!, third!]))).toThrow();
   });
+
+  it("normalizes relative paths, skips bare-dot hosts, and clears non-finite expiries", () => {
+    const file = encodeBinaryCookies([
+      { domain: ".", name: "dot", path: "/", value: "v", flags: 0x1, expiry: 0 },
+      {
+        domain: "example.test",
+        name: "inf",
+        path: "app",
+        value: "v",
+        flags: 0x1,
+        expiry: Number.POSITIVE_INFINITY,
+      },
+      {
+        domain: "example.test",
+        name: "nan",
+        path: "",
+        value: "v",
+        flags: 0x1,
+        expiry: Number.NaN,
+      },
+    ]);
+
+    expect(
+      parseBinaryCookies(file).map(({ name, url, path, expirationDate }) => ({
+        name,
+        url,
+        path,
+        expirationDate,
+      })),
+    ).toEqual([
+      { name: "inf", url: "https://example.test/app", path: "/app", expirationDate: undefined },
+      { name: "nan", url: "https://example.test/", path: "/", expirationDate: undefined },
+    ]);
+  });
 });
 
 describe("readSafariCookies", () => {

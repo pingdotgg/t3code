@@ -9,6 +9,7 @@ import {
   type ManagedPolicyDocument,
   managedPolicyDeniedMessage,
 } from "@t3tools/contracts/managedPolicy";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -158,10 +159,15 @@ const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
   session: { readonly cookies: Pick<Session["cookies"], "set" | "flushStore"> },
   read: CookieReadResult,
 ) {
+  const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
   let imported = 0;
   let skipped = read.undecryptable;
   const skippedDomains = new Set(read.undecryptableHosts);
   for (const cookie of read.cookies) {
+    // Electron resolves cookies.set() for expired cookies by deleting any matching live entry.
+    if (cookie.expirationDate !== undefined && cookie.expirationDate <= nowSeconds) {
+      continue;
+    }
     const written = yield* Effect.tryPromise({
       try: () =>
         session.cookies.set({

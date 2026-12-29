@@ -21,6 +21,7 @@ import {
 import {
   bareHost,
   cookieScope,
+  normalizeCookiePath,
   snapshotCookieDatabase,
   type CookieReadResult,
   type ImportedCookie,
@@ -84,7 +85,7 @@ const sameSiteFromColumn = (value: number): ImportedCookie["sameSite"] => {
 /** Convert microseconds in SQL: node:sqlite refuses integers beyond JavaScript's safe range. */
 const WEBKIT_EPOCH_OFFSET_SECONDS = 11_644_473_600;
 const toUnixSeconds = (webkitSeconds: number): number | undefined => {
-  if (webkitSeconds <= 0) return undefined;
+  if (!Number.isFinite(webkitSeconds) || webkitSeconds <= 0) return undefined;
   return webkitSeconds - WEBKIT_EPOCH_OFFSET_SECONDS;
 };
 
@@ -204,6 +205,9 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
     let undecryptable = 0;
     const undecryptableHosts = new Set<string>();
     for (const row of result.rows) {
+      if (bareHost(row.host_key) === "" || row.name === "") {
+        continue;
+      }
       if (row.top_frame_site_key !== "") {
         undecryptable += 1;
         undecryptableHosts.add(bareHost(row.host_key));
@@ -224,14 +228,15 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
         undecryptableHosts.add(bareHost(row.host_key));
         continue;
       }
+      const path = normalizeCookiePath(row.path);
       const secure = row.is_secure === 1;
-      const scope = cookieScope(row.host_key, row.path, secure);
+      const scope = cookieScope(row.host_key, path, secure);
       cookies.push({
         url: scope.url,
         name: row.name,
         value,
         domain: scope.domain,
-        path: row.path,
+        path,
         secure,
         httpOnly: row.is_httponly === 1,
         expirationDate: toUnixSeconds(row.expires_seconds),
@@ -243,6 +248,8 @@ export const readChromiumCookieDatabase = Effect.fn("ChromiumCookies.readChromiu
       keys.cbcV11Error !== undefined &&
       result.rows.some(
         (row) =>
+          bareHost(row.host_key) !== "" &&
+          row.name !== "" &&
           row.top_frame_site_key === "" &&
           Buffer.from(row.encrypted_value.subarray(0, 3)).toString("latin1") === "v11",
       )
