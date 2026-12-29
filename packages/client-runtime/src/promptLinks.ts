@@ -109,7 +109,7 @@ function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl = {
+const promptLinkSourceControl: PromptLinkSourceControl = {
   repository: (value) => {
     const repository = readRepository(value);
     return repository && withCloneUrl(repository);
