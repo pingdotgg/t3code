@@ -795,6 +795,41 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["lodz 部署", "dien 部署"]) {
           assert.deepEqual(yield* threadIds(query), [strokes], query);
         }
+        // The index keeps strokes, so either spelling must find the other.
+        const plain = "Review the Soren account migration";
+        const original = "Review the Søren account migration";
+        yield* projections.apply(message(threadId, "plain-name", "user", plain));
+        yield* projections.apply(message(strokes, "stroked-name", "user", original));
+        for (const query of ["Søren", '"Søren account"', "Soren", '"Soren account"']) {
+          const result = yield* search.search({ query });
+          assert.sameMembers(
+            result.matches.map((match) => match.snippet),
+            [plain, original],
+            query,
+          );
+        }
+        yield* projections.apply(message(strokes, "mixed-names", "user", "Ask Søren about Lodz"));
+        for (const query of [
+          "Søren Łódź",
+          '"Søren about Łódź"',
+          "Soren Łódź",
+          '"Soren about Lodz"',
+        ]) {
+          assert.deepEqual(yield* threadIds(query), [strokes], query);
+        }
+        // Newer plain hits the matcher rejects must not crowd out the typed spelling.
+        yield* projections.apply(message(strokes, "typed-spelling", "user", "Før release"));
+        yield* Effect.forEach(
+          Array.from({ length: 2000 }, (_, index) =>
+            message(threadId, `crowd-${index}`, "user", "before release"),
+          ),
+          projections.apply,
+          { discard: true },
+        );
+        assert.deepEqual(yield* threadIds("før"), [strokes]);
+        // Voicing marks make another word: "ガラス" is glass, "カラス" a crow.
+        yield* projections.apply(message(strokes, "crow", "user", "カラスの写真"));
+        assert.deepEqual(yield* threadIds("ガラス"), []);
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(

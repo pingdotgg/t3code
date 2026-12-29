@@ -47,6 +47,7 @@ import {
   indexedMessageCondition,
   isCjkWord,
   nonPlaceholderMessageCondition,
+  plainIndexSpelling,
   plainSearchText,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
@@ -216,7 +217,11 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+):
+  | (Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> & {
+      readonly plainMatch: string | null;
+    })
+  | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   const quoted = (tokens: ReadonlyArray<string>) =>
@@ -230,15 +235,21 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   const narrowing = short.filter(isLatinSubstringToken);
-  const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const indexQuery = (tokens: ReadonlyArray<string>) =>
+    near === null ? quoted(tokens) : `NEAR(${quoted(tokens)}, ${near})`;
+  const match = indexed ? indexQuery(long) : null;
+  const plain = long.map(plainIndexSpelling);
+  const hasPlainSpelling = plain.some((token, index) => token !== long[index]);
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    match,
+    // A message with such letters also has a plain copy indexed, so this finds any mix of spellings.
+    plainMatch: match !== null && hasPlainSpelling ? `(${indexQuery(plain)}) NOT (${match})` : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -1008,11 +1019,16 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const { plainMatch, ...typed } = messageSearch;
+        const request = {
+          ...typed,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const typedRows = yield* searchRows(request);
+        if (plainMatch === null) return typedRows;
+        // Read apart, so plain hits ("for" inside "before") cannot use up the limit of "før".
+        return [...typedRows, ...(yield* searchRows({ ...request, match: plainMatch }))];
       }),
     );
     const best = new Map<ThreadId, Hit>();
