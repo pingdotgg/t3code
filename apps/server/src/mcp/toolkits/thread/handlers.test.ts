@@ -8,6 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
@@ -74,11 +75,17 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     turns: [],
   });
   const layerDependencies = Layer.mergeAll(
+    // Provided to the orchestrator, which reads the provider's commands from it.
     McpToolkitSupport.makeMcpTestBaseLayer({
       name: "mcp-queue-edit",
       adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
-    }),
-    ProviderRegistryMock.layer([]),
+    }).pipe(
+      Layer.provideMerge(
+        ProviderRegistryMock.layer([
+          { instanceId, slashCommands: [{ name: "speckit.specify" }] } as unknown as ServerProvider,
+        ]),
+      ),
+    ),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("env-local"),
       requestNamespace: "client:queue-edit",
@@ -170,6 +177,12 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     expect(yield* edit(`${build}, then ${tests}`)).toBe(`${build}, then ${tests}`);
     // An empty edit stays refused instead of sending the links alone.
     expect(yield* edit(" ")).toBe(`${build}, then ${tests}`);
+    // A path the provider lists no command for is prose, so it keeps the links too.
+    expect(yield* edit("/index.html fails, check this build")).toBe(
+      `/index.html fails, check this build\n\n${build} ${tests}`,
+    );
+    // Links added to a command the provider lists would become its arguments.
+    expect(yield* edit("/speckit.specify add login")).toBe("/speckit.specify add login");
     // Compaction runs only when the command is the whole text.
     expect(yield* edit("/compact")).toBe("/compact");
   }).pipe(

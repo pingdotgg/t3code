@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -40,6 +41,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -138,7 +140,10 @@ export function QueuedRunsControl({
     props.environmentId,
     queuedImageAttachmentResources,
   );
-  const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
+  const workflow = projection
+    ? deriveThreadQueueWorkflowState(projection, messages, providers)
+    : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
@@ -160,6 +165,7 @@ export function QueuedRunsControl({
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
       message,
+      providerInstanceId: run.providerInstanceId,
       runId: run.id,
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
@@ -182,6 +188,7 @@ export function QueuedRunsControl({
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
+      providerInstanceId: undefined,
       runId: null,
       messageId: null,
       startsOwnTurn: false,
@@ -336,7 +343,11 @@ export function QueuedRunsControl({
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
-          const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
+          const movesCommandFirst =
+            isSlashCommand(
+              sentText,
+              providers?.find((provider) => provider.instanceId === item.providerInstanceId),
+            ) && parseGoalCommand(sentText) === null;
           return (
             <li
               key={item.key}

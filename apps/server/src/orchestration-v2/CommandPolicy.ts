@@ -10,7 +10,7 @@ import {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isSlashCommand, type SlashCommandCatalog } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
@@ -116,6 +116,7 @@ export function resolveMessageDispatch(
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     "dispatchMode" | "deliveryIntent" | "text" | "attachments"
   >,
+  provider?: SlashCommandCatalog,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
     projection,
@@ -123,7 +124,7 @@ export function resolveMessageDispatch(
     message.deliveryIntent,
   );
   // A provider runs a steered command in place of the turn's task, so commands wait.
-  return mode.type === "steer_active" && isSlashCommand(message)
+  return mode.type === "steer_active" && isSlashCommand(message, provider)
     ? { type: "queue_after_active" }
     : mode;
 }

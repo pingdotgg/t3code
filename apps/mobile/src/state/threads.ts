@@ -47,6 +47,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  serverEnvironment.providersValueAtom,
 );
 /** When the app was last opened: null in the background, 0 since its launch. `App.tsx` sets it. */
 export const appOpenedAtAtom = Atom.make<number | null>(0).pipe(

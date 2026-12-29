@@ -242,12 +242,34 @@ export function replaceTextRange(
   return { text: nextText, cursor: safeStart + replacement.length };
 }
 
-/** A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`. */
-export function isSlashCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<unknown>;
-}): boolean {
-  return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
+/** A provider's command names, as its snapshot and each workspace snapshot list them. */
+export interface SlashCommandCatalog {
+  readonly slashCommands: ReadonlyArray<{ readonly name: string }>;
+  readonly workspaceSnapshots?:
+    | ReadonlyArray<{ readonly slashCommands: ReadonlyArray<{ readonly name: string }> }>
+    | undefined;
+}
+
+/**
+ * A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`.
+ * A dotted name such as `/speckit.specify` reads the same as a path such as `/index.html`, so it is
+ * a command only when `provider` lists it.
+ */
+export function isSlashCommand(
+  message: { readonly text: string; readonly attachments: ReadonlyArray<unknown> },
+  provider?: SlashCommandCatalog | null,
+): boolean {
+  if (message.attachments.length > 0) return false;
+  const name = /^\/([\w:.-]+)(?:\s|$)/u.exec(message.text.trim())?.[1];
+  if (name === undefined) return false;
+  if (!name.includes(".")) return true;
+  if (!provider) return false;
+  const listed = (commands: SlashCommandCatalog["slashCommands"]) =>
+    commands.some((command) => command.name === name);
+  return (
+    listed(provider.slashCommands) ||
+    (provider.workspaceSnapshots?.some((snapshot) => listed(snapshot.slashCommands)) ?? false)
+  );
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

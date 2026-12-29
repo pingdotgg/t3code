@@ -4096,6 +4096,11 @@ export const layer: Layer.Layer<
               promptText: userText,
               attachments: promptAttachments,
               session,
+              provider: Option.isNone(providerRegistry)
+                ? undefined
+                : (yield* providerRegistry.value.getProviders).find(
+                    (candidate) => candidate.instanceId === run.providerInstanceId,
+                  ),
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
               // The run is already running; left queued, they are steered in once its turn starts.

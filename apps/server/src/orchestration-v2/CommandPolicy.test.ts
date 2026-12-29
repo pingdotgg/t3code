@@ -216,16 +216,26 @@ it("queues a steer for a provider that cannot steer either way", () => {
 it.each([
   ["/compact", { type: "queue_after_active" }],
   ["/home/me/x.ts fails", { type: "steer_active", targetRunId: activeRunId }],
+  // A dotted name is a command only when the provider lists it; a path has the same shape.
+  ["/speckit.specify add login", { type: "queue_after_active" }],
+  ["/index.html is missing, stop the deploy", { type: "steer_active", targetRunId: activeRunId }],
 ] as const)("steers %j only when it is not a slash command", (text, expected) => {
   const projection = dispatchProjection(baseCapabilities);
   for (const deliveryIntent of ["auto", "steer"] as const) {
     assert.deepEqual(
-      CommandPolicy.resolveMessageDispatch(projection, {
-        dispatchMode: { type: "start_immediately" },
-        deliveryIntent,
-        text,
-        attachments: [],
-      }),
+      CommandPolicy.resolveMessageDispatch(
+        projection,
+        {
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent,
+          text,
+          attachments: [],
+        },
+        {
+          slashCommands: [],
+          workspaceSnapshots: [{ slashCommands: [{ name: "speckit.specify" }] }],
+        },
+      ),
       expected,
     );
   }

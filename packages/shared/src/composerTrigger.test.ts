@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  isSlashCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -316,5 +317,27 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
     });
+  });
+});
+
+describe("isSlashCommand", () => {
+  const provider = {
+    slashCommands: [{ name: "compact" }],
+    workspaceSnapshots: [{ slashCommands: [{ name: "speckit.specify" }] }],
+  };
+
+  it.each([
+    ["/context all", true],
+    ["/speckit.specify add login", true],
+    // The same shape as a dotted command, and no command of that name.
+    ["/index.html is missing, stop the deploy", false],
+    ["/.dockerenv exists", false],
+    ["/src/a.ts fails", false],
+  ])("reads %j as a command: %j", (text, expected) => {
+    expect(isSlashCommand({ text, attachments: [] }, provider)).toBe(expected);
+  });
+
+  it("reads a dotted name as a path when the provider's commands are unknown", () => {
+    expect(isSlashCommand({ text: "/speckit.specify add login", attachments: [] })).toBe(false);
   });
 });

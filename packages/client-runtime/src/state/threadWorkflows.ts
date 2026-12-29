@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isSlashCommand, type SlashCommandCatalog } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -16,6 +16,11 @@ type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
+/** Each provider's listed commands, which tell a dotted command from a path such as `/index.html`. */
+export type QueueCommandCatalogs = ReadonlyArray<
+  SlashCommandCatalog & { readonly instanceId: Run["providerInstanceId"] }
+>;
+const NO_CATALOGS: QueueCommandCatalogs = [];
 type ProviderSessionSource = Pick<
   Projection,
   "thread" | "runs" | "providerThreads" | "providerSessions"
@@ -249,6 +254,7 @@ export function getUserQueuedThreadRuns(
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: M = mSource,
+  providers: QueueCommandCatalogs | null = NO_CATALOGS,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
   const session = resolveThreadProviderSession(projection, activeRun);
@@ -280,7 +286,15 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      stopBlocksPromotion:
+        stopRequested &&
+        !(
+          message !== undefined &&
+          isSlashCommand(
+            message,
+            providers?.find((provider) => provider.instanceId === run.providerInstanceId),
+          )
+        ),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),

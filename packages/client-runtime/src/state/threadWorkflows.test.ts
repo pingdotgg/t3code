@@ -203,32 +203,44 @@ describe("thread workflows", () => {
   it.each([
     ["a message before Stop", "Follow up", false, false],
     ["a message once Stop reaches the run", "Follow up", true, true],
+    ["a dotted command the provider lists", "/speckit.specify add login", true, false],
+    ["a path shaped like a dotted command", "/index.html is missing", true, true],
   ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
-    const state = deriveThreadQueueWorkflowState({
-      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
-      runs: [
-        {
-          id: "active",
-          ordinal: 1,
-          status: "running",
-          userMessageId: "first",
-          activeAttemptId: "attempt",
-        },
-        { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
-      ],
-      messages: [
-        { id: "first", text: "First" },
-        { id: "second", text, attachments: [] },
-      ],
-      providerThreads: [
-        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
-      ],
-      providerSessions: [
-        { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
-      ],
-      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
-      turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
-    } as never);
+    const state = deriveThreadQueueWorkflowState(
+      {
+        thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+        runs: [
+          {
+            id: "active",
+            ordinal: 1,
+            status: "running",
+            userMessageId: "first",
+            activeAttemptId: "attempt",
+          },
+          {
+            id: "queued",
+            ordinal: 2,
+            status: "queued",
+            userMessageId: "second",
+            providerInstanceId: "codex",
+          },
+        ],
+        messages: [
+          { id: "first", text: "First" },
+          { id: "second", text, attachments: [] },
+        ],
+        providerThreads: [
+          { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+        ],
+        providerSessions: [
+          { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+        ],
+        providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+        turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+      } as never,
+      undefined,
+      [{ instanceId: "codex" as never, slashCommands: [{ name: "speckit.specify" }] }],
+    );
 
     expect(state.canPromoteToSteer).toBe(true);
     expect(

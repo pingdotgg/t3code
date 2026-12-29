@@ -69,6 +69,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   OrchestratorDispatchError,
@@ -601,6 +602,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1741,7 +1743,14 @@ export const layer = Layer.effect(
               occurrence.state === "queued" &&
               scheduledTaskThreadMode(active) === "continue" &&
               active.sendMode === "auto" &&
-              !isSlashCommand(occurrence.message);
+              !isSlashCommand(
+                occurrence.message,
+                Option.isNone(providerRegistry)
+                  ? undefined
+                  : (yield* providerRegistry.value.getProviders).find(
+                      (provider) => provider.instanceId === active.modelSelection.instanceId,
+                    ),
+              );
             // A pause or edit during the lookup wins over promoting the waiting copy.
             if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
               return { task: active, threadId: null, dispatchFailed: false };

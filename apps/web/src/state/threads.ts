@@ -53,6 +53,7 @@ const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRunti
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  serverEnvironment.providersValueAtom,
 );
 
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the

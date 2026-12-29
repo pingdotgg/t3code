@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isSlashCommand, type SlashCommandCatalog } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
@@ -40,10 +40,13 @@ const promptPartText = (
     : text;
 };
 
-const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
+const canJoinPrompt = (
+  message: OrchestrationV2ConversationMessage,
+  provider: SlashCommandCatalog | undefined,
+) =>
   message.delegatedCompletion === undefined &&
   message.notification === undefined &&
-  !isSlashCommand(message) &&
+  !isSlashCommand(message, provider) &&
   !isProviderCommand(message);
 
 /** Adds the queued steers waiting for `run` to its first prompt, in order, while they fit. */
@@ -54,15 +57,17 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
+    /** The run's provider, whose listed commands tell a dotted command from a path. */
+    readonly provider: SlashCommandCatalog | undefined;
   }) {
-    const { run, session } = input;
+    const { run, session, provider } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const steers: Array<{
       readonly queued: OrchestrationV2Run;
       readonly message: OrchestrationV2ConversationMessage;
     }> = [];
     let { promptText, attachments } = input;
-    if (!canJoinPrompt(input.providerMessage)) return { steers, promptText, attachments };
+    if (!canJoinPrompt(input.providerMessage, provider)) return { steers, promptText, attachments };
     const { thread, runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
       runStatuses: ["queued"],
     });
@@ -79,7 +84,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       const message = messages.get(queued.userMessageId);
       if (
         message === undefined ||
-        !canJoinPrompt(message) ||
+        !canJoinPrompt(message, provider) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(

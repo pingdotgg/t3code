@@ -142,7 +142,7 @@ import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./User
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isSlashCommand, type SlashCommandCatalog } from "@t3tools/shared/composerTrigger";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
@@ -282,6 +282,7 @@ import {
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
@@ -584,6 +585,7 @@ const SENTENCE_CHIP_KINDS = new Set(["mention", "skill", "environment"]);
 function withQueuedContextLinks(
   { text, attachments }: QueuedRunEditCommand,
   queued: OrchestrationV2ConversationMessage,
+  provider: SlashCommandCatalog | undefined,
 ) {
   const attached = new Set(
     queued.context?.records
@@ -593,7 +595,7 @@ function withQueuedContextLinks(
   // Added words would change a command or become its arguments.
   if (
     attached.size === 0 ||
-    isSlashCommand({ text, attachments: attachments ?? queued.attachments })
+    isSlashCommand({ text, attachments: attachments ?? queued.attachments }, provider)
   )
     return text;
   for (const { contextId } of collectComposerContextReferences(text)) attached.delete(contextId);
@@ -2197,6 +2199,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  /** The commands a provider lists, which tell a dotted command from a path such as `/index.html`. */
+  const commandCatalog = (providerInstanceId: ProviderInstanceId | undefined) =>
+    Option.isNone(providerRegistry) || providerInstanceId === undefined
+      ? Effect.undefined
+      : Effect.map(providerRegistry.value.getProviders, (providers) =>
+          providers.find((provider) => provider.instanceId === providerInstanceId),
+        );
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
@@ -8370,7 +8380,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* ensureSteeringMessage(input.command, input);
     // An explicit restart already gives up the turn, so only steering holds commands back.
-    if (!input.forceRestart && isSlashCommand(input)) {
+    if (
+      !input.forceRestart &&
+      isSlashCommand(input, yield* commandCatalog(targetRun.providerInstanceId))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
@@ -9736,7 +9749,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
-        ? resolveMessageDispatch(projection, command)
+        ? resolveMessageDispatch(
+            projection,
+            command,
+            yield* commandCatalog(modelSelection.instanceId),
+          )
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
     if (dispatchMode.type === "steer_active" && askingProviderThreadId !== undefined) {
       const targetRunId = dispatchMode.targetRunId;
@@ -10074,7 +10091,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A steer follow-up was declined by the active turn; steering it again loses it.
       command.steerFollowUpOfRunId === undefined &&
       // Steering refuses a command, so a notice that reads like one stays queued.
-      !isSlashCommand(command) &&
+      !isSlashCommand(command, yield* commandCatalog(modelSelection.instanceId)) &&
       (delegatedCompletion !== undefined
         ? delegatedCompletion.taskIds.every(
             (id) =>
@@ -15090,7 +15107,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.unattended === true &&
       (parsedGoalCommand !== null ||
-        isSlashCommand(queuedMessage) ||
+        isSlashCommand(queuedMessage, yield* commandCatalog(modelSelection.instanceId)) ||
         !unattendedSteerAllowed(
           projection,
           command.targetRunId,
@@ -15164,7 +15181,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // A steered command replaces the turn's task, so promoting one only moves it first.
-    const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
+    const isCommand =
+      goalCommand !== null ||
+      isSlashCommand(queuedMessage, yield* commandCatalog(modelSelection.instanceId));
     // Only the session that asked knows what the answer is about, so on another session it waits
     // for its own turn, like a command.
     const askingSession = askingScheduledSession(projection, queuedMessage.askingProviderThreadId);
@@ -15610,10 +15629,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A guest's message cannot be edited. Cancel it instead.",
       });
     }
-    const text = command.keepContextLinks
-      ? withQueuedContextLinks(command, queuedMessage)
-      : command.text;
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    const catalog = yield* commandCatalog(modelSelection.instanceId);
+    const text = command.keepContextLinks
+      ? withQueuedContextLinks(command, queuedMessage, catalog)
+      : command.text;
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
@@ -15645,10 +15665,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
-      (isSlashCommand({
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      }) ||
+      (isSlashCommand(
+        { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
+        catalog,
+      ) ||
         (yield* limitForbidsParkedSteer))
     ) {
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
