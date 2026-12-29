@@ -9,8 +9,8 @@ without a restart; turning it off ends the helper, which takes the agent's curso
 There is one mode, and it is permissive on purpose: no dry runs, refusals or artificial limits.
 A stop on the Mac (Escape twice within 1 s, the pill's Stop, Command-Shift-Period, or
 Control-Option-Escape) reaches the server as a helper event with no request id. It interrupts the
-thread that last used the desktop, and the server refuses that thread's desktop calls until its
-run changes, because a model may keep calling tools after its turn is interrupted. Moving the mouse
+pill's thread and the thread that last used the desktop, and the server refuses their desktop calls
+until their runs change, because a model may keep calling tools after its turn is interrupted. Moving the mouse
 physically mid-action immediately hands the real cursor back and ends only the running batch with
 `stopped: "user-input"`. Those keys stop only while the agent is at work, so Escape stays Escape
 otherwise.
@@ -159,10 +159,12 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
   underneath them cleanly.
 - **The pill is a launcher, so the helper runs whenever desktop control is on.** `layerLauncher` builds
   `DesktopControl` at server startup (the MCP toolkit's copy is the same memoized layer), and it
-  restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it steers
-  the turn of the thread that last used the desktop, or starts a thread in the scratch project. It
-  ends a running batch (`stopped: "steer"`, not a stop, so the turn may go on) only when
-  `VoiceIntent` says so: it has a stop word or revises what was sent. Anything else lets the batch
+  restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it goes to
+  the pill's thread, or starts one in the scratch project. Only a pill request or `useThread` sets
+  that thread. Another thread's desktop calls never do: they once did, and one thread's screenshot
+  took over the user's conversation. The thread is saved, so a restart keeps it; closing the pill
+  clears it. A request ends a running batch (`stopped: "steer"`, not a stop, so the turn may go on)
+  only when `VoiceIntent` says so: it has a stop word or revises what was sent. Anything else lets the batch
   finish, and the server must then not mark that batch as behind either. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
 - **A request can land while no batch runs.** The agent is then already choosing its next batch

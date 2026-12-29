@@ -43,6 +43,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetNpmRelease]: "server",
   [WS_METHODS.serverRefreshProviders]: "server",
   [WS_METHODS.desktopOpenLauncher]: "server",
+  [WS_METHODS.desktopUseThread]: "server",
   [WS_METHODS.desktopTandemTasksList]: "server",
   [WS_METHODS.desktopTandemTasksUpdate]: "server",
   [WS_METHODS.toolsList]: "server",

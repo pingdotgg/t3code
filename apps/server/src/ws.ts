@@ -1322,6 +1322,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
   WS_METHODS.desktopOpenLauncher,
+  WS_METHODS.desktopUseThread,
   WS_METHODS.desktopTandemTasksList,
   WS_METHODS.desktopTandemTasksUpdate,
 ] as const;
@@ -2619,6 +2620,8 @@ export const layerServerConfigWsRpc = (options: {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
         [WS_METHODS.desktopOpenLauncher]: () => DesktopControl.openLauncher(desktopLauncher),
+        [WS_METHODS.desktopUseThread]: ({ threadId }) =>
+          DesktopControl.useThread(desktopLauncher, threadId),
         [WS_METHODS.desktopTandemTasksList]: (input) =>
           TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.list(input)),
         [WS_METHODS.desktopTandemTasksUpdate]: (input) =>

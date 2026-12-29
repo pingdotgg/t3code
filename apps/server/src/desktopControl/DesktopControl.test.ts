@@ -40,6 +40,8 @@ const called = (calls: Queue.Queue<string>, name: string): Effect.Effect<void> =
 
 const setup = (options: {
   readonly enabled?: boolean;
+  /** The pill's saved thread; share it between two layers to stand for a server restart. */
+  readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
   readonly realtimeVoice?: boolean;
   readonly canSteer?: boolean;
@@ -57,7 +59,7 @@ const setup = (options: {
   readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
   readonly ledger?: boolean;
   readonly pings?: Queue.Queue<DesktopControl.TaskPingEvent>;
-  /** Hears the name of each status, reader and ping call. */
+  /** Hears the name of each status, reader, ping and interrupt call. */
   readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
@@ -133,6 +135,7 @@ const setup = (options: {
     like: string | undefined;
     utterance?: DesktopControl.UtteranceRevision;
   }> = [];
+  const saved = options.saved ?? { threadId: undefined };
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
   const answered: Array<string> = [];
@@ -182,7 +185,10 @@ const setup = (options: {
   }));
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
-    interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
+    interrupt: (threadId, reason) =>
+      Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
+        Effect.andThen(call("interrupt")),
+      ),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     ping: (threadId, text) =>
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
@@ -197,6 +203,9 @@ const setup = (options: {
         });
         return yield* delivery;
       }),
+    titleOf: (threadId) => Effect.succeed(threadId === "thread-gone" ? null : `Title ${threadId}`),
+    savedSession: Effect.sync(() => saved.threadId),
+    saveSession: (threadId) => Effect.sync(() => void (saved.threadId = threadId)),
     unread: (_threadId, messageId) =>
       Effect.sync(() => pill.unread && messageId === `message-${sentTo.length + launched.length}`),
     canSteer: () => Effect.succeed(options.canSteer ?? true),
@@ -419,6 +428,7 @@ describe("DesktopControl", () => {
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
       const { acks, sentTo, layer } = setup({
+        saved: { threadId: thread.threadId },
         prompts,
         realtimeVoice: true,
         canSteer: false,
@@ -1153,6 +1163,7 @@ describe("DesktopControl", () => {
           readonly text: string;
         }>();
         const { shell, sentTo, launched, statuses, replies, answered, layer } = setup({
+          saved: { threadId: thread.threadId },
           prompts,
           runs,
           answers,
@@ -1212,6 +1223,97 @@ describe("DesktopControl", () => {
           ]);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("a running thread that uses the desktop never takes over the pill's requests", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { launched, sentTo, interrupted, layer } = setup({ prompts, stops, calls });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        // Before the pill has a thread, its first request starts one.
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        expect(launched.map(({ text }) => text)).toEqual(["Open the rollout"]);
+
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Now scroll down" });
+        yield* Queue.offer(prompts, {
+          kind: "utterance",
+          generation: 3,
+          id: "u-1",
+          rev: 1,
+          final: true,
+          continuation: false,
+          text: "and read it",
+        });
+        yield* called(calls, "status");
+        yield* called(calls, "status");
+        expect(sentTo.map(({ threadId, text }) => [threadId, text])).toEqual([
+          ["thread-new", "Now scroll down"],
+          ["thread-new", "and read it"],
+        ]);
+
+        // A stop still reaches whoever is on the desktop, as well as the pill's thread.
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "interrupt");
+        yield* called(calls, "interrupt");
+        expect(interrupted.map(({ threadId }) => threadId)).toEqual(["thread-new", "thread-a"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("the pill's thread survives a server restart, but not closing the pill", () =>
+    Effect.gen(function* () {
+      const saved = { threadId: undefined };
+      const serve = Effect.fnUntraced(function* (events: ReadonlyArray<DesktopControl.PillEvent>) {
+        const calls = yield* Queue.unbounded<string>();
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const { launched, sentTo, layer } = setup({ prompts, calls, saved });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Queue.offerAll(prompts, events);
+          yield* called(calls, "status");
+        }).pipe(Effect.provide(layer));
+        return { launched: launched.length, sentTo: sentTo.map(({ threadId }) => threadId) };
+      });
+      const request = { kind: "prompt", generation: 1, text: "Open the rollout" } as const;
+      expect(yield* serve([request])).toEqual({ launched: 1, sentTo: [] });
+      expect(yield* serve([request])).toEqual({ launched: 0, sentTo: ["thread-new"] });
+      expect(yield* serve([{ kind: "closed" }, request])).toEqual({ launched: 1, sentTo: [] });
+    }),
+  );
+
+  it.effect("the pill moves to a chosen thread, even away from a busy one, and says so", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { sentTo, launched, answered, layer } = setup({ prompts });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* Effect.yieldNow;
+        expect(launched).toHaveLength(1);
+
+        expect(yield* desktop.useThread(thread.threadId)).toEqual({
+          threadId: "thread-a",
+          title: "Title thread-a",
+        });
+        expect(answered).toEqual(['Now talking to "Title thread-a"']);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 2, text: "Scroll down" });
+        yield* Effect.yieldNow;
+        expect(sentTo).toEqual([{ threadId: "thread-a", text: "Scroll down" }]);
+
+        // A thread that is gone changes nothing.
+        const error = yield* Effect.flip(desktop.useThread(ThreadId.make("thread-gone")));
+        expect(error.message).toContain("no open thread");
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 3, text: "Stop there" });
+        yield* Effect.yieldNow;
+        expect(sentTo.at(-1)?.threadId).toBe("thread-a");
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect(

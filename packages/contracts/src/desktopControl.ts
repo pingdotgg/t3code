@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { ThreadId } from "./baseSchemas.ts";
+
 const DisplayIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
   description:
     "Display from `displays`; 0 is the main display. Defaults to the display under the pointer.",
@@ -182,17 +184,16 @@ export type DesktopStepResult = typeof DesktopStepResult.Type;
 
 export const TandemSpeakReplyInput = Schema.Struct({
   text: Schema.String.annotate({
-    description:
-      "A short reply of 1 to 240 characters, shown in the Tandem pill's bubble on the user's active display.",
+    description: "1 to 240 characters.",
   }),
   aloud: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Also read the text aloud on this Mac. Defaults to false.",
+      description: "Also read it aloud. Defaults to false.",
     }),
   ),
   idempotencyKey: Schema.optional(
     Schema.String.annotate({
-      description: "Your key for this reply, so a retry does not show or speak it again.",
+      description: "A key so a retry does not repeat this reply.",
     }),
   ),
 });
@@ -208,6 +209,17 @@ export const TandemSpeakReplyResult = Schema.Struct({
   ),
 });
 export type TandemSpeakReplyResult = typeof TandemSpeakReplyResult.Type;
+
+export const TandemUseThreadInput = Schema.Struct({
+  threadId: Schema.optional(ThreadId.annotate({ description: "Defaults to this thread." })),
+});
+export type TandemUseThreadInput = typeof TandemUseThreadInput.Type;
+
+export const TandemUseThreadResult = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+});
+export type TandemUseThreadResult = typeof TandemUseThreadResult.Type;
 
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",

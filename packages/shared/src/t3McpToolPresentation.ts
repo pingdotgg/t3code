@@ -522,6 +522,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   desktop_remember: tool(["Update", "Updating", "Updated", "Tandem memory"], "desktop-memory"),
   desktop_step: tool(["Use", "Using", "Used", "your screen"], "desktop"),
   tandem_speak_reply: tool(["Reply", "Replying", "Replied", "on your Mac"], "desktop"),
+  tandem_use_thread: tool(["Move", "Moving", "Moved", "Tandem to a thread"], "desktop"),
   tandem_list_tasks: tool(["Read", "Reading", "Read", "Tandem tasks"], "desktop"),
   tandem_create_task: tool(["Create", "Creating", "Created", "a Tandem task"], "desktop"),
   tandem_update_task: tool(["Update", "Updating", "Updated", "a Tandem task"], "desktop"),

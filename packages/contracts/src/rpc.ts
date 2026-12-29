@@ -4,6 +4,7 @@ import {
   TandemTaskListResult,
   TandemTaskUpdateInput,
   TandemTaskUpdateResult,
+  TandemUseThreadResult,
 } from "./desktopControl.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -795,6 +796,7 @@ export const WS_METHODS = {
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
   desktopOpenLauncher: "desktop.openLauncher",
+  desktopUseThread: "desktop.useThread",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   serverUpsertKeybinding: "server.upsertKeybinding",
@@ -1241,6 +1243,13 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
 /** Opens desktop control's pill on the Mac the server runs on, ready to type to. */
 const WsDesktopOpenLauncherRpc = Rpc.make(WS_METHODS.desktopOpenLauncher, {
   payload: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Makes a thread the one the Tandem pill talks to. */
+const WsDesktopUseThreadRpc = Rpc.make(WS_METHODS.desktopUseThread, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: TandemUseThreadResult,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -3543,6 +3552,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateServerWithProgressRpc,
   WsServerCommitDesktopUpdateRpc,
   WsDesktopOpenLauncherRpc,
+  WsDesktopUseThreadRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
   WsServerUpsertKeybindingRpc,
