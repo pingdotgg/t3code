@@ -155,12 +155,13 @@ const unsupported = (what: string) =>
   Effect.fail(executionFailure(`This browser cannot ${what} for an extension.`));
 
 /** Drives a page with scripts the extension injects. Works wherever WebExtensions do. */
-export const layer = (api: WebExtensionApi) => {
+export const layer = (api: WebExtensionApi, world: "ISOLATED" | "MAIN" = "ISOLATED") => {
   // Untraced, here and below: each is one step of a request that has its own span.
   const run = Effect.fnUntraced(function* (page: PageTarget, command: PageCommand) {
     const [frame] = yield* call("scripting.executeScript", () =>
       api.scripting.executeScript({
         target: { tabId: page.tabId },
+        world,
         func: pageAgent as (...args: Array<never>) => unknown,
         args: [command, page.origin],
       }),
