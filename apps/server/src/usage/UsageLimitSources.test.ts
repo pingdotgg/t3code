@@ -883,433 +883,78 @@ it.effect(
   },
 );
 
-it.effect(
-  "preserves last good readings during 429 Retry-After cooldowns across refreshes, skips invalid-auth accounts, and prunes removed hubs",
-  () => {
-    const hubId = UsageLimitSourceId.make("hub");
-    const hubConfig = {
-      kind: "cliproxy" as const,
-      url: "http://hub.test:8317",
-      managementKey: "management-secret",
-      enabled: true,
-    };
-    const usageLimitSources = {
-      [hubId]: hubConfig,
-    };
-    const apiCalls = new Map<string, number>();
-    let claudeAResponse: {
-      status_code: number;
-      header?: Record<string, ReadonlyArray<string>>;
-      body: string;
-    } = {
-      status_code: 200,
-      body: JSON.stringify({ five_hour: { utilization: 42, resets_at: null } }),
-    };
-    let deadAuthStatus: { status: string; status_message: string; unavailable: boolean } = {
-      status: "error",
-      status_message: "unauthorized (refresh token invalid) token=secret-do-not-expose",
-      unavailable: true,
-    };
-    const client = HttpClient.make((request) =>
-      Effect.sync(() => {
-        const path = new URL(request.url).pathname;
-        if (path.endsWith("/auth-files/models")) {
-          return HttpClientResponse.fromWeb(request, Response.json({}, { status: 404 }));
-        }
-        if (path.endsWith("/auth-files")) {
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              files: [
-                {
-                  id: "claude-a.json",
-                  auth_index: "ca",
-                  provider: "claude",
-                  email: "a@example.com",
-                },
-                {
-                  id: "claude-dead.json",
-                  auth_index: "cd",
-                  provider: "claude",
-                  email: "dead@example.com",
-                  ...deadAuthStatus,
-                },
-              ],
-            }),
-          );
-        }
-        const rawBody =
-          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
-        const parsed = JSON.parse(rawBody) as { auth_index: string };
-        apiCalls.set(parsed.auth_index, (apiCalls.get(parsed.auth_index) ?? 0) + 1);
-        if (parsed.auth_index === "ca") {
-          return HttpClientResponse.fromWeb(request, Response.json(claudeAResponse));
-        }
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json({
-            status_code: 200,
-            body: JSON.stringify({ five_hour: { utilization: 11, resets_at: null } }),
-          }),
-        );
-      }),
-    );
-
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* Effect.gen(function* () {
-        const settings = yield* ServerSettings.ServerSettingsService;
-        const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-        const sources = yield* UsageLimitSources.make;
-        yield* backgroundPolicy.reportClientActivity(
-          AuthSessionId.make("session-1"),
-          RpcClientId.make(1),
-          {
-            clientId: "test-client",
-            clientKind: "web",
-            visible: true,
-            focused: true,
-            recentlyInteracted: true,
-            scopes: [{ type: "provider-status" }],
-            ttlMs: 120_000,
-            observedAt: yield* DateTime.now,
-          },
-        );
-
-        const initial = yield* sources.streamChanges.pipe(
-          Stream.filter((rows) => rows.length > 0),
-          Stream.runHead,
-          Effect.flatMap(Effect.fromOption),
-        );
-        expect(initial[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(42);
-        expect(initial[0]?.accounts[1]?.usageLimits.unavailable).toEqual({
-          reason: "probeFailed",
-          message:
-            "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.",
-        });
-        expect(JSON.stringify(initial)).not.toContain("secret-do-not-expose");
-        expect(apiCalls.get("ca")).toBe(1);
-        expect(apiCalls.get("cd") ?? 0).toBe(0);
-
-        // Next refresh hits Cloudflare 429 with Retry-After: 3600; last good 42% reading is kept.
-        claudeAResponse = {
-          status_code: 429,
-          header: { "Retry-After": ["3600"] },
-          body: JSON.stringify({ error: { type: "rate_limit_error" } }),
-        };
-        yield* TestClock.adjust("5 minutes");
-        yield* sources.refresh;
-        const rateLimited = yield* sources.current;
-        expect(rateLimited[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(42);
-        expect(apiCalls.get("ca")).toBe(2);
-
-        // Subsequent manual and reset-fallback refreshes inside the 1-hour Retry-After window do not re-hit upstream.
-        yield* TestClock.adjust("10 minutes");
-        yield* sources.refresh;
-        yield* sources.refresh;
-        expect(apiCalls.get("ca")).toBe(2);
-        expect(apiCalls.get("cd") ?? 0).toBe(0);
-        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
-          42,
-        );
-
-        // Once the 60-minute Retry-After expires, the next refresh probes and updates to 18%.
-        claudeAResponse = {
-          status_code: 200,
-          body: JSON.stringify({ five_hour: { utilization: 18, resets_at: null } }),
-        };
-        yield* TestClock.adjust("50 minutes");
-        yield* sources.refresh;
-        expect(apiCalls.get("ca")).toBe(3);
-        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
-          18,
-        );
-
-        // Trigger another 429 cooldown, then disable and re-enable the hub: pruning clears its cooldown.
-        claudeAResponse = {
-          status_code: 429,
-          header: { "Retry-After": ["3600"] },
-          body: JSON.stringify({ error: { type: "rate_limit_error" } }),
-        };
-        yield* sources.refresh;
-        expect(apiCalls.get("ca")).toBe(4);
-        yield* settings.updateSettings({
-          usageLimitSources: {
-            [hubId]: { ...hubConfig, enabled: false },
-          },
-        });
-        yield* sources.streamChanges.pipe(
-          Stream.filter((rows) => rows.length === 0),
-          Stream.runHead,
-        );
-        expect(yield* sources.current).toEqual([]);
-
-        // Re-enabling the hub triggers the settings-change refresh; pruning cleared the 429 cooldown.
-        claudeAResponse = {
-          status_code: 200,
-          body: JSON.stringify({ five_hour: { utilization: 27, resets_at: null } }),
-        };
-        deadAuthStatus = { status: "active", status_message: "", unavailable: false };
-        yield* settings.updateSettings({ usageLimitSources });
-        const reenabled = yield* sources.streamChanges.pipe(
-          Stream.filter((rows) => rows.length > 0),
-          Stream.runHead,
-          Effect.flatMap(Effect.fromOption),
-        );
-        expect(apiCalls.get("ca")).toBe(5);
-        expect(apiCalls.get("cd")).toBe(1);
-        expect(reenabled[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(27);
-        expect(reenabled[0]?.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(11);
-
-        // When a previously healthy account hits upstream 401, surface the 401 error instead of stale bars.
-        claudeAResponse = {
-          status_code: 401,
-          body: JSON.stringify({ error: "unauthorized" }),
-        };
-        yield* sources.refresh;
-        const after401 = yield* sources.current;
-        expect(apiCalls.get("ca")).toBe(6);
-        expect(after401[0]?.accounts[0]?.usageLimits.windows).toEqual([]);
-        expect(after401[0]?.accounts[0]?.usageLimits.unavailable).toEqual({
-          reason: "probeFailed",
-          message: "The provider refused the hub request (HTTP 401).",
-        });
-        // Subsequent refresh during active 401 hold keeps showing the 401 error without re-polling.
-        yield* sources.refresh;
-        expect(apiCalls.get("ca")).toBe(6);
-        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.unavailable?.message).toBe(
-          "The provider refused the hub request (HTTP 401).",
-        );
-
-        // When a previously healthy account's credentials later fail in auth-files, surface the
-        // re-authentication error instead of masking it behind the stale 11% bar.
-        deadAuthStatus = {
-          status: "error",
-          status_message: "unauthorized (refresh token invalid)",
-          unavailable: true,
-        };
-        yield* sources.refresh;
-        const afterExpiry = yield* sources.current;
-        expect(apiCalls.get("cd")).toBe(3);
-        expect(afterExpiry[0]?.accounts[1]?.usageLimits.windows).toEqual([]);
-        expect(afterExpiry[0]?.accounts[1]?.usageLimits.unavailable).toEqual({
-          reason: "probeFailed",
-          message:
-            "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.",
-        });
-      }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources }, client)));
-    });
-  },
-);
-
-it.effect(
-  "isolates malformed hub URLs with keys, respects 429 cooldowns during UsageLimitResetFallback, and keeps cooling siblings across credit redemptions",
-  () => {
-    const healthyHubId = UsageLimitSourceId.make("healthy-hub");
-    const badHubId = UsageLimitSourceId.make("bad-hub");
-    const usageLimitSources = {
-      [healthyHubId]: {
-        kind: "cliproxy" as const,
-        url: "http://hub.test:8317",
-        managementKey: "management-secret",
-        enabled: true,
-      },
-      [badHubId]: {
-        kind: "cliproxy" as const,
-        url: "localhost:8317",
-        managementKey: "management-secret",
-        enabled: true,
-      },
-    };
-    const apiCalls = new Map<string, number>();
-    let claudeStatus = 200;
-    let codexStatus = 200;
-    let failAuthFilesAfterReset = false;
-    let failNextAuthFiles = false;
-    const client = HttpClient.make((request) =>
-      Effect.sync(() => {
-        const path = new URL(request.url).pathname;
-        if (path.endsWith("/auth-files/models")) {
-          return HttpClientResponse.fromWeb(request, Response.json({}, { status: 404 }));
-        }
-        if (path.endsWith("/auth-files")) {
-          if (failNextAuthFiles) {
-            failNextAuthFiles = false;
-            return HttpClientResponse.fromWeb(request, Response.json({}, { status: 503 }));
-          }
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              files: [
-                {
-                  id: "claude-a.json",
-                  auth_index: "ca",
-                  provider: "claude",
-                  email: "a@example.com",
-                },
-                {
-                  id: "codex-b.json",
-                  auth_index: "cb",
+it.effect("keeps cooling accounts' bars, except a redeemed one, until the hub is removed", () => {
+  const hubId = UsageLimitSourceId.make("hub");
+  const hubConfig = {
+    kind: "cliproxy" as const,
+    url: "http://hub.test:8317",
+    managementKey: "management-secret",
+    enabled: true,
+  };
+  let rateLimited = false;
+  const usageReads: Array<string> = [];
+  const upstream = (call: { auth_index: string; url: string }) => {
+    if (call.url.endsWith("/consume")) return { status_code: 200, body: '{"code":"reset"}' };
+    if (!call.url.endsWith("/usage")) return { status_code: 200, body: '{"credits":[]}' };
+    usageReads.push(call.auth_index);
+    return rateLimited
+      ? { status_code: 429, header: { "Retry-After": ["3600"] }, body: "" }
+      : { status_code: 200, body: '{"rate_limit":{"primary_window":{"used_percent":42}}}' };
+  };
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      const body =
+        request.body._tag === "Uint8Array"
+          ? JSON.parse(new TextDecoder().decode(request.body.body))
+          : undefined;
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json(
+          request.url.endsWith("/api-call")
+            ? upstream(body)
+            : {
+                files: ["a", "b"].map((id) => ({
+                  id,
+                  auth_index: id,
                   provider: "codex",
-                  email: "b@example.com",
-                  id_token: { chatgpt_account_id: "acct-b" },
-                },
-              ],
-            }),
-          );
-        }
-        if (path.endsWith("/reset-quota")) {
-          if (failAuthFilesAfterReset) {
-            failAuthFilesAfterReset = false;
-            failNextAuthFiles = true;
-          }
-          return HttpClientResponse.fromWeb(request, Response.json({}, { status: 200 }));
-        }
-        const rawBody =
-          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
-        const parsed = JSON.parse(rawBody) as { auth_index: string; url?: string };
-        if (
-          !parsed.url?.endsWith("rate-limit-reset-credits") &&
-          !parsed.url?.endsWith("/consume")
-        ) {
-          apiCalls.set(parsed.auth_index, (apiCalls.get(parsed.auth_index) ?? 0) + 1);
-        }
-        if (parsed.auth_index === "ca") {
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json(
-              claudeStatus === 429
-                ? {
-                    status_code: 429,
-                    header: { "Retry-After": ["3600"] },
-                    body: JSON.stringify({ error: { type: "rate_limit_error" } }),
-                  }
-                : {
-                    status_code: 200,
-                    body: JSON.stringify({
-                      five_hour: { utilization: 100, resets_at: at(2) },
-                    }),
-                  },
-            ),
-          );
-        }
-        if (parsed.url?.endsWith("/consume")) {
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({ status_code: 200, body: JSON.stringify({ code: "reset" }) }),
-          );
-        }
-        if (parsed.url?.endsWith("rate-limit-reset-credits")) {
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({ status_code: 200, body: JSON.stringify({ credits: [] }) }),
-          );
-        }
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            codexStatus === 200
-              ? {
-                  status_code: 200,
-                  body: JSON.stringify({
-                    plan_type: "pro",
-                    rate_limit: { primary_window: { used_percent: 95 } },
-                  }),
-                }
-              : { status_code: 503, body: JSON.stringify({ error: "unavailable" }) },
-          ),
-        );
-      }),
+                  email: `${id}@example.com`,
+                })),
+              },
+        ),
+      );
+    }),
+  );
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const sources = yield* UsageLimitSources.make;
+    const waitForSources = (count: number) =>
+      sources.streamChanges.pipe(
+        Stream.filter((rows) => rows.length === count),
+        Stream.runHead,
+      );
+    const usedPercents = sources.current.pipe(
+      Effect.map((rows) =>
+        rows[0]?.accounts.map((account) => account.usageLimits.windows[0]?.usedPercent),
+      ),
     );
+    yield* waitForSources(1);
+    expect(yield* usedPercents).toEqual([42, 42]);
 
-    const sourcesLayer = Layer.effect(UsageLimitSources.UsageLimitSources, UsageLimitSources.make);
-    const layer = UsageLimitSources.layerResetFallback.pipe(
-      Layer.provideMerge(sourcesLayer),
-      Layer.provide(layerUsageTestEnv({ usageLimitSources }, client)),
-    );
+    rateLimited = true;
+    yield* sources.refresh;
+    expect(yield* usedPercents).toEqual([42, 42]);
+    yield* sources.consumeResetCredit({ sourceId: hubId, accountId: "a", creditId: "credit" });
+    expect(yield* usedPercents).toEqual([undefined, 42]);
+    // Redeeming ends only that account's cooldown.
+    expect(usageReads.toSorted()).toEqual(["a", "a", "a", "b", "b"]);
 
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* Effect.gen(function* () {
-        const sources = yield* UsageLimitSources.UsageLimitSources;
-        const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
-
-        const initial = yield* sources.streamChanges.pipe(
-          Stream.filter((rows) => rows.length === 2),
-          Stream.runHead,
-          Effect.flatMap(Effect.fromOption),
-        );
-        // Malformed hub URL with a management key does not break the healthy hub.
-        expect(initial.find((row) => row.id === badHubId)?.error).toBe("The hub URL is not valid.");
-        expect(
-          initial.find((row) => row.id === healthyHubId)?.accounts[0]?.usageLimits.windows[0]
-            ?.usedPercent,
-        ).toBe(100);
-
-        // Put claude-a into a 1-hour 429 cooldown; UsageLimitResetFallback.resetAt must not re-hit upstream.
-        claudeStatus = 429;
-        yield* sources.refresh;
-        expect(apiCalls.get("ca")).toBe(2);
-        const resetAt = yield* fallback.resetAt(
-          ProviderDriverKind.make("claudeAgent"),
-          "http://hub.test:8317",
-          null,
-        );
-        expect(resetAt).toBe(at(2));
-        expect(apiCalls.get("ca")).toBe(2);
-
-        // Redeeming a Codex credit keeps claude-a's last good reading intact even if codex's re-read fails.
-        codexStatus = 503;
-        expect(
-          yield* sources.consumeResetCredit({
-            sourceId: healthyHubId,
-            accountId: "codex-b.json",
-            creditId: "credit-1",
-          }),
-        ).toEqual({ outcome: "reset" });
-        const afterRedeem = (yield* sources.current).find((row) => row.id === healthyHubId);
-        expect(afterRedeem?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
-        expect(afterRedeem?.accounts[1]?.usageLimits.unavailable?.reason).toBe("probeFailed");
-        expect(apiCalls.get("ca")).toBe(2);
-
-        // A transient ordinary auth-files failure also keeps cooling healthy siblings intact until recovery.
-        failNextAuthFiles = true;
-        yield* sources.refresh;
-        const afterTransientListFailure = (yield* sources.current).find(
-          (row) => row.id === healthyHubId,
-        );
-        expect(afterTransientListFailure?.error).toBe("The hub answered with HTTP 503.");
-        expect(afterTransientListFailure?.accounts.map((account) => account.id)).toEqual([
-          "claude-a.json",
-        ]);
-        expect(afterTransientListFailure?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(
-          100,
-        );
-        // An errored snapshot may omit unread accounts, so hubPoolResetAt must return null.
-        expect(
-          UsageLimitSources.hubPoolResetAt(
-            [afterTransientListFailure!],
-            ProviderDriverKind.make("claudeAgent"),
-            null,
-            NOW,
-          ),
-        ).toBeNull();
-
-        // If the post-redemption auth-files refresh itself fails, keep cooling healthy siblings
-        // while still excluding the redeemed account and exposing the hub error.
-        failAuthFilesAfterReset = true;
-        expect(
-          yield* sources.consumeResetCredit({
-            sourceId: healthyHubId,
-            accountId: "codex-b.json",
-            creditId: "credit-2",
-          }),
-        ).toEqual({ outcome: "reset" });
-        const afterFailedList = (yield* sources.current).find((row) => row.id === healthyHubId);
-        expect(afterFailedList?.error).toBe("The hub answered with HTTP 503.");
-        expect(afterFailedList?.accounts.map((account) => account.id)).toEqual(["claude-a.json"]);
-        expect(afterFailedList?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
-      }).pipe(Effect.provide(layer));
+    rateLimited = false;
+    yield* settings.updateSettings({
+      usageLimitSources: { [hubId]: { ...hubConfig, enabled: false } },
     });
-  },
-);
+    yield* waitForSources(0);
+    yield* settings.updateSettings({ usageLimitSources: { [hubId]: hubConfig } });
+    yield* waitForSources(1);
+    expect(yield* usedPercents).toEqual([42, 42]);
+  }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources: { [hubId]: hubConfig } }, client)));
+});

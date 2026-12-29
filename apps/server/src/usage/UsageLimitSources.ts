@@ -37,11 +37,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import {
-  CLIPROXY_AUTH_REAUTH_DETAIL,
-  CLIPROXY_UPSTREAM_UNAUTHORIZED_DETAIL,
-  makeCliproxyApi,
-} from "./cliproxyApi.ts";
+import { makeCliproxyApi } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -92,12 +88,6 @@ function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   }
 }
 
-const NON_LENDABLE_SOURCE_ERRORS = new Set([
-  "No management key configured.",
-  "Could not read the management key from its secret provider.",
-  "The hub URL is not valid.",
-]);
-
 /**
  * A refused read of one account keeps its last good reading, as provider probes keep their bars
  * (see ServerProviderUsageLimits); a reading with none to keep stays listed as unreadable.
@@ -105,7 +95,6 @@ const NON_LENDABLE_SOURCE_ERRORS = new Set([
 function keepLastGoodReadings(
   previous: ReadonlyArray<UsageLimitSourceSnapshot>,
   next: ReadonlyArray<UsageLimitSourceSnapshot>,
-  exclude?: { readonly sourceId: UsageLimitSourceId; readonly accountId: string },
 ): ReadonlyArray<UsageLimitSourceSnapshot> {
   return next.map((source) => {
     // Auth file names can be reused, so only the same hub and login may lend a reading.
@@ -113,37 +102,10 @@ function keepLastGoodReadings(
       (candidate) => candidate.id === source.id && candidate.endpoint === source.endpoint,
     );
     if (!before) return source;
-    if (
-      source.error !== undefined &&
-      source.accounts.length === 0 &&
-      !NON_LENDABLE_SOURCE_ERRORS.has(source.error)
-    ) {
-      // A transient hub account-list failure keeps prior healthy non-excluded readings so accounts
-      // in a 429 cooldown do not lose their bars when the hub recovers, while keeping source.error visible.
-      return {
-        ...source,
-        accounts: before.accounts.filter(
-          (candidate) =>
-            !candidate.usageLimits.unavailable &&
-            !(exclude && source.id === exclude.sourceId && candidate.id === exclude.accountId),
-        ),
-      };
-    }
     return {
       ...source,
       accounts: source.accounts.map((account) => {
-        if (exclude && source.id === exclude.sourceId && account.id === exclude.accountId) {
-          return account;
-        }
         if (account.usageLimits.unavailable?.reason !== "probeFailed") return account;
-        // Surface invalid-credential errors instead of masking them behind stale bars.
-        const message = account.usageLimits.unavailable.message;
-        if (
-          message === CLIPROXY_AUTH_REAUTH_DETAIL ||
-          message === CLIPROXY_UPSTREAM_UNAUTHORIZED_DETAIL
-        ) {
-          return account;
-        }
         // Without a listed login, a reused auth file name cannot be told apart from the old one.
         if (account.email === undefined && account.workspaceId === undefined) return account;
         const last = before.accounts.find(
@@ -321,13 +283,10 @@ export const make = Effect.gen(function* () {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
-      if (settings === null) return;
-      const entries = Object.entries(settings.usageLimitSources).filter(
+      const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
         ([, config]) => config.enabled,
       );
-      api.pruneHubs(
-        entries.flatMap(([, config]) => (config.kind === "cliproxy" ? [config.url] : [])),
-      );
+      api.pruneHubs(entries.map(([, config]) => config.url));
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const snapshots = yield* Effect.forEach(
@@ -374,15 +333,14 @@ export const make = Effect.gen(function* () {
       input.accountId,
       input.creditId,
     );
-    // A redemption changes only the redeemed account's reading; keep sibling accounts' last good
-    // readings intact (e.g. accounts currently in a 429 cooldown) while refusing to lend the old one back.
+    // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
-    const next = previous.map((source) => (source.id === input.sourceId ? snapshot : source));
     yield* publish(
-      keepLastGoodReadings(previous, next, {
-        sourceId: input.sourceId,
-        accountId: input.accountId,
+      previous.flatMap((source) => {
+        if (source.id !== input.sourceId) return [source];
+        const siblings = source.accounts.filter((account) => account.id !== input.accountId);
+        return keepLastGoodReadings([{ ...source, accounts: siblings }], [snapshot]);
       }),
     );
     return result;
@@ -481,8 +439,6 @@ export function hubPoolResetAt(
   model: string | null,
   now: number,
 ): string | null {
-  // A source with an active read error may omit unread or newly added accounts, so refill is unknown.
-  if (sources.some((source) => source.error !== undefined)) return null;
   let earliest: number | null = null;
   const routes = hubRoutes(sources, driver, model);
   for (const account of sources.flatMap((source) => source.accounts).filter(routes)) {

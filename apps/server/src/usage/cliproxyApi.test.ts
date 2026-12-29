@@ -57,24 +57,17 @@ function fixture(
       provider: string;
       email?: string;
       disabled?: boolean;
-      status?: string | null;
+      status?: string;
       status_message?: string | null;
-      unavailable?: boolean | null;
-      last_refresh?: string | number | null;
-      modtime?: string | number | null;
-      updated_at?: string | number | null;
+      unavailable?: boolean;
+      last_refresh?: string;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
-    upstream?: (request: RequestBody) => {
-      status: number;
-      body: unknown;
-      header?: Record<string, unknown> | null;
-      delayMs?: number;
-      /** Return an HTTP response directly from /v0/management/api-call instead of wrapping in JSON. */
-      directHttpStatus?: number;
-      directHttpHeaders?: Record<string, string>;
-    };
+    /** A `Response` is the hub's own answer rather than one it relays. */
+    upstream?: (
+      request: RequestBody,
+    ) => { status: number; header?: unknown; body: unknown; delayMs?: number } | Response;
     cooldownStatus?: number;
     models?: (name: string) => Response;
   } = {},
@@ -132,24 +125,13 @@ function fixture(
                 },
               },
       };
+      if (upstream instanceof Response) return HttpClientResponse.fromWeb(request, upstream);
       if (upstream.delayMs) yield* Effect.sleep(upstream.delayMs);
-      if (upstream.directHttpStatus !== undefined) {
-        return HttpClientResponse.fromWeb(
-          request,
-          new Response(encodeJson(upstream.body), {
-            status: upstream.directHttpStatus,
-            headers: {
-              "Content-Type": "application/json",
-              ...upstream.directHttpHeaders,
-            },
-          }),
-        );
-      }
       return HttpClientResponse.fromWeb(
         request,
         Response.json({
           status_code: upstream.status,
-          ...(upstream.header === undefined ? {} : { header: upstream.header }),
+          header: upstream.header,
           body: encodeJson(upstream.body),
         }),
       );
@@ -157,6 +139,10 @@ function fixture(
   );
   return {
     requests,
+    calls: (authIndex: string) =>
+      requests.filter(
+        ({ path, body }) => path.endsWith("/api-call") && body?.auth_index === authIndex,
+      ).length,
     api: makeCliproxyApi.pipe(
       Effect.provideService(HttpClient.HttpClient, http),
       Effect.provide(NodeCrypto.layer),
@@ -440,539 +426,140 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect(
-    "backs off rate-limited accounts using Retry-After or capped fallback without blocking healthy siblings",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-12-29T06:00:00.000Z"));
-        const hubAccounts = [
-          { id: "claude-a.json", auth_index: "ca", provider: "claude", email: "a@example.com" },
-          { id: "claude-b.json", auth_index: "cb", provider: "claude", email: "b@example.com" },
-          { id: "codex-c.json", auth_index: "cc", provider: "codex", email: "c@example.com" },
-        ];
-        type UpstreamReply = {
-          status: number;
-          body: unknown;
-          header?: Record<string, string | ReadonlyArray<string> | null> | null;
-        };
-        let claudeAReply: UpstreamReply = {
-          status: 429,
-          header: { "retry-after": ["3600"], "X-Nil-Slice": null },
-          body: { error: { type: "rate_limit_error" } },
-        };
-        let claudeBReply: UpstreamReply = {
-          status: 200,
-          body: { five_hour: { utilization: 25, resets_at: null } },
-        };
-        let codexUsageReply: UpstreamReply = {
-          status: 200,
-          body: { rate_limit: { primary_window: { used_percent: 15 } } },
-        };
-        const test = fixture({
-          accounts: hubAccounts,
-          upstream: (request) => {
-            if (request.auth_index === "ca" || request.auth_index === "ca-2") return claudeAReply;
-            if (request.auth_index === "cb") return claudeBReply;
-            if (request.url?.endsWith("/consume")) return { status: 200, body: { code: "reset" } };
-            // Optional Codex credits 429 must not put the account into cooldown when /usage succeeds.
-            return request.url?.endsWith("rate-limit-reset-credits")
-              ? { status: 429, header: { "Retry-After": ["600"] }, body: {} }
-              : codexUsageReply;
-          },
-        });
-        const callsFor = (authIndex: string) =>
-          test.requests.filter(
-            (request) =>
-              request.path.endsWith("/api-call") &&
-              request.body?.auth_index === authIndex &&
-              !request.body.url?.endsWith("rate-limit-reset-credits") &&
-              !request.body.url?.endsWith("/consume"),
-          ).length;
+  const NOW = Date.parse("2026-12-29T06:00:00Z");
+  const claude = (id: string) => ({ id: `${id}.json`, auth_index: id, provider: "claude" });
+  const claudeUsage = { status: 200, body: { five_hour: { utilization: 40, resets_at: null } } };
+  const rateLimited = (header?: unknown) => ({ status: 429, header, body: {} });
 
-        const api = yield* test.api;
-        const first = yield* api.readAccounts(config);
-        expect(first.accounts[0]?.usageLimits.unavailable).toEqual({
-          reason: "probeFailed",
-          message:
-            "The provider is rate-limiting usage checks for this account. T3 Code will retry after the cooldown.",
-        });
-        expect(first.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(25);
-        expect(first.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(15);
-        expect(callsFor("ca")).toBe(1);
-        expect(callsFor("cb")).toBe(1);
-        expect(callsFor("cc")).toBe(1);
-
-        // During the 3600s Retry-After window, claude-a is skipped while siblings continue polling.
-        yield* TestClock.adjust("59 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(1);
-        expect(callsFor("cb")).toBe(2);
-        expect(callsFor("cc")).toBe(2);
-
-        // At 60m, claude-a retries; a 2nd 429 with Retry-After: 0 falls back to 20m (attempt 2).
-        // Meanwhile claude-b receives an IMF-fixdate 15m in the future.
-        claudeAReply = { status: 429, header: { "Retry-After": ["0"] }, body: {} };
-        claudeBReply = {
-          status: 429,
-          header: { "Retry-After": ["Tue, 29 Dec 2026 07:15:00 GMT"] },
-          body: {},
-        };
-        yield* TestClock.adjust("1 minute");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(2);
-        expect(callsFor("cb")).toBe(3);
-
-        yield* TestClock.adjust("14 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(2);
-        expect(callsFor("cb")).toBe(3);
-
-        // At +15m, claude-b retries; test obsolete RFC 850 HTTP-date (+5m -> 07:20 GMT).
-        claudeBReply = {
-          status: 429,
-          header: { "Retry-After": ["Tuesday, 29-Dec-26 07:20:00 GMT"] },
-          body: {},
-        };
-        yield* TestClock.adjust("1 minute");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(2);
-        expect(callsFor("cb")).toBe(4);
-
-        // At +20m (07:20 GMT), both claude-a (20m fallback) and claude-b (RFC 850) retry.
-        // claude-a gets 3rd 429 with no header -> 40m fallback; claude-b gets asctime +5m -> 07:25 GMT.
-        claudeAReply = { status: 429, header: null, body: {} };
-        claudeBReply = {
-          status: 429,
-          header: { "Retry-After": ["Tue Dec 29 07:25:00 2026"] },
-          body: {},
-        };
-        yield* TestClock.adjust("5 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(3);
-        expect(callsFor("cb")).toBe(5);
-
-        // At 07:25 GMT, claude-b retries and receives a huge Retry-After (10h), capped at 2h.
-        claudeBReply = { status: 429, header: { "Retry-After": ["36000"] }, body: {} };
-        yield* TestClock.adjust("5 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("cb")).toBe(6);
-
-        // At 07:59 GMT (39m after 07:20), claude-a is still in its 40m fallback.
-        yield* TestClock.adjust("34 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(3);
-
-        // At 08:00 GMT (40m), claude-a retries; 4th 429 with past HTTP-date falls back to 60m cap.
-        claudeAReply = {
-          status: 429,
-          header: { "Retry-After": ["Tue, 29 Dec 2026 07:00:00 GMT"] },
-          body: {},
-        };
-        yield* TestClock.adjust("1 minute");
-        yield* api.readAccounts(config);
-        expect(callsFor("ca")).toBe(4);
-
-        // Rotating auth_index immediately clears claude-a's cooldown and allows recovery.
-        hubAccounts[0] = { ...hubAccounts[0]!, auth_index: "ca-2" };
-        claudeAReply = { status: 200, body: { five_hour: { utilization: 10, resets_at: null } } };
-        const rotated = yield* api.readAccounts(config);
-        expect(rotated.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(10);
-        expect(callsFor("ca-2")).toBe(1);
-
-        // At 09:24 GMT (119m after 07:25), claude-b is still inside its 2h Retry-After cap.
-        yield* TestClock.adjust("84 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("cb")).toBe(6);
-
-        // At 09:25 GMT (120m), claude-b probes again and recovers.
-        claudeBReply = { status: 200, body: { five_hour: { utilization: 30, resets_at: null } } };
-        yield* TestClock.adjust("1 minute");
-        const recovered = yield* api.readAccounts(config);
-        expect(recovered.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(30);
-        expect(callsFor("cb")).toBe(7);
-
-        // Successful Codex credit redemption clears a 429 cooldown for that account immediately.
-        codexUsageReply = { status: 429, header: { "Retry-After": ["3600"] }, body: {} };
-        const beforeConsume = callsFor("cc");
-        yield* api.readAccounts(config);
-        expect(callsFor("cc")).toBe(beforeConsume + 1);
-        yield* api.readAccounts(config);
-        expect(callsFor("cc")).toBe(beforeConsume + 1);
-        codexUsageReply = {
-          status: 200,
-          body: { rate_limit: { primary_window: { used_percent: 0 } } },
-        };
-        expect(yield* api.consume(config, "codex-c.json", "credit-1")).toEqual({
-          outcome: "reset",
-        });
-        const afterConsume = yield* api.readAccounts(config);
-        expect(afterConsume.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(0);
-        expect(callsFor("cc")).toBe(beforeConsume + 2);
-      }),
+  it.effect.each([
+    { name: "seconds", reply: () => rateLimited({ "retry-after": ["1800"] }), minutes: 30 },
+    {
+      name: "an HTTP date",
+      reply: () => rateLimited({ "Retry-After": ["Tue, 29 Dec 2026 06:30:00 GMT"] }),
+      minutes: 30,
+    },
+    { name: "a long wait", reply: () => rateLimited({ "Retry-After": ["86400"] }), minutes: 120 },
+    { name: "zero", reply: () => rateLimited({ "Retry-After": ["0"] }), minutes: 10 },
+    {
+      name: "a past date",
+      reply: () => rateLimited({ "Retry-After": ["Tue, 29 Dec 2026 05:00:00 GMT"] }),
+      minutes: 10,
+    },
+    { name: "no headers", reply: () => rateLimited(null), minutes: 10 },
+    {
+      name: "the hub's own 429",
+      reply: () => new Response("", { status: 429, headers: { "Retry-After": "1800" } }),
+      minutes: 30,
+    },
+  ])("waits out a 429 with $name", ({ reply, minutes }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const test = fixture({ accounts: [claude("a")], upstream: reply });
+      const api = yield* test.api;
+      yield* api.readAccounts(config);
+      yield* TestClock.adjust(minutes * 60_000 - 1);
+      yield* api.readAccounts(config);
+      expect(test.calls("a")).toBe(1);
+      yield* TestClock.adjust(1);
+      yield* api.readAccounts(config);
+      expect(test.calls("a")).toBe(2);
+    }),
   );
 
-  it.effect(
-    "suppresses invalid-auth accounts without leaking status_message, while still polling quota-cooldown unavailable accounts",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-12-29T06:00:00.000Z"));
-        const hubAccounts: Array<{
-          id: string;
-          auth_index: string;
-          provider: string;
-          email?: string;
-          status?: string | null;
-          status_message?: string | null;
-          unavailable?: boolean | null;
-          last_refresh?: string | null;
-          modtime?: string | null;
-        }> = [
-          {
-            id: "dead-auth.json",
-            auth_index: "dead",
-            provider: "claude",
-            email: "dead@example.com",
-            status: "error",
-            status_message: "unauthorized (refresh token invalid) secret-rt-12345",
-            unavailable: true,
-            last_refresh: "2026-12-01T00:00:00Z",
-          },
-          {
-            id: "quota-cooldown.json",
-            auth_index: "cool",
-            provider: "claude",
-            email: "cool@example.com",
-            status: "active",
-            status_message: "quota cooldown",
-            unavailable: true,
-          },
-          {
-            id: "error-non-auth.json",
-            auth_index: "nonauth",
-            provider: "claude",
-            email: "nonauth@example.com",
-            status: "error",
-            status_message: "upstream timeout",
-            unavailable: true,
-          },
-          {
-            id: "stale-401.json",
-            auth_index: "s401",
-            provider: "claude",
-            email: "s401@example.com",
-            status: "active",
-            last_refresh: "2026-12-28T00:00:00Z",
-            modtime: "2026-12-28T00:00:00Z",
-          },
-        ];
-        let s401Status = 401;
-        const test = fixture({
-          accounts: hubAccounts,
-          upstream: (request) => {
-            if (request.auth_index === "s401") {
-              return s401Status === 200
-                ? { status: 200, body: { five_hour: { utilization: 12, resets_at: null } } }
-                : { status: 401, body: { error: "secret-upstream-token" } };
-            }
-            return { status: 200, body: { five_hour: { utilization: 88, resets_at: null } } };
-          },
-        });
-        const callsFor = (authIndex: string) =>
-          test.requests.filter((request) => request.body?.auth_index === authIndex).length;
-
-        const api = yield* test.api;
-        const first = yield* api.readAccounts(config);
-        // Dead-auth account was never polled upstream and never leaks status_message.
-        expect(callsFor("dead")).toBe(0);
-        expect(first.accounts[0]?.usageLimits.unavailable).toEqual({
-          reason: "probeFailed",
-          message:
-            "The hub account's credentials are invalid or expired. Re-authenticate the account in the hub.",
-        });
-        expect(encodeJson(first)).not.toContain("secret-rt-12345");
-
-        // Quota-cooldown unavailable account and non-auth error account ARE polled normally.
-        expect(callsFor("cool")).toBe(1);
-        expect(first.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(88);
-        expect(callsFor("nonauth")).toBe(1);
-        expect(first.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(88);
-
-        // Upstream 401 is recorded and suppressed on subsequent polls until auth metadata changes.
-        expect(callsFor("s401")).toBe(1);
-        expect(first.accounts[3]?.usageLimits.unavailable).toEqual({
-          reason: "probeFailed",
-          message: "The provider refused the hub request (HTTP 401).",
-        });
-
-        yield* TestClock.adjust("2 hours");
+  it.effect("grows the wait per account until its login changes", () =>
+    Effect.gen(function* () {
+      const hubAccounts = [claude("a"), accounts[1]!];
+      const test = fixture({
+        accounts: hubAccounts,
+        upstream: ({ auth_index, url }) =>
+          auth_index === "a" || url?.endsWith("rate-limit-reset-credits")
+            ? rateLimited()
+            : auth_index === "b"
+              ? { status: 200, body: { rate_limit: { primary_window: { used_percent: 15 } } } }
+              : claudeUsage,
+      });
+      const api = yield* test.api;
+      for (const [index, minutes] of [10, 20, 40, 60, 60].entries()) {
         yield* api.readAccounts(config);
-        expect(callsFor("dead")).toBe(0);
-        expect(callsFor("s401")).toBe(1);
-        expect(callsFor("cool")).toBe(2);
-
-        // Updating last_refresh on the 401 account triggers a fresh probe and recovery.
-        s401Status = 200;
-        hubAccounts[3] = { ...hubAccounts[3]!, last_refresh: "2026-12-29T08:00:00Z" };
-        // Clearing status on the previously dead-auth account resumes polling immediately.
-        hubAccounts[0] = {
-          ...hubAccounts[0]!,
-          status: "active",
-          status_message: "",
-          unavailable: false,
-          last_refresh: "2026-12-29T08:00:00Z",
-        };
-        const recovered = yield* api.readAccounts(config);
-        expect(callsFor("dead")).toBe(1);
-        expect(recovered.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(88);
-        expect(callsFor("s401")).toBe(2);
-        expect(recovered.accounts[3]?.usageLimits.windows[0]?.usedPercent).toBe(12);
-
-        // pruneHubs clears cached backoff/suppression state for removed hubs.
-        s401Status = 401;
-        hubAccounts[3] = { ...hubAccounts[3]!, modtime: "2026-12-29T08:05:00Z" };
-        yield* api.readAccounts(config);
-        expect(callsFor("s401")).toBe(3);
-        // Changing mutable status_message alone must not defeat an active 401 hold.
-        hubAccounts[3] = { ...hubAccounts[3]!, status_message: "cooldown 120s" };
-        yield* api.readAccounts(config);
-        expect(callsFor("s401")).toBe(3);
-        api.pruneHubs([]);
-        yield* api.readAccounts(config);
-        expect(callsFor("s401")).toBe(4);
-      }),
+        yield* TestClock.adjust(minutes * 60_000 - 1);
+        const { accounts: result } = yield* api.readAccounts(config);
+        expect(test.calls("a")).toBe(index + 1);
+        // A rate-limited credit lookup does not hold back the usage read beside it.
+        expect(result[1]?.usageLimits.windows[0]?.usedPercent).toBe(15);
+        expect(test.calls("b")).toBe((index + 1) * 4);
+        yield* TestClock.adjust(1);
+      }
+      yield* api.readAccounts(config);
+      hubAccounts[0] = { ...claude("a"), auth_index: "a2" };
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits.windows[0]?.usedPercent).toBe(40);
+    }),
   );
 
-  it.effect(
-    "handles direct management 429s, edge-case headers/auth codes, timestamp-free 401 recovery, and concurrent 429 preservation",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-12-29T06:00:00.000Z"));
-        const hubAccounts: Array<{
-          id: string;
-          auth_index: string;
-          provider: string;
-          email?: string;
-          status?: string | null;
-          status_message?: string | null;
-          unavailable?: boolean | null;
-          last_refresh?: string | number | null;
-          modtime?: string | number | null;
-          updated_at?: string | number | null;
-        }> = [
-          {
-            id: "direct-429.json",
-            auth_index: "d429",
-            provider: "claude",
-            email: "d429@example.com",
-            status: null,
-            status_message: null,
-            unavailable: null,
-            last_refresh: 1700000000,
-            modtime: null,
-            updated_at: null,
-          },
-          {
-            id: "edge-headers.json",
-            auth_index: "eh",
-            provider: "claude",
-            email: "eh@example.com",
-          },
-          {
-            id: "no-ts-401.json",
-            auth_index: "nots",
-            provider: "claude",
-            email: "nots@example.com",
-          },
-          {
-            id: "snake-reused.json",
-            auth_index: "sr",
-            provider: "claude",
-            status: "error",
-            status_message: "refresh_token_reused",
-          },
-          {
-            id: "snake-expired.json",
-            auth_index: "se",
-            provider: "claude",
-            status: "error",
-            status_message: "token_expired",
-          },
-          {
-            id: "phrase-creds.json",
-            auth_index: "pc",
-            provider: "claude",
-            status: "error",
-            status_message: "Invalid authentication credentials",
-          },
-          {
-            id: "openai-reused.json",
-            auth_index: "or",
-            provider: "codex",
-            status: "error",
-            status_message: "Your refresh token has already been used.",
-          },
-          {
-            id: "status-unauth.json",
-            auth_index: "su",
-            provider: "claude",
-            status: "unauthorized",
-          },
-        ];
-        let edgeReply: {
-          status: number;
-          body: unknown;
-          header?: Record<string, unknown> | null;
-          delayMs?: number;
-        } = {
-          status: 429,
-          header: { "Retry-After": "120", "Content-Length": 123 },
-          body: {},
-        };
-        let noTsStatus = 401;
-        let direct429Mode = true;
-        let ehConcurrentCalls = 0;
-        const test = fixture({
-          accounts: hubAccounts,
-          upstream: (request) => {
-            if (request.auth_index === "d429") {
-              return direct429Mode
-                ? {
-                    status: 429,
-                    body: { error: "rate_limited" },
-                    directHttpStatus: 429,
-                    directHttpHeaders: { "Retry-After": "3600" },
-                  }
-                : { status: 200, body: { five_hour: { utilization: 10, resets_at: null } } };
-            }
-            if (request.auth_index === "eh") {
-              ehConcurrentCalls += 1;
-              if (ehConcurrentCalls === 4) {
-                return {
-                  status: 200,
-                  delayMs: 1000,
-                  body: { five_hour: { utilization: 20, resets_at: null } },
-                };
-              }
-              if (ehConcurrentCalls === 5) {
-                return {
-                  status: 429,
-                  delayMs: 100,
-                  header: { "Retry-After": ["300"] },
-                  body: {},
-                };
-              }
-              return edgeReply;
-            }
-            if (request.auth_index === "nots") {
-              return noTsStatus === 200
-                ? { status: 200, body: { five_hour: { utilization: 33, resets_at: null } } }
-                : { status: 401, body: {} };
-            }
-            return { status: 200, body: { five_hour: { utilization: 5, resets_at: null } } };
-          },
-        });
-        const callsFor = (authIndex: string) =>
-          test.requests.filter(
-            (request) =>
-              request.path.endsWith("/api-call") && request.body?.auth_index === authIndex,
-          ).length;
+  it.effect("skips logins the hub reports as invalid, but not other hub errors", () =>
+    Effect.gen(function* () {
+      const failed = (id: string, status_message: string | null) => ({
+        ...claude(id),
+        status: "error",
+        status_message,
+        unavailable: true,
+      });
+      const test = fixture({
+        accounts: [
+          failed("invalid", "unauthorized (refresh token invalid) do-not-publish"),
+          failed("reused", '{"code":"refresh_token_reused"}'),
+          failed("revoked", "Your authentication token has been revoked."),
+          failed("quota", "quota exhausted"),
+          failed("request", "invalid max_tokens value"),
+          failed("unexplained", null),
+          { ...claude("cooling"), status: "active", unavailable: true },
+        ],
+        upstream: () => claudeUsage,
+      });
+      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+      expect(result.map(({ usageLimits }) => usageLimits.unavailable === undefined)).toEqual([
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+      ]);
+      expect(["invalid", "reused", "revoked"].map(test.calls)).toEqual([0, 0, 0]);
+      expect(encodeJson(result)).not.toContain("do-not-publish");
+    }),
+  );
 
-        const api = yield* test.api;
-        // Opaque non-HTTP(S) hub URLs fail with UsageLimitSourceError instead of throwing a defect.
-        const badUrl = yield* Effect.flip(api.readAccounts({ ...config, url: "localhost:8317" }));
-        expect(badUrl.detail).toBe("The hub URL is not valid.");
+  it.effect("holds a 401 until the hub refreshes the login, or an hour if it reports none", () =>
+    Effect.gen(function* () {
+      const hubAccounts = [
+        { ...claude("dated"), last_refresh: "2026-12-28T00:00:00Z" },
+        claude("undated"),
+      ];
+      const test = fixture({
+        accounts: hubAccounts,
+        upstream: () => ({ status: 401, body: {} }),
+      });
+      const api = yield* test.api;
+      yield* api.readAccounts(config);
+      yield* TestClock.adjust(60 * 60_000 - 1);
+      yield* api.readAccounts(config);
+      expect(["dated", "undated"].map(test.calls)).toEqual([1, 1]);
+      yield* TestClock.adjust(1);
+      yield* api.readAccounts(config);
+      expect(["dated", "undated"].map(test.calls)).toEqual([1, 2]);
+      hubAccounts[0] = { ...claude("dated"), last_refresh: "2026-12-29T00:00:00Z" };
+      yield* api.readAccounts(config);
+      expect(["dated", "undated"].map(test.calls)).toEqual([2, 2]);
+    }),
+  );
 
-        yield* api.readAccounts(config);
-        // Snake_case codes, wording variants, and explicit auth statuses never call upstream.
-        expect(callsFor("sr")).toBe(0);
-        expect(callsFor("se")).toBe(0);
-        expect(callsFor("pc")).toBe(0);
-        expect(callsFor("or")).toBe(0);
-        expect(callsFor("su")).toBe(0);
-        // Direct HTTP 429 from /v0/management/api-call honors Retry-After: 3600.
-        expect(callsFor("d429")).toBe(1);
-        expect(callsFor("eh")).toBe(1);
-        expect(callsFor("nots")).toBe(1);
-
-        // Transient auth-status flap on d429 must not wipe its active 3600s 429 cooldown.
-        hubAccounts[0] = { ...hubAccounts[0]!, status: "error", status_message: "token_revoked" };
-        yield* api.readAccounts(config);
-        hubAccounts[0] = { ...hubAccounts[0]!, status: "active", status_message: "" };
-        direct429Mode = false;
-        yield* TestClock.adjust("1 minute");
-        yield* api.readAccounts(config);
-        expect(callsFor("d429")).toBe(1);
-
-        // Plain-string Retry-After: "120" expires at +2m; test null Retry-After + impossible Feb 31 date -> 20m fallback.
-        edgeReply = {
-          status: 429,
-          header: { "Retry-After": null, "retry-after": ["Sun, 31 Feb 2026 07:00:00 GMT"] },
-          body: {},
-        };
-        yield* TestClock.adjust("1 minute");
-        yield* api.readAccounts(config);
-        expect(callsFor("eh")).toBe(2);
-
-        yield* TestClock.adjust("19 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("eh")).toBe(2);
-
-        // At +22m total, eh recovers (200); at +59m, timestamp-free 401 is still held; at +60m, it retries and recovers.
-        edgeReply = { status: 200, body: { five_hour: { utilization: 15, resets_at: null } } };
-        yield* TestClock.adjust("1 minute");
-        yield* api.readAccounts(config);
-        expect(callsFor("eh")).toBe(3);
-
-        // Concurrent late 200 on eh must not clobber a newer 429 from an overlapping read.
-        const slowSuccess = yield* Effect.forkChild(api.readAccounts(config));
-        const fastRateLimit = yield* Effect.forkChild(api.readAccounts(config));
-        yield* TestClock.adjust(1000);
-        yield* Fiber.join(fastRateLimit);
-        yield* Fiber.join(slowSuccess);
-        expect(callsFor("eh")).toBe(5);
-        yield* api.readAccounts(config);
-        expect(callsFor("eh")).toBe(5);
-
-        // Replacing login email in place under the same id/auth_index clears the old 429 hold.
-        hubAccounts[1] = { ...hubAccounts[1]!, email: "eh-new@example.com" };
-        edgeReply = { status: 200, body: { five_hour: { utilization: 19, resets_at: null } } };
-        const replaced = yield* api.readAccounts(config);
-        expect(callsFor("eh")).toBe(6);
-        expect(replaced.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(19);
-
-        // Timestamp-free 401 account stays suppressed until 60m, then probes and recovers.
-        noTsStatus = 200;
-        yield* TestClock.adjust("36 minutes");
-        yield* api.readAccounts(config);
-        expect(callsFor("nots")).toBe(1);
-        yield* TestClock.adjust("2 minutes");
-        const afterHour = yield* api.readAccounts(config);
-        expect(callsFor("nots")).toBe(2);
-        expect(afterHour.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(33);
-
-        // Concurrent 429 (Retry-After: 7200) followed by a slower 401 preserves the full 2h 429 hold.
-        let concurrent401Calls = 0;
-        const concurrentTest = fixture({
-          accounts: [
-            { id: "race.json", auth_index: "race", provider: "claude", email: "race@example.com" },
-          ],
-          upstream: () => {
-            concurrent401Calls += 1;
-            return concurrent401Calls === 1
-              ? { status: 429, delayMs: 100, header: { "Retry-After": ["7200"] }, body: {} }
-              : { status: 401, delayMs: 500, body: {} };
-          },
-        });
-        const concurrentApi = yield* concurrentTest.api;
-        const firstRace = yield* Effect.forkChild(concurrentApi.readAccounts(config));
-        const secondRace = yield* Effect.forkChild(concurrentApi.readAccounts(config));
-        yield* TestClock.adjust(500);
-        yield* Fiber.join(firstRace);
-        yield* Fiber.join(secondRace);
-        expect(concurrent401Calls).toBe(2);
-        yield* TestClock.adjust("61 minutes");
-        yield* concurrentApi.readAccounts(config);
-        expect(concurrent401Calls).toBe(2);
-      }),
+  it.effect("rejects a hub URL without a scheme", () =>
+    Effect.gen(function* () {
+      const api = yield* fixture().api;
+      const error = yield* Effect.flip(api.readAccounts({ ...config, url: "localhost:8317" }));
+      expect(error.detail).toBe("The hub URL is not valid.");
+    }),
   );
 });
