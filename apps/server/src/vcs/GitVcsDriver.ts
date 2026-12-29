@@ -867,6 +867,9 @@ const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d
 // after a snapshot have to be told apart.
 const CAPTURED_AT_TRAILER = "T3-Captured-At";
 const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
+// One for each path Git could not read, quoted by Git and relative to the captured folder.
+const SKIPPED_TRAILER = "T3-Skipped";
+const SKIPPED_TRAILER_PATTERN = new RegExp(`^${SKIPPED_TRAILER}: (.+)$`, "gm");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -2874,6 +2877,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
         const treeWrittenAt = yield* Clock.currentTimeMillis;
+        // What staging left out. The index is rewritten below, so list it now.
+        const skipped = captureIncomplete
+          ? (yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                ...longPaths,
+                "-c",
+                "core.quotePath=true",
+                "ls-files",
+                "--others",
+                "--modified",
+                "--exclude-standard",
+                "--directory",
+                "--no-empty-directory",
+                "--",
+                ".",
+                ...exclusionPathspecs,
+              ],
+              env: commitEnv,
+              maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+              outputMode: "error",
+            })).stdout
+              .split("\n")
+              .filter((entry) => entry !== "")
+          : [];
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
         if (
           previousTree !== undefined &&
@@ -3046,7 +3075,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
         const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
           headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
-        }`;
+        }${skipped.map((entry) => `\n${SKIPPED_TRAILER}: ${entry}`).join("")}`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
           !headExists || head !== undefined
@@ -3064,9 +3093,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             treeOid,
             ...(headExists ? ["-p", parentHead || "HEAD"] : []),
             ...(turnStart === null ? [] : ["-p", turnStart.commit]),
-            "-m",
-            message,
+            "-F",
+            "-",
           ],
+          stdin: message,
           env: commitEnv,
         });
         const commitOid = commitTreeResult.stdout.trim();
@@ -3367,6 +3397,37 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Number(CAPTURED_AT_TRAILER_PATTERN.exec(stdout)?.[1] ?? `${stdout.split("\n", 1)[0]}000`),
       ),
     );
+
+  /**
+   * A checkpoint has no copy, or only HEAD's, of a file Git could not read, such as one another
+   * program had locked. Restoring it would lose the user's version, unless the turn deleted it.
+   */
+  const excludeSkipped = Effect.fnUntraced(function* <
+    Input extends VcsDriver.VcsPrepareRestoreInput,
+  >(input: Input) {
+    const { stdout } = yield* execute({
+      operation: "GitVcsDriver.checkpoints.excludeSkipped",
+      cwd: input.cwd,
+      args: [
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--no-walk",
+        "--format=%B",
+        input.checkpointRef,
+      ],
+      allowNonZeroExit: true,
+      maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+    });
+    const recorded = Array.from(stdout.matchAll(SKIPPED_TRAILER_PATTERN), ([, entry = ""]) =>
+      unquoteGitPatchPath(entry).replace(/\/$/, ""),
+    );
+    if (recorded.length === 0) return input;
+    const skipped = yield* Effect.filter(recorded, (entry) =>
+      fileSystem.exists(path.join(input.cwd, entry)).pipe(Effect.orElseSucceed(() => true)),
+    );
+    return { ...input, excludePaths: [...(input.excludePaths ?? []), ...skipped] };
+  });
 
   /**
    * Git converts line endings when it writes, so a restore would change files nobody touched. With
@@ -3805,8 +3866,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     ),
 
     prepareRestore: Effect.fn("GitVcsDriver.checkpoints.prepareRestore")(
-      function* (input) {
+      function* (request) {
         const operation = "GitVcsDriver.checkpoints.prepareRestore";
+        const input = yield* excludeSkipped(request);
         const scope = [".", ...excludedPathspecs(input.excludePaths)];
         const probe = yield* Effect.all(
           {
@@ -3924,8 +3986,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
     ),
 
-    restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
+    restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (request) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      const input = yield* excludeSkipped(request);
       const excludeKey = (input.excludePaths ?? []).join("\0");
       const rawPrepared =
         input.prepared === undefined ? undefined : preparedRestores.get(input.prepared);
@@ -3935,7 +3998,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         rawPrepared.checkpointRef === input.checkpointRef &&
         rawPrepared.excludeKey === excludeKey
           ? input.prepared
-          : yield* checkpoints.prepareRestore!(input);
+          : yield* checkpoints.prepareRestore!(request);
       const prepared = token === undefined ? undefined : preparedRestores.get(token);
 
       let commitOid =
