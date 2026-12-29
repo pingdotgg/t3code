@@ -4723,6 +4723,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "[#68849] resumes a held queue once a later turn ran past the failed worktree setup",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("runtime-layer-held-queue-abandoned-worktree");
+        yield* seedProject({
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Abandoned worktree",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        const dispatcher = yield* queueTestThread(threadId);
+        yield* dispatcher.send("setup", "agent", true);
+        yield* dispatcher.end("setup", "failed", "", {
+          workspacePreparation: { type: "worktree", baseRef: "main" },
+          startedAt: null,
+        });
+        yield* dispatcher.send("in-checkout", "agent", true);
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:moved-to-checkout`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...thread, worktreePath: null },
+            },
+          ],
+        });
+        yield* dispatcher.end("in-checkout", "completed");
+        yield* dispatcher.send("failing", "agent", true);
+        assert.equal((yield* dispatcher.runFor("failing")).status, "starting");
+        yield* dispatcher.send("held", "agent", false);
+        yield* dispatcher.end("failing", "failed");
+        yield* dispatcher.awaitHeld("held");
+
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${threadId}:resume`),
+          threadId,
+        });
+        assert.isFalse((yield* dispatcher.runFor("held")).queueHeld);
+      }),
+  );
+
   it.effect("a restart during worktree setup holds the next scheduled message until Retry", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
