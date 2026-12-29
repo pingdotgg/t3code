@@ -392,6 +392,48 @@ describe("a machine's credential", () => {
   });
 });
 
+describe("an API key", () => {
+  it("of someone who does not manage the org stops where the org refuses it", async () => {
+    const scope = await newScope("KEYS");
+    await create(scope, "Found with a key");
+    const keyOf = async (who: CloudUser) => {
+      const reply = await who.auth("POST", "/api/auth/api-key/create", { name: "ci" });
+      expect(reply.status, reply.text).toBe(200);
+      return cloud.client({ authorization: `Bearer ${reply.json.key}` });
+    };
+    const [adas, bobs, veras] = await Promise.all([ada, bob, viewer].map(keyOf));
+    const setAllowed = async (allowMemberApiKeys: boolean) => {
+      const path = `/v1/admin/orgs/${ada.orgId}/settings`;
+      expect((await ada.api("PATCH", path, { allowMemberApiKeys })).status).toBe(200);
+    };
+    const issuesPath = `${scope}/issues?state=all&involvement=all&sort=created&limit=50`;
+    const orgsOf = async (call: typeof adas) =>
+      ((await call!("GET", "/v1/orgs")).json.orgs as Array<{ id: string }>).map(({ id }) => id);
+    const reads = [issuesPath, `${scope}/issues/KEYS-1`, `/v1/orgs/${ada.orgId}/issues/stream`];
+
+    expect((await bobs!("GET", issuesPath)).status).toBe(200);
+    await setAllowed(false);
+    for (const call of [bobs!, veras!]) {
+      for (const path of reads) {
+        expect(await call("GET", path), path).toMatchObject({
+          status: 403,
+          json: { detail: "Personal API keys are disabled for this organization." },
+        });
+      }
+      const draft = { title: "x", body: "", labels: [], assignees: [] };
+      expect((await call("POST", `${scope}/issues`, draft)).status).toBe(403);
+      // It still works in the orgs that allow it.
+      expect(await orgsOf(call)).toHaveLength(1);
+      expect(await orgsOf(call)).not.toContain(ada.orgId);
+    }
+    expect((await adas!("GET", issuesPath)).status).toBe(200);
+    expect(await orgsOf(adas)).toContain(ada.orgId);
+    expect((await bob.api("GET", issuesPath)).status).toBe(200);
+    await setAllowed(true);
+    expect((await bobs!("GET", issuesPath)).status).toBe(200);
+  });
+});
+
 describe("the event stream", () => {
   it("starts with a reset, then names each changed issue once it can be read", async () => {
     const scope = await newScope("LIVE");
@@ -431,7 +473,7 @@ describe("the event stream", () => {
     Effect.gen(function* () {
       const { open } = yield* IssueStream.IssueStream;
       const events = yield* open(
-        { userId: ada.id, environment: null },
+        { userId: ada.id, environment: null, viaApiKey: false },
         ada.orgId,
         Effect.succeed(false),
       );

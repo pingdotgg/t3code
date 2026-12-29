@@ -141,6 +141,34 @@ describe("a link", () => {
     expect((await read(id, token)).status).toBe(200);
   });
 
+  it("follows what the org allows, also once it exists", async () => {
+    const settings = async (input: object) => {
+      const reply = await owner.api("PATCH", `/v1/admin/orgs/${orgId}/settings`, input);
+      expect(reply.status, reply.text).toBe(200);
+    };
+    const { id, token } = await share(writer, { expiresInDays: 30 });
+    await settings({ maxShareLinkDays: 7 });
+    expect(await writer.api("POST", sharePath(), draft({ expiresInDays: 30 }))).toMatchObject({
+      status: 403,
+      json: { detail: "Public share links in this organization may last at most 7 days." },
+    });
+    await share(writer, { expiresInDays: 7 });
+    // The limit is for new ones, and none for what stays inside the org.
+    expect((await read(id, token)).status).toBe(200);
+
+    await settings({ allowPublicShareLinks: false });
+    expect(await writer.api("POST", sharePath(), draft())).toMatchObject({
+      status: 403,
+      json: { detail: "Public share links are disabled for this organization." },
+    });
+    await expectNotFound(id, token);
+    const internal = await shareWithOrg(writer);
+    expect((await read(internal.id, colleague.jwt)).status).toBe(200);
+
+    await settings({ allowPublicShareLinks: true, maxShareLinkDays: null });
+    expect((await read(id, token)).status).toBe(200);
+  });
+
   it("expires, and then loses its content", async () => {
     const { id, token } = await share(writer);
     const lasting = await share(writer);

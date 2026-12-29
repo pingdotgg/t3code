@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   CabriCodeGrantSubject,
+  CabriCodeOrgSettings,
   CabriCodeSsoDefaultRole,
   CabriCodeSsoProviderKind,
   CabriCodeWorkflowStateKind,
@@ -167,6 +168,35 @@ export const mintKeys = pgTable("cabricode_mint_keys", {
   retiredAt: instant("retired_at"),
 });
 
+/** What an org's managers decided. An org without a row has the defaults of `orgSettings.ts`. */
+export const orgSettings = pgTable(
+  "cabricode_org_settings",
+  {
+    orgId: text("org_id")
+      .primaryKey()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    allowPublicShareLinks: boolean("allow_public_share_links").notNull().default(true),
+    /** Null is no limit, for this one and the next. */
+    maxShareLinkDays:
+      integer("max_share_link_days").$type<CabriCodeOrgSettings["maxShareLinkDays"]>(),
+    defaultGrantMaxHours: integer("default_grant_max_hours"),
+    allowMemberApiKeys: boolean("allow_member_api_keys").notNull().default(true),
+    usageReportingEnabled: boolean("usage_reporting_enabled").notNull().default(false),
+    updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check(
+      "cabricode_org_settings_max_share_link_days",
+      sql`${table.maxShareLinkDays} is null or ${table.maxShareLinkDays} in (1, 7, 30)`,
+    ),
+    check(
+      "cabricode_org_settings_default_grant_max_hours",
+      sql`${table.defaultGrantMaxHours} is null or (${table.defaultGrantMaxHours} >= 1 and ${table.defaultGrantMaxHours} <= 8760)`,
+    ),
+  ],
+);
+
 /** Who else in the org may reach an environment. Revoked rows stay for the audit trail. */
 export const environmentGrants = pgTable(
   "cabricode_environment_grants",
@@ -181,6 +211,8 @@ export const environmentGrants = pgTable(
     grantedByUserId: text("granted_by_user_id").references(() => user.id, {
       onDelete: "set null",
     }),
+    /** Null holds until it is revoked. One that has passed counts no more, swept or not. */
+    expiresAt: instant("expires_at"),
     revokedAt: instant("revoked_at"),
     createdAt: createdAt(),
   },

@@ -1,0 +1,288 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "ce7e31c1-9e6c-481d-8b19-c43fa8314ee1",
+  "prevIds": ["5a7a6ef4-33fb-4c1b-8cce-e870ef711e11"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|tbl|public.cabricode_org_settings",
+        "n|tbl|public.cabricode_org_settings",
+        "e|tbl|public.cabricode_org_settings",
+        "n|rel|public.cabricode_org_settings",
+        "n|type|public.cabricode_org_settings",
+        "n|rel|public.cabricode_org_settings_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_environment_grants", "expires_at"],
+      "writes": [
+        "s|col|public.cabricode_environment_grants.expires_at",
+        "n|col|public.cabricode_environment_grants.expires_at",
+        "e|col|public.cabricode_environment_grants.expires_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_environment_grants", "n|sch|public"]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|fk|public.cabricode_org_settings.cabricode_org_settings_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_org_settings.cabricode_org_settings_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_org_settings.cabricode_org_settings_org_id_organization_id_fkey",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|fk|public.cabricode_org_settings.cabricode_org_settings_updated_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_org_settings.cabricode_org_settings_updated_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_org_settings.cabricode_org_settings_updated_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_updated_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.updated_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_org_settings",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_grants",
+        "name": "expires_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "allow_public_share_links",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "max_share_link_days",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_grant_max_hours",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "allow_member_api_keys",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "usage_reporting_enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "updated_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_updated_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["updated_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_pkey",
+        "columns": ["org_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_max_share_link_days",
+        "value": "\"max_share_link_days\" is null or \"max_share_link_days\" in (1, 7, 30)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_default_grant_max_hours",
+        "value": "\"default_grant_max_hours\" is null or (\"default_grant_max_hours\" >= 1 and \"default_grant_max_hours\" <= 8760)",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

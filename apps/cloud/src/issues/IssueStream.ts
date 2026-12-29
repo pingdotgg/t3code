@@ -1,4 +1,5 @@
 import type {
+  CabriCodeForbiddenError,
   CabriCodeIssueStreamEvent,
   CabriCodeNotFoundError,
 } from "@t3tools/contracts/cabricodeCloud";
@@ -36,8 +37,8 @@ export class IssueStream extends Context.Service<
     readonly closeStreamsOf: (userId: string) => Effect.Effect<void>;
     readonly closeStreamsOfOrg: (orgId: string) => Effect.Effect<void>;
     /**
-     * Ends when the caller leaves the org, is banned, or the org is suspended, and when
-     * `credentialHolds` says that what they signed in with no longer does.
+     * Ends when the caller leaves the org, is banned, or the org is suspended or starts to refuse
+     * their API key, and when `credentialHolds` says that what they signed in with no longer does.
      */
     readonly open: (
       principal: IssueAccess.Principal,
@@ -45,7 +46,7 @@ export class IssueStream extends Context.Service<
       credentialHolds: Effect.Effect<boolean, CloudDb.CloudDbError>,
     ) => Effect.Effect<
       Stream.Stream<CabriCodeIssueStreamEvent>,
-      CabriCodeNotFoundError | CloudDb.CloudDbError
+      CabriCodeForbiddenError | CabriCodeNotFoundError | CloudDb.CloudDbError
     >;
   }
 >()("@cabricode/cloud/issues/IssueStream") {}
@@ -72,13 +73,14 @@ export const layer = Layer.effect(
         PubSub.publish(hub, { endedOrgId }).pipe(Effect.asVoid),
       ),
       open: Effect.fn("IssueStream.open")(function* (principal, orgId, credentialHolds) {
-        const check = access.requireOrg(principal, orgId, "read").pipe(IssueAccess.neverForbidden);
+        const check = access.requireOrg(principal, orgId, "read");
         yield* check;
         const untilRefused = Effect.sleep(ACCESS_RECHECK).pipe(
           Effect.andThen(credentialHolds),
           Effect.flatMap((holds) => (holds ? Effect.as(check, false) : Effect.succeed(true))),
           Effect.catchTags({
             CabriCodeNotFoundError: () => Effect.succeed(true),
+            CabriCodeForbiddenError: () => Effect.succeed(true),
             // A database blip must not disconnect everyone.
             CloudDbError: () => Effect.succeed(false),
           }),

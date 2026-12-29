@@ -159,6 +159,8 @@ const ISSUE_ROUTES: Record<string, object | undefined> = {
 };
 /** Every admin endpoint. One that is new to the contract has to be put in its place here. */
 const ORG_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/settings": undefined,
+  "PATCH /v1/admin/orgs/:orgId/settings": { allowMemberApiKeys: false },
   "GET /v1/admin/orgs/:orgId/members": undefined,
   "PATCH /v1/admin/orgs/:orgId/members/:memberId/role": { role: "viewer" },
   "DELETE /v1/admin/orgs/:orgId/members/:memberId": undefined,
@@ -288,6 +290,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
 };
 /** What a refused call must not have changed. */
 const stateOf = async ({ orgId, userId }: Target) => ({
+  settings: await rows(`select * from cabricode_org_settings where org_id = '${orgId}'`),
   members: await rows(`select * from member where organization_id = '${orgId}' order by id`),
   invitations: await rows(
     `select * from invitation where organization_id = '${orgId}' order by id`,
@@ -465,6 +468,27 @@ describe("the admin API", () => {
       "acme-2",
       "mine",
     ]);
+  });
+
+  it("lets an org's owner and admin, and a superadmin, read and change its settings", async () => {
+    const path = `/v1/admin/orgs/${ours.orgId}/settings`;
+    const last = async () => (await audit(root, `orgId=${ours.orgId}`))[0]!;
+    let hours = 24;
+    for (const who of [owner, admin, root]) {
+      const from = (await done(who.api("GET", path))).json.defaultGrantMaxHours;
+      hours += 1;
+      const changed = await done(who.api("PATCH", path, { defaultGrantMaxHours: hours }));
+      expect(changed.json).toMatchObject({ defaultGrantMaxHours: hours });
+      expect((await done(who.api("GET", path))).json).toEqual(changed.json);
+      expect(await last()).toMatchObject({
+        action: "org.settings_updated",
+        actorUserId: who.id,
+        targetId: ours.orgId,
+        ipAddress: expect.any(String),
+        metadata: { defaultGrantMaxHours: { from, to: hours } },
+      });
+    }
+    await done(owner.api("PATCH", path, { defaultGrantMaxHours: null }));
   });
 
   it("shows no manager the instance's audit log, or another org's", async () => {
@@ -1334,6 +1358,10 @@ describe("audit 8D", () => {
 
   it("L4: links a removed member's machine to an org of their own", async () => {
     const mover = await newMember("Moe");
+    // The org they leave is the only one they are in.
+    await cloud.db.execute(
+      `delete from member where user_id = '${mover.id}' and organization_id = '${mover.orgId}'`,
+    );
     const machine = makeMachine();
     await cloud.link(mover, machine);
     expect(await remove(owner, owner.orgId, mover)).toBe(204);

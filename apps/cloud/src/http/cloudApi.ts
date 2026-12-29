@@ -83,10 +83,14 @@ const layerAuth = Layer.effect(
           : {
               userId: link.ownerUserId,
               environment: { environmentId: link.environmentId, orgId: link.orgId },
+              viaApiKey: false,
             };
       }
       const caller = yield* identity.verifyCloudToken(token);
-      return Option.isNone(caller) ? null : { userId: caller.value.userId, environment: null };
+      if (Option.isNone(caller)) return null;
+      const { userId, session } = caller.value;
+      // `verifyCloudToken` takes nothing else that has no session.
+      return { userId, environment: null, viaApiKey: session === null };
     });
     return {
       bearer: Effect.fn("CloudApi.bearer")(function* (httpEffect, { credential }) {
@@ -129,6 +133,7 @@ const layerSessionAuth = Layer.effect(
           Effect.provideService(CabriCodePrincipal, {
             userId: caller.value.userId,
             environment: null,
+            viaApiKey: false,
           }),
           Effect.provideService(SessionId, session.id),
           // Here, where the caller is known: nobody else gets to send more than the default.

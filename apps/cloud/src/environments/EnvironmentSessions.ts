@@ -209,7 +209,8 @@ export const pruneRevocations = async (db: CloudDb.CloudDatabase): Promise<void>
 };
 
 interface EndedBy {
-  readonly endedByUserId: string;
+  /** Null when the server did, because the time was up. */
+  readonly endedByUserId: string | null;
   readonly headers: AuditHeaders;
 }
 

@@ -3,7 +3,7 @@ import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { member, user } from "../persistence/auth-schema.ts";
-import { auditLogs } from "../persistence/schema.ts";
+import { auditLogs, environmentGrants } from "../persistence/schema.ts";
 import {
   type Cloud,
   type CloudUser,
@@ -154,6 +154,24 @@ describe("a grant to a user", () => {
     ]);
     expect(forged.status).toBe(502);
     expect(await connects()).toHaveLength(1);
+  });
+
+  it("holds until it expires, whether or not anything has cleaned it up", async () => {
+    const guest = await newMember("Tim");
+    const call = await cloud.dpopClient(guest);
+    const id = await grant("user", guest.id);
+    const lasts = (interval: string) =>
+      cloud.db
+        .update(environmentGrants)
+        .set({ expiresAt: sql`now() + ${interval}::interval` })
+        .where(eq(environmentGrants.id, id));
+    await lasts("1 hour");
+    expect(await listed(guest)).toEqual([machine.environmentId]);
+    expect((await reach(call, connectPath())).status).toBe(200);
+    await lasts("-1 second");
+    expect(await listed(guest)).toEqual([]);
+    await expectRefused(call);
+    expect((await owner.api("DELETE", `${grantsPath()}/${id}`)).status).toBe(204);
   });
 
   it("ends with the membership, and does not come back with it", async () => {

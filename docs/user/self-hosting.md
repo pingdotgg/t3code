@@ -57,7 +57,7 @@ Sign in to `https://admin.example.com` with the same email address and password.
 
 Only people you invite can create an account. In the dashboard, open **Organizations**, invite an email address, and send that person the link it shows. CabriCode sends no email itself.
 
-You can also create an account with a temporary password in **Users**. Pass the password on privately, and ask the person to change it.
+You can also create an account with a temporary password in **Users**. Pass the password on privately, and ask the person to change it. If you pick an organization for them, they belong to that one alone, unless you also create a personal workspace.
 
 | Role in an organization | What it allows                                                      |
 | ----------------------- | ------------------------------------------------------------------- |
@@ -66,7 +66,9 @@ You can also create an account with a temporary password in **Users**. Pass the 
 | Admin                   | Also manage members, issue settings, and access to machines         |
 | Owner                   | Also manage other owners. An organization always keeps at least one |
 
-Belonging to an organization gives nobody access to another person's machine. [Give access to one machine](./remote-access.md#give-other-people-access) instead.
+Belonging to an organization gives nobody access to another person's machine. [Give access to one machine](./remote-access.md#give-other-people-access) instead. That access can end by itself after a time you choose.
+
+Owners and admins can set limits for their organization under **Organizations > Settings**: whether shared conversations may have public links and for how long, how long access to a machine may last, and whether members and viewers may use API keys.
 
 ## 6. Link your machines
 

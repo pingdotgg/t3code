@@ -43,6 +43,13 @@ export const orgsQuery = queryOptions({
   select: ({ orgs }) => orgs,
 });
 
+export const orgSettingsQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["org-settings", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.organizations.getSettings({ params: { orgId } }), signal),
+  });
+
 export const membersQuery = (orgId: CabriCodeOrgId) =>
   queryOptions({
     queryKey: ["members", orgId],

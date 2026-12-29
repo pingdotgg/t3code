@@ -97,6 +97,8 @@ describe("who gets in", () => {
   const id = "00000000-0000-4000-8000-000000000000";
   const inOrg = (org: string): ReadonlyArray<readonly [string, string, object?]> => [
     ["GET", `/v1/admin/overview?orgId=${org}`],
+    ["GET", `/v1/admin/orgs/${org}/settings`],
+    ["PATCH", `/v1/admin/orgs/${org}/settings`, { allowPublicShareLinks: false }],
     ["GET", `/v1/admin/orgs/${org}/members`],
     ["PATCH", `/v1/admin/orgs/${org}/members/${id}/role`, { role: "member" }],
     ["DELETE", `/v1/admin/orgs/${org}/members/${id}`],
@@ -420,6 +422,82 @@ describe("organizations", () => {
   });
 });
 
+describe("an organization's settings", () => {
+  const DEFAULTS = {
+    allowPublicShareLinks: true,
+    maxShareLinkDays: null,
+    defaultGrantMaxHours: null,
+    allowMemberApiKeys: true,
+    usageReportingEnabled: false,
+    updatedAt: null,
+  };
+
+  it("start from the defaults, and keep what a change leaves out", async () => {
+    const org = await newOrg([[admin, "admin"]]);
+    const path = `/v1/admin/orgs/${org}/settings`;
+    expect((await admin.api("GET", path)).json).toEqual(DEFAULTS);
+
+    const first = await admin.api("PATCH", path, {
+      maxShareLinkDays: 7,
+      allowMemberApiKeys: false,
+    });
+    const updatedAt = expect.any(String);
+    const changed = { ...DEFAULTS, maxShareLinkDays: 7, allowMemberApiKeys: false, updatedAt };
+    expect(first.json).toEqual(changed);
+    const second = await root.api("PATCH", path, {
+      maxShareLinkDays: null,
+      allowMemberApiKeys: false,
+      usageReportingEnabled: true,
+    });
+    const left = { ...changed, maxShareLinkDays: null, usageReportingEnabled: true };
+    expect(second.json).toEqual(left);
+    expect((await admin.api("GET", path)).json).toEqual(left);
+
+    // What stayed the same is no change, and a request without any is not on record.
+    expect((await root.api("PATCH", path, { usageReportingEnabled: true })).json).toEqual(
+      second.json,
+    );
+    expect((await root.api("PATCH", path, {})).json).toEqual(second.json);
+    const entries = (await auditOf(org)).filter(({ action }) => action === "org.settings_updated");
+    expect(entries.map(({ actorUserId, metadata }) => ({ actorUserId, metadata }))).toEqual(
+      expect.arrayContaining([
+        {
+          actorUserId: admin.id,
+          metadata: {
+            maxShareLinkDays: { from: null, to: 7 },
+            allowMemberApiKeys: { from: true, to: false },
+          },
+        },
+        {
+          actorUserId: root.id,
+          metadata: {
+            maxShareLinkDays: { from: 7, to: null },
+            usageReportingEnabled: { from: false, to: true },
+          },
+        },
+      ]),
+    );
+    expect(entries).toHaveLength(2);
+  });
+
+  it("take no value outside their range, and none while the org is suspended", async () => {
+    const org = await newOrg();
+    const path = `/v1/admin/orgs/${org}/settings`;
+    for (const bad of [
+      { maxShareLinkDays: 2 },
+      { defaultGrantMaxHours: 0 },
+      { defaultGrantMaxHours: 1.5 },
+      { defaultGrantMaxHours: 8_761 },
+      { allowPublicShareLinks: "no" },
+    ]) {
+      expect(await status("PATCH", path, bad), JSON.stringify(bad)).toBe(400);
+    }
+    expect(await status("POST", `/v1/admin/orgs/${org}/suspend`, {})).toBe(200);
+    expect(await status("PATCH", path, { allowPublicShareLinks: false })).toBe(409);
+    expect((await root.api("GET", path)).json).toEqual(DEFAULTS);
+  });
+});
+
 describe("a suspended organization", () => {
   it("stops at once, refuses every change, and picks up again when it is unsuspended", async () => {
     const boss = await cloud.signUp("Boss");
@@ -555,6 +633,31 @@ describe("users", () => {
         .status,
     ).toBe(404);
     expect((await listUsers("query=b%40example.com")).items).toEqual([]);
+  });
+
+  it("can be created without an org of their own, in the one they join", async () => {
+    const input = { email: "org-only@example.com", name: "Nora", password: PASSWORD };
+    const alone = { ...input, createPersonalOrg: false };
+    for (const body of [alone, { ...alone, orgId: null }]) {
+      expect(await root.api("POST", "/v1/admin/users", body)).toMatchObject({
+        status: 400,
+        json: { detail: "Select an organization when skipping personal workspace creation." },
+      });
+    }
+    const created = await root.api("POST", "/v1/admin/users", { ...alone, orgId });
+    expect(created.json).toMatchObject({ email: input.email, orgCount: 1 });
+    expect(await auditOf(created.json.id)).toMatchObject([
+      { action: "user.created", orgId, metadata: { joinedOrgId: orgId, role: "member" } },
+      { action: "member.added", orgId },
+    ]);
+    const signIn = await signInAs(input.email);
+    const guest = await cloud.signedIn(
+      signIn.headers["set-auth-token"] as string,
+      created.json.id,
+      input.email,
+    );
+    const { session: current } = (await guest.auth("GET", "/api/auth/get-session")).json;
+    expect(current.activeOrganizationId).toBe(orgId);
   });
 
   it("get a new password from a superadmin, which signs them out everywhere", async () => {
@@ -983,6 +1086,7 @@ describe("grants", () => {
       accessLevel: "connect",
       grantedByUserId: admin.id,
       createdAt: expect.any(String),
+      expiresAt: null,
     });
     // Concurrent changes for one subject leave one grant.
     const changed = await Promise.all(

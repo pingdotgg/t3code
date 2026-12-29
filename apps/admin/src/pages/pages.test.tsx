@@ -16,7 +16,8 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CopyLink } from "../components/CopyLink";
-import { createGrant, GrantsPanel, revokeGrant } from "../components/GrantsPanel";
+import { createGrant, durationOptions, GrantsPanel, revokeGrant } from "../components/GrantsPanel";
+import { OrgSettingsPanel, updateOrgSettings } from "../components/OrgSettingsPanel";
 import { QueryState } from "../components/QueryState";
 import { SessionView } from "../components/SessionGate";
 import { inviteLink } from "../lib/inviteLink";
@@ -28,6 +29,14 @@ import { revokeSharedThread, SharedThreadsPage } from "./SharedThreads";
 import { createUser, deleteUser, resetPassword, UsersPage } from "./Users";
 
 const orgId = CabriCodeOrgId.make("org_acme");
+const settings = {
+  allowPublicShareLinks: true,
+  maxShareLinkDays: null,
+  defaultGrantMaxHours: null,
+  allowMemberApiKeys: true,
+  usageReportingEnabled: false,
+  updatedAt: null,
+};
 const member = (name: string, role: string, banned = false) => ({
   id: `member_${name}`,
   userId: `user_${name}`,
@@ -100,10 +109,13 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
     ...asSuperadmin,
     "GET /v1/admin/orgs/org_acme/members": () =>
       Response.json({ members: [member("grace", "member")] }),
+    "GET /v1/admin/orgs/org_acme/settings": () => Response.json(settings),
     [`GET ${path}`]: () => Response.json({ grants }),
     [`POST ${path}`]: ({ body }) => {
+      const { expiresInHours, ...input } = body as { expiresInHours: number | null };
       const grant = {
-        ...(body as object),
+        ...input,
+        expiresAt: expiresInHours === null ? null : "2026-12-27T12:00:00.000Z",
         id: "grant_1",
         environmentId: "env_1",
         grantedByUserId: ADA.id,
@@ -122,13 +134,31 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
   expect(await page.html()).toContain("Connect is read-only");
   expect(await page.html()).toContain("ends open connections immediately");
 
-  const input = { subjectType: "user", subjectId: "user_grace", accessLevel: "operate" } as const;
+  const input = {
+    subjectType: "user",
+    subjectId: "user_grace",
+    accessLevel: "operate",
+    expiresInHours: 2,
+  } as const;
   await page.mutate(() => createGrant(environment, input));
   expect(cloud.to(`POST ${path}`)).toMatchObject([{ body: input, authorization: "Bearer jwt" }]);
-  expect(buttonTag(await page.html(), "Revoke access of grace@example.test")).toBeDefined();
+  const temporary = await page.html();
+  expect(buttonTag(temporary, "Revoke access of grace@example.test")).toBeDefined();
+  expect(temporary).toContain('dateTime="2026-12-27T12:00:00.000Z"');
+  expect(temporary).not.toContain("Permanent");
+  await page.mutate(() => createGrant(environment, { ...input, expiresInHours: null }));
+  expect(await page.html()).toContain("Permanent");
 
   await page.mutate(() => revokeGrant(environment, "grant_1"));
   expect(await page.html()).toContain("Only its owner can reach it.");
+});
+
+it("offers the durations that the organization allows", () => {
+  const labels = (maxHours: number | null) => durationOptions(maxHours).map(({ label }) => label);
+  expect(labels(null)).toEqual(["No expiry", "2 hours", "24 hours", "7 days", "30 days"]);
+  expect(labels(24)).toEqual(["2 hours", "24 hours"]);
+  expect(labels(36)).toEqual(["2 hours", "24 hours", "36 hours"]);
+  expect(labels(1)).toEqual(["1 hour"]);
 });
 
 it("offers no action on a revoked environment", async () => {
@@ -221,6 +251,47 @@ describe("members", () => {
     expect(buttonTag(await openMembers("owner"), "Remove olga@example.test")).not.toContain(
       "disabled=",
     );
+  });
+});
+
+describe("an organization's settings", () => {
+  const path = "/v1/admin/orgs/org_acme/settings";
+  const inputs = (html: string) => html.match(/<input[^>]*type="(?:checkbox|number)"[^>]*>/gu)!;
+
+  it("show what holds now, also after a change", async () => {
+    let current: object = settings;
+    const cloud = fakeCloud({
+      ...asOrgAdmin,
+      [`GET ${path}`]: () => Response.json(current),
+      [`PATCH ${path}`]: ({ body }) => {
+        current = { ...current, ...(body as object), updatedAt: AT };
+        return Response.json(current);
+      },
+    });
+    const page = await openPage("/organizations", () => (
+      <OrgSettingsPanel org={{ id: orgId, suspendedAt: null }} />
+    ));
+    const checked = async () =>
+      inputs(await page.html()).map((tag) => tag.includes('checked=""') || /value="8"/u.test(tag));
+    expect(await checked()).toEqual([true, false, true, false]);
+    expect(await page.html()).toContain("Save settings");
+
+    const input = { allowPublicShareLinks: false, defaultGrantMaxHours: 8 };
+    await page.mutate(() => updateOrgSettings(orgId, input));
+    expect(cloud.to(`PATCH ${path}`)).toMatchObject([{ body: input }]);
+    expect(await checked()).toEqual([false, true, true, false]);
+  });
+
+  it("are read-only while it is suspended", async () => {
+    fakeCloud({ ...asOrgAdmin, [`GET ${path}`]: () => Response.json(settings) });
+    const html = await (
+      await openPage("/organizations", () => (
+        <OrgSettingsPanel org={{ id: orgId, suspendedAt: AT }} />
+      ))
+    ).html();
+    expect(html).toContain("read-only while the organization is suspended");
+    expect(html).not.toContain("Save settings");
+    for (const tag of inputs(html)) expect(tag).toContain("disabled=");
   });
 });
 
@@ -334,10 +405,14 @@ describe("managing accounts", () => {
     // A password keeps the spaces it was typed with.
     const typed = { email: " bob@example.test ", name: "Bob", password: " secret 1 " };
     await page.mutate(() => createUser(formOf({ ...typed, orgId: "org_acme", role: "admin" })));
+    await page.mutate(() =>
+      createUser(formOf({ ...typed, orgId: "org_acme", role: "admin", createPersonalOrg: "on" })),
+    );
     await page.mutate(() => createUser(formOf({ ...typed, orgId: "", role: "admin" })));
     const sent = { email: "bob@example.test", name: "Bob", password: " secret 1 " };
     expect(cloud.to("POST /v1/admin/users").map(({ body }) => body)).toEqual([
-      { ...sent, orgId: "org_acme", role: "admin" },
+      { ...sent, orgId: "org_acme", role: "admin", createPersonalOrg: false },
+      { ...sent, orgId: "org_acme", role: "admin", createPersonalOrg: true },
       sent,
     ]);
 

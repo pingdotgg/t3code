@@ -167,6 +167,39 @@ export const CabriCodeAdminOrgCreateInput = Schema.Struct({
 });
 export type CabriCodeAdminOrgCreateInput = typeof CabriCodeAdminOrgCreateInput.Type;
 
+/** A grant lasts at most a year. */
+const GrantHours = PositiveInt.check(Schema.isLessThanOrEqualTo(8_760));
+
+const OrgSettingsFields = {
+  /** Off also closes the links that exist, until it is on again. */
+  allowPublicShareLinks: Schema.Boolean,
+  /** The longest a new public link may last; null is no limit. */
+  maxShareLinkDays: Schema.NullOr(Schema.Literals([1, 7, 30])),
+  /** The longest a new grant may last. Once set, a grant has to expire. */
+  defaultGrantMaxHours: Schema.NullOr(GrantHours),
+  /** Off refuses the API keys of members and viewers, but not of owners, admins and superadmins. */
+  allowMemberApiKeys: Schema.Boolean,
+  /** Consent only: nothing reports usage yet. */
+  usageReportingEnabled: Schema.Boolean,
+};
+
+export const CabriCodeOrgSettings = Schema.Struct({
+  ...OrgSettingsFields,
+  /** Null while the org has the defaults. */
+  updatedAt: Schema.NullOr(IsoDateTime),
+});
+export type CabriCodeOrgSettings = typeof CabriCodeOrgSettings.Type;
+
+/** What is left out stays as it is. */
+export const CabriCodeOrgSettingsUpdateInput = Schema.Struct({
+  allowPublicShareLinks: Schema.optional(OrgSettingsFields.allowPublicShareLinks),
+  maxShareLinkDays: Schema.optional(OrgSettingsFields.maxShareLinkDays),
+  defaultGrantMaxHours: Schema.optional(OrgSettingsFields.defaultGrantMaxHours),
+  allowMemberApiKeys: Schema.optional(OrgSettingsFields.allowMemberApiKeys),
+  usageReportingEnabled: Schema.optional(OrgSettingsFields.usageReportingEnabled),
+});
+export type CabriCodeOrgSettingsUpdateInput = typeof CabriCodeOrgSettingsUpdateInput.Type;
+
 export const CabriCodeAdminMember = Schema.Struct({
   id: TrimmedNonEmptyString,
   userId: TrimmedNonEmptyString,
@@ -242,6 +275,8 @@ export const CabriCodeAdminUserCreateInput = Schema.Struct({
   /** Also joins this org, as `role`. */
   orgId: Schema.optional(Schema.NullOr(CabriCodeOrgId)),
   role: Schema.optional(Schema.Literals(["owner", "admin", "member"])),
+  /** On unless it is false, which needs an `orgId`: everyone belongs somewhere. */
+  createPersonalOrg: Schema.optional(Schema.Boolean),
 });
 export type CabriCodeAdminUserCreateInput = typeof CabriCodeAdminUserCreateInput.Type;
 
@@ -500,19 +535,27 @@ const GrantFields = {
   /** Null once that account is gone. */
   grantedByUserId: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
+  /** Null holds until it is revoked. */
+  expiresAt: Schema.NullOr(IsoDateTime),
 };
 
-/** An active grant; revoked ones are only in the audit log. */
+/** An active grant; revoked and expired ones are only in the audit log. */
 export const CabriCodeEnvironmentGrant = Schema.Union([
   Schema.Struct({ ...GrantFields, ...UserSubject }),
   Schema.Struct({ ...GrantFields, ...RoleSubject }),
 ]);
 export type CabriCodeEnvironmentGrant = typeof CabriCodeEnvironmentGrant.Type;
 
-/** Replaces the active grant of the same subject, which is how its level changes. */
+const GrantTerms = {
+  accessLevel: CabriCodeGrantAccessLevel,
+  /** Null or absent never expires, which an org with a `defaultGrantMaxHours` refuses. */
+  expiresInHours: Schema.optional(Schema.NullOr(GrantHours)),
+};
+
+/** Replaces the active grant of the same subject, which is how its level or expiry changes. */
 export const CabriCodeEnvironmentGrantCreateInput = Schema.Union([
-  Schema.Struct({ ...UserSubject, accessLevel: CabriCodeGrantAccessLevel }),
-  Schema.Struct({ ...RoleSubject, accessLevel: CabriCodeGrantAccessLevel }),
+  Schema.Struct({ ...UserSubject, ...GrantTerms }),
+  Schema.Struct({ ...RoleSubject, ...GrantTerms }),
 ]);
 export type CabriCodeEnvironmentGrantCreateInput = typeof CabriCodeEnvironmentGrantCreateInput.Type;
 
@@ -565,6 +608,18 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
     HttpApiEndpoint.post("unsuspend", "/v1/admin/orgs/:orgId/unsuspend", {
       params: OrgParams,
       success: CabriCodeAdminOrg,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.get("getSettings", "/v1/admin/orgs/:orgId/settings", {
+      params: OrgParams,
+      success: CabriCodeOrgSettings,
+      error: Errors,
+    }),
+    HttpApiEndpoint.patch("updateSettings", "/v1/admin/orgs/:orgId/settings", {
+      params: OrgParams,
+      payload: CabriCodeOrgSettingsUpdateInput,
+      success: CabriCodeOrgSettings,
+      // A conflict is a suspended org.
       error: GuardedErrors,
     }),
     HttpApiEndpoint.get("listMembers", "/v1/admin/orgs/:orgId/members", {
