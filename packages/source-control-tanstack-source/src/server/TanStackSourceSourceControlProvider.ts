@@ -608,7 +608,13 @@ export const make = Effect.gen(function* () {
           yield* git.execute({
             operation,
             cwd: input.cwd,
-            args: ["fetch", "--no-tags", remoteName, `+refs/pull/${pull.number}/head:${tracking}`],
+            args: [
+              "fetch",
+              "--no-recurse-submodules",
+              "--no-tags",
+              remoteName,
+              `+refs/pull/${pull.number}/head:${tracking}`,
+            ],
           });
           const exists = branches.includes(localBranch);
           // T3 records which pull request it made `pr-<n>` for, and reuses only that branch, and

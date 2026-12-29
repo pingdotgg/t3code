@@ -1128,6 +1128,9 @@ function fetchFailureDetail(stderr: string): string | undefined {
   if (lines.some((line) => /^fatal: bad object refs\//i.test(line))) {
     return "Git found a broken local ref. Check the local repository on the server for a damaged or stray ref, then retry.";
   }
+  if (lines.some((line) => /^error: expected (?:'.+' in )?submodule path '/.test(line))) {
+    return "Git refused a submodule path that is or goes through a symbolic link. Replace the link with a real folder, or stop tracking the submodule at that path, then retry.";
+  }
   return undefined;
 }
 
@@ -2973,6 +2976,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       gitCommonDir,
       "fetch",
       mode,
+      "--no-recurse-submodules",
       "--no-tags",
       // FETCH_HEAD is written without a lock; overlapping a user's `git pull` makes that pull fail.
       "--no-write-fetch-head",
@@ -11992,6 +11996,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       [
         "fetch",
         "--quiet",
+        "--no-recurse-submodules",
         "--no-tags",
         "--",
         remoteName,
@@ -12035,6 +12040,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           "fetch",
           "--quiet",
+          "--no-recurse-submodules",
           "--no-tags",
           "--no-write-fetch-head",
           "--",
@@ -12223,7 +12229,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
-    const args = ["fetch", "--quiet", "--", input.remoteName];
+    const args = ["fetch", "--quiet", "--no-recurse-submodules", "--", input.remoteName];
     const options = {
       env: yield* upstreamRefreshEnvironment,
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
@@ -12303,6 +12309,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const scopedArgs = [
       "fetch",
       "--quiet",
+      "--no-recurse-submodules",
       "--no-tags",
       "--",
       input.remoteName,
@@ -12506,6 +12513,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* runGit("GitVcsDriver.fetchRemoteBranch.fetch", input.cwd, [
       "fetch",
       "--quiet",
+      "--no-recurse-submodules",
       "--no-tags",
       "--",
       input.remoteName,
@@ -12534,6 +12542,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const args = [
         "fetch",
         "--quiet",
+        "--no-recurse-submodules",
         "--no-tags",
         "--",
         input.remoteName,

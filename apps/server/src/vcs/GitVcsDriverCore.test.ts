@@ -2620,6 +2620,11 @@ it.effect.each([
     expected: "broken local ref",
   },
   {
+    name: "symlinked submodule path",
+    stderr: "error: expected 'nested' in submodule path 'nested/inner' not to be a symbolic link",
+    expected: "submodule path",
+  },
+  {
     name: "unknown failure",
     stderr: "fatal: unexpected remote failure",
     expected: "git fetch origin failed",
@@ -2634,7 +2639,13 @@ it.effect.each([
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
-        assert.deepEqual(command.args, ["fetch", "--quiet", "--", "origin"]);
+        assert.deepEqual(command.args, [
+          "fetch",
+          "--quiet",
+          "--no-recurse-submodules",
+          "--",
+          "origin",
+        ]);
         assert.equal(command.options.env?.LANGUAGE, "C");
         assert.equal(command.options.env?.GIT_TERMINAL_PROMPT, "0");
         yield* Ref.update(attempts, (count) => count + 1);
