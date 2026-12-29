@@ -111,18 +111,14 @@ describe("t3 CLI", () => {
   });
 
   it("reports an unexpected failure on stderr, so --json stdout stays empty", () => {
-    const dir = makeTempDir();
-    const baseDir = NodePath.join(dir, "not-a-directory");
-    NodeFS.writeFileSync(baseDir, "");
-
     const result = NodeChildProcess.spawnSync(
       process.execPath,
-      [binPath, "thread", "list", "--json", "--base-dir", baseDir],
-      { encoding: "utf8" },
+      [binPath, "thread", "list", "--json", "--base-dir", makeTempDir()],
+      { encoding: "utf8", env: { ...process.env, T3CODE_PORT: "not-a-port" } },
     );
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("ERROR");
+    expect(result.stderr).toContain("ConfigError");
   });
 });
