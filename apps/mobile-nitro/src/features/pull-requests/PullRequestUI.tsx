@@ -5,6 +5,7 @@ import { type ColorValue, Text, View } from "nitro-ui-renderer";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 /** A full-width capsule button, like apps/mobile's Button; `tone` defaults to its contrast tone. */
@@ -207,13 +208,13 @@ export const DiffStats = memo(function DiffStats(props: {
   readonly additions: number;
   readonly deletions: number;
 }) {
-  const theme = useTheme();
+  const diffColors = useDiffCountColors();
   return (
     <View layout={DIFF_STATS_LAYOUT}>
-      <Text fontSize={12} fontWeight="medium" color={theme.online}>
+      <Text fontSize={12} fontWeight="medium" color={diffColors.added}>
         {`+${formatCount(props.additions)}`}
       </Text>
-      <Text fontSize={12} fontWeight="medium" color={theme.danger}>
+      <Text fontSize={12} fontWeight="medium" color={diffColors.removed}>
         {`−${formatCount(props.deletions)}`}
       </Text>
     </View>
