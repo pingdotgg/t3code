@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
+import { Platform } from "react-native";
 
 import { findSelectedModel } from "../../lib/modelOptions";
 import { useServerConfigs } from "../../state/entities";
@@ -34,7 +36,7 @@ export function SecondaryThreadSection(props: {
       title={gt`New threads`}
       footer={
         managedSettingReason(props.targets, ["secondaryModelSelection"], m) ??
-        gt`Starts a new thread without a project.`
+        gt`${{ shortcut: Platform.OS === "ios" ? "⌥⌘P" : "Ctrl+Alt+P" }} starts a new thread without a project.`
       }
     >
       {props.targets.map((target) => {
@@ -55,7 +57,12 @@ export function SecondaryThreadSection(props: {
             value={
               saved === null
                 ? defaultModel
-                : (findSelectedModel(provider, saved.model)?.name ?? saved.model)
+                : [
+                    findSelectedModel(provider, saved.model)?.name ?? saved.model,
+                    formatModelSelectionEffort(saved, provider?.models),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
             }
             actions={
               editable

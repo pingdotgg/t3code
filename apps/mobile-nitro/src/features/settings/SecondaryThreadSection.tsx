@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
@@ -125,7 +126,12 @@ export function SecondaryThreadSection(props: {
   return (
     <GroupedSection
       separated
-      footer={props.managedReason ?? m(msg("Starts a new thread without a project."))}
+      footer={
+        props.managedReason ??
+        m(
+          msg`${{ shortcut: Platform.OS === "ios" ? "⌥⌘P" : "Ctrl+Alt+P" }} starts a new thread without a project.`,
+        )
+      }
     >
       {props.targets.map((target) => (
         <SecondaryModelRow

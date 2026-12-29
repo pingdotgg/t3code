@@ -63,9 +63,23 @@ class T3KeyboardCommandsView(
     keyCapture = KeyCaptureCallback(current, ::handleKeyEvent).also { window.callback = it }
   }
 
+  private var handledKeyCode: Int? = null
+
   private fun handleKeyEvent(event: KeyEvent): Boolean {
     jumpModifier.onKeyEvent(event)
+    return endsHandledShortcut(event) || runCommand(event)
+  }
+
+  // Whatever acts on a key's release, such as Expo's dev menu, must not see half a shortcut.
+  private fun endsHandledShortcut(event: KeyEvent): Boolean {
+    val ends = event.action == KeyEvent.ACTION_UP && event.keyCode == handledKeyCode
+    if (ends) handledKeyCode = null
+    return ends
+  }
+
+  private fun runCommand(event: KeyEvent): Boolean {
     val command = commandFor(event)?.takeIf { enabledCommands.contains(it) } ?: return false
+    handledKeyCode = event.keyCode
     onCommand(mapOf("command" to command))
     return true
   }

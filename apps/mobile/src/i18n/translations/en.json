@@ -7730,7 +7730,7 @@
   "6a8eb002d70c2a5f": "Default model",
   "3bb46747af521452": "Secondary machine",
   "d836d444d443e287": "Automatic",
-  "5bfb6c16824fbbbb": "Starts a new thread without a project.",
+  "8eed33371a56ef95": [["shortcut"], " starts a new thread without a project."],
   "e72c1b0a9ef2ff0c": "Full",
   "9fe2138f65f17c92": "Custom",
   "51ff4b14a3664903": ["Can't see clients on ", ["environments"], "."],
