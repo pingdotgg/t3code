@@ -58,7 +58,6 @@ import {
   resolveProviderInstanceEnablement,
   resolveRemoteOperateAccess,
   settleProviderInstanceSave,
-  withCodexSetupMode,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   isAtomCommandInterrupted,
@@ -125,6 +124,7 @@ import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+import { useCodexCliSwitch } from "./CodexCliSwitch";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { providerClients } from "./providerDriverMeta";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -1061,6 +1061,16 @@ function ProviderInstanceEntry({
 
   const enabled = resolveProviderInstanceEnabled(instance);
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
+  const codexCliSwitch = useCodexCliSwitch({
+    environmentId,
+    environmentLabel,
+    instanceId,
+    instance,
+    name: providerInstanceName(instance),
+    provider: liveProvider,
+    readOnly,
+    onUpdate,
+  });
   const setupProps = {
     environmentId,
     environmentLabel,
@@ -1092,10 +1102,8 @@ function ProviderInstanceEntry({
         environmentId={environmentId}
         instanceId={instanceId}
         provider={liveProvider}
-        mode={codexSetupMode}
         enabled={enabled}
         readOnly={readOnly}
-        onModeChange={(setupMode) => onUpdate(withCodexSetupMode(instance, setupMode))}
       />
     ) : readOnly ? (
       keyRow
@@ -1144,6 +1152,7 @@ function ProviderInstanceEntry({
       projectOverride={projectOverride}
       secretSources={secretSources}
       account={account}
+      codexCliSwitch={codexCliSwitch}
       managedRuntime={
         codexSetupMode === "managed" ? (
           <CodexManagedRuntimeFields
