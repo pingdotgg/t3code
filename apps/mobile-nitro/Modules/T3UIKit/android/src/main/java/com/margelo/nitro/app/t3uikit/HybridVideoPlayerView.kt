@@ -1,20 +1,31 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.PixelCopy
 import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.core.content.FileProvider
 import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class HybridVideoPlayerView
 private constructor(
@@ -63,6 +74,35 @@ private constructor(
   override fun pause() {
     mainHandler.post { if (videoView.isPlaying) videoView.pause() }
   }
+
+  override fun copyVideoFrame(): Promise<Unit> =
+    Promise.async {
+      val context = videoView.context
+      val frame = withContext(Dispatchers.Main) {
+        val size = videoView.holder.surfaceFrame
+        val bitmap = Bitmap.createBitmap(size.width(), size.height(), Bitmap.Config.ARGB_8888)
+        val result = suspendCoroutine<Int> { continuation ->
+          PixelCopy.request(videoView, bitmap, { continuation.resume(it) }, mainHandler)
+        }
+        check(result == PixelCopy.SUCCESS)
+        bitmap
+      }
+      val file = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "t3code/video-frames").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 86_400_000L
+        dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        val png = File.createTempFile("frame-", ".png", dir)
+        try {
+          png.outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+          frame.recycle()
+        }
+        png
+      }
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+      val clipboard = checkNotNull(context.getSystemService(ClipboardManager::class.java))
+      clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, file.name, uri))
+    }
 
   override fun setOnReady(
     listener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>?,

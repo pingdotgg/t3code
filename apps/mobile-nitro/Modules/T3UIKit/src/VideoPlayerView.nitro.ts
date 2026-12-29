@@ -16,6 +16,7 @@ export declare class VideoPlayerView extends View {
   showsControls: boolean;
   play(): void;
   pause(): void;
+  copyVideoFrame(): Promise<void>;
   setOnReady(
     listener: ((width: number, height: number, durationSec: number) => void) | undefined,
   ): void;

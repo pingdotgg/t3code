@@ -1,3 +1,4 @@
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -412,7 +413,12 @@ export async function shareMediaUrl(
 }
 
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
-export function urlMenuItems(url: string | null, resolve: MessageResolver, media?: UrlMediaInfo) {
+export function urlMenuItems(
+  url: string | null,
+  resolve: MessageResolver,
+  media?: UrlMediaInfo,
+  player?: NativeVideoPlayerView | null,
+) {
   if (url === null) return [];
   const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
@@ -432,6 +438,22 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
         ]
       : [];
   return [
+    ...(player
+      ? [
+          {
+            id: "copy-video-frame",
+            title: resolve(msg("Copy video frame")),
+            icon: "doc.on.doc",
+            onPress: () => {
+              void player
+                .copyVideoFrame()
+                .then(impactHaptic, () =>
+                  alert(resolve(msg("Could not copy video frame")), resolve(msg("Try again."))),
+                );
+            },
+          },
+        ]
+      : []),
     ...saveItem,
     {
       id: "share",
@@ -505,11 +527,14 @@ export function MediaMenu(props: {
   readonly url: string;
   readonly media: UrlMediaInfo;
   readonly children: ReactNode;
+  readonly player?: NativeVideoPlayerView | null;
+  readonly fill?: boolean;
 }) {
   const m = useMessages();
-  const actions = () => urlMenuItems(props.url, m, props.media);
+  const actions = () => urlMenuItems(props.url, m, props.media, props.player);
   return (
     <ContextMenu
+      layout={props.fill ? { flex: 1 } : undefined}
       items={() =>
         actions().map((action) => ({
           id: action.id,
