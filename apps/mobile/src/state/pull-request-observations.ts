@@ -12,13 +12,12 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { environmentShell } from "./shell";
 
 const observations = createPullRequestObservations(environmentShell.stateValueAtom);
-const { newestKnownPullRequestStatus, pullRequestObservationsAtom, reconcileObservedPullRequests } =
+const { newestPullRequestDraftAtom, pullRequestObservationsAtom, reconcileObservedPullRequests } =
   observations;
 export const { observeAcceptedDraft, observePullRequestSummary, withKnownPullRequestDrafts } =
   observations;
@@ -28,8 +27,9 @@ export function useReconciledThreadPullRequests(
   environmentId: EnvironmentId | null,
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ReadonlyArray<ThreadPullRequestLink> {
-  return useAtomValue(pullRequestObservationsAtom, (held) =>
-    reconcileObservedPullRequests(held, environmentId, links),
+  return useAtomValue(
+    pullRequestObservationsAtom,
+    reconcileObservedPullRequests(environmentId, links),
   );
 }
 
@@ -46,20 +46,13 @@ export function useNewerPullRequestDraft<
   detail: PullRequestDetail | null,
 ) {
   const url = (detail ?? seed)?.url;
-  const known = useAtomValue(
+  const pendingEdits = pullRequestPendingEditsFor(environmentId, reference);
+  const newest = useAtomValue(
     useMemo(
-      () =>
-        Atom.make(
-          (get) =>
-            url === undefined ? undefined : newestKnownPullRequestStatus(get, environmentId, url),
-          // Every changed link rebuilds the saved statuses, and most are for other pull requests.
-        ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b))),
-      [environmentId, url],
+      () => newestPullRequestDraftAtom(environmentId, url, pendingEdits),
+      [environmentId, url, pendingEdits],
     ),
   );
-  const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  // What is shown carries a change in flight. Once the host accepts it, `known` holds it too.
-  const newest = edits.some((edit) => edit.isDraft !== undefined) ? undefined : known;
   return {
     seed: useMemo(() => seed && withNewerPullRequestDraft(seed, newest), [seed, newest]),
     detail: useMemo(() => detail && withNewerPullRequestDraft(detail, newest), [detail, newest]),

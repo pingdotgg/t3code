@@ -11,6 +11,7 @@ import {
   comparePullRequestSummaries,
   indexThreadPullRequestStatuses,
   type ObservedPullRequestStatus,
+  type PullRequestPendingEdit,
   reconcileThreadPullRequestSnapshots,
   type ThreadPullRequestStatuses,
   withNewerPullRequestDraft,
@@ -98,19 +99,33 @@ export function createPullRequestObservations(
   return {
     pullRequestObservationsAtom,
     observePullRequestSummary,
-    newestKnownPullRequestStatus,
 
-    /** Links with each saved snapshot overlaid by any newer host answer, or `links` itself. */
-    reconcileObservedPullRequests: (
-      observations: Observations,
-      environmentId: EnvironmentId | null,
-      links: ReadonlyArray<ThreadPullRequestLink>,
-    ): ReadonlyArray<ThreadPullRequestLink> =>
-      environmentId === null || observations.size === 0 || links.length === 0
-        ? links
-        : reconcileThreadPullRequestSnapshots(links, (link) =>
-            observations.get(observationKey(environmentId, link)),
-          ),
+    /**
+     * The status that may correct the draft flag shown for the pull request at `url`. What is shown
+     * carries a change in flight, so nothing may correct it until that change settles.
+     */
+    newestPullRequestDraftAtom: (
+      environmentId: EnvironmentId,
+      url: string | undefined,
+      pendingEdits: Atom.Atom<ReadonlyArray<PullRequestPendingEdit>>,
+    ) =>
+      Atom.make(
+        (get) =>
+          url === undefined || get(pendingEdits).some((edit) => edit.isDraft !== undefined)
+            ? undefined
+            : newestKnownPullRequestStatus(get, environmentId, url),
+        // Every changed link rebuilds the saved statuses, and most are for other pull requests.
+      ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b))),
+
+    /** Selects `links` with each saved snapshot overlaid by any newer host answer, or `links` itself. */
+    reconcileObservedPullRequests:
+      (environmentId: EnvironmentId | null, links: ReadonlyArray<ThreadPullRequestLink>) =>
+      (observations: Observations): ReadonlyArray<ThreadPullRequestLink> =>
+        environmentId === null || observations.size === 0 || links.length === 0
+          ? links
+          : reconcileThreadPullRequestSnapshots(links, (link) =>
+              observations.get(observationKey(environmentId, link)),
+            ),
 
     /** Records a draft change the host accepted without sending the pull request back. */
     observeAcceptedDraft: (

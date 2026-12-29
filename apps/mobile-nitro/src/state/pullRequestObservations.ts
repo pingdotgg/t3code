@@ -12,8 +12,7 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as Atom from "effect/reactivity/Atom";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
 import { environmentShell } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -21,7 +20,7 @@ import { appAtomRegistry } from "./registry.ts";
 const NO_LINKS: ReadonlyArray<ThreadPullRequestLink> = [];
 
 const observations = createPullRequestObservations(environmentShell.stateValueAtom);
-const { newestKnownPullRequestStatus, pullRequestObservationsAtom, reconcileObservedPullRequests } =
+const { newestPullRequestDraftAtom, pullRequestObservationsAtom, reconcileObservedPullRequests } =
   observations;
 export const { observeAcceptedDraft, observePullRequestSummary, withKnownPullRequestDrafts } =
   observations;
@@ -32,10 +31,9 @@ export function reconciledThreadPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink> | undefined,
 ): ReadonlyArray<ThreadPullRequestLink> {
   return reconcileObservedPullRequests(
-    appAtomRegistry.get(pullRequestObservationsAtom),
     environmentId,
     links ?? NO_LINKS,
-  );
+  )(appAtomRegistry.get(pullRequestObservationsAtom));
 }
 
 /** Like `reconciledThreadPullRequests`, re-rendering when an answer changes one of these links. */
@@ -46,9 +44,8 @@ export function useReconciledThreadPullRequests(
   const held = links ?? NO_LINKS;
   // A stable selector: useAtomValue re-runs a new one on every snapshot read, and an overlay
   // would then be a new array each time.
-  const select = useCallback(
-    (current: Parameters<typeof reconcileObservedPullRequests>[0]) =>
-      reconcileObservedPullRequests(current, environmentId, held),
+  const select = useMemo(
+    () => reconcileObservedPullRequests(environmentId, held),
     [environmentId, held],
   );
   return useAtomValue(pullRequestObservationsAtom, select);
@@ -67,20 +64,13 @@ export function useNewerPullRequestDraft<
   detail: PullRequestDetail | null,
 ) {
   const url = (detail ?? seed)?.url;
-  const known = useAtomValue(
+  const pendingEdits = pullRequestPendingEditsFor(environmentId, reference);
+  const newest = useAtomValue(
     useMemo(
-      () =>
-        Atom.make(
-          (get) =>
-            url === undefined ? undefined : newestKnownPullRequestStatus(get, environmentId, url),
-          // Every changed link rebuilds the saved statuses, and most are for other pull requests.
-        ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b))),
-      [environmentId, url],
+      () => newestPullRequestDraftAtom(environmentId, url, pendingEdits),
+      [environmentId, url, pendingEdits],
     ),
   );
-  const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  // What is shown carries a change in flight. Once the host accepts it, `known` holds it too.
-  const newest = edits.some((edit) => edit.isDraft !== undefined) ? undefined : known;
   return {
     seed: useMemo(() => seed && withNewerPullRequestDraft(seed, newest), [seed, newest]),
     detail: useMemo(() => detail && withNewerPullRequestDraft(detail, newest), [detail, newest]),
