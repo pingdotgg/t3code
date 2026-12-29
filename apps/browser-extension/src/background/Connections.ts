@@ -171,7 +171,8 @@ export const layer = Layer.effect(
 
     const stateFrame = (current: State, environmentId: EnvironmentId) => {
       const pendingApprovals = approvalSummaries(current, environmentId)
-        .slice(0, MAX_STATE_APPROVALS)
+        // The newest: one nobody answered is kept, and must not hide what an agent asks now.
+        .slice(-MAX_STATE_APPROVALS)
         .map((approval) => ({ ...approval, url: approval.url.slice(0, MAX_STATE_URL_CHARS) }));
       const tabs = tabSummaries(current, environmentId).map((tab) => ({
         ...tab,
@@ -258,7 +259,7 @@ export const layer = Layer.effect(
         const frame = encodeMessage(response);
         if (fits(frame)) return yield* writer.write(frame);
         // A snapshot's text is worth more than its picture, and reads as one that has none.
-        const textOnly = withoutPicture(response);
+        const textOnly = request.operation === "snapshot" ? withoutPicture(response) : undefined;
         const smaller = textOnly === undefined ? undefined : encodeMessage(textOnly);
         yield* smaller !== undefined && fits(smaller)
           ? writer.write(smaller)
@@ -414,6 +415,8 @@ export const layer = Layer.effect(
       );
 
     const connect = Effect.fn("Connections.connect")(function* (environmentId: EnvironmentId) {
+      // Waits for the old socket's requests to end, so none adds a tab after a later sweep.
+      yield* FiberMap.remove(sockets, environmentId);
       yield* FiberMap.run(sockets, environmentId, run(environmentId));
     });
 
