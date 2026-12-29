@@ -145,6 +145,10 @@ public final class T3KeyboardCommandsView: ExpoView {
     let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
     command.discoverabilityTitle = title
     command.wantsPriorityOverSystemBehavior = true
+    // Holding Escape to close the palette must not also dismiss the thread selection behind it.
+    if #available(iOS 26.0, *), input == UIKeyCommand.inputEscape {
+      command.repeatBehavior = .nonRepeatable
+    }
     return command
   }
 

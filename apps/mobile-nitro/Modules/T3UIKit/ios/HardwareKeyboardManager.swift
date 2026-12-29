@@ -47,6 +47,10 @@ public final class T3HardwareKeyboardManager {
         propertyList: id)
       command.discoverabilityTitle = title
       command.wantsPriorityOverSystemBehavior = true
+      // Holding Escape to close the palette must not also dismiss the thread selection behind it.
+      if #available(iOS 26.0, *), input == UIKeyCommand.inputEscape {
+        command.repeatBehavior = .nonRepeatable
+      }
       commands.append(command)
     }
 
