@@ -1455,13 +1455,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         end = entry.lastIndexOf("/", end - 1);
       }
     }
+    // A name that is not UTF-8 decodes to one that is not on disk.
+    if ([...folders].some((folder) => folder.includes("\uFFFD"))) return true;
     const ruleFiles = yield* Effect.filter(
       Array.from(folders, (folder) => `${folder}.gitignore`),
       (file) => fileSystem.exists(path.join(topLevel, file)).pipe(Effect.orElseSucceed(() => true)),
       { concurrency: 32 },
     );
-    // A name that is not UTF-8 decodes to one that is not on disk.
-    if ([...folders].some((folder) => folder.includes("\uFFFD"))) return true;
     if (ruleFiles.length === 0) return false;
     const pathspecs = ruleFiles.map((file) => `:(top,literal)${file}`);
     // Windows allows 32,767 characters for the whole command line.

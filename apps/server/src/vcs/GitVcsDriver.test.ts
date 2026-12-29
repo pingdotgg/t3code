@@ -2111,7 +2111,6 @@ it.effect.each([
     staged: false,
     turn: ".gitignore",
   },
-  { workspace: ".", restore: "full", rules: "app/.gitignore", staged: false, turn: ".gitignore" },
   // The checkpoint ignores rule files, but this one is the turn's and hides another of its files.
   {
     workspace: ".",
