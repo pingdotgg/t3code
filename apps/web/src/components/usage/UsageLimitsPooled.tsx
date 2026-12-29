@@ -874,18 +874,16 @@ function AccountPicker({
 }
 
 function PoolSection({
-  pool: combined,
-  accounts,
+  view: { account, pool, options },
   now,
   links,
+  onPick,
 }: {
-  readonly pool: LimitPool;
-  readonly accounts: readonly LimitAccount[];
+  readonly view: ReturnType<typeof limitAccountView>;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
+  readonly onPick: (account: string) => void;
 }) {
-  const [picked, setPicked] = useState(ALL_LIMIT_ACCOUNTS);
-  const { account, pool, options } = limitAccountView({ pool: combined, accounts, picked, now });
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
@@ -926,7 +924,7 @@ function PoolSection({
             accounts={options}
             provider={label}
             value={account?.key ?? ALL_LIMIT_ACCOUNTS}
-            onChange={setPicked}
+            onChange={onPick}
           />
         ) : null}
       </div>
@@ -961,7 +959,11 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const accounts = distinctLimitAccounts(collectLimitAccounts(presentations));
-  const pools = collectLimitPools(accounts, now);
+  const [picked, setPicked] = useState<Readonly<Record<string, string>>>({});
+  const views = collectLimitPools(accounts, now).map((pool) =>
+    limitAccountView({ pool, accounts, picked: picked[pool.driver] ?? ALL_LIMIT_ACCOUNTS, now }),
+  );
+  const pools = views.map((view) => view.pool);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -979,13 +981,15 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
+        {views.map((view) => (
+          <Fragment key={view.pool.driver}>
             <PoolSection
-              pool={pool}
-              accounts={accounts}
+              view={view}
               now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
+              links={externalLinks.filter((link) => link.driver === view.pool.driver)}
+              onPick={(account) =>
+                setPicked((current) => ({ ...current, [view.pool.driver]: account }))
+              }
             />
           </Fragment>
         ))}

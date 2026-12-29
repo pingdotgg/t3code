@@ -9326,6 +9326,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         (automaticFallback !== undefined &&
           (projection.thread.settledOverride === "settled" ||
+            (projection.thread.limitRecovery?.runId === source.id &&
+              !projection.thread.limitRecovery.autoResume) ||
             !modelSelectionsEqual(source.modelSelection, automaticFallback.threadSelection) ||
             !modelSelectionsEqual(
               projection.thread.modelSelection,

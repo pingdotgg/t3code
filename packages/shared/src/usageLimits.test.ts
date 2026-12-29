@@ -270,15 +270,18 @@ describe("new thread model fallback", () => {
       expect(resolve([...providers], enabled)).toMatchObject(expected);
     });
 
-    it("picks the most API headroom for a third-party Cursor model regardless of Auto usage", () => {
+    it.each([
+      ["the most API headroom for a third-party model, whatever Auto has left", "gpt-5.5"],
+      ["the fuller of the two pools for a Cursor model, which can use either", "composer-2.5"],
+    ])("picks the Cursor account with %s", (_name, slug) => {
       const providers = [
-        cursor("cursor_spent", 100, 0),
+        cursor("cursor_spent", 100, slug === "gpt-5.5" ? 0 : 100),
         cursor("cursor_a", 10, 100),
-        cursor("cursor_b", 85, 10),
-      ];
+        cursor("cursor_b", 85, slug === "gpt-5.5" ? 10 : 85),
+      ].map((entry) => ({ ...entry, models: [model(slug, true)] }));
       expect(
         availableAccountSelection({
-          selection: { instanceId: ProviderInstanceId.make("cursor_spent"), model: "gpt-5.5" },
+          selection: { instanceId: ProviderInstanceId.make("cursor_spent"), model: slug },
           providers,
           settings: {
             ...DEFAULT_SERVER_SETTINGS,
@@ -289,7 +292,7 @@ describe("new thread model fallback", () => {
           },
           now,
         }),
-      ).toEqual({ instanceId: ProviderInstanceId.make("cursor_a"), model: "gpt-5.5" });
+      ).toEqual({ instanceId: ProviderInstanceId.make("cursor_a"), model: slug });
     });
   });
   it("treats an unknown reset as exhausted", () => {

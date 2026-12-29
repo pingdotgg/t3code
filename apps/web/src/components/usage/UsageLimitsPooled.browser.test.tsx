@@ -89,6 +89,53 @@ it.each([
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
 
+it("opens and closes the details of a limit that only the picked account shows", async () => {
+  // Together the accounts report both Cursor pools, which hides the total that the first one has.
+  const cursor = (id: string, windows: readonly string[]): ServerProvider => {
+    const base = claude(id, 40, "2026-01-03T00:00:00.000Z");
+    const [window] = base.usageLimits!.windows;
+    return {
+      ...base,
+      driver: ProviderDriverKind.make("cursor"),
+      displayName: "Cursor",
+      usageLimits: {
+        ...base.usageLimits!,
+        windows: windows.map((windowId) => ({
+          ...window!,
+          id: windowId,
+          kind: "monthly" as const,
+          label: windowId,
+        })),
+      },
+    };
+  };
+  const providers = [
+    cursor("cursor", ["totalPercentUsed"]),
+    cursor("cursor_2", ["autoPercentUsed", "apiPercentUsed"]),
+  ];
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  await page.viewport(1280, 720);
+  await screen.getByRole("button", { name: "Cursor 1" }).click();
+  await screen.getByRole("button", { name: /60% left/ }).hover();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "All" }).hover({ force: true });
+  await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+});
+
 it("shows one subscription at a time, told apart when both have the same name", async () => {
   const reset = "2026-01-03T00:00:00.000Z";
   const providers = [claude("claudeAgent", 88, reset), claude("claudeAgent_2", 25, reset)];

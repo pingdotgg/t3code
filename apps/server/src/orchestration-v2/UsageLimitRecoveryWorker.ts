@@ -10,7 +10,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -421,13 +424,18 @@ const makeSweep = Effect.gen(function* () {
           switchCommand === null &&
           !waitsForReset(thread) &&
           canSwitchAccount(thread, nowMs) &&
-          // Accounts known to be out or unusable cannot help before this thread is armed.
+          // Accounts known to be out, unusable or off for the project cannot help.
           hasPotentialSameModelAccount(
             thread,
             providers.filter(
               (provider) =>
                 provider.instanceId === thread.modelSelection.instanceId ||
-                !limited.has(provider.instanceId),
+                (!limited.has(provider.instanceId) &&
+                  resolveProjectProviderInstanceEnabled(
+                    preferences,
+                    thread.projectId,
+                    provider.instanceId,
+                  )),
             ),
             nowMs,
           )

@@ -194,14 +194,17 @@ function limitAccountName(account: LimitAccount): string {
 
 /** Numbers accounts of one provider that share a name, so pickers, bars and details agree. */
 export function distinctLimitAccounts(accounts: readonly LimitAccount[]): readonly LimitAccount[] {
-  return accounts.map((account) => {
+  const nameKey = (account: LimitAccount, name: string) => JSON.stringify([account.driver, name]);
+  const names = accounts.map((account) => nameKey(account, limitAccountName(account)));
+  const taken = new Set(names);
+  return accounts.map((account, index) => {
+    if (names.indexOf(names[index]!) === names.lastIndexOf(names[index]!)) return account;
     const name = limitAccountName(account);
-    const sameName = accounts.filter(
-      (other) => other.driver === account.driver && limitAccountName(other) === name,
-    );
-    return sameName.length < 2
-      ? account
-      : { ...account, displayName: `${name} ${sameName.indexOf(account) + 1}` };
+    let number = 1;
+    while (taken.has(nameKey(account, `${name} ${number}`))) number += 1;
+    const displayName = `${name} ${number}`;
+    taken.add(nameKey(account, displayName));
+    return { ...account, displayName };
   });
 }
 

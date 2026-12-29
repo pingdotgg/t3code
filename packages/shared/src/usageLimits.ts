@@ -188,7 +188,7 @@ export function resolveNewThreadModelSelection(
     readonly defaultSelection: ModelSelection | null;
     readonly explicitSelection?: ModelSelection | null;
     readonly fallbackSelection: ModelSelection | null;
-    /** For starts that nobody watches: another account may take over, another model may not. */
+    /** For starts that nobody watches: only the configured fallback may change the model. */
     readonly sameModelOnly?: boolean;
   },
 ) {
@@ -280,12 +280,15 @@ export function availableAccountSelection(
               }
             : { instanceId: entry.instanceId, model: model.slug };
           if (!isUsableSelection(candidate, input)) return [];
-          const left = Math.min(
-            ...windows.map((window) => {
-              const resetsAt = resetMillis(window);
-              return resetsAt !== null && resetsAt <= now ? 100 : remainingPercent(window);
-            }),
-          );
+          const leftIn = (window: ServerProviderUsageWindow) => {
+            const resetsAt = resetMillis(window);
+            return resetsAt !== null && resetsAt <= now ? 100 : remainingPercent(window);
+          };
+          // Cursor's Auto models can use either pool.
+          const eitherPool =
+            entry.driver === "cursor" &&
+            windows.every(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed");
+          const left = (eitherPool ? Math.max : Math.min)(...windows.map(leftIn));
           return [{ candidate, keepsModel, left }];
         },
       );

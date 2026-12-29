@@ -131,7 +131,7 @@ export function codexRateLimitsToLimits(input: {
   // Codex also reports it when a plan window ran out. That window already marks the account, and
   // this one has no reset, so it would keep the account out after the plan window reopens.
   if (
-    windows.every((window) => (window.usedPercent ?? 0) < 100) &&
+    planUsageWindows("codex", windows).every((window) => (window.usedPercent ?? 0) < 100) &&
     (snapshot.rateLimitReachedType === "workspace_owner_credits_depleted" ||
       snapshot.rateLimitReachedType === "workspace_member_credits_depleted")
   ) {

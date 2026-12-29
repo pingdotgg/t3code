@@ -444,7 +444,10 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   requested: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const choose = yield* readAccountChoice();
+  const choose =
+    requested.initialMessage && isProviderSignOutPrompt(requested.initialMessage)
+      ? null
+      : yield* readAccountChoice();
   const next =
     choose?.(requested.modelSelection, requested.projectId, requested.createdBy === "agent") ??
     null;

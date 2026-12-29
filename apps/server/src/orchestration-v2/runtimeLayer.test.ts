@@ -6568,6 +6568,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "auto-settle",
     "auto-settle-disabled",
     "settled",
+    "cancel",
     "replacement",
     "account-switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
@@ -6796,6 +6797,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
+      if (scenario === "cancel") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:cancel:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: false, snooze: false },
+        });
+      }
       if (scenario === "settled") {
         yield* orchestrator.dispatch({
           type: "thread.settle",
@@ -6803,7 +6812,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
-      if (["stop", "settled", "archive", "replacement", "account-switch"].includes(scenario)) {
+      if (
+        ["stop", "settled", "cancel", "archive", "replacement", "account-switch"].includes(scenario)
+      ) {
         const switchId = CommandId.make(`account-switch:${scenario}`);
         const result = yield* orchestrator
           .dispatch({

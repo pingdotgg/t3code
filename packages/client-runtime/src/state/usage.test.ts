@@ -155,6 +155,15 @@ describe("limits of one account", () => {
     ]);
   });
 
+  it("skips a number that another account already uses in its name", () => {
+    const named = (key: string, name: string) => ({ ...accounts[1]!, key, displayName: name });
+    expect(
+      distinctLimitAccounts([named("a", "Work"), named("b", "Work"), named("c", "Work 1")]).map(
+        ({ displayName }) => displayName,
+      ),
+    ).toEqual(["Work 2", "Work 3", "Work 1"]);
+  });
+
   it("offers a hub account by its email initials, like its rows", () => {
     const hub = (email: string) => ({ ...accounts[1]!, key: email, displayName: null, email });
     const pair = distinctLimitAccounts([hub("ana@example.test"), hub("bo@example.test")]);

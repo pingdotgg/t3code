@@ -29,6 +29,24 @@ describe("codexRateLimitsToLimits", () => {
     expect(limits.windows.map((window) => window.id)).toEqual(["primary", "secondary"]);
   });
 
+  it("marks depleted workspace credits when only the individual cap is also spent", () => {
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "team",
+        rateLimitReachedType: "workspace_member_credits_depleted",
+        primary: { usedPercent: 5, windowDurationMins: 300 },
+        individualLimit: { remainingPercent: 0, resetsAt: 1_784_955_600 },
+      },
+    });
+    expect(limits.windows.map((window) => window.id)).toEqual([
+      "primary",
+      "individual",
+      "workspace_credits",
+    ]);
+  });
+
   it("treats an explicit workspace credit depletion as exhausted even when plan windows have room", () => {
     const limits = codexRateLimitsToLimits({
       checkedAt,

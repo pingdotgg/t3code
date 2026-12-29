@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -20,6 +21,8 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -34,6 +37,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { launchThread } from "./ThreadMessageIntake.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
@@ -50,6 +54,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("provider execution is disabled in launch tests"),
 };
+const spareAccount = ProviderInstanceId.make("codex_spare");
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
@@ -82,7 +87,10 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     prefix: "t3-launch-test-",
     name: "thread-launch",
     baseDir: options.workspaceRoot,
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+      codexAdapter,
+      { ...codexAdapter, instanceId: spareAccount },
+    ]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
   const overrides = Layer.mergeAll(
@@ -352,6 +360,58 @@ it.live(
         });
       }),
     ),
+);
+
+it.live("launches on an account with usage left, but signs out the requested one", () =>
+  withGitRepo("launch-account-", ({ repo }) => {
+    const account = (instanceId: ProviderInstanceId, usedPercent: number): ServerProvider => ({
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-06-20T00:00:00.000Z",
+      models: [{ slug: modelSelection.model, name: "Codex", isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: "2026-06-20T00:00:00.000Z",
+        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent }],
+      },
+    });
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: {
+        fallbackToAvailableAccounts: true,
+        providerInstances: {
+          [spareAccount]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const accounts: string[] = [];
+      for (const message of ["Work on this", "/logout"]) {
+        const { threadId } = yield* launchThread(
+          launchInput({ command: `command:launch:account:${message}`, message }),
+        );
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        accounts.push(thread.modelSelection.instanceId);
+      }
+      assert.deepEqual(accounts, [spareAccount, modelSelection.instanceId]);
+    }).pipe(
+      Effect.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+        ...registry,
+        getProviders: Effect.succeed([
+          account(modelSelection.instanceId, 100),
+          account(spareAccount, 30),
+        ]),
+      })),
+      Effect.provide(DocumentText.layer.pipe(Layer.provideMerge(fixture.layer))),
+    );
+  }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>

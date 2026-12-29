@@ -619,6 +619,55 @@ describe("limitSwitchCommand", () => {
     }
   });
 
+  it.effect("does not wait for an account that is off for the project", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const armed = yield* Queue.unbounded<string>();
+      const thread = failedThread(60_000, -HOUR_MS);
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => ({
+          ...store,
+          getLimitRecoveryCandidates: () => Effect.succeed([thread]),
+          getLimitRecoveryWakeAt: () => Effect.succeed(null),
+        })),
+        Layer.updateService(Orchestrator.OrchestratorV2, (orchestrator) => ({
+          ...orchestrator,
+          autoArmLimitRecovery: (command) =>
+            Queue.offer(armed, command.threadId).pipe(Effect.asVoid),
+        })),
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed(providers),
+        })),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "account-off-for-project" },
+              ProviderAdapterRegistry.layerFromAdapters([]),
+              { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+            ),
+            Scheduler.layer,
+            ProviderRegistry.layerEmpty,
+            ServerSettings.layerTest({
+              ...settings,
+              projectSettingsOverrides: {
+                [thread.projectId]: {
+                  providerInstances: {
+                    [ProviderInstanceId.make("claude_personal")]: { enabled: false },
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("5 seconds");
+        assert.include(yield* Queue.takeAll(armed), thread.id);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("retries a burst and a missing target before snoozing", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
