@@ -358,6 +358,8 @@ it("stopping a question with the same file on two answers leaves no chip without
   const chips = collectInlineContextIds(draft?.prompt ?? "");
   expect(attached).toHaveLength(1);
   expect(chips.filter((contextId) => !attached.includes(contextId))).toEqual([]);
+  const chip = formatInlineContextReference(fileContextReference(draft!.files[0]!));
+  expect(draft?.prompt).toBe(`Like ${chip}\n\nAlso ${chip}`);
 });
 
 it("persists question voice drafts while pending and stops writing once resolved", () => {
