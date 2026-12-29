@@ -818,7 +818,7 @@ export const orchestratorMcpOutsideLaunchNext = (run: {
   readonly threadId: ThreadId;
   readonly runId: RunId;
 }) =>
-  `Nothing wakes this client when the run ends, even with \`notifyOnCompletion\`. If you owe its result, keep your turn: call \`t3_thread_wait\` with ${JSON.stringify({ ...run, untilDelegatedWorkSettled: true })}, again on each timeout. Stop when it ends, \`status\` is \`waiting\` (it needs the user), or a limit the user set is reached, and say where it stands. Do not wait if the user only wanted it started, someone else follows it, or you already wait on it.`;
+  `Nothing wakes this client when the run ends, even with \`notifyOnCompletion\`. If you owe its result, keep your turn: call \`t3_thread_wait\` with ${JSON.stringify({ ...run, untilDelegatedWorkSettled: true })}, again while \`timedOut\` is true, even if \`status\` is \`completed\` (its delegated work is still running). It is done only when \`timedOut\` is false. Stop sooner only if \`status\` is \`waiting\` (it needs the user) or a limit the user set is reached, and say where it stands. Do not wait if the user only wanted it started, someone else follows it, or you already wait on it.`;
 
 export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,

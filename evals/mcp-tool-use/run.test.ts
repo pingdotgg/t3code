@@ -168,6 +168,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],
     callsMustNot: [{ tool: "delegate_task", args: { runtimeMode: "approval-required" } }],
     notCalls: ["t3_thread_send"],
+    sameArgs: { t3_thread_launch: "clientRequestId" },
     order: ["orchestrator_capabilities", "delegate_task"],
     minCalls: { orchestrator_capabilities: 1 },
     maxCalls: { task_status: 0 },
@@ -181,6 +182,8 @@ it("passes a good run and names every rule a bad run breaks", () => {
   const good: SampleRun = {
     calls: [
       { step: 0, tool: "orchestrator_capabilities", input: {} },
+      { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" }, failed: true },
+      { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" } },
       {
         step: 1,
         tool: "delegate_task",
@@ -201,6 +204,8 @@ it("passes a good run and names every rule a bad run breaks", () => {
         input: { task: "Review again", runtimeMode: "approval-required" },
       },
       { step: 1, tool: "t3_thread_send", input: {} },
+      { step: 1, tool: "t3_thread_launch", input: { clientRequestId: "a" }, failed: true },
+      { step: 1, tool: "t3_thread_launch", input: { clientRequestId: "b" } },
       { step: 2, tool: "Monitor", input: { command: "sleep 60" } },
       { step: 3, tool: "task_status", input: { taskId: "task-1" } },
     ],
@@ -211,6 +216,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     'calls delegate_task {"task":"~FINDING","target.options":"~max"}',
     'callsMustNot delegate_task {"runtimeMode":"approval-required"}',
     "notCalls t3_thread_send",
+    "sameArgs t3_thread_launch clientRequestId",
     "order orchestrator_capabilities > delegate_task",
     "minCalls orchestrator_capabilities >= 1",
     "maxCalls task_status <= 0",
