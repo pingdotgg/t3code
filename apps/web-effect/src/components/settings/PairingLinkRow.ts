@@ -65,6 +65,8 @@ export interface PairingRowContext {
   readonly copied: string | null;
   /** The environment isn't answering, so the link may have ended since it was listed. */
   readonly mayBeUsed?: boolean;
+  /** The desktop's Network access is off and may be turned on, which gives the link a QR code. */
+  readonly canEnableNetworkAccess?: boolean;
 }
 
 /** The code of a link this page created, which the server never shows again, and its controls. */
@@ -162,11 +164,15 @@ export const PairingLinkRow = <M>(
                 ? h.p
                     .class("text-2xs text-muted-foreground/70")
                     .children(
-                      m(
-                        msg(
-                          "Copy the token and pair from another client using this backend's reachable host.",
-                        ),
-                      ),
+                      context.canEnableNetworkAccess === true
+                        ? m(
+                            msg`Network access is off, so this link has no QR code. To pair over your local network, turn on Network access in Sharing & access. After ${{ app: "T3 Code" }} restarts, create a new link.`,
+                          )
+                        : m(
+                            msg(
+                              "Copy the token and pair from another client using this backend's reachable host.",
+                            ),
+                          ),
                     )
                 : null,
           ),

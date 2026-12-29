@@ -1626,6 +1626,13 @@ export const AccessSettings = Html.component({
                 endpoints: pairingEndpoints(model.environment, network, m),
                 endpointUrl: network?.exposure.endpointUrl ?? null,
                 servedByEnvironment: model.environment.primary,
+                canEnableNetworkAccess:
+                  network?.exposure.mode === "local-only" &&
+                  managedCapabilityDenial(
+                    model.environment.managedPolicy ?? undefined,
+                    "remoteClients",
+                    m,
+                  ) === undefined,
                 defaultKey: model.defaultEndpointKey,
                 pickedEndpoint: model.shareEndpoint,
                 revoking: model.revoking,
