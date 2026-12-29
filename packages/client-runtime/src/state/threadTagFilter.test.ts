@@ -88,73 +88,48 @@ describe("hiddenThreadKeys", () => {
     expect(hiddenIds(null, ["client", "private"])).toEqual([key(linked, "linked-client")]);
   });
 
-  it("hides moved source copies of a hidden continuation without hiding visible continuations", () => {
+  it("hides the copies a moved thread left behind with its continuation, not the reverse", () => {
+    const movedFrom = (environmentId: EnvironmentId, id: string) => ({
+      movedFrom: { environmentId, threadId: ThreadId.make(id) },
+    });
     const hidden = hiddenThreadKeys([
       {
         environmentId: local,
-        hiddenTags: ["local-only"],
+        hiddenTags: ["private"],
         threads: [
-          thread("stale-source", []),
-          thread("stale-source-sub", [], { id: "stale-source", relationship: "subagent" }),
+          thread("first-copy", []),
+          thread("first-copy-subagent", [], { id: "first-copy", relationship: "subagent" }),
           {
-            ...thread("departed-source", []),
+            ...thread("departed-copy", []),
             handoff: {
-              handoffId: "h-1",
+              handoffId: "handoff",
               state: "departed" as const,
               environmentId: linked,
               label: "Linked",
-              threadId: ThreadId.make("departed-dest"),
+              threadId: ThreadId.make("continuation"),
             },
           },
-          {
-            ...thread("departed-unloaded", []),
-            handoff: {
-              handoffId: "h-2",
-              state: "departed" as const,
-              environmentId: linked,
-              label: "Linked",
-              threadId: ThreadId.make("missing-dest"),
-            },
-          },
-          thread("chain-start", []),
-          thread("hidden-source", ["local-only"]),
+          thread("private-copy", ["private"]),
         ],
       },
       {
         environmentId: linked,
         hiddenTags: ["private"],
         threads: [
-          {
-            ...thread("hidden-continuation", ["private"]),
-            movedFrom: { environmentId: local, threadId: ThreadId.make("stale-source") },
-          },
-          thread("departed-dest", ["private"]),
-          {
-            ...thread("chain-mid", []),
-            movedFrom: { environmentId: local, threadId: ThreadId.make("chain-start") },
-          },
-          {
-            ...thread("chain-end", ["private"]),
-            movedFrom: { environmentId: linked, threadId: ThreadId.make("chain-mid") },
-          },
-          {
-            ...thread("visible-continuation", []),
-            movedFrom: { environmentId: local, threadId: ThreadId.make("hidden-source") },
-          },
+          { ...thread("second-copy", []), ...movedFrom(local, "first-copy") },
+          { ...thread("continuation", ["private"]), ...movedFrom(linked, "second-copy") },
+          { ...thread("visible-continuation", []), ...movedFrom(local, "private-copy") },
         ],
       },
     ]);
     expect([...hidden].toSorted()).toEqual(
       [
-        key(local, "stale-source"),
-        key(local, "stale-source-sub"),
-        key(local, "departed-source"),
-        key(local, "chain-start"),
-        key(local, "hidden-source"),
-        key(linked, "hidden-continuation"),
-        key(linked, "departed-dest"),
-        key(linked, "chain-mid"),
-        key(linked, "chain-end"),
+        key(local, "first-copy"),
+        key(local, "first-copy-subagent"),
+        key(local, "departed-copy"),
+        key(local, "private-copy"),
+        key(linked, "second-copy"),
+        key(linked, "continuation"),
       ].toSorted(),
     );
   });

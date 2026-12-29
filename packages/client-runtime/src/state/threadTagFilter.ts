@@ -72,8 +72,9 @@ function hasHiddenTag(
 }
 
 /**
- * Keys of threads the tag filter hides. Children follow their parent (unloaded parents stay hidden
- * while hiding is active); moved source copies follow a hidden continuation.
+ * Children follow their parent, or stay hidden while it is not loaded and any environment hides
+ * tags; the copy a moved thread left behind follows its continuation. A partial list (an archive
+ * page) passes live threads' hidden and loaded keys as `alreadyHidden` and `loadedElsewhere`.
  */
 export function hiddenThreadKeys(
   environments: ReadonlyArray<TagFilteredEnvironment>,
@@ -115,13 +116,7 @@ export function hiddenThreadKeys(
       addDependent(key, threadKey(thread.movedFrom));
     }
     if (thread.handoff?.state === "departed") {
-      addDependent(
-        threadKey({
-          environmentId: thread.handoff.environmentId,
-          threadId: thread.handoff.threadId,
-        }),
-        key,
-      );
+      addDependent(threadKey(thread.handoff), key);
     }
     const parentKey = visibilityParentKey(environment.environmentId, thread);
     if (parentKey !== null) {
@@ -143,9 +138,8 @@ export function hiddenThreadKeys(
   for (const [key, { thread }] of byKey) {
     if (!hiddenAll.has(key)) continue;
     hidden.add(key);
-    if (thread.movedFrom !== undefined) {
-      hidden.add(threadKey(thread.movedFrom));
-    }
+    // The copy may be loaded only by the archive, which gets these keys as `alreadyHidden`.
+    if (thread.movedFrom !== undefined) hidden.add(threadKey(thread.movedFrom));
   }
   return hidden.size === 0 ? NO_HIDDEN_THREADS : hidden;
 }

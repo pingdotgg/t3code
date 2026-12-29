@@ -157,12 +157,12 @@ const sendingChatsAtom = Atom.make((get) => {
   return get(sendableChatsAtom).filter(
     (chat) => retrying[chat.messageId] !== true && get(environmentReadyAtom(chat.environmentId)),
   );
-});
+}).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 /** The chats the outbox is sending now; the list shows them as launching threads. */
 export const launchingChatsAtom = Atom.make((get) =>
   visibleThreadRefs(get(sendingChatsAtom), get(environmentThreadShells.hiddenThreadKeysAtom)),
-).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
+).pipe(Atom.withLabel("nitro:thread-outbox:launching"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
