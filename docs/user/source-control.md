@@ -24,9 +24,11 @@ With more than one `gh` login on a host, pick a login per repository owner (such
 
 The choice covers T3 Code's own GitHub reads and writes, and agents: Codex, Claude, Antigravity, OpenCode, Pi, Muse, Kiro, and ACP registry agents get the chosen login's token as `GH_TOKEN` on github.com and GHE.com, so `gh` in their session acts as that account. Cursor and external OpenCode servers keep their own credentials, as does GitHub Copilot unless its instance sets `COPILOT_GITHUB_TOKEN`, and on GitHub Enterprise Server agents keep `gh`'s login for that host. A provider instance that sets its own `GH_TOKEN` or `GITHUB_TOKEN` keeps it. Claude picks up a changed choice on its next turn; other agents keep the token they started with until their session restarts, so stop the thread or restart the server after changing an account.
 
-For HTTPS remotes on github.com, T3 Code uses the selected `gh` login when you create a worktree from a remote branch, fetch, pull, or push. Background fetches use the same choice. If you push to a different repository, its own account rules apply. When you open a pull request locally or in a worktree, the base repository's login fetches both the PR and its fork.
+For HTTPS remotes on github.com, T3 Code uses the selected `gh` login when you create a worktree from a remote branch, fetch, pull, or push. Background fetches use the same choice. If you push to a different repository, its own account rules apply. When you open a pull request locally or in a worktree, the base repository's login fetches both the PR and its fork. This also works if the repository was renamed and your remote still uses its old name.
 
-This requires a version of `gh` that supports `gh auth token --user`. Your active login and Git configuration stay unchanged. Clones, SSH remotes, and Git commands you run in a terminal keep using Git's own credentials.
+Signing in to the GitHub App leaves your selected `gh` login in place for Git operations. If T3 Code can't look up the selected login because of a timeout or keyring error, it stops the push. Unlock your keyring or check `gh auth status` on the server, then retry.
+
+If a saved token, `GH_TOKEN`, or `GITHUB_TOKEN` takes precedence, T3 Code uses it for the GitHub API and leaves Git to use its own credentials. Git also uses its own credentials for clones, SSH remotes, terminal commands, and older versions of `gh` without `gh auth token --user` support. Your active login and Git configuration stay unchanged.
 
 Update the server and every connected client before using these choices: an older client can drop them when it changes a host's account.
 

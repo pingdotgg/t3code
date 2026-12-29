@@ -72,6 +72,7 @@ import {
 } from "../workspace/workspaceLease.ts";
 import {
   FetchCredentialHelper,
+  GitCredentialLookupError,
   type SourceControlProvider,
   type SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -5652,6 +5653,31 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "aborts a push when the selected login lookup fails even if native Git could publish",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, url, helper } = yield* authenticatedRemote("work");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        yield* runGit(cwd, [
+          "remote",
+          "set-url",
+          "--push",
+          "origin",
+          url.replace("/acme/", "/fork/"),
+        ]);
+        yield* runGit(cwd, ["config", "--replace-all", "credential.helper", helper("publisher")]);
+        yield* git.registerCredentialHelper(
+          Effect.succeed(() => Effect.fail(new GitCredentialLookupError())),
+        );
+        const error = yield* Effect.flip(
+          git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }),
+        );
+        expect(error.reason).toBe("authentication_failed");
+        expect(error.detail).toContain("Nothing was pushed");
+      }),
+  );
+
   it.effect.each(["selected", "missing", "refused"] as const)(
     "prefers the PR login and falls back only if its lookup fails (%s)",
     (login) =>
@@ -5672,11 +5698,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const { manager } = yield* makeManager({
           sourceControlProvider: {
             ...service,
-            withChangeRequestCheckout: (_request, checkout) =>
-              Effect.provideService(checkout, FetchCredentialHelper, (target) =>
-                Effect.succeed(
-                  target === url ? (login === "missing" ? "!exit 1" : helper("work")) : null,
-                ),
+            withChangeRequestCheckout: (lookup, checkout) =>
+              Effect.provideService(
+                service.getChangeRequest(lookup).pipe(Effect.flatMap(checkout)),
+                FetchCredentialHelper,
+                (target) =>
+                  Effect.succeed(
+                    target === url ? (login === "missing" ? "!exit 1" : helper("work")) : null,
+                  ),
               ),
           },
         });

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./shared/definition": "./src/shared/definition.ts",
+    "./server/gitCredential": "./src/server/gitCredential.ts",
     "./server/driver": "./src/server/driver.ts"
   },
   "scripts": {

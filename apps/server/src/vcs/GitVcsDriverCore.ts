@@ -7,6 +7,7 @@ import * as NodeOS from "node:os";
 import {
   FetchCredentialHelper,
   type GitCredentialHelper,
+  type GitCredentialLookupError,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
@@ -1987,9 +1988,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // The source control drivers themselves depend on Git, so the registry connects them
   // after both services have been built. The registration lives only as long as the registry.
-  const credentialHelper = yield* Ref.make<Effect.Effect<GitCredentialHelper | undefined>>(
-    Effect.undefined,
-  );
+  const credentialHelper = yield* Ref.make<
+    Effect.Effect<GitCredentialHelper | undefined, GitCredentialLookupError>
+  >(Effect.undefined);
   const registerCredentialHelper: GitVcsDriver.GitVcsDriver["Service"]["registerCredentialHelper"] =
     (resolve) =>
       Effect.acquireRelease(Ref.getAndSet(credentialHelper, resolve), (previous) =>
@@ -2014,7 +2015,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const remote = separator < 0 ? input.implicitRemote : args[separator + 1];
     if (!remote || remote === ".") return [];
     const scoped = push ? undefined : yield* FetchCredentialHelper;
-    const helper = scoped ?? (yield* Effect.flatten(Ref.get(credentialHelper)));
+    const lookupFailed = () =>
+      new GitCommandError({
+        ...gitCommandContext(input),
+        reason: "authentication_failed",
+        detail: "Could not resolve the configured account for this push. Nothing was pushed.",
+      });
+    const helper =
+      scoped ??
+      (yield* Effect.flatten(Ref.get(credentialHelper)).pipe(
+        Effect.catch(() => (push ? Effect.fail(lookupFailed()) : Effect.undefined)),
+      ));
     if (!helper) return [];
 
     // Already inside the Git process permit. Ask Git to expand insteadOf and pushInsteadOf
@@ -2033,10 +2044,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
       ...(input.env ? { env: input.env } : {}),
     }).pipe(Effect.orElseSucceed(() => null));
-    if (!result || result.exitCode !== 0 || result.stdoutTruncated) return [];
+    if (!result || result.exitCode !== 0 || result.stdoutTruncated) {
+      if (push) return yield* lookupFailed();
+      return [];
+    }
     const credentials = [];
     for (const url of new Set(result.stdout.trimEnd().split(/\r?\n/))) {
-      const command = yield* helper(url);
+      const command = yield* helper(url).pipe(
+        Effect.catch(() => (push ? Effect.fail(lookupFailed()) : Effect.succeed(null))),
+      );
       if (command) credentials.push({ url, helper: command, push });
     }
     return credentials;

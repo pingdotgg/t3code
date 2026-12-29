@@ -5,6 +5,14 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 // paths dispatch before the full CLI module graph (seconds of evaluation) loads.
 export async function runCliCommand() {
   const command = process.argv[2];
+  if (command === "__github-git-credential") {
+    const { readGitCredential } =
+      await import("@t3tools/source-control-github/server/gitCredential");
+    const credential = readGitCredential(process.argv[3] ?? "");
+    if (credential === null) process.exitCode = 1;
+    else process.stdout.write(credential);
+    return;
+  }
   if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
     // SSH setup probes the installed version; it needs neither the socket guards nor Effect.
     const { printCliVersion } = await import("./cliVersion.ts");

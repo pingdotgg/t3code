@@ -52,7 +52,10 @@ import {
   VcsUnsupportedOperationError,
   type VcsError,
 } from "@t3tools/contracts/vcs";
-import type { GitCredentialHelper } from "@t3tools/source-control-core/server/SourceControlProvider";
+import type {
+  GitCredentialHelper,
+  GitCredentialLookupError,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -463,7 +466,7 @@ export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
     readonly registerCredentialHelper: (
-      resolve: Effect.Effect<GitCredentialHelper | undefined>,
+      resolve: Effect.Effect<GitCredentialHelper | undefined, GitCredentialLookupError>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;

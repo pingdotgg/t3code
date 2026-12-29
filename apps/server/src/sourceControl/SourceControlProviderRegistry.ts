@@ -230,6 +230,15 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
+    ...(provider.withChangeRequestCheckout === undefined
+      ? {}
+      : {
+          withChangeRequestCheckout: (input, checkout) =>
+            provider.withChangeRequestCheckout!(
+              { ...input, context: input.context ?? context },
+              checkout,
+            ),
+        }),
     createChangeRequest: Effect.fnUntraced(function* (input) {
       return yield* provider.createChangeRequest({
         ...input,
@@ -455,19 +464,15 @@ const make = Effect.gen(function* () {
           if (!choice?.enabled || !(choice.account || choice.owners || choice.repositories))
             continue;
           return Effect.fnUntraced(function* (url: string) {
-            if (
-              !url.toLowerCase().startsWith(`https://${publicHost}/`) ||
-              !hostAccountsFor(choice, SourceControlProvider.repositoryPathFromRemoteUrl(url))
-                .length
-            )
-              return null;
+            const repository = SourceControlProvider.httpsCredentialRepository(url, publicHost);
+            if (!repository || !hostAccountsFor(choice, repository).length) return null;
             const provider = (yield* drivers.get(kind))?.sourceControl;
             return provider?.gitCredentialHelper ? yield* provider.gitCredentialHelper(url) : null;
           });
         }
         return undefined;
       }),
-      Effect.orElseSucceed(() => undefined),
+      Effect.mapError((cause) => new SourceControlProvider.GitCredentialLookupError({ cause })),
     ),
   );
   return yield* makeRegistry({

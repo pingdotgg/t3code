@@ -4476,11 +4476,8 @@ export const make = Effect.gen(function* () {
     };
     const normalizedReference = normalizePullRequestReference(input.reference);
     const provider = yield* changeRequestProvider(input.cwd, normalizedReference);
-    const pullRequestSummary = yield* provider.getChangeRequest({
-      cwd: input.cwd,
-      reference: normalizedReference,
-    });
-    const checkout = Effect.gen(function* () {
+    const lookup = { cwd: input.cwd, reference: normalizedReference };
+    const checkout = Effect.fnUntraced(function* (pullRequestSummary: ChangeRequest) {
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
 
       if (input.mode === "local") {
@@ -4936,7 +4933,8 @@ export const make = Effect.gen(function* () {
       };
     });
     return yield* (
-      provider.withChangeRequestCheckout?.(pullRequestSummary, checkout) ?? checkout
+      provider.withChangeRequestCheckout?.(lookup, checkout) ??
+      provider.getChangeRequest(lookup).pipe(Effect.flatMap(checkout))
     ).pipe(
       Effect.tap((result) =>
         gitCore

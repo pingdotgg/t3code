@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts/settingsSecretValue";
 
 import * as GitHubClient from "../shared/definition.ts";
+import { LOGIN, TOKEN_TIMEOUT_MS } from "./gitCredential.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
 
 /**
@@ -61,9 +62,6 @@ const SETTINGS = "Settings → Source control & issues";
  */
 export const ACCESS_HINT_STAKES =
   "Until then T3 Code's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.";
-
-/** A GitHub login, with the underscore enterprise-managed ones carry. Tokens are longer. */
-export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
 
 /**
  * Which credential a refused request carried and how to change it, for errors an agent or user
@@ -266,7 +264,7 @@ export const make = Effect.gen(function* () {
           GH_ENTERPRISE_TOKEN: "",
           GITHUB_ENTERPRISE_TOKEN: "",
         },
-        timeoutMs: 10_000,
+        timeoutMs: TOKEN_TIMEOUT_MS,
         concurrency: GH_PROCESS_CONCURRENCY,
         allowNonZeroExit: true,
       })
@@ -281,14 +279,25 @@ export const make = Effect.gen(function* () {
               : new GitHubCliFailedError({ host, cause: error }),
         ),
         Effect.flatMap(
-          (output): Effect.Effect<string, GitHubCliOutdatedError | GitHubNotSignedInError> => {
+          (
+            output,
+          ): Effect.Effect<
+            string,
+            GitHubCliOutdatedError | GitHubNotSignedInError | GitHubCliFailedError
+          > => {
             const token = output.stdout.trim();
             if (output.exitCode === 0 && token !== "") return Effect.succeed(token);
             // gh before 2.17 has no `auth token`, and before 2.40 no `--user`; its parser rejects the flag.
             if (output.exitCode !== 0 && output.stderr.includes("unknown flag: --")) {
               return Effect.fail(new GitHubCliOutdatedError({ host }));
             }
-            // gh exits non-zero with "no oauth token" when it has no login for the host.
+            // Only an absent named login permits trying another account. A keyring or
+            // configuration error must not silently authorize a push as the active user.
+            if (account !== undefined && !/no oauth token/i.test(output.stderr)) {
+              return Effect.fail(
+                new GitHubCliFailedError({ host, cause: new Error("gh auth token failed") }),
+              );
+            }
             return Effect.fail(
               new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
             );

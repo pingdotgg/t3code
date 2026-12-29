@@ -42,7 +42,7 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
-  tokenFailure?: "timeout" | "--hostname" | "--user",
+  tokenFailure?: "timeout" | "keyring" | "--hostname" | "--user",
   loginAtDefaultLookup = activeLogin,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
@@ -57,6 +57,12 @@ function harness(
           stdoutTruncated: false,
           stderrTruncated: false,
         };
+      }
+      if (tokenFailure === "keyring" && input.args.includes("--user")) {
+        return TestSourceControlHost.processOutput("", {
+          exitCode: ChildProcessSpawner.ExitCode(1),
+          stderr: "could not unlock the keyring",
+        });
       }
       if (tokenFailure && input.args.includes(tokenFailure)) {
         expect(input.allowNonZeroExit).toBe(true);
@@ -320,6 +326,25 @@ describe("GitHubCredentials", () => {
         expect(GitHubCredentials.credentialAccessHint(credential)).toContain(
           "the active gh account for github.com",
         );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "does not fall through to the active login when the named lookup fails unexpectedly",
+    () => {
+      const { layer, calls } = harness(
+        { "github.com": { repositories: { "acme/web": "work" } } },
+        [],
+        {},
+        "personal",
+        "keyring",
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const error = yield* Effect.flip(credentials.get("github.com", "acme/web"));
+        expect(error._tag).toBe("GitHubCliFailedError");
+        expect(calls).toEqual([["auth", "token", "--hostname", "github.com", "--user", "work"]]);
       }).pipe(Effect.provide(layer));
     },
   );
