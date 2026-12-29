@@ -392,8 +392,15 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
-  /** A text setting's form; `draft` is unsaved text it opens with. */
-  TextSetting: { readonly setting: TextSettingKey; readonly draft?: string };
+  /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
+  TextSetting: {
+    readonly setting: TextSettingKey;
+    readonly draft?: {
+      readonly text: string;
+      readonly opened: { readonly keys: ReadonlyArray<string>; readonly saved: string | null };
+      readonly tried: boolean;
+    };
+  };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

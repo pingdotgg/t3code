@@ -10,7 +10,7 @@ import {
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import * as Equal from "effect/Equal";
 import { useRef, useState } from "react";
 
@@ -70,6 +70,7 @@ export function SettingsModelRouteScreen({
   route,
 }: StaticScreenProps<{ readonly setting: ModelSettingKey }>) {
   const { setting } = route.params;
+  const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -100,6 +101,10 @@ export function SettingsModelRouteScreen({
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const writeSettings = useSettingsWriter();
   const save = (next: ModelSelection | null) => {
+    if (targets.length === 0) {
+      Dialog.alert(gt`The environment is not connected. Reconnect it and try again.`);
+      return;
+    }
     const { keeps, note } = skipTargetsWithoutModel(
       modelTargets,
       next === null || shownModels === undefined

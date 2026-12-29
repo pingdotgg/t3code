@@ -40,16 +40,15 @@ export function TextSettingScreen() {
       : null,
   );
   const { title, placeholder, footer, multiline } = TEXT_SETTINGS[setting];
-  const [opened] = useState(() => ({
-    keys: targetKeys(targets),
-    saved: savedTextSetting(targets, setting),
-  }));
-  const [text, setText] = useState(draft ?? opened.saved ?? "");
+  const [opened] = useState(
+    () => draft?.opened ?? { keys: targetKeys(targets), saved: savedTextSetting(targets, setting) },
+  );
+  const [text, setText] = useState(draft?.text ?? opened.saved ?? "");
   const [edited, setEdited] = useState(draft !== undefined);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // A save that failed may have reached some environments, so even the first text needs saving then.
-  const [tried, setTried] = useState(false);
+  const [tried, setTried] = useState(draft?.tried ?? false);
   const changed = edited && (tried || text.trim() !== opened.saved);
   const leavingRef = useRef(false);
 
@@ -69,11 +68,11 @@ export function TextSettingScreen() {
         if (choice === 1) {
           if (!closed) navigation.dispatch(action);
         } else if (closed) {
-          navigation.push("TextSetting", { setting, draft: text });
+          navigation.push("TextSetting", { setting, draft: { text, opened, tried } });
         }
       });
     });
-  }, [changed, navigation, m, setting, text]);
+  }, [changed, navigation, m, setting, text, opened, tried]);
 
   const submit = async () => {
     if (saving) return;
@@ -125,7 +124,7 @@ export function TextSettingScreen() {
       <SettingsPage lazy>
         <GroupedSection key="text" problem={problem ?? undefined} footer={m(footer)}>
           <FieldRow
-            defaultValue={draft ?? opened.saved ?? ""}
+            defaultValue={draft?.text ?? opened.saved ?? ""}
             placeholder={
               opened.saved === null
                 ? m(msg({ context: "values differ across targets" })`Mixed`)
