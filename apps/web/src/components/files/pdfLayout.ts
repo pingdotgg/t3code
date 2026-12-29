@@ -228,6 +228,7 @@ function pdfFindText(runs: readonly string[]) {
   );
   let text = "";
   let last = "";
+  let lastBase = "";
   const owner: (readonly number[])[] = [];
   for (let index = 0; index < chars.length; index++) {
     const { char, runs: owners } = chars[index]!;
@@ -238,18 +239,20 @@ function pdfFindText(runs: readonly string[]) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
+        lastBase = " ";
         owner.push(owners);
       }
     } else if (
       char === "-" &&
       chars[index + 1]?.char === "\n" &&
-      /\p{L}/u.test(text.slice(lastClusterStart(text))) &&
+      /\p{L}/u.test(lastBase) &&
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
     } else {
       text += char;
       last = char;
+      if (!/\p{M}/u.test(char)) lastBase = char;
       for (let unit = 0; unit < char.length; unit++) owner.push(owners);
     }
   }
