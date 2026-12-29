@@ -24,6 +24,6 @@ MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ex
 A mini is a small app pinned to the top of a thread and connected to its agent (web and desktop). Ask the agent for one (e.g. "pin a bug list to this thread"), or choose **Pin as mini** on an MCP app.
 
 - **Look and open**: Hover the icon for a summary. Click it to open the mini beside the chat; right-click for **Open over chat** and other options.
-- **Shared data**: The mini and the agent read and change the same saved data, so an open mini updates when the agent changes something.
+- **Shared data**: The mini and the agent read and change the same saved data, so a mini an agent writes can update while it is open. An MCP app updates only if it supports this.
 - **Messages**: A mini can message the agent only after you click or type in it. Its messages end with "(Sent from the … mini)".
 - **Network**: Minis an agent writes cannot load anything from the network.

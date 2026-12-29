@@ -13,7 +13,8 @@ export const WIDGET_COPY = {
   openToSee: msg("Nothing new. Open the mini to see more."),
   background: msg("Keep running when closed"),
   /** Agents are told to look for this line, so it stays English. */
-  sentFrom: (title: string) => `(Sent from the ${title} mini)`,
+  sentFrom: (title: string, id?: string) =>
+    `(Sent from the ${title} mini${id === undefined ? "" : `, ${id}`})`,
   notPinned: (title: string) => msg`${{ title }} is no longer pinned to this thread`,
   closedRefusal: msg("Open the mini to do this."),
 };

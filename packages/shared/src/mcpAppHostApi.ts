@@ -91,24 +91,26 @@ export interface T3HostApi {
   copy(text: string): Promise<boolean>;
 }
 
-const MAX_ICON_LENGTH = 32 * 1024;
+/** Of the data URL, as it is stored. */
+export const MAX_WIDGET_ICON_LENGTH = 32 * 1024;
 
 /** Shown only as an `<img>`, where an SVG can run no script and load nothing. */
 export function widgetIconDataUrl(value: unknown): string | undefined {
   const icon = typeof value === "string" ? value.trim() : "";
-  if (icon === "" || icon.length > MAX_ICON_LENGTH / 2) return undefined;
+  if (icon === "" || icon.length > MAX_WIDGET_ICON_LENGTH) return undefined;
   if (icon.startsWith("<svg")) {
     const svg = icon.includes("xmlns=")
       ? icon
       : icon.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    return url.length > MAX_WIDGET_ICON_LENGTH ? undefined : url;
   }
   return /^data:image\/(?:svg\+xml|png|webp|jpeg)[;,]/i.test(icon) ? icon : undefined;
 }
 
 const HOST_API_SCRIPT = `<script>(function(){
 if(window.parent===window||window.t3)return;
-var host=window.parent,send=host.postMessage.bind(host),next=0,waiting=new Map(),listeners={},held=[],features=[],version=0,saving=0,newest=null;
+var host=window.parent,send=host.postMessage.bind(host),next=0,waiting=new Map(),listeners={},held=[],features=[],version=0,saving=0,newest=null,early=[];
 function ask(name,params){return new Promise(function(resolve,reject){
   var id="t3:"+(++next);
   waiting.set(id,{resolve:resolve,reject:reject});
@@ -164,7 +166,8 @@ window.addEventListener("message",function(event){
 });
 var ready=ask("hello").then(function(hello){
   features=hello.features;
-  if(hello.data){newest=hello.data;version=newest.version;api.data=merge(hello.data.data,api.data);}
+  if(hello.data){newest=hello.data;version=newest.version;api.data=early.reduce(merge,hello.data.data);}
+  early=null;
   apply("view",hello.view);apply("thread",hello.thread);
   fire("view",hello.view);if(hello.thread)fire("thread",hello.thread);
   return true;
@@ -198,6 +201,8 @@ var api={
   setContext:function(context){return tell("setContext",{context:context});},
   save:function(patch){
     api.data=merge(api.data,patch);
+    // Kept whole until the saved data is here, so a key taken away stays away.
+    if(early)early.push(patch);
     saving++;
     return ready.then(function(){
       return features.includes("save")?ask("save",{patch:patch}):{value:null};

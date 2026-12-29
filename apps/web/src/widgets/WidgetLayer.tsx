@@ -14,7 +14,7 @@ import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { observeResize } from "../lib/observeResize";
-import { useOwnerWindow } from "../lib/ownerWindow";
+import { isWindowWatched, useOwnerWindow } from "../lib/ownerWindow";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -207,7 +207,7 @@ function WidgetSurface(props: {
     const unread = unreadNotifications(pin);
     const known = seen.current;
     seen.current = new Set(unread.map((entry) => `${entry.id}:${entry.at}`));
-    if (inPanel) {
+    if (inPanel && isWindowWatched(view)) {
       markWidgetRead(threadRef, pin.id);
       return;
     }
@@ -219,6 +219,19 @@ function WidgetSurface(props: {
       }
     }
   }, [pin, inPanel, threadRef, view, showThread]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open app's news counts as seen once the user is back at the window
+  useEffect(() => {
+    if (!inPanel) return;
+    const onReturn = () => {
+      if (isWindowWatched(view)) markWidgetRead(threadRef, pin.id);
+    };
+    view.addEventListener("focus", onReturn);
+    view.document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      view.removeEventListener("focus", onReturn);
+      view.document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [inPanel, threadRef, pin.id, view]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent or the app can rename the widget while its tab, which the panel store names, is open
   useEffect(() => {
     useRightPanelStore.getState().renameWidget(threadRef, pin.id, pin.name);
@@ -258,12 +271,13 @@ function WidgetSurface(props: {
     >
       {inPanel ? null : <PeekHeader threadRef={threadRef} pin={pin} />}
       <div
+        // A new page starts without the last one's status, commands and selection.
+        key={pin.app.attachmentId}
         ref={attachRunning}
         className={cn("min-h-0 shrink-0", inPanel && "flex-1")}
         style={inPanel ? undefined : { height: peekHeight ?? 0 }}
       >
         <McpAppFrame
-          key={pin.app.attachmentId}
           environmentId={threadRef.environmentId}
           threadId={(pin.source?.threadId ?? threadRef.threadId) as ThreadId}
           conversationThreadId={widgetThreadRef(threadRef, pin).threadId}
@@ -303,7 +317,9 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
     <>
       <div className="flex h-11 shrink-0 items-center gap-2 pr-1.5 pl-3">
         <WidgetIcon pin={pin} />
-        <span className="min-w-0 truncate font-medium text-sm">{pin.name}</span>
+        <span dir="auto" className="min-w-0 truncate font-medium text-sm">
+          {pin.name}
+        </span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground text-xs">
           {status?.text ? (
             <>
@@ -311,7 +327,9 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
                 aria-hidden
                 className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[status.tone ?? "info"])}
               />
-              <span className="truncate">{status.text}</span>
+              <span dir="auto" className="truncate">
+                {status.text}
+              </span>
             </>
           ) : null}
         </span>
@@ -357,7 +375,7 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex gap-2">
-                    <span className="min-w-0 truncate font-medium text-foreground">
+                    <span dir="auto" className="min-w-0 truncate font-medium text-foreground">
                       {entry.title}
                     </span>
                     <span className="shrink-0 text-muted-foreground">
@@ -365,7 +383,9 @@ function PeekHeader(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
                     </span>
                   </span>
                   {entry.body ? (
-                    <span className="line-clamp-2 text-muted-foreground">{entry.body}</span>
+                    <span dir="auto" className="line-clamp-2 text-muted-foreground">
+                      {entry.body}
+                    </span>
                   ) : null}
                 </span>
               </button>

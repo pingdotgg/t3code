@@ -39,7 +39,7 @@ import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isWindowWatched, useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell, useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -430,6 +430,7 @@ export function McpAppFrame(props: {
       sendMessage,
       extensions: makeWidgetExtensions({
         view: () => readLive().widgetView,
+        watched: () => isWindowWatched(view),
         thread: () => readLive().thread,
         clicked,
         send: sendMessage,

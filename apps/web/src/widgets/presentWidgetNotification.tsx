@@ -4,6 +4,7 @@ import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
 import { getClientSettings } from "../hooks/useSettings";
+import { isWindowWatched } from "../lib/ownerWindow";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -36,14 +37,16 @@ export async function presentWidgetNotification(
 
   const { notificationMode, inAppNotificationsEnabled } = getClientSettings();
   if (hasNotificationSound(notificationMode)) {
-    void playNotificationSound("completion", () => true);
+    void playNotificationSound("completion", () =>
+      hasNotificationSound(getClientSettings().notificationMode),
+    );
   }
   const title = pin.name;
   const open = () => {
     showThread();
     openWidgetNotification(threadRef, pin, notification);
   };
-  if (view.document.visibilityState === "visible" && view.document.hasFocus()) {
+  if (isWindowWatched(view)) {
     if (!inAppNotificationsEnabled || useWidgetLiveStore.getState().peek !== null) return;
     const m = await getMessages();
     const toastId = toastManager.add({

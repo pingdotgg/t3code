@@ -9,6 +9,10 @@ export const OwnerWindowContext = createContext<Window | null>(null);
 
 export const useOwnerWindow = (): Window => use(OwnerWindowContext) ?? window;
 
+/** Whether the user has this window in front of them. */
+export const isWindowWatched = (view: Window) =>
+  view.document.visibilityState === "visible" && view.document.hasFocus();
+
 /** The document an event happened in: a thread pop-out's, or this page's. */
 export function eventDocument(event: Event): Document {
   const { target } = event;

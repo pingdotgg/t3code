@@ -10,6 +10,7 @@ import {
   type ThreadWidgetsResult,
 } from "@t3tools/contracts/threadWidget";
 import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
+import { MAX_WIDGET_ICON_LENGTH } from "@t3tools/shared/mcpAppHostApi";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -28,7 +29,6 @@ import { snapshotMcpApp } from "./mcpApps/McpAppSnapshot.ts";
 const MAX_WIDGETS_PER_THREAD = 12;
 const MAX_NOTIFICATIONS = 20;
 const MAX_DATA_LENGTH = 512 * 1024;
-const MAX_ICON_LENGTH = 32 * 1024;
 
 export interface ThreadWidgetPage {
   readonly threadId: ThreadId;
@@ -134,7 +134,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  const changes = yield* PubSub.sliding<ThreadId>(256);
+  const changes = yield* PubSub.unbounded<ThreadId>();
 
   // Not a numbered migration: this fork's number would hide the upstream one that later takes it.
   yield* sql`
@@ -309,7 +309,8 @@ const make = Effect.gen(function* () {
     id: ThreadWidgetId,
     ...edits: ReadonlyArray<ThreadWidgetChange>
   ) {
-    return yield* commit(
+    let removed: ThreadWidget | undefined;
+    const changed = yield* commit(
       Effect.gen(function* () {
         const [row] = yield* read("id", id);
         if (row === undefined) return yield* fail("This widget is no longer pinned.");
@@ -319,10 +320,10 @@ const make = Effect.gen(function* () {
         );
         if (next === undefined) {
           yield* sql`DELETE FROM thread_widgets WHERE widget_id = ${id}`;
-          if (row.widget.source === undefined) yield* removePage(row.widget.app);
+          removed = row.widget;
           return row.widget;
         }
-        if ((next.icon?.length ?? 0) > MAX_ICON_LENGTH) {
+        if ((next.icon?.length ?? 0) > MAX_WIDGET_ICON_LENGTH) {
           return yield* fail("The icon is over 32 KB.");
         }
         yield* requireDataFits(next.data);
@@ -331,7 +332,9 @@ const make = Effect.gen(function* () {
         return widget;
       }),
     );
-  });
+    if (removed !== undefined && removed.source === undefined) yield* removePage(removed.app);
+    return changed;
+  }, Effect.uninterruptible);
 
   return ThreadWidgetService.of({
     subscribe: (threadId) =>
@@ -343,6 +346,8 @@ const make = Effect.gen(function* () {
             Stream.fromEffect(list(threadId)),
             Stream.fromSubscription(subscription).pipe(
               Stream.filter((changed) => changed === threadId),
+              // A slow reader needs only the newest list, but must not miss that there is one.
+              Stream.buffer({ capacity: 1, strategy: "sliding" }),
               Stream.mapEffect(() => list(threadId)),
             ),
           );

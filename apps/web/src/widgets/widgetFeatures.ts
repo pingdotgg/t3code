@@ -29,6 +29,8 @@ export type WidgetWireEvents = Omit<T3HostEvents, "data"> & {
 /** The running app a call came from, and what T3 can do for it there. */
 export interface WidgetFeatureHost {
   readonly view: () => T3View;
+  /** Whether the user has T3's window in front of them. */
+  readonly watched: () => boolean;
   readonly thread: () => T3ThreadInfo | null;
   /** The user just clicked or typed in the app, not elsewhere in T3. */
   readonly clicked: () => boolean;
@@ -112,7 +114,7 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
           : { data: params.data as ThreadWidgetData[string] }),
         tone: readTone(params.tone) ?? "info",
         at: new Date().toISOString(),
-        read: host.view() === "panel" || host.view() === "cover",
+        read: host.watched() && (host.view() === "panel" || host.view() === "cover"),
       },
     });
   },

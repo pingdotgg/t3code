@@ -179,7 +179,7 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
     await screen.rerender(frame(stored));
     await expect
       .poll(() => change.mock.calls.at(-1)?.[0])
-      .toMatchObject({ type: "notify", notification: { title: "Offer from Demo", read: true } });
+      .toMatchObject({ type: "notify", notification: { title: "Offer from Demo" } });
   });
 
   it("asks before a pinned app that took the focus sends after a press elsewhere in T3", async () => {

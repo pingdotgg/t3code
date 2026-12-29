@@ -40,6 +40,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { WIDGET_COPY } from "./widgetCopy";
 import { setWidgetLive, useWidgetLiveStore, widgetKey } from "./widgetLiveStore";
 import { changeWidget, type WidgetPin } from "./widgetPinsStore";
+import { textDirection } from "../textDirection";
 import { useWidgetThread, widgetThreadRef } from "./widgetThread";
 
 const SEARCH_THRESHOLD = 8;
@@ -91,7 +92,9 @@ export function WidgetChatBar(props: {
           {context === undefined ? null : (
             <div className="flex px-2.5 pt-2.5">
               <span className="flex max-w-full items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-2 text-accent-foreground text-xs motion-safe:transition-[opacity,scale] motion-safe:duration-150 motion-safe:starting:scale-95 motion-safe:starting:opacity-0">
-                <span className="truncate">{context.label}</span>
+                <span dir="auto" className="truncate">
+                  {context.label}
+                </span>
                 <Button
                   size="icon-micro"
                   variant="ghost-muted"
@@ -168,7 +171,7 @@ function WidgetThreadActivity(props: {
   return (
     <div className="flex items-start gap-2 px-1.5 pb-2 text-muted-foreground text-xs">
       {working ? <Spinner aria-hidden size="sm" /> : null}
-      <p className="line-clamp-2 min-w-0 flex-1" aria-live="polite">
+      <p dir="auto" className="line-clamp-2 min-w-0 flex-1" aria-live="polite">
         {working ? (
           <T>
             <Var>{shell.title}</Var> is working
@@ -220,7 +223,9 @@ function WidgetThreadMenu(props: {
         }
       >
         {creating ? <Spinner aria-hidden size="sm" /> : <MessageSquareIcon />}
-        <span className="max-w-48 truncate">{label}</span>
+        <span className="max-w-48 truncate" dir={textDirection(label)}>
+          {label}
+        </span>
         <ChevronDownIcon />
       </MenuTrigger>
       <MenuPopup align="start" side="top" className="w-72" finalFocus={props.messageRef}>
@@ -295,7 +300,9 @@ function WidgetThreadChoices(props: {
           {rows.slice(0, MAX_ROWS).map((row) => (
             <MenuRadioItem key={row.id} value={row.id}>
               <span className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                <span className="min-w-0 flex-1 truncate" dir={textDirection(row.title)}>
+                  {row.title}
+                </span>
                 {row.id === threadRef.threadId ? (
                   <span className="shrink-0 text-muted-foreground text-xs">
                     <T>This thread</T>
