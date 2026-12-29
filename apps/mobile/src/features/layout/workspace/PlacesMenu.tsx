@@ -20,7 +20,10 @@ const icons = {
   settings: "gearshape",
 } as const satisfies Record<Place, AppSymbolName>;
 
-export function PlacesMenu(props: {
+export function PlacesMenu({
+  closeRef,
+  ...props
+}: {
   readonly places: readonly Place[];
   readonly selected: Place;
   readonly badges: Partial<Record<Place, number>>;
@@ -46,7 +49,7 @@ export function PlacesMenu(props: {
       <View className="flex-row items-center px-4 py-2">
         <AppText className="flex-1 font-t3-bold text-foreground">{PLACES_TITLE}</AppText>
         <Pressable
-          ref={props.closeRef}
+          ref={closeRef}
           accessibilityRole="button"
           accessibilityLabel={gt`Close menu`}
           onPress={props.onClose}
