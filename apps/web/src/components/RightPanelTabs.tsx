@@ -386,7 +386,7 @@ function RightPanelEmptyState(props: {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState<string | null>(null);
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const rows = useRef(new Map<string, HTMLElement>());
 
   const actions = [
     {
@@ -480,9 +480,12 @@ function RightPanelEmptyState(props: {
   type SurfaceAction = (typeof actions)[number];
 
   const availableActions = actions.filter((action) => action.available);
-  const highlightIndex = availableActions.findIndex((action) => action.shortcut === highlight);
-  const buttonIndex = (target: EventTarget | null) =>
-    availableActions.findIndex((action) => buttons.current.get(action.shortcut) === target);
+  const rowIndex = (target: EventTarget | null) =>
+    actions.findIndex((action) => rows.current.get(action.shortcut) === target);
+  const setRow = (shortcut: string, row: HTMLElement | null) => {
+    if (row) rows.current.set(shortcut, row);
+    else rows.current.delete(shortcut);
+  };
 
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
@@ -509,20 +512,23 @@ function RightPanelEmptyState(props: {
     if (availableActions.length === 0) return;
     const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
     if (forward || event.key === "ArrowUp" || event.key === "ArrowLeft") {
-      const current =
-        event.target === event.currentTarget ? highlightIndex : buttonIndex(event.target);
+      const onLauncher = event.target === event.currentTarget;
+      const current = onLauncher
+        ? actions.findIndex((action) => action.shortcut === highlight)
+        : rowIndex(event.target);
       // Leave the profile trigger and its portaled menu in charge of their own keys.
-      if (current === -1 && event.target !== event.currentTarget) return;
+      if (current === -1 && !onLauncher) return;
       event.preventDefault();
-      const count = availableActions.length;
-      const next = forward ? (current + 1) % count : (Math.max(current, 0) + count - 1) % count;
-      const action = availableActions[next];
-      if (action) buttons.current.get(action.shortcut)?.focus();
+      const next = forward
+        ? (actions.slice(current + 1).find((action) => action.available) ?? availableActions[0])
+        : (actions.slice(0, Math.max(current, 0)).findLast((action) => action.available) ??
+          availableActions.at(-1));
+      if (next) rows.current.get(next.shortcut)?.focus();
       return;
     }
     if (event.key === "Enter") {
       if (event.target !== event.currentTarget) return;
-      const action = availableActions[highlightIndex];
+      const action = availableActions.find((candidate) => candidate.shortcut === highlight);
       if (!action) return;
       event.preventDefault();
       action.onClick();
@@ -551,7 +557,7 @@ function RightPanelEmptyState(props: {
       }
       className={cn(
         "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
-        "pb-(--workspace-topbar-height) focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
+        "pb-(--workspace-topbar-height)",
       )}
     >
       <div className="w-full max-w-xs py-6">
@@ -565,18 +571,14 @@ function RightPanelEmptyState(props: {
                 key={action.label}
                 className="group relative"
                 onMouseEnter={() => {
-                  if (buttonIndex(view.document.activeElement) === -1)
-                    setHighlight(action.shortcut);
+                  if (rowIndex(view.document.activeElement) === -1) setHighlight(action.shortcut);
                 }}
                 onMouseLeave={() => {
-                  if (buttonIndex(view.document.activeElement) === -1) setHighlight(null);
+                  if (rowIndex(view.document.activeElement) === -1) setHighlight(null);
                 }}
               >
                 <button
-                  ref={(button) => {
-                    if (button) buttons.current.set(action.shortcut, button);
-                    else buttons.current.delete(action.shortcut);
-                  }}
+                  ref={(row) => setRow(action.shortcut, row)}
                   type="button"
                   onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
                   onFocus={() => {
@@ -636,6 +638,7 @@ function RightPanelEmptyState(props: {
                 reason={action.disabledReason}
                 trigger={
                   <div
+                    ref={(row) => setRow(action.shortcut, row)}
                     role="button"
                     tabIndex={0}
                     aria-disabled="true"

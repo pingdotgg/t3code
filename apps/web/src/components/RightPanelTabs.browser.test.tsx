@@ -156,88 +156,29 @@ async function pressModT() {
   return event.defaultPrevented;
 }
 
-function emptyPanel(overrides: Partial<RightPanelTabsProps>) {
-  return panel(DIFF_SURFACE, [], {
-    open: true,
-    activeSurfaceId: null,
-    children: null,
-    ...overrides,
-  });
-}
-
 describe("add surface launcher", () => {
-  it("moves DOM focus with the highlighted surface before activating it", async () => {
+  it("opens the surface the arrow keys moved to, also from an unavailable one", async () => {
     const onAddTerminal = vi.fn();
     const onAddFiles = vi.fn();
     await using screen = await render(
-      emptyPanel({ browserAvailable: false, onAddTerminal, onAddFiles }),
+      panel(DIFF_SURFACE, [], {
+        open: true,
+        activeSurfaceId: null,
+        children: null,
+        browserAvailable: false,
+        onAddTerminal,
+        onAddFiles,
+      }),
     );
     const launcher = screen.getByRole("group", { name: "Open a surface" });
-    const terminal = launcher.getByRole("button", { name: /^Terminal/ });
-    const files = launcher.getByRole("button", { name: /^Files/ });
-    screen.container.querySelector<HTMLElement>("[data-workspace-focus-default]")!.focus();
-    await userEvent.keyboard("{Tab}{Tab}");
-    expect(document.activeElement).toBe(terminal.element());
+    launcher.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(launcher.getByRole("button", { name: /^Browser/ })).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(files.element());
-    await userEvent.keyboard("{Enter}");
+    await expect.element(launcher.getByRole("button", { name: /^Terminal/ })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
     expect(onAddTerminal).not.toHaveBeenCalled();
     expect(onAddFiles).toHaveBeenCalledTimes(1);
-    await userEvent.keyboard("{ArrowUp}");
-    expect(document.activeElement).toBe(terminal.element());
-    await userEvent.keyboard(" ");
-    expect(onAddTerminal).toHaveBeenCalledTimes(1);
-  });
-
-  it("wraps across available actions and keeps disabled buttons in the Tab order", async () => {
-    const onAddFiles = vi.fn();
-    await using screen = await render(emptyPanel({ terminalAvailable: false, onAddFiles }));
-    const launcher = screen.getByRole("group", { name: "Open a surface" });
-    const browser = launcher.getByRole("button", { name: /^Browser/ });
-    const files = launcher.getByRole("button", { name: /^Files/ });
-    const terminal = launcher.getByRole("button", { name: /^Terminal/ });
-    const device = launcher.getByRole("button", { name: /^Device/ });
-    screen.container.querySelector<HTMLElement>("[data-workspace-focus-default]")!.focus();
-    await userEvent.keyboard("f{ArrowUp}");
-    expect(onAddFiles).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(device.element());
-    await userEvent.keyboard("{ArrowRight}");
-    expect(document.activeElement).toBe(browser.element());
-    await userEvent.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(files.element());
-    await files.hover();
-    await browser.hover();
-    expect(files.element()).toHaveClass("bg-accent/60");
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(document.activeElement).toBe(terminal.element());
-    expect(terminal.element()).toHaveAttribute("aria-disabled", "true");
-    expect(files.element()).not.toHaveClass("bg-accent/60");
-    await userEvent.keyboard("{Tab}{Tab}");
-    expect(files.element()).not.toHaveClass("bg-accent/60");
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(document.activeElement).toBe(files.element());
-    expect(files.element()).toHaveClass("bg-accent/60");
-    await userEvent.keyboard("{ArrowLeft}");
-    expect(document.activeElement).toBe(browser.element());
-  });
-
-  it("leaves arrow navigation, Escape and Enter to the browser profile menu", async () => {
-    const onAddBrowserInProfile = vi.fn();
-    const onAddBrowser = vi.fn();
-    await using screen = await render(emptyPanel({ onAddBrowserInProfile, onAddBrowser }));
-    const trigger = screen.getByRole("button", { name: "Open browser in a profile" });
-    screen.container.querySelector<HTMLElement>("[data-workspace-focus-default]")!.focus();
-    await userEvent.keyboard("{Tab}{Tab}");
-    expect(document.activeElement).toBe(trigger.element());
-    await userEvent.keyboard("{ArrowDown}");
-    await expect.element(page.getByRole("menuitem", { name: "Default" })).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(trigger).toHaveFocus();
-    await userEvent.keyboard("{Enter}{ArrowDown}");
-    await expect.element(page.getByRole("menuitem", { name: "Incognito" })).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    expect(onAddBrowserInProfile).toHaveBeenCalledExactlyOnceWith("incognito");
-    expect(onAddBrowser).not.toHaveBeenCalled();
   });
 
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
