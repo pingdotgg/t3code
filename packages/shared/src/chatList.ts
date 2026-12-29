@@ -59,9 +59,10 @@ const COLLAPSE_SETTLE_MS = 300;
  * Keeps a fold's title in place while it toggles. Holding the list stops it from following its
  * end, so a reader who was following when they opened folds follows again once those are closed,
  * unless they scrolled in between. Output can arrive meanwhile, so being at the end is no test.
+ * `contains` also holds for a fold and itself: closing a fold hides the open folds inside it.
  */
-export function createChatListFoldHold() {
-  const openFolds = new Set<string>();
+export function createChatListFoldHold<Fold>(contains: (outer: Fold, inner: Fold) => boolean) {
+  const openFolds = new Set<Fold>();
   let wasFollowing = false;
   let heldKey: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,7 +73,7 @@ export function createChatListFoldHold() {
   return {
     readerScrolled: forget,
     /** Call before the fold toggles. Returns whether the list will follow its end again. */
-    toggle: (list: ChatListFoldHandle, foldId: string, opening: boolean): boolean => {
+    toggle: (list: ChatListFoldHandle, fold: Fold, opening: boolean): boolean => {
       clearTimeout(timer);
       const state = list.getState();
       // The same list shows other threads too.
@@ -83,10 +84,10 @@ export function createChatListFoldHold() {
       const key = list.anchorVisibleContent()?.key;
       heldKey = key;
       if (opening) {
-        openFolds.add(foldId);
+        openFolds.add(fold);
         return false;
       }
-      openFolds.delete(foldId);
+      for (const open of openFolds) if (contains(fold, open)) openFolds.delete(open);
       // oxlint-disable-next-line effecttsgo/global-timers -- Both clients call this from a press handler, outside an Effect runtime.
       timer = setTimeout(() => {
         const settled = list.getState();

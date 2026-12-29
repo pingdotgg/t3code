@@ -1644,6 +1644,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
+  /** The id of the fold these blocks sit in; the ids of folds inside start with it. */
+  readonly parentFoldId?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
@@ -1681,14 +1683,18 @@ function AssistantMarkdownBlocks(props: {
           key={`details:${block.sourceOffset}`}
           summary={block.summary}
           initiallyOpen={block.open}
+          parentFoldId={props.parentFoldId}
           onToggle={onToggleFold}
         >
-          <AssistantMarkdownBlocks
-            {...props}
-            markdown={block.body}
-            definitions={definitions}
-            citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
-          />
+          {(foldId) => (
+            <AssistantMarkdownBlocks
+              {...props}
+              markdown={block.body}
+              definitions={definitions}
+              citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
+              parentFoldId={foldId}
+            />
+          )}
         </MarkdownDetailsFold>
       );
     }
@@ -1735,11 +1741,12 @@ function AssistantMarkdownBlocks(props: {
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
+  readonly parentFoldId: string | undefined;
   readonly onToggle: (foldId: string, opening: boolean) => void;
-  readonly children: ReactNode;
+  readonly children: (foldId: string) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
-  const foldId = useId();
+  const foldId = `${props.parentFoldId ?? ""}${useId()}/`;
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1765,7 +1772,7 @@ function MarkdownDetailsFold(props: {
           {props.summary}
         </Text>
       </Pressable>
-      {expanded ? <View className="pb-3 pl-5">{props.children}</View> : null}
+      {expanded ? <View className="pb-3 pl-5">{props.children(foldId)}</View> : null}
     </View>
   );
 }
@@ -4268,7 +4275,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const viewportRef = useRef<ViewInstance>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
-  const [foldHold] = useState(createChatListFoldHold);
+  const [foldHold] = useState(() =>
+    createChatListFoldHold<string>((outer, inner) => inner.startsWith(outer)),
+  );
   // The blank space that bottom-aligns a short feed shrinks as a fold opens, which would lift the
   // fold's title. The header takes over that space until the feed follows its end again.
   const [heldLead, setHeldLead] = useState<{ threadKey: string; height: number } | null>(null);

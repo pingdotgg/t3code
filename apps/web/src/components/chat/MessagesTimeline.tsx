@@ -61,6 +61,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { createChatListFoldHold, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -605,12 +606,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
   });
-  const [foldHold] = useState(createChatListFoldHold);
-  const onToggleMarkdownFold = useStableCallback((foldId: string, opening: boolean) => {
+  const [foldHold] = useState(() =>
+    createChatListFoldHold<Element>((outer, inner) => outer.contains(inner)),
+  );
+  // One listener for the timeline, so a mounted fold costs nothing until it is clicked.
+  const holdClickedMarkdownFold = useStableCallback((event: MouseEvent) => {
     const list = listRef.current;
-    if (!list) return;
+    const summary = isElementOfAnyWindow(event.target)
+      ? event.target.closest("[data-markdown-details-summary]")
+      : null;
+    // The fold's own element is replaced on its first hover; its wrapper stays.
+    const fold = summary?.closest("[data-markdown-details]")?.parentElement;
+    if (!list || !summary || !fold) return;
+    const opening = summary.getAttribute("aria-expanded") !== "true";
     const { isAtEnd } = list.getState();
-    const followsAgain = foldHold.toggle(list, foldId, opening);
+    const followsAgain = foldHold.toggle(list, fold, opening);
     if (opening) return;
     // Pressing away from the end released follow, which only leaving and reaching the end re-arms.
     if (!isAtEnd) onIsAtEndChange(false);
@@ -1582,7 +1592,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleAttemptFold,
     onToggleWorkGroup,
     onToggleWorkEntry,
-    onToggleMarkdownFold,
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
@@ -1707,6 +1716,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
+    // Captured, so the list holds its position before React toggles the fold.
+    scrollNode?.addEventListener("click", holdClickedMarkdownFold, true);
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
       if (
         navigation.source === "pointer"
@@ -1753,6 +1764,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopListeningToContentSize?.();
       stopListeningToHeaderSize?.();
       stopListeningToViewportNavigation?.();
+      scrollNode?.removeEventListener("click", holdClickedMarkdownFold, true);
       stopPreservingReadingPosition?.();
       stopRememberingRelease?.();
       cancelAutoLoadSettleFrame();

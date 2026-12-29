@@ -522,7 +522,7 @@ describe("MessagesTimeline work rows", () => {
     const container = document.createElement("div");
     container.style.cssText =
       "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
-    const fold = `<details><summary>Build log</summary>\n\n${"Log line\n\n".repeat(12)}</details>`;
+    const fold = `<details><summary>Build log</summary>\n\n<details><summary>Warnings</summary>\n\nNone\n\n</details>\n\n${"Log line\n\n".repeat(12)}</details>`;
     const entries = [
       message("Question", {}, "question"),
       message(
@@ -552,7 +552,11 @@ describe("MessagesTimeline work rows", () => {
     });
     if (row.scrolledUp) return;
 
-    // Output that lands during the collapse must not stop the list from following its end.
+    // Output that lands during the collapse must not stop the list from following its end, nor
+    // must an open fold inside the one that closes.
+    const nested = screen.getByRole("button", { name: "Warnings" });
+    await nested.click();
+    await expect.element(nested).toHaveAttribute("aria-expanded", "true");
     await summary.click();
     await screen.rerender(
       <MessagesTimeline

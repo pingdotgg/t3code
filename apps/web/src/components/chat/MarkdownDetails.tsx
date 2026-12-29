@@ -5,7 +5,6 @@ import {
   Children,
   isValidElement,
   use,
-  useId,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -13,7 +12,6 @@ import {
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
-import { TimelineRowCtx } from "./timelineRowContext";
 
 const focusOnMount = (element: HTMLElement | null) => {
   if (element && element.ownerDocument.activeElement === element.ownerDocument.body)
@@ -32,9 +30,6 @@ export function MarkdownDetails({
   const [isOpen, setIsOpen] = useState(open);
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
-  const foldId = useId();
-  // Absent outside a chat timeline.
-  const onToggleFold = use(TimelineRowCtx)?.onToggleMarkdownFold;
   const expanded = isOpen;
   const revealForFind = () => setIsOpen(true);
   // Base UI only listens for `beforematch` on a panel mounted at its first
@@ -70,7 +65,6 @@ export function MarkdownDetails({
               flushSync(() => setArmed("focus"));
             }}
             onClick={(event) => {
-              onToggleFold?.(foldId, true);
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -91,7 +85,6 @@ export function MarkdownDetails({
       <Collapsible
         open={expanded}
         onOpenChange={(nextOpen) => {
-          onToggleFold?.(foldId, nextOpen);
           setArmed((current) => current ?? "hover");
           setIsOpen(nextOpen);
         }}
