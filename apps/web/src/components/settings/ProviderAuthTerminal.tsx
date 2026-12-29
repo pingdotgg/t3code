@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
 import { webGhosttyHost } from "../../terminal/ghostty/host";
+import { isBrowserReopenTabShortcut } from "../../keybindings";
 import { ensureLocalApi } from "../../localApi";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
@@ -43,7 +44,7 @@ export default function ProviderAuthTerminal({
       onReply: (data) => respond({ type: "terminal", data }),
       onResize: (cols, rows) => respond({ type: "terminal", data: "", size: { cols, rows } }),
       onSelectionChange: () => {},
-      beforeKey: (event) => event.key !== "Tab",
+      beforeKey: (event) => event.key !== "Tab" && !isBrowserReopenTabShortcut(event),
       onLinkActivate: (url) => {
         if (/^https?:\/\//i.test(url))
           void ensureLocalApi()

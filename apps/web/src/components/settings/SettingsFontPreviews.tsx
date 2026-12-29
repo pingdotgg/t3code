@@ -17,6 +17,7 @@ import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
+import { isBrowserReopenTabShortcut } from "../../keybindings";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
 import { webGhosttyHost } from "~/terminal/ghostty/host";
 import diffFontPreviewCss from "./diffFontPreview.css?inline";
@@ -214,7 +215,10 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       onResize: noop,
       onSelectionChange: noop,
       beforeKey: (event) =>
-        event.key !== "Tab" && event.key !== "Escape" && !hasCommandForKeyDown(event),
+        event.key !== "Tab" &&
+        event.key !== "Escape" &&
+        !isBrowserReopenTabShortcut(event) &&
+        !hasCommandForKeyDown(event),
       onLinkActivate: noop,
     }).then((next) => {
       if (cancelled) {
