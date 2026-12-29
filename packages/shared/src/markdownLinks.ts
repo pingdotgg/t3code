@@ -1421,7 +1421,8 @@ function bareFilePath(source: string): string | null {
     !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))
   )
     return null;
-  // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
+  // Unquoted prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must
+  // not link.
   const filePath = position ? path.slice(0, -position.length) : path;
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
