@@ -67,6 +67,9 @@ const mocks = vi.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
+  onError: undefined as
+    | Parameters<typeof createBrowserVoiceInputPlatform>[0]["onError"]
+    | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -219,6 +222,7 @@ function mockPlatform(
 ) {
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
+  mocks.onError = input.onError;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -910,6 +914,28 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("attaches what was said when the microphone disconnects during a raw recording", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using _screen = await render(<Probe acceptsAudio />);
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    const failure = { message: "Disconnected", code: "microphone-disconnected" } as const;
+    await act(() => mocks.voice.start());
+    await act(() => mocks.onError?.(failure, false));
+    expect(mocks.voice.state.errorCode).toBe("microphone-disconnected");
+    expect(mocks.committed).not.toHaveBeenCalled();
+
+    await act(() => mocks.voice.start());
+    await act(() => mocks.onError?.(failure, true));
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.voice.state.phase).toBe("idle");
   } finally {
     localStorage.removeItem(key);
   }

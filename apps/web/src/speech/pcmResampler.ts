@@ -5,6 +5,11 @@ const HISTORY_SIZE = 64;
 const HISTORY_MASK = HISTORY_SIZE - 1;
 const PHASES = 64;
 
+// One 16-bit step. The browser's noise suppression fades for seconds after a microphone goes
+// silent, so its output is not exactly zero.
+const SOUND_THRESHOLD = 1 / 32_768;
+export const isSound = (sample: number) => Math.abs(sample) >= SOUND_THRESHOLD;
+
 // Browsers can deliver microphone samples slightly past ±1; the server rejects those.
 const clamp = (sample: number) => (sample < -1 ? -1 : sample > 1 ? 1 : sample);
 

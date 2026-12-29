@@ -582,7 +582,7 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.error).toContain("draft changed");
   });
 
-  it("discards recorder errors and audio interruptions without transcribing", async () => {
+  it("discards audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();
     const harness = createHarness({
@@ -596,17 +596,48 @@ describe("VoiceInputController", () => {
     await harness.controller.start();
     const signal = await preparationEntered.promise;
     harness.recorder.uri = "file:///reset-empty.m4a";
-    await harness.controller.handleRecorderStatus({
-      isFinished: true,
-      hasError: true,
-      error: "Audio route changed",
-      url: "file:///voice.m4a",
-    });
+    await harness.controller.interruptRecording(
+      { message: "Audio route changed" },
+      "file:///voice.m4a",
+    );
 
     expect(harness.commits).toEqual([]);
     expect(transcribe).not.toHaveBeenCalled();
     expect(signal.aborted).toBe(true);
     expect(harness.controller.currentState.error).toBe("Audio route changed");
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
+  });
+
+  it("keeps what was said when the recorder fails, unless its file is unreadable", async () => {
+    const attach = vi.fn(async () => undefined);
+    const onRecordingInterrupted = vi.fn();
+    const harness = createHarness({
+      getRecordingHandler: () => attach,
+      recordingDurationMillis: () => 0,
+      onRecordingInterrupted,
+    });
+    const failed = {
+      isFinished: true,
+      hasError: true,
+      error: "Recording failed",
+      url: null,
+    };
+    harness.recorder.stop.mockRejectedValueOnce(new Error("Already stopped"));
+    await harness.controller.start();
+    harness.recorder.uri = "file:///reset-empty.m4a";
+    await harness.controller.handleRecorderStatus(failed);
+    expect(attach).toHaveBeenCalledExactlyOnceWith("file:///voice.m4a", {
+      signal: expect.any(AbortSignal),
+    });
+    expect(onRecordingInterrupted).toHaveBeenCalledExactlyOnceWith({ message: "Recording failed" });
+    expect(harness.controller.currentState.phase).toBe("idle");
+
+    attach.mockRejectedValueOnce(new Error("Unreadable"));
+    await harness.controller.start();
+    await harness.controller.handleRecorderStatus(failed);
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Recording failed",
+    });
   });
 });

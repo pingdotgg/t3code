@@ -19,13 +19,14 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
-import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { useMessages } from "../../i18n/messages.ts";
+import { errorDisplayMessage, translatableMessage } from "@t3tools/client-runtime/errors";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -344,6 +345,11 @@ class GlobalVoiceSession {
           this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
         }
       },
+      onRecordingInterrupted: (failure) => {
+        const title = mNow(msg("Voice recording was interrupted."));
+        const detail = errorDisplayMessage(failure, mNow) ?? failure.message;
+        void showAlert(title, detail === title ? "" : detail);
+      },
       onStateChange: (state) => this.handleStateChange(state),
     });
     return this.controller;
@@ -407,10 +413,10 @@ class GlobalVoiceSession {
     if (this.controller?.currentState.phase !== "recording") return;
     const sample = getNativeVoice().sampleRecording();
     if (sample === undefined) {
-      // The recorder stops itself at the limit; the controller then transcribes what it has.
+      // Native only reports that capture ended. Nothing but a failure ends it before Stop.
       void this.controller.handleRecorderStatus({
         isFinished: true,
-        hasError: false,
+        hasError: true,
         error: null,
         url: this.recorder.uri,
       });

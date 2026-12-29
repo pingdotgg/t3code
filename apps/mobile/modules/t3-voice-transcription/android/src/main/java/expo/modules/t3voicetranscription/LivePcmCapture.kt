@@ -42,6 +42,7 @@ internal class LivePcmCapture(
   private val microphoneStopped = CompletableDeferred<Result<Unit>>()
 
   @Volatile private var stopping = false
+  private var interruption: VoiceTranscriptionException? = null
   private var sourceStopped = false
   private var sourceReleased = false
 
@@ -110,7 +111,9 @@ internal class LivePcmCapture(
     }
     val result = finishSource(runCatching { captureChunks(seconds, chunks) })
     microphoneStopped.complete(result)
-    if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
+    if (result.exceptionOrNull() !is CancellationException) {
+      onFinished(result.exceptionOrNull() ?: interruption)
+    }
     chunks.close()
     result.getOrThrow()
     sender.join()
@@ -125,12 +128,9 @@ internal class LivePcmCapture(
         currentCoroutineContext().ensureActive()
         val draining = stopping || bytes >= seconds * 32000
         val count = source.read(buffer, !draining)
-        requireCompleteAudio(count in 0..buffer.size && count % 2 == 0) {
+        if (inputEnded(count, draining)) break
+        requireCompleteAudio(count <= buffer.size && count % 2 == 0) {
           "The microphone returned incomplete audio."
-        }
-        if (count == 0) {
-          requireCompleteAudio(draining) { "The microphone stopped supplying audio." }
-          break
         }
         if (draining) {
           drained += count
@@ -155,6 +155,19 @@ internal class LivePcmCapture(
         metering = if (peak == 0) -160.0 else 20 * log10(peak / 32768.0)
       }
     }
+  }
+
+  private fun inputEnded(count: Int, draining: Boolean): Boolean {
+    if (count < 0 || (count == 0 && !draining)) {
+      val failure = VoiceTranscriptionException(
+        "incomplete-audio",
+        "The microphone stopped supplying audio."
+      )
+      if (bytes == 0L) throw failure
+      // Report the failure, but let recognition finish what was already captured.
+      interruption = failure
+    }
+    return count <= 0
   }
 
   suspend fun stop() {

@@ -47,7 +47,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
-  readonly onError: (failure: VoiceInputFailure) => void;
+  readonly onError: (failure: VoiceInputFailure, heard?: boolean) => void;
 }) {
   return createBrowserPcmCapture(input, async (options, canStream, recording) => {
     const onStatus = input.getStatusListener?.();
@@ -183,7 +183,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onError: (failure: VoiceInputFailure) => void;
+  readonly onError: (failure: VoiceInputFailure, heard?: boolean) => void;
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {
     const appleSpeech = window.desktopBridge?.appleSpeech;

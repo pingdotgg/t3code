@@ -44,7 +44,7 @@ import {
   useRawAudioChoice,
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, translatableError } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -212,8 +212,8 @@ export class VoiceInputSession {
         for (const listener of this.levelListeners) listener();
         this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
-      onError: (failure: VoiceInputFailure) => {
-        if (!this.disposed) void this.controller.interruptRecording(failure);
+      onError: (failure: VoiceInputFailure, heard?: boolean) => {
+        if (!this.disposed) void this.controller.recordingFailed(failure, heard);
       },
     };
     const platform = key.prepared
@@ -290,6 +290,13 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
+      onRecordingInterrupted: async (failure) => {
+        const m = await getMessages();
+        toastManager.add({
+          type: "warning",
+          title: errorDisplayMessage(failure, m) ?? failure.message,
+        });
+      },
       onPostProcessingError: async (error) => {
         const m = await getMessages();
         const added = m(msg("The original transcript was added."));
