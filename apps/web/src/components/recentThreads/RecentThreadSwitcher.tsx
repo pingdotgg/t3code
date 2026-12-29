@@ -172,23 +172,16 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const navigateTo = (key: string, fromPopout: boolean) => {
     const draftId = draftIdOf(key);
     if (draftId !== null) {
-      if (fromPopout) {
-        recordVisit(key);
-        void window.desktopBridge?.revealWindow();
-      }
+      recordVisit(key);
+      if (fromPopout) void window.desktopBridge?.revealWindow();
       void router.navigate({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) });
       return;
     }
     const ref = parseScopedThreadKey(key);
     if (ref === null) return;
-    if (revealThreadPopout(ref)) {
-      recordVisit(key);
-      return;
-    }
-    if (fromPopout) {
-      recordVisit(key);
-      void window.desktopBridge?.revealWindow();
-    }
+    recordVisit(key);
+    if (revealThreadPopout(ref)) return;
+    if (fromPopout) void window.desktopBridge?.revealWindow();
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
@@ -219,6 +212,14 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const locationVisitKey = (location: typeof router.latestLocation) =>
     visitKeyOf(router.matchRoutes(location).at(-1)?.params ?? {});
 
+  const mainVisitKey = (location: typeof router.latestLocation = router.latestLocation) => {
+    const key = locationVisitKey(location);
+    return key !== null &&
+      !useThreadPopoutStore.getState().popouts.some((entry) => entry.key === key)
+      ? key
+      : null;
+  };
+
   const readList = (backwards: boolean, popout: ThreadPopout | null) => {
     const { keys, ownCount } = recentThreadList(readThreadVisits(), openableKeys(), () =>
       registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
@@ -229,7 +230,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     );
     // The first row is covered unless the window is on its thread. The latest location already
     // names a switch that has not resolved yet, so a quick second tap sees where the first went.
-    const covered = keys[0] !== (popout?.key ?? locationVisitKey(router.latestLocation));
+    const covered = keys[0] !== (popout?.key ?? mainVisitKey());
     return { keys, options: { backwards, covered, ownCount } };
   };
 
@@ -293,6 +294,9 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     const onKeyUp = (event: KeyboardEvent) => {
       if (view?.popout === popout && event.key === "Control") dispatch({ type: "commit" });
     };
+    const onFocus = () => {
+      recordVisit(popout ? popout.key : mainVisitKey());
+    };
     const onBlur = () => {
       if (view?.popout === popout) dispatch({ type: "cancel" });
     };
@@ -303,11 +307,13 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       }
     };
     targetView.addEventListener("keyup", onKeyUp, true);
+    targetView.addEventListener("focus", onFocus);
     targetView.addEventListener("blur", onBlur);
     targetView.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       disposeCommands();
       targetView.removeEventListener("keyup", onKeyUp, true);
+      targetView.removeEventListener("focus", onFocus);
       targetView.removeEventListener("blur", onBlur);
       targetView.removeEventListener("pointerdown", onPointerDown, true);
       if (view?.popout === popout) dispatch({ type: "cancel" });
@@ -315,7 +321,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const start = () => {
-    recordVisit(visitKeyOf(router.state.matches.at(-1)?.params ?? {}));
+    recordVisit(mainVisitKey());
     const popoutDisposers = new Map<ThreadPopout, () => void>();
     const syncPopouts = (popouts: ReadonlyArray<ThreadPopout>) => {
       const live = new Set(popouts);
@@ -333,20 +339,12 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     if (initialPopouts.workingKey !== null) recordVisit(initialPopouts.workingKey);
     const disposers = [
       // onBeforeLoad counts a visit before its route resolves and still fires after redirects like /settings.
-      router.subscribe("onBeforeLoad", ({ toLocation }) =>
-        recordVisit(locationVisitKey(toLocation)),
-      ),
+      router.subscribe("onBeforeLoad", ({ toLocation }) => recordVisit(mainVisitKey(toLocation))),
       bindWindow(null),
       useThreadPopoutStore.subscribe((next, previous) => {
         syncPopouts(next.popouts);
-        if (next.workingKey === previous.workingKey) return;
-        if (next.workingKey !== null) {
+        if (next.workingKey !== previous.workingKey && next.workingKey !== null) {
           recordVisit(next.workingKey);
-          return;
-        }
-        const mainKey = locationVisitKey(router.latestLocation);
-        if (mainKey !== null && !next.popouts.some((popout) => popout.key === mainKey)) {
-          recordVisit(mainKey);
         }
       }),
     ];

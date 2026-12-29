@@ -182,7 +182,7 @@ function createTestRouter(onStash: () => void) {
   });
 }
 
-function createTestRegistry() {
+function createTestRegistry(threads: ReadonlyArray<typeof threadA> = ALL_THREADS) {
   const atoms: Array<Atom.Atom<unknown>> = [];
   const seed = <A,>(atom: Atom.Atom<A>, value: A) => {
     atoms.push(atom);
@@ -191,9 +191,9 @@ function createTestRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
-      seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
-      seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
-      ...ALL_THREADS.map((thread) =>
+      seed(environmentThreadShells.visibleThreadShellsAtom, threads),
+      seed(environmentThreadShells.liveNavigationThreadShellsAtom, threads),
+      ...threads.map((thread) =>
         seed(
           environmentThreadShells.quietThreadShellAtom(
             scopeThreadRef(thread.environmentId, thread.id),
@@ -620,6 +620,155 @@ it("honors per-window modals, cancels on pop-out blur or close, and tears down p
   });
   expect(isRecentThreadSwitcherOpen()).toBe(false);
   const removedTypes = removeSpy.mock.calls.map(([type]) => type);
-  expect(removedTypes).toEqual(expect.arrayContaining(["keyup", "blur", "pointerdown"]));
+  expect(removedTypes).toEqual(expect.arrayContaining(["keyup", "focus", "blur", "pointerdown"]));
   expect(router.history.location.pathname).toBe(pathOf(threadC));
+});
+
+it("treats a popped-out main route as covered and preserves MRU when closing a pop-out", async () => {
+  const { router, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+  using bridge = installDesktopPopoutBridge();
+  using _popouts = { [Symbol.dispose]: closeAllThreadPopouts };
+
+  const refA = scopeThreadRef(ENVIRONMENT_ID, threadA.id);
+  const refB = scopeThreadRef(ENVIRONMENT_ID, threadB.id);
+
+  // Main window stays on thread A after popping it out; row 0 is covered (not Current) and
+  // selecting it reveals pop-out A instead of being a no-op.
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadA.id },
+    }),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${threadA.id}.`)).toBeVisible();
+  expect(await openThreadPopout(refA, loadStubPopoutChat)).toBe(true);
+  const popoutA = useThreadPopoutStore
+    .getState()
+    .popouts.find((p) => p.key === threadKeyOf(threadA))!;
+  await act(() => {
+    popoutA.window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(readThreadVisits()[0]).toBe(threadKeyOf(threadA));
+
+  {
+    using _timers = fakeTimers();
+    await userEvent.keyboard("{Control>}{Tab}");
+    await act(() => vi.advanceTimersByTime(200));
+    const options = recentThreads().getByRole("option");
+    await expect.element(options.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect.element(options.nth(0)).toHaveAccessibleName(/^Thread thread-a,(?!.*current)/);
+    await userEvent.click(options.nth(0));
+    await userEvent.keyboard("{/Control}");
+  }
+  expect(bridge.revealThreadPopout).toHaveBeenCalledWith(popoutA.name);
+  await expect.element(recentThreads()).not.toBeInTheDocument();
+
+  // Main window on C, pop-outs A and B open, visits [B, A, C]: returning B to the main window
+  // (closeThreadPopout then navigate to B) must not spuriously record C before B.
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadC.id },
+    }),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${threadC.id}.`)).toBeVisible();
+  expect(await openThreadPopout(refB, loadStubPopoutChat)).toBe(true);
+  const popoutB = useThreadPopoutStore
+    .getState()
+    .popouts.find((p) => p.key === threadKeyOf(threadB))!;
+  await act(() => {
+    window.dispatchEvent(new Event("focus"));
+    popoutA.window.dispatchEvent(new Event("focus"));
+    popoutB.window.dispatchEvent(new Event("focus"));
+  });
+  expect(readThreadVisits().slice(0, 3)).toEqual([
+    threadKeyOf(threadB),
+    threadKeyOf(threadA),
+    threadKeyOf(threadC),
+  ]);
+
+  await act(() => {
+    closeThreadPopout(refB);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadB.id },
+    });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect.element(page.getByText(`Answer 0 for ${threadB.id}.`)).toBeVisible();
+  expect(readThreadVisits().slice(0, 3)).toEqual([
+    threadKeyOf(threadB),
+    threadKeyOf(threadA),
+    threadKeyOf(threadC),
+  ]);
+  bridge.revealThreadPopout.mockClear();
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  expect(bridge.revealThreadPopout).toHaveBeenCalledWith(popoutA.name);
+
+  // Closing pop-out B while the OS focuses pop-out A must not insert main window's thread C.
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadC.id },
+    }),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${threadC.id}.`)).toBeVisible();
+  expect(await openThreadPopout(refB, loadStubPopoutChat)).toBe(true);
+  const popoutB2 = useThreadPopoutStore
+    .getState()
+    .popouts.find((p) => p.key === threadKeyOf(threadB))!;
+  await act(() => {
+    window.dispatchEvent(new Event("focus"));
+    popoutA.window.dispatchEvent(new Event("focus"));
+    popoutB2.window.dispatchEvent(new Event("focus"));
+  });
+  await act(() => {
+    closeThreadPopout(refB);
+    popoutA.window.dispatchEvent(new Event("focus"));
+  });
+  expect(readThreadVisits().slice(0, 3)).toEqual([
+    threadKeyOf(threadA),
+    threadKeyOf(threadB),
+    threadKeyOf(threadC),
+  ]);
+  bridge.revealWindow.mockClear();
+  await act(() => {
+    dispatchPopoutKey(popoutA.window, "keydown", { key: "Tab", code: "Tab", ctrlKey: true });
+    dispatchPopoutKey(popoutA.window, "keyup", { key: "Control", code: "ControlLeft" });
+  });
+  await vi.waitFor(() => expect(bridge.revealWindow).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadB)));
+});
+
+it("reveals the only openable thread's pop-out when Ctrl+Tab is pressed in the main window", async () => {
+  const registry = createTestRegistry([threadA]);
+  const router = createTestRouter(vi.fn());
+  await router.load();
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => registry.dispose());
+  stack.use(
+    await render(
+      <RegistryContext value={registry}>
+        <RouterProvider router={router} />
+      </RegistryContext>,
+      { router: false },
+    ),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${threadA.id}.`)).toBeVisible();
+  using bridge = installDesktopPopoutBridge();
+  using _popouts = { [Symbol.dispose]: closeAllThreadPopouts };
+
+  const refA = scopeThreadRef(ENVIRONMENT_ID, threadA.id);
+  expect(await openThreadPopout(refA, loadStubPopoutChat)).toBe(true);
+  const popoutA = useThreadPopoutStore
+    .getState()
+    .popouts.find((p) => p.key === threadKeyOf(threadA))!;
+  await act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  expect(bridge.revealThreadPopout).toHaveBeenCalledWith(popoutA.name);
 });
