@@ -84,6 +84,7 @@ interface PiDiscovery extends PiDiscoveredCommands {
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
   /** Pi without extensions can load no model, so text generation fails for every entry. */
   readonly textGenerationUnavailable: boolean;
+  readonly extensionFreeModelSlugs: ReadonlySet<string> | undefined;
 }
 
 function piModelsFromSettings(
@@ -241,7 +242,9 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     // Pi exits before answering when launch args name a provider only an extension registers.
     Effect.catchIf(
       (error) =>
-        error._tag === "PiRpcError" && (error.operation === "read" || error.operation === "exit"),
+        error._tag === "PiRpcError" &&
+        error.operation === "read" &&
+        error.detail?.startsWith("pi process exited with code ") === true,
       () => Effect.succeed(new Set<string>()),
     ),
     Effect.orElseSucceed(() => undefined),
@@ -300,6 +303,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         ? { provider: activeProvider, id: activeModelId }
         : undefined,
     textGenerationUnavailable: textGenerationModelSlugs?.size === 0,
+    extensionFreeModelSlugs: textGenerationModelSlugs ?? undefined,
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
@@ -440,6 +444,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  onExtensionFreeModels?: (slugs: ReadonlySet<string>) => Effect.Effect<void>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);
@@ -630,6 +635,9 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   }
 
   const discovery = discoveryExit.value.value;
+  if (discovery.extensionFreeModelSlugs !== undefined && onExtensionFreeModels !== undefined) {
+    yield* onExtensionFreeModels(discovery.extensionFreeModelSlugs);
+  }
   const models = piModelsFromSettings(
     piSettings.customModels,
     discovery.models,

@@ -5,6 +5,7 @@ import { PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -129,22 +130,6 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     );
 
-    const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      instanceId,
-      driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(PiProviderCapabilities),
-      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      loadModule: () => import("./adapter.ts"),
-      create: ({ PiAdapterDriver }) =>
-        PiAdapterDriver.create({
-          instanceId,
-          displayName,
-          accentColor,
-          environment,
-          enabled,
-          config: effectiveConfig,
-        }),
-    });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER_KIND,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
@@ -154,16 +139,23 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     });
 
-    const checkProvider = fileSystem
-      .makeDirectory(probeCwd, { recursive: true })
-      .pipe(
-        Effect.ignore,
-        Effect.andThen(
-          checkPiProviderStatus(effectiveConfig, processEnv, probeCwd, host.compatibility),
+    const extensionFreeCatalog = yield* Ref.make<
+      { readonly generation: number; readonly slugs: ReadonlySet<string> } | undefined
+    >(undefined);
+
+    const checkProvider = fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
+      Effect.ignore,
+      Effect.andThen(
+        checkPiProviderStatus(effectiveConfig, processEnv, probeCwd, host.compatibility, (slugs) =>
+          Ref.update(extensionFreeCatalog, (previous) => ({
+            generation: (previous?.generation ?? 0) + 1,
+            slugs,
+          })),
         ),
-        Effect.map(stampIdentity),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      ),
+      Effect.map(stampIdentity),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
@@ -199,6 +191,43 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
           }),
       ),
     );
+
+    const getCopyModelSupport = (modelKey: string) =>
+      Effect.all([snapshot.getSnapshot, Ref.get(extensionFreeCatalog)]).pipe(
+        Effect.map(([current, catalog]) => {
+          const generation = catalog?.generation ?? 0;
+          if (
+            current.supportsTextGeneration === false ||
+            current.models.some(
+              (model) => model.slug === modelKey && model.supportsTextGeneration === false,
+            )
+          ) {
+            return { status: "unsupported" as const, generation };
+          }
+          if (catalog !== undefined && catalog.slugs.has(modelKey)) {
+            return { status: "supported" as const, generation };
+          }
+          return { status: "unknown" as const, generation };
+        }),
+      );
+
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(PiProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ createPiAdapter }) =>
+        createPiAdapter({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+          getCopyModelSupport,
+        }),
+    });
 
     return {
       instanceId,

@@ -94,6 +94,7 @@ import {
   type PiRpcConnection,
   type PiRpcError,
   type PiRpcRecord,
+  type PiRpcTimeoutError,
 } from "./rpc.ts";
 import {
   buildPiRpcLaunch,
@@ -143,6 +144,11 @@ const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
 
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
+export interface PiCopyModelSupport {
+  readonly status: "supported" | "unsupported" | "unknown";
+  readonly generation: number;
+}
+
 export interface PiAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly settings: PiSettings;
@@ -152,6 +158,7 @@ export interface PiAdapterOptions {
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
   };
+  readonly getCopyModelSupport?: (modelKey: string) => Effect.Effect<PiCopyModelSupport>;
 }
 
 function contentText(content: unknown): string {
@@ -445,6 +452,39 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests } = options;
+  const copyUnsupportedModels = new Map<string, number>();
+  const isCopyModelNotFound = (error: PiRpcError | PiRpcTimeoutError): boolean =>
+    error._tag === "PiRpcError" &&
+    error.operation === "set_model" &&
+    error.detail?.startsWith("Model not found") === true;
+  const recordCopyUnsupportedModel = (modelKey: string): Effect.Effect<void> =>
+    options.getCopyModelSupport === undefined
+      ? Effect.sync(() => {
+          copyUnsupportedModels.set(modelKey, 0);
+        })
+      : options.getCopyModelSupport(modelKey).pipe(
+          Effect.map(({ generation }) => {
+            copyUnsupportedModels.set(modelKey, generation);
+          }),
+        );
+  const isModelUnsupportedWithoutExtensions = (modelKey: string): Effect.Effect<boolean> => {
+    const failedAt = copyUnsupportedModels.get(modelKey);
+    if (options.getCopyModelSupport === undefined) {
+      return Effect.succeed(failedAt !== undefined);
+    }
+    return options.getCopyModelSupport(modelKey).pipe(
+      Effect.map((probe) => {
+        if (failedAt !== undefined) {
+          if (probe.status === "supported" && probe.generation > failedAt) {
+            copyUnsupportedModels.delete(modelKey);
+            return false;
+          }
+          return true;
+        }
+        return probe.status === "unsupported";
+      }),
+    );
+  };
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -727,8 +767,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Where Pi compacts for its current model; null while unreported or auto-compaction is off.
       // Only background compaction reads it, so usage and the context meter stay as before.
       let compactionPoint: { readonly model: string; readonly tokens: number } | null = null;
-      // Models a copy without extensions cannot load, such as ones an extension registers.
-      const copyUnsupportedModels = new Set<string>();
       const modelContextWindows = new Map<string, number>();
       let discoveredModels: ReadonlyArray<unknown> | null = null;
       let nextPromptId = 0;
@@ -3557,10 +3595,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           .request({ type: "set_model", provider, modelId })
           .pipe(
             Effect.tapError((error) =>
-              copyInput.liveLike !== true &&
-              error._tag === "PiRpcError" &&
-              error.operation === "set_model"
-                ? Effect.sync(() => copyUnsupportedModels.add(key))
+              copyInput.liveLike !== true && isCopyModelNotFound(error)
+                ? recordCopyUnsupportedModel(key)
                 : Effect.void,
             ),
           );
@@ -3655,7 +3691,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             return yield* protocolError("Pi has no model to compact with");
           }
           const modelKey = model.key;
-          if (copyUnsupportedModels.has(modelKey)) {
+          if (yield* isModelUnsupportedWithoutExtensions(modelKey)) {
             return yield* protocolError(`Pi cannot load ${modelKey} without extensions`);
           }
           let handed = false;
@@ -4339,14 +4375,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         discardPreparedCompaction,
         compactionThreshold: (nativeThreadId: string) =>
           backgroundCompactionEnabled.pipe(
-            Effect.map((enabled) =>
-              !enabled ||
-              threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
-              compactionPoint === null ||
-              copyUnsupportedModels.has(compactionPoint.model)
-                ? undefined
-                : compactionPoint.tokens,
-            ),
+            Effect.flatMap((enabled) => {
+              if (
+                !enabled ||
+                threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+                compactionPoint === null
+              ) {
+                return Effect.undefined;
+              }
+              const { model, tokens } = compactionPoint;
+              return isModelUnsupportedWithoutExtensions(model).pipe(
+                Effect.map((unsupported) => (unsupported ? undefined : tokens)),
+              );
+            }),
           ),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
@@ -5824,29 +5865,37 @@ export type PiAdapterDriverEnv =
   | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost;
 
-export const PiAdapterDriver: ProviderAdapterDriver<PiSettings, PiAdapterDriverEnv> = {
-  create: Effect.fn("PiAdapterDriver.create")(
-    function* (input: ProviderAdapterDriverCreateInput<PiSettings>) {
-      const hostEnvironment = yield* HostProcess.Environment;
-      const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-      return yield* makePiAdapter({
-        instanceId: input.instanceId,
-        settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
-        continuationRequests,
-      });
-    },
-    (effect, input) =>
-      effect.pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderAdapterDriverCreateError({
-              driver: PI_DRIVER_KIND,
-              instanceId: input.instanceId,
-              detail: "Failed to create Pi adapter.",
-              cause,
-            }),
-        ),
+export const createPiAdapter = Effect.fn("PiAdapterDriver.create")(
+  function* (
+    input: ProviderAdapterDriverCreateInput<PiSettings> &
+      Pick<PiAdapterOptions, "getCopyModelSupport">,
+  ) {
+    const hostEnvironment = yield* HostProcess.Environment;
+    const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    return yield* makePiAdapter({
+      instanceId: input.instanceId,
+      settings: { ...input.config, enabled: input.enabled },
+      environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+      continuationRequests,
+      ...(input.getCopyModelSupport === undefined
+        ? {}
+        : { getCopyModelSupport: input.getCopyModelSupport }),
+    });
+  },
+  (effect, input) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapterDriverCreateError({
+            driver: PI_DRIVER_KIND,
+            instanceId: input.instanceId,
+            detail: "Failed to create Pi adapter.",
+            cause,
+          }),
       ),
-  ),
+    ),
+);
+
+export const PiAdapterDriver: ProviderAdapterDriver<PiSettings, PiAdapterDriverEnv> = {
+  create: (input) => createPiAdapter(input),
 };
