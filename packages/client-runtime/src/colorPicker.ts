@@ -3,7 +3,7 @@ import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 
 import { groupIconColorLabels } from "./threadGroupEditor.ts";
 
-export { canBecomeHexColor, typedHexColor } from "./hexColor.ts";
+export { canBecomeHexColor, shortHexColor, typedHexColor } from "./hexColor.ts";
 
 const PER_ROW = 6;
 const SWATCHES = ProjectIconColor.literals.map((name) => ({
