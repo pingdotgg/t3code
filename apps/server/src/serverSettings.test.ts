@@ -2827,8 +2827,8 @@ it.effect(
       const report = yield* ServerSettingsModule.readServerSettingsFileReport;
       assert.isTrue(Option.isSome(report));
       if (Option.isSome(report)) {
-        assert.equal(report.value._tag, "SkippedProviderInstances");
-        if (report.value._tag === "SkippedProviderInstances") {
+        assert.equal(report.value._tag, "SkippedEntries");
+        if (report.value._tag === "SkippedEntries") {
           assert.deepEqual(report.value.skippedProviderInstanceIds, [longId, badPrefId, badGenId]);
         }
       }
@@ -2856,4 +2856,72 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("skips invalid dictionary words and leaves the file alone until a save", () =>
+  Effect.gen(function* () {
+    const { settingsPath } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const projectId = ProjectId.make("project-dictionary");
+    const shared = [
+      { term: "Postgres", aliases: ["post gres", "POSTGRES"] },
+      { term: "Post Gres", aliases: [] },
+      { term: "Grafana" },
+    ];
+    const own = {
+      speechProjectCustomWords: [{ term: " ", aliases: [] }],
+      providerInstances: { "bad.key": { driver: "codex" } },
+    };
+    // Loads rewrite a file with this retired key, unless a dictionary had to be cleaned.
+    const providers = { codex: { binaryPath: "/opt/codex" } };
+    const raw = JSON.stringify({
+      providers,
+      speechAcceleration: "cpu",
+      speechProjectCustomWords: shared,
+      // The server trims project IDs.
+      projectSettingsOverrides: { [` ${projectId} `]: own },
+    });
+    yield* fs.writeFileString(settingsPath, raw);
+
+    const loaded = yield* service.getSettings;
+    assert.equal(loaded.speechAcceleration, "cpu");
+    assert.deepEqual(loaded.speechProjectCustomWords, [
+      { term: "Postgres", aliases: ["post gres"] },
+      { term: "Grafana", aliases: [] },
+    ]);
+    assert.deepEqual(loaded.projectSettingsOverrides[projectId]?.speechProjectCustomWords, []);
+    const report = Option.getOrThrow(yield* ServerSettingsModule.readServerSettingsFileReport);
+    assert.deepInclude(report, { skippedWords: ['"POSTGRES"', '"Post Gres"', '" "'] });
+    assert.equal(yield* fs.readFileString(settingsPath), raw);
+
+    yield* service.updateSettings({ defaultAutoPull: true });
+    const migrated = JSON.parse(yield* fs.readFileString(settingsPath));
+    assert.notProperty(migrated, "providers");
+    assert.property(migrated.providerInstances, "codex");
+    assert.deepEqual(migrated.speechProjectCustomWords, shared);
+    assert.deepEqual(migrated.projectSettingsOverrides, { [projectId]: own });
+
+    yield* service.updateSettings({ speechProjectCustomWords: [] });
+    const edited = JSON.parse(yield* fs.readFileString(settingsPath));
+    assert.notProperty(edited, "speechProjectCustomWords");
+    assert.deepEqual(edited.projectSettingsOverrides, { [projectId]: own });
+
+    // Missing aliases are filled in without a report. The refused save only reloads the file.
+    const noAliases = JSON.stringify({ providers, speechProjectCustomWords: [{ term: "Redis" }] });
+    yield* fs.writeFileString(settingsPath, noAliases);
+    const reloaded = yield* service.updateSettings({}, () => false);
+    assert.deepEqual(reloaded.speechProjectCustomWords, [{ term: "Redis", aliases: [] }]);
+    assert.equal(yield* fs.readFileString(settingsPath), noAliases);
+
+    // An environment setting inside a project prevents the recovery.
+    yield* fs.writeFileString(settingsPath, raw.replace("providerInstances", "sourceControlHosts"));
+    assert.equal((yield* Effect.flip(service.updateSettings({}))).operation, "read-file");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(layerServerSettings(), ManagedPolicy.layerTest()).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );

@@ -26,6 +26,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { SpeechCustomWords } from "@t3tools/contracts/speech";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -62,6 +63,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { vocabularyKey } from "@t3tools/shared/speech";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -563,6 +565,11 @@ const PersistedServerSettings = Schema.Struct({
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
 const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId);
+const isSpeechCustomWords = Schema.is(SpeechCustomWords);
+const retiredKeys = ["bitbucket", "github"];
+const notForProjects = [...retiredKeys, "providers", ...Object.keys(ServerSettings.fields)].filter(
+  (key) => !(key in ProjectSettingsOverrides.fields),
+);
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
@@ -589,12 +596,13 @@ type ServerSettingsFileReport =
   | { readonly _tag: "Unreadable"; readonly settingsPath: string; readonly reason: string }
   | { readonly _tag: "Rejected"; readonly settingsPath: string; readonly reason: string }
   | {
-      readonly _tag: "SkippedProviderInstances";
+      readonly _tag: "SkippedEntries";
       readonly settingsPath: string;
       readonly skippedProviderInstanceIds: ReadonlyArray<string>;
+      readonly skippedWords: ReadonlyArray<string>;
     };
 
-/** Report read errors, rejected settings and skipped provider instances. A missing file is normal. */
+/** Report read errors, rejected settings and skipped entries. A missing file is normal. */
 export const readServerSettingsFileReport = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -605,7 +613,7 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
     if (reason === "NotFound") return Option.none<ServerSettingsFileReport>();
     return Option.some<ServerSettingsFileReport>({ _tag: "Unreadable", settingsPath, reason });
   }
-  const { failure, skippedProviderInstances } = decodeSettingsFile(raw.success, managed);
+  const { failure, skippedProviderInstances, ...file } = decodeSettingsFile(raw.success, managed);
   if (failure !== undefined) {
     const squashed = Cause.squash(failure);
     return Option.some<ServerSettingsFileReport>({
@@ -614,11 +622,12 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
       reason: squashed instanceof Error ? squashed.message : String(squashed),
     });
   }
-  if (skippedProviderInstances.ids.length > 0) {
+  if (skippedProviderInstances.ids.length > 0 || file.skippedWords.length > 0) {
     return Option.some<ServerSettingsFileReport>({
-      _tag: "SkippedProviderInstances",
+      _tag: "SkippedEntries",
       settingsPath,
       skippedProviderInstanceIds: skippedProviderInstances.ids,
+      skippedWords: file.skippedWords,
     });
   }
   return Option.none<ServerSettingsFileReport>();
@@ -718,6 +727,8 @@ interface SkippedProviderInstances {
   readonly ids: ReadonlyArray<string>;
   readonly topLevel: ReadonlyArray<readonly [ProviderInstanceMapKey, SkippedRawEntries]>;
   readonly projectProviderInstances: ReadonlyArray<readonly [string, SkippedRawEntries]>;
+  /** Dictionaries the same read had to clean, by trimmed ID. They stay as written until edited. */
+  readonly dictionaries?: ReadonlyMap<string | undefined, ReturnType<typeof splitWords>>;
 }
 
 const EMPTY_SKIPPED_PROVIDER_INSTANCES: SkippedProviderInstances = {
@@ -771,8 +782,9 @@ function skipInvalidProviderInstances(file: unknown): {
       Object.entries(file.projectSettingsOverrides).map(([projectId, overrides]) => {
         if (!isPlainRecord(overrides)) return [projectId, overrides];
         const filtered = filterValidProviderInstanceKeys(overrides.providerInstances, skippedIds);
+        // Listed even when empty: the decoder trims IDs and keeps the last of two equal ones.
+        projectProviderInstances.push([projectId.trim(), filtered.skipped]);
         if (filtered.skipped.length === 0) return [projectId, overrides];
-        projectProviderInstances.push([projectId, filtered.skipped]);
         return [projectId, { ...overrides, providerInstances: filtered.value }];
       }),
     );
@@ -800,7 +812,13 @@ function mergeSkippedEntries(
 function restoreSkippedProviderInstances(
   encoded: unknown,
   skipped: SkippedProviderInstances,
+  settings: ServerSettings,
 ): unknown {
+  for (const { id, owner } of dictionaryOwners(encoded)) {
+    const read = skipped.dictionaries?.get(id);
+    const saved = (id === undefined ? settings : owner).speechProjectCustomWords;
+    if (read && Equal.equals(read.kept, saved)) owner.speechProjectCustomWords = read.raw;
+  }
   if (skipped.ids.length === 0 || !isPlainRecord(encoded)) return encoded;
   const next: Record<string, unknown> = { ...encoded };
   for (const [key, entries] of skipped.topLevel) {
@@ -812,7 +830,8 @@ function restoreSkippedProviderInstances(
         isPlainRecord(next.projectSettingsOverrides) ? next.projectSettingsOverrides : {},
       ),
     );
-    for (const [projectId, entries] of skipped.projectProviderInstances) {
+    for (const [projectId, entries] of new Map(skipped.projectProviderInstances)) {
+      if (entries.length === 0) continue;
       const existing = mergedProjects.get(projectId);
       const overrides = isPlainRecord(existing) ? existing : {};
       mergedProjects.set(projectId, {
@@ -823,6 +842,40 @@ function restoreSkippedProviderInstances(
     next.projectSettingsOverrides = Object.fromEntries(mergedProjects);
   }
   return next;
+}
+
+/** Keeps what the schema accepts and adds the rest to `skipped`. The first spelling wins. */
+function splitWords(raw: ReadonlyArray<unknown>, skipped: string[]) {
+  const kept: Array<SpeechCustomWords[number]> = [];
+  const seen = new Set<string>();
+  const take = (value: unknown, candidate: unknown): value is string => {
+    const key = typeof value === "string" ? vocabularyKey(value) : "";
+    const taken = !seen.has(key) && isSpeechCustomWords(candidate);
+    if (taken) seen.add(key);
+    else skipped.push(typeof value === "string" ? JSON.stringify(value) : "(entry without a word)");
+    return taken;
+  };
+  for (const entry of raw) {
+    const { term, aliases: given = [] }: Record<string, unknown> = Object(entry);
+    const aliases: string[] = [];
+    if (!take(term, [{ term, aliases }])) continue;
+    const isList = Array.isArray(given);
+    for (const alias of isList ? given : [given]) {
+      if (take(alias, isList && [{ term, aliases: [...aliases, alias] }])) aliases.push(alias);
+    }
+    kept.push({ term, aliases });
+  }
+  const limit = kept.findIndex((_, index) => !isSpeechCustomWords(kept.slice(0, index + 1)));
+  if (limit !== -1) kept.splice(limit).forEach(({ term }) => take(term, false));
+  return { raw, kept };
+}
+
+/** The records in a settings file that can hold a dictionary: the file and, by ID, each project. */
+function dictionaryOwners(file: unknown) {
+  const projects = isPlainRecord(file) ? Object(file.projectSettingsOverrides) : {};
+  return [[undefined, file] as const, ...Object.entries<unknown>(projects)].flatMap(([id, owner]) =>
+    isPlainRecord(owner) ? [{ id: id?.trim(), owner }] : [],
+  );
 }
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
@@ -871,6 +924,23 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
+  const file = Exit.isSuccess(parsed) && parsed.value;
+  // These keys need handling that recovery does not do.
+  const canRecover = dictionaryOwners(file).every(({ id, owner }) =>
+    (id === undefined ? retiredKeys : notForProjects).every((key) => !(key in owner)),
+  );
+  let recovered = false;
+  const skippedWords: string[] = [];
+  const dictionaries = new Map<string | undefined, ReturnType<typeof splitWords>>();
+  for (const { id, owner } of canRecover ? dictionaryOwners(file) : []) {
+    const words = owner.speechProjectCustomWords;
+    dictionaries.delete(id);
+    if (!Array.isArray(words) || isSpeechCustomWords(words)) continue;
+    recovered = true;
+    const split = splitWords(words, skippedWords);
+    dictionaries.set(id, split);
+    owner.speechProjectCustomWords = split.kept;
+  }
   const sanitized = Exit.isFailure(parsed)
     ? parsed
     : Exit.succeed(skipInvalidProviderInstances(parsed.value));
@@ -891,9 +961,12 @@ function decodeSettingsFile(
     settings,
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
     failure,
+    /** A dictionary was cleaned, so the settings differ from the file. */
+    recovered,
+    skippedWords,
     skippedProviderInstances:
       failure === undefined && Exit.isSuccess(sanitized)
-        ? sanitized.value.skipped
+        ? { ...sanitized.value.skipped, dictionaries }
         : EMPTY_SKIPPED_PROVIDER_INSTANCES,
   };
 }
@@ -1077,7 +1150,8 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
   ) {
     const currentRecord = current as Record<string, unknown>;
     const defaultsRecord = defaults as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
+    // No prototype, so an entry named `__proto__` is stored like any other.
+    const next: Record<string, unknown> = Object.create(null);
 
     for (const key of Object.keys(currentRecord)) {
       if (ATOMIC_SETTINGS_KEYS.has(key)) {
@@ -1247,12 +1321,13 @@ const make = Effect.gen(function* () {
               ATOMIC_SETTINGS_KEYS.has(key),
             );
       const sparseSettingsJson =
-        skippedProviderInstances.ids.length === 0
+        skippedProviderInstances.ids.length === 0 && !skippedProviderInstances.dictionaries?.size
           ? yield* encodeServerSettingsJson(sparseSettings)
           : yield* encodeUnknownJson(
               restoreSkippedProviderInstances(
                 yield* encodeSparseServerSettings(sparseSettings),
                 skippedProviderInstances,
+                settings,
               ),
             );
 
@@ -1275,10 +1350,10 @@ const make = Effect.gen(function* () {
   );
 
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
-    function* (settings: ServerSettings) {
+    function* (settings: ServerSettings, mayStore: boolean) {
       const pending: SettingsSecret[] = [];
       mapSettingsSecrets(settings, (secret) => {
-        if (secret.kind === "field" && !secret.redacted && secret.value.length > 0) {
+        if (mayStore && secret.kind === "field" && !secret.redacted && secret.value.length > 0) {
           pending.push(secret);
         }
         return secret;
@@ -1327,9 +1402,11 @@ const make = Effect.gen(function* () {
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
     let skippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES;
+    let recovered = false;
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
+      recovered = file.recovered;
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
@@ -1350,6 +1427,13 @@ const make = Effect.gen(function* () {
           instanceIds: skippedProviderInstances.ids
             .slice(0, 20)
             .map((id) => (id.length > 128 ? `${id.slice(0, 125)}...` : id)),
+        });
+      }
+      if (file.failure === undefined && file.skippedWords.length > 0) {
+        yield* Effect.logWarning("skipped invalid dictionary words in settings.json", {
+          path: settingsPath,
+          skippedCount: file.skippedWords.length,
+          words: file.skippedWords.slice(0, 20).map((word) => word.slice(0, 128)),
         });
       }
     }
@@ -1447,8 +1531,10 @@ const make = Effect.gen(function* () {
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
     const migrated = settingsFileTrusted
-      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
+      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings, !recovered)
       : folded;
+    // Loads can run outside the write lock, so only a save writes a recovered file.
+    if (recovered) return { settings: migrated, parseFailure, skippedProviderInstances };
     if (
       migrated !== loaded ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
