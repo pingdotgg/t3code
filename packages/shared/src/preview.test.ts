@@ -126,10 +126,20 @@ describe("resolveAddressBarInput", () => {
     );
   });
 
-  it("searches for method calls while preserving explicit URLs and parentheses in paths", () => {
+  it("searches for method calls while preserving explicit, credentialed, and structured URLs", () => {
     expect(resolveAddressBarInput("Promise.all()")).toBe("https://duckduckgo.com/?q=Promise.all()");
     expect(resolveAddressBarInput("https://Promise.all()")).toBe("https://promise.all()/");
     expect(resolveAddressBarInput("//Promise.all()")).toBe("https://promise.all()/");
+    expect(resolveAddressBarInput("1:secret@foo(bar).localhost:3000/path")).toBe(
+      "http://1:secret@foo(bar).localhost:3000/path",
+    );
+    expect(resolveAddressBarInput("1:secret@foo(bar).example.com")).toBe(
+      "https://1:secret@foo(bar).example.com/",
+    );
+    expect(resolveAddressBarInput("Promise.all()/docs")).toBe("https://promise.all()/docs");
+    expect(resolveAddressBarInput("Promise.all()?q=1")).toBe("https://promise.all()/?q=1");
+    expect(resolveAddressBarInput("Promise.all()#top")).toBe("https://promise.all()/#top");
+    expect(resolveAddressBarInput("Promise.all()\\docs")).toBe("https://promise.all()/docs");
     expect(resolveAddressBarInput("example.com\\@docs(v2).pdf")).toBe(
       "https://example.com/@docs(v2).pdf",
     );

@@ -203,8 +203,7 @@ export function resolveAddressBarInput(
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
-    const bareAuthority = authority.split("\\", 1)[0] ?? "";
-    if (!protocolRelative && /[()]/.test(bareAuthority.slice(bareAuthority.lastIndexOf("@") + 1))) {
+    if (!protocolRelative && !/[@/?#\\]/.test(address) && /[()]/.test(address)) {
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
