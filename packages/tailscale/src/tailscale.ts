@@ -545,7 +545,13 @@ export const disableTailscaleServeTcp = (servePort: number) =>
 
 const TailscaleServeConfigJson = Schema.Struct({
   TCP: Schema.optional(
-    Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        HTTPS: Schema.optional(Schema.Boolean),
+        TCPForward: Schema.optional(Schema.String),
+      }),
+    ),
   ),
   Web: Schema.optional(
     Schema.Record(
@@ -805,6 +811,22 @@ export const readTailscaleServePortIsShareable = Effect.fn(
     !Object.entries(status.value?.AllowFunnel ?? {}).some(
       ([hostPort, allowed]) => allowed && onPort(hostPort),
     )
+  );
+});
+
+/** Whether Serve expects HTTPS on `port` of this machine's tailnet addresses, so plain HTTP gets a 400. */
+export const readTailscaleServeHttpsOwnsPort = Effect.fn(
+  "tailscale.readTailscaleServeHttpsOwnsPort",
+)(function* (port: number) {
+  const status = decodeTailscaleServeStatusJson(
+    yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
+  );
+  if (Option.isNone(status)) {
+    return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+  }
+  // A Tailscale Service has its own addresses, so its ports do not count.
+  return [status.value, ...Object.values(status.value?.Foreground ?? {})].some(
+    (config) => config?.TCP?.[String(port)]?.HTTPS === true,
   );
 });
 

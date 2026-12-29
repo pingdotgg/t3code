@@ -466,6 +466,7 @@ describe("t3 pair", () => {
           );
 
           assert.notInclude(output, `Pairing URL: ${tailnetUrl}/`);
+          assert.include(output, `Pairing URL: https://host-a.tail.ts.net:${port}/pair#token=`);
         }),
       ).pipe(Effect.provide(layerCliRuntime)),
   );
