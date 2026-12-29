@@ -728,28 +728,60 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  const submitResult = (thread: ReturnType<typeof Thread.ref>) => ({
+    _tag: "CommandBuilder" as const,
+    label: "run.output.submit",
+    threadId: thread,
+    build: (ctx: Parameters<ReturnType<typeof Thread.send>["build"]>[0], threadId: typeof thread) =>
+      Effect.map(Effect.orDie(ctx.orchestrator.getThreadProjection(threadId)), (p) => ({
+        type: "run.output.submit" as const,
+        commandId: ctx.nextCommandId("submit"),
+        threadId,
+        runId: p.runs.at(-1)?.id ?? RunId.make("run:none"),
+        value: { color: "Teal" },
+      })),
+  });
+
+  it.effect("[#68572] a result given after two answered questions reaches the first turn", () => {
+    const thread = Thread.ref("nested-answers");
+    const outputSchema = { type: "object" };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      askQuestion(thread, "size"),
+      Story.advance("1 second"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.turnStarts(thread, /Large/),
+      Story.when(submitResult(thread)),
+      Story.projection(thread, (p) => {
+        // A wait on a cut run stops at its continuation: the first asked, the second answered.
+        const continuations = p.runs.filter((run) => run.restartContinuationOfRunId !== undefined);
+        assert.deepEqual(
+          continuations.map((run) => run.output?.value),
+          [{ color: "Teal" }, { color: "Teal" }],
+        );
+        assert.deepEqual(p.runs.at(-1)?.outputSchema, outputSchema);
+      }),
+    );
+  });
+
   it.effect.each([
     { restarted: false, from: "the answer's turn" },
     { restarted: true, from: "the answer's turn continued after a second restart" },
   ])("[#68572] a result given by $from is not asked for again", ({ restarted }) => {
     const thread = Thread.ref(`result-given-${restarted}`);
     const outputSchema = { type: "object" };
-    const submitResult = {
-      _tag: "CommandBuilder" as const,
-      label: "run.output.submit",
-      threadId: thread,
-      build: (
-        ctx: Parameters<ReturnType<typeof Thread.send>["build"]>[0],
-        threadId: typeof thread,
-      ) =>
-        Effect.map(Effect.orDie(ctx.orchestrator.getThreadProjection(threadId)), (p) => ({
-          type: "run.output.submit" as const,
-          commandId: ctx.nextCommandId("submit"),
-          threadId,
-          runId: p.runs.at(-1)?.id ?? RunId.make("run:none"),
-          value: { color: "Teal" },
-        })),
-    };
     return autoContinueStory(
       Story.runningTurn(thread, "get ready"),
       Story.emit(Provider.turnCompleted(thread)),
@@ -765,7 +797,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       ...(restarted
         ? [Story.advance("1 second"), Story.reconcile("startup"), Story.turnStarts(thread, /./)]
         : []),
-      Story.when(submitResult),
+      Story.when(submitResult(thread)),
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.send(thread, "unrelated")),
       Story.turnStarts(thread, /unrelated/),

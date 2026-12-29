@@ -15583,47 +15583,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // An answer's turn gives the result of the cut run that asked. A wait on that run stops at
     // the restart continuation that completed without it, so the continuation takes the result too.
-    // A run that carries on the answer's turn after a restart, Stop or usage limit answers for it.
-    let answerRun = run;
+    // The asking run can itself be the turn of an earlier answer, so each asking run is followed.
+    const takers = [run];
     const walked = new Set([run.id]);
-    while (!answerRun.userMessageId.startsWith(ASYNC_ANSWER_PREFIX)) {
-      const sourceId =
-        answerRun.restartContinuationOfRunId ??
-        answerRun.manualContinuationOfRunId ??
-        answerRun.usageLimitContinuationOfRunId;
-      if (sourceId === undefined || walked.has(sourceId)) break;
-      walked.add(sourceId);
-      const source = yield* projectionStore
-        .getRun(command.threadId, sourceId)
-        .pipe(mapDispatchError(command));
-      if (source === undefined) break;
-      answerRun = source;
+    let current: OrchestrationV2Run | undefined = run;
+    while (current !== undefined) {
+      // A run that carries on the answer's turn after a restart, Stop or usage limit answers for it.
+      let answerRun: OrchestrationV2Run = current;
+      while (!answerRun.userMessageId.startsWith(ASYNC_ANSWER_PREFIX)) {
+        const sourceId: RunId | undefined =
+          answerRun.restartContinuationOfRunId ??
+          answerRun.manualContinuationOfRunId ??
+          answerRun.usageLimitContinuationOfRunId;
+        if (sourceId === undefined || walked.has(sourceId)) break;
+        walked.add(sourceId);
+        const source: OrchestrationV2Run | undefined = yield* projectionStore
+          .getRun(command.threadId, sourceId)
+          .pipe(mapDispatchError(command));
+        if (source === undefined) break;
+        answerRun = source;
+      }
+      const askingRunId: RunId | undefined = yield* runAskingAnswered(
+        command.threadId,
+        answerRun.userMessageId,
+      ).pipe(mapDispatchError(command));
+      if (askingRunId === undefined || walked.has(askingRunId)) break;
+      walked.add(askingRunId);
+      const asking: ReadonlyArray<OrchestrationV2Run> = (yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runIds: [askingRunId],
+          includeRestartContinuations: true,
+        })
+        .pipe(mapDispatchError(command))).runs;
+      const cut = asking.find((candidate) => candidate.id === askingRunId);
+      if (cut === undefined || !wasCutOwingOutput(cut)) break;
+      const continuation = latestRestartContinuation(asking, cut);
+      if (
+        continuation.id !== cut.id &&
+        !takers.some((taker) => taker.id === continuation.id) &&
+        continuation.status === "completed" &&
+        continuation.outputSchema !== undefined &&
+        continuation.output === undefined
+      ) {
+        takers.push(continuation);
+      }
+      current = cut;
     }
-    const askingRunId = yield* runAskingAnswered(command.threadId, answerRun.userMessageId).pipe(
-      mapDispatchError(command),
-    );
-    const asking =
-      askingRunId === undefined
-        ? []
-        : (yield* projectionStore
-            .getThreadRecords(command.threadId, ["runs"], {
-              runIds: [askingRunId],
-              includeRestartContinuations: true,
-            })
-            .pipe(mapDispatchError(command))).runs;
-    const cut = asking.find((candidate) => candidate.id === askingRunId);
-    const continuation = cut === undefined ? undefined : latestRestartContinuation(asking, cut);
-    const takers =
-      cut !== undefined &&
-      continuation !== undefined &&
-      continuation.id !== cut.id &&
-      continuation.id !== run.id &&
-      wasCutOwingOutput(cut) &&
-      continuation.status === "completed" &&
-      continuation.outputSchema !== undefined &&
-      continuation.output === undefined
-        ? [run, continuation]
-        : [run];
     const now = yield* DateTime.now;
     for (const taker of takers) {
       yield* emit(
