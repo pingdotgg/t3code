@@ -211,9 +211,9 @@ async function odfHtml(
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
-  list: [string, number] = ["", 0],
+  list: [style: string, level: number, markerless?: boolean] = ["", 0],
   orderedLevel?: XmlNode,
-  listEnds = new Map<string, number>(),
+  listEnds = new Map<string, number | undefined>(),
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
@@ -357,12 +357,22 @@ async function odfHtml(
       ? Number(node.attrs["table:number-rows-repeated"]) > 1
       : inRepeatedRow;
   // Sub-lists nest directly in list items; a list in a table cell, frame or note restarts at level 1.
-  const nextList: [string, number] =
+  const nextList: typeof list =
     node.name === "text:list"
       ? [node.attrs["text:style-name"] || list[0], list[1] + 1]
       : node.name === "text:list-item" || node.name === "text:list-header"
-        ? list
+        ? [list[0], list[1], odfMarkerlessItem(node)]
         : ["", 0];
+  // Lower levels count on through a split list, until an item above them or another list starts them again.
+  const topList = node.name === "text:list" && !list[1];
+  const continuedList = topList ? node.attrs["text:continue-list"] : undefined;
+  if (
+    topList
+      ? continuedList || node.attrs["text:continue-numbering"] !== "true"
+      : node.name === "text:list-item" && !nextList[2]
+  )
+    for (let level = nextList[1] + 1; level <= 10; level++)
+      listEnds.set(`${nextList[0]}\n${level}`, listEnds.get(`${continuedList}#${level}`));
   const numberStyle =
     node.name === "text:list"
       ? listStyles
@@ -483,7 +493,7 @@ async function odfHtml(
   const continueNumbering = node.attrs["text:continue-numbering"];
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (continueNumbering === "true"
+    (continueNumbering === "true" || (list[2] && list[0] === nextList[0])
       ? styleKey
       : odpList && continueNumbering === undefined
         ? odpKey
@@ -509,6 +519,9 @@ async function odfHtml(
     }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
+  if (topList && node.attrs["xml:id"])
+    for (let level = 2; level <= 10; level++)
+      listEnds.set(`${node.attrs["xml:id"]}#${level}`, listEnds.get(`${nextList[0]}\n${level}`));
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
