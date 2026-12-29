@@ -278,7 +278,7 @@ describe("bindImagePreviewItem", () => {
     expect(updates).toEqual(["", "file:///caches/t3code/env-1/image-preview-preserved"]);
 
     // An explicit refusal blocks offline fallback.
-    refusals.refuse(environmentId, "att-1");
+    refusals.begin(environmentId, "att-1")("refused");
     h.registry.set(h.phaseAtom, "connected");
     h.registry.set(
       h.atom,

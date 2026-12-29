@@ -28,7 +28,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
-import { observeStoredAttachmentImageAuthorization } from "../lib/storedAttachmentImageRefusals";
+import { storedAttachmentImageRefusals } from "../lib/storedAttachmentImageRefusals";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentProjectCloneListAtom } from "./projectClones";
@@ -40,7 +40,7 @@ import { useAtomQueryRunner } from "./use-atom-query-runner";
 export type { AssetUrlFailureReason, AssetUrlState } from "./asset-url-state";
 
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime, undefined, {
-  observeAuthorization: observeStoredAttachmentImageAuthorization,
+  observeAuthorization: storedAttachmentImageRefusals.observe,
 });
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({

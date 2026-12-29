@@ -14,6 +14,7 @@ import {
 } from "@t3tools/shared/projectFavicon";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -26,6 +27,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
+import { assetImageCacheKey } from "./assetImageCacheKey.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
@@ -169,13 +171,7 @@ export function storedImageUse(
   connectionPhase: EnvironmentConnectionPhase | undefined,
   refused = false,
 ): "look-up" | "keep" | "none" {
-  if (state._tag === "Success" || refused) return "none";
-  if (
-    state._tag === "Failure" &&
-    (state.reason === "missing-file-access" || state.reason === "refused")
-  ) {
-    return "none";
-  }
+  if (state._tag === "Success" || refused || isAssetUrlRefused(state)) return "none";
   switch (connectionPhase) {
     case "connected":
       return state._tag === "Failure" ? "none" : "keep";
@@ -206,41 +202,58 @@ export type AssetAuthorizationObserver = (input: {
  * authorizes it again. Display-state retention stays separate from this registry: only fresh
  * request outcomes ordered by monotonic generation can record or clear a refusal.
  */
-export function createStoredImageRefusals() {
-  const refusedByKey = new Map<
+export function createStoredImageRefusals(options?: {
+  readonly onRefuse?: (environmentId: EnvironmentId, key: string) => void;
+}) {
+  const entries = new Map<
     string,
-    { readonly environmentId: EnvironmentId; readonly generation: number }
+    {
+      readonly environmentId: EnvironmentId;
+      readonly generation: number;
+      readonly refused: boolean;
+    }
   >();
-  const inFlightByKey = new Map<string, { count: number; latestAuthorized: number }>();
+  const clearedGenerationByEnvironment = new Map<EnvironmentId, number>();
+  const listenersByKey = new Map<string, Set<() => void>>();
   let generation = 0;
 
-  const refuseAt = (
-    environmentId: EnvironmentId,
-    key: string,
-    requestGeneration: number,
-    onRefuse?: () => void,
-  ): void => {
-    const latestAuthorized = inFlightByKey.get(key)?.latestAuthorized ?? 0;
-    const existing = refusedByKey.get(key);
-    if (
-      requestGeneration <= latestAuthorized ||
-      (existing !== undefined && requestGeneration < existing.generation)
-    ) {
-      return;
+  const notify = (key: string): void => {
+    const listeners = listenersByKey.get(key);
+    if (listeners === undefined) return;
+    for (const listener of listeners) {
+      listener();
     }
-    refusedByKey.set(key, { environmentId, generation: requestGeneration });
-    if (existing === undefined) onRefuse?.();
   };
 
-  const authorizeAt = (key: string, requestGeneration: number): void => {
-    const inFlight = inFlightByKey.get(key);
-    if (inFlight !== undefined && requestGeneration > inFlight.latestAuthorized) {
-      inFlight.latestAuthorized = requestGeneration;
-    }
-    const existing = refusedByKey.get(key);
-    if (existing !== undefined && requestGeneration > existing.generation) {
-      refusedByKey.delete(key);
-    }
+  const begin = (
+    environmentId: EnvironmentId,
+    key: string,
+  ): ((outcome: AssetAuthorizationOutcome | "ignore") => void) => {
+    const requestGeneration = ++generation;
+    let settled = false;
+    return (outcome) => {
+      if (settled) return;
+      settled = true;
+      if (outcome === "ignore") return;
+      if (requestGeneration <= (clearedGenerationByEnvironment.get(environmentId) ?? 0)) return;
+      const existing = entries.get(key);
+      if (existing !== undefined && requestGeneration <= existing.generation) return;
+      const refused = outcome === "refused";
+      const wasRefused = existing?.refused === true;
+      entries.set(key, { environmentId, generation: requestGeneration, refused });
+      if (refused && !wasRefused) {
+        options?.onRefuse?.(environmentId, key);
+      }
+      if (refused !== wasRefused) {
+        notify(key);
+      }
+    };
+  };
+
+  const observe: AssetAuthorizationObserver = ({ environmentId, resource }) => {
+    if (resource._tag !== "attachment") return undefined;
+    const key = assetImageCacheKey(environmentId, resource);
+    return key === undefined ? undefined : begin(environmentId, key);
   };
 
   return {
@@ -248,41 +261,35 @@ export function createStoredImageRefusals() {
      * Begins tracking a fresh server authorization request. Call the returned finisher once the
      * request settles (`"authorized"`, `"refused"`, or `"ignore"` on operational/transport/abort).
      */
-    begin: (
-      environmentId: EnvironmentId,
-      key: string,
-      onRefuse?: () => void,
-    ): ((outcome: AssetAuthorizationOutcome | "ignore") => void) => {
-      const requestGeneration = ++generation;
-      const inFlight = inFlightByKey.get(key) ?? { count: 0, latestAuthorized: 0 };
-      inFlight.count += 1;
-      inFlightByKey.set(key, inFlight);
-      let settled = false;
-      return (outcome) => {
-        if (settled) return;
-        settled = true;
-        if (outcome === "authorized") {
-          authorizeAt(key, requestGeneration);
-        } else if (outcome === "refused") {
-          refuseAt(environmentId, key, requestGeneration, onRefuse);
-        }
-        const current = inFlightByKey.get(key);
-        if (current !== undefined) {
-          current.count -= 1;
-          if (current.count <= 0) inFlightByKey.delete(key);
-        }
+    begin,
+    /** {@link AssetAuthorizationObserver} that tracks attachment image cache keys on this registry. */
+    observe,
+    isRefused: (key: string): boolean => entries.get(key)?.refused === true,
+    subscribe: (key: string, listener: () => void): (() => void) => {
+      let listeners = listenersByKey.get(key);
+      if (listeners === undefined) {
+        listeners = new Set();
+        listenersByKey.set(key, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const current = listenersByKey.get(key);
+        if (current === undefined) return;
+        current.delete(listener);
+        if (current.size === 0) listenersByKey.delete(key);
       };
     },
-    refuse: (environmentId: EnvironmentId, key: string, onRefuse?: () => void): void => {
-      refuseAt(environmentId, key, ++generation, onRefuse);
-    },
-    authorize: (key: string): void => {
-      authorizeAt(key, ++generation);
-    },
-    isRefused: (key: string): boolean => refusedByKey.has(key),
     clearEnvironment: (environmentId: EnvironmentId): void => {
-      for (const [key, entry] of refusedByKey) {
-        if (entry.environmentId === environmentId) refusedByKey.delete(key);
+      clearedGenerationByEnvironment.set(environmentId, ++generation);
+      const clearedRefusedKeys: Array<string> = [];
+      for (const [key, entry] of entries) {
+        if (entry.environmentId === environmentId) {
+          entries.delete(key);
+          if (entry.refused) clearedRefusedKeys.push(key);
+        }
+      }
+      for (const key of clearedRefusedKeys) {
+        notify(key);
       }
     },
   };
@@ -452,46 +459,48 @@ export function createAssetEnvironmentAtoms<R, E>(
       environmentId: supervisor.target.environmentId,
       resource: input.resource,
     });
-    return yield* Effect.ensuring(
-      Effect.gen(function* () {
-        const result = yield* minter.mint(input).pipe(Effect.result);
-        if (Result.isSuccess(result)) {
-          finishAuthorization?.("authorized");
-          return result.success;
-        }
-        const error = result.failure;
-        const resource = input.resource;
-        const local = localMediaEnvironment
-          ? (yield* AtomRegistry.AtomRegistry).get(localMediaEnvironment)
-          : null;
-        if (
-          !local ||
-          local.environmentId === supervisor.target.environmentId ||
-          !(
-            error._tag === "AssetWorkspaceAssetNotFoundError" ||
-            error._tag === "AssetWorkspaceAssetInspectionError" ||
-            error._tag === "AssetWorkspaceContextNotFoundError"
-          ) ||
-          resource._tag !== "media-file" ||
-          resource.hostOnly ||
-          !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
-          mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
-        ) {
-          if (isAssetUrlRefusalError(error)) {
-            finishAuthorization?.("refused");
-          }
-          return yield* error;
-        }
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        // Map the full cause so retry defects and interruption survive.
-        const asset = yield* registry
-          .run(local.environmentId, minter.mint(input))
-          .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-        finishAuthorization?.("authorized");
-        return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
-      }),
-      Effect.sync(() => finishAuthorization?.("ignore")),
-    );
+    const mint = finishAuthorization
+      ? minter.mint(input).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (Exit.isSuccess(exit)) {
+                finishAuthorization("authorized");
+              } else {
+                const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+                finishAuthorization(isAssetUrlRefusalError(error) ? "refused" : "ignore");
+              }
+            }),
+          ),
+        )
+      : minter.mint(input);
+    const result = yield* mint.pipe(Effect.result);
+    if (Result.isSuccess(result)) return result.success;
+    const error = result.failure;
+    const resource = input.resource;
+    const local = localMediaEnvironment
+      ? (yield* AtomRegistry.AtomRegistry).get(localMediaEnvironment)
+      : null;
+    if (
+      !local ||
+      local.environmentId === supervisor.target.environmentId ||
+      !(
+        error._tag === "AssetWorkspaceAssetNotFoundError" ||
+        error._tag === "AssetWorkspaceAssetInspectionError" ||
+        error._tag === "AssetWorkspaceContextNotFoundError"
+      ) ||
+      resource._tag !== "media-file" ||
+      resource.hostOnly ||
+      !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
+      mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
+    ) {
+      return yield* error;
+    }
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    // Map the full cause so retry defects and interruption survive.
+    const asset = yield* registry
+      .run(local.environmentId, minter.mint(input))
+      .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
+    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

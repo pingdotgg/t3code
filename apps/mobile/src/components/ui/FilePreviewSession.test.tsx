@@ -1,14 +1,42 @@
+import { it as effectIt } from "@effect/vitest";
 import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
+  AVAILABLE_CONNECTION_STATE,
+  EnvironmentRegistry,
+  EnvironmentSupervisor,
+  type PreparedConnection,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
+import {
+  AssetUrlMinter,
+  assetUrlStateFromResult,
+  createAssetEnvironmentAtoms,
+  createStoredImageRefusals,
+} from "@t3tools/client-runtime/state/assets";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
   AssetAttachmentNotFoundError,
+  type AssetCreateUrlResult,
+  type AssetResource,
   AssetSigningKeyLoadError,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts/assets";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
 import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { useMediaActions } from "../../state/mediaActions";
@@ -23,15 +51,6 @@ const harness = vi.hoisted(() => ({
       ) => Promise<string | null>
     >(),
   readStoredAttachmentImageUri: vi.fn<() => Promise<string | null>>(async () => null),
-  authorizationEvents: [] as Array<{ readonly attachmentId: string; readonly outcome: string }>,
-  beginStoredAttachmentImageAuthorization: vi.fn(
-    (_environmentId: string, resource: { readonly attachmentId?: string }) => (outcome: string) => {
-      harness.authorizationEvents.push({
-        attachmentId: resource.attachmentId ?? "",
-        outcome,
-      });
-    },
-  ),
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
@@ -48,7 +67,6 @@ vi.mock("../../state/assets", () => ({
 }));
 vi.mock("../../lib/attachmentImage", () => ({
   readStoredAttachmentImageUri: harness.readStoredAttachmentImageUri,
-  beginStoredAttachmentImageAuthorization: harness.beginStoredAttachmentImageAuthorization,
 }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("../../lib/attachmentDownload", () => ({
@@ -173,7 +191,6 @@ async function openGallery(
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.previews.length = 0;
-  harness.authorizationEvents.length = 0;
   harness.mounts = 0;
   harness.alert.mockClear();
   const container = document.createElement("div");
@@ -348,57 +365,137 @@ it("does not fall back to stored cache for an aborted sibling attachment", async
     environmentId,
     selected.resource,
   );
-  expect(harness.authorizationEvents).toEqual([
-    { attachmentId: "att-selected", outcome: "ignore" },
-    { attachmentId: "att-sibling", outcome: "ignore" },
-  ]);
 });
 
-it("records an explicit preview refusal before consulting stored cache, and ignores operational errors", async () => {
-  const resource = { _tag: "attachment", attachmentId: "att-refused" } as const;
-  const selected: FilePreviewItem = {
-    kind: "image",
-    name: "refused.jpg",
-    environmentId,
-    resource,
-  };
-  const callOrder: string[] = [];
-  harness.beginStoredAttachmentImageAuthorization.mockImplementationOnce(
-    (_envId: string, itemResource: { readonly attachmentId?: string }) => (outcome: string) => {
-      callOrder.push(`auth:${itemResource.attachmentId}:${outcome}`);
-      harness.authorizationEvents.push({
-        attachmentId: itemResource.attachmentId ?? "",
-        outcome,
+effectIt.effect(
+  "records an explicit preview refusal via observeAuthorization before consulting stored cache, and ignores operational errors",
+  () =>
+    Effect.gen(function* () {
+      const resource: AssetResource = { _tag: "attachment", attachmentId: "att-refused" };
+      const cacheKey = assetImageCacheKey(environmentId, resource)!;
+      const selected: FilePreviewItem = {
+        kind: "image",
+        name: "refused.jpg",
+        environmentId,
+        resource,
+      };
+      let mode: "not-found" | "signing-error" | "ok" = "not-found";
+      const session = {
+        client: {
+          [WS_METHODS.assetsCreateUrl]: ({ resource: requested }: { resource: AssetResource }) =>
+            Effect.suspend(
+              (): Effect.Effect<
+                AssetCreateUrlResult,
+                AssetAttachmentNotFoundError | AssetSigningKeyLoadError
+              > => {
+                if (mode === "not-found") {
+                  return Effect.fail(new AssetAttachmentNotFoundError({ resource: requested }));
+                }
+                if (mode === "signing-error") {
+                  return Effect.fail(
+                    new AssetSigningKeyLoadError({ resource: requested, cause: new Error("EIO") }),
+                  );
+                }
+                return Effect.succeed({
+                  relativeUrl: "/api/assets/t/refused.jpg",
+                  expiresAt: 4_000_000_000_000,
+                });
+              },
+            ),
+        },
+      } as unknown as RpcSession;
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: new PrimaryConnectionTarget({
+          environmentId,
+          label: environmentId,
+          httpBaseUrl: "https://signed.test",
+          wsBaseUrl: "wss://signed.test",
+        }),
+        state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          network: "online",
+          phase: "connected",
+          attempt: 1,
+          generation: 1,
+        }),
+        session: yield* SubscriptionRef.make(Option.some(session)),
+        prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      type Registry = EnvironmentRegistry.EnvironmentRegistry["Service"];
+      const run: Registry["run"] = (_id, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const followStream: Registry["followStream"] = (_id, stream) =>
+        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        run,
+        followStream,
+      } as unknown as Registry);
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+        Effect.sync(() => value.dispose()),
+      );
+      const refusals = createStoredImageRefusals();
+      const atoms = createAssetEnvironmentAtoms(
+        Atom.runtime(
+          AssetUrlMinter.layer.pipe(
+            Layer.provideMerge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            ),
+          ),
+        ),
+        undefined,
+        { observeAuthorization: refusals.observe },
+      );
+      harness.refreshAssetUrl.mockImplementation(async (envId, itemResource, signal) => {
+        const atom = atoms.createUrl({
+          environmentId: EnvironmentId.make(envId),
+          input: { resource: itemResource as AssetResource },
+        });
+        const result = await executeAtomQuery(registry, atom, {
+          refresh: true,
+          reportFailure: false,
+          ...(signal ? { signal } : {}),
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        const state = assetUrlStateFromResult(result, "https://signed.test");
+        return state._tag === "Success" ? state.url : null;
       });
-    },
-  );
-  harness.readStoredAttachmentImageUri.mockImplementationOnce(async () => {
-    callOrder.push("read-cache");
-    return null;
-  });
-  harness.refreshAssetUrl.mockRejectedValueOnce(new AssetAttachmentNotFoundError({ resource }));
 
-  await using refusedPreview = await openGallery(selected, [selected], true);
-  expect(refusedPreview.onRequestClose).toHaveBeenCalledOnce();
-  expect(callOrder).toEqual(["auth:att-refused:refused", "read-cache"]);
+      yield* Effect.promise(async () => {
+        // 1. Operational signing-key failure must NOT record a refusal before cache lookup.
+        mode = "signing-error";
+        const observedBeforeRead: Array<boolean> = [];
+        harness.readStoredAttachmentImageUri.mockImplementation(async () => {
+          observedBeforeRead.push(refusals.isRefused(cacheKey));
+          return null;
+        });
+        await using operationalPreview = await openGallery(selected, [selected], true);
+        expect(operationalPreview.onRequestClose).toHaveBeenCalledOnce();
+        expect(observedBeforeRead).toEqual([false]);
 
-  // Operational signing-key failure must NOT record a refusal.
-  harness.readStoredAttachmentImageUri.mockResolvedValueOnce(null);
-  harness.refreshAssetUrl.mockRejectedValueOnce(
-    new AssetSigningKeyLoadError({ resource, cause: new Error("EIO") }),
-  );
-  await using operationalPreview = await openGallery(selected, [selected], true);
-  expect(operationalPreview.onRequestClose).toHaveBeenCalledOnce();
-  expect(harness.authorizationEvents).toEqual([{ attachmentId: "att-refused", outcome: "ignore" }]);
+        // 2. Explicit refusal records in observeAuthorization BEFORE readStoredAttachmentImageUri runs.
+        mode = "not-found";
+        await using refusedPreview = await openGallery(selected, [selected], true);
+        expect(refusedPreview.onRequestClose).toHaveBeenCalledOnce();
+        expect(observedBeforeRead).toEqual([false, true]);
+        expect(refusals.isRefused(cacheKey)).toBe(true);
 
-  // Fresh authorized refresh records "authorized" to clear any prior refusal.
-  harness.refreshAssetUrl.mockResolvedValueOnce("https://signed.test/refused.jpg");
-  await using authorizedPreview = await openGallery(selected, [selected], true);
-  expect(authorizedPreview.onRequestClose).not.toHaveBeenCalled();
-  expect(harness.authorizationEvents).toEqual([
-    { attachmentId: "att-refused", outcome: "authorized" },
-  ]);
-});
+        // 3. Fresh authorized refresh clears the prior refusal and opens the live URL.
+        mode = "ok";
+        await using authorizedPreview = await openGallery(selected, [selected], true);
+        expect(authorizedPreview.onRequestClose).not.toHaveBeenCalled();
+        expect(refusals.isRefused(cacheKey)).toBe(false);
+        expect(harness.previews.at(-1)).toMatchObject({
+          kind: "image",
+          selectedIndex: 0,
+          images: [{ uri: "https://signed.test/api/assets/t/refused.jpg" }],
+        });
+      });
+    }),
+);
 
 it("still alerts and closes when an offline attachment has no cached copy", async () => {
   harness.refreshAssetUrl.mockResolvedValue(null);

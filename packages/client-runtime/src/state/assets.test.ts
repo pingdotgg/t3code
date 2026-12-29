@@ -596,27 +596,31 @@ describe("storedImageUse", () => {
   it("orders refusals and authorizations by request generation and ignores stale display states", () => {
     const envA = EnvironmentId.make("env-a");
     const envB = EnvironmentId.make("env-b");
-    const refusals = createStoredImageRefusals();
+    const evictedKeys: Array<string> = [];
+    const refusals = createStoredImageRefusals({
+      onRefuse: (_environmentId, key) => {
+        evictedKeys.push(key);
+      },
+    });
     const failure = { _tag: "Failure" } as const;
-    let evicted = 0;
 
     // Legitimate offline cache hit before any refusal.
     expect(refusals.isRefused("att-1")).toBe(false);
     expect(storedImageUse(failure, "offline", refusals.isRefused("att-1"))).toBe("look-up");
 
     // Operational failure settles as "ignore" and neither records a refusal nor evicts.
-    const operational = refusals.begin(envA, "att-1", () => (evicted += 1));
+    const operational = refusals.begin(envA, "att-1");
     operational("ignore");
-    expect(evicted).toBe(0);
+    expect(evictedKeys).toEqual([]);
     expect(refusals.isRefused("att-1")).toBe(false);
     expect(storedImageUse(failure, "offline", refusals.isRefused("att-1"))).toBe("look-up");
 
     // Earlier in-flight request begins before a newer explicit refusal.
-    const earlierRequest = refusals.begin(envA, "att-1", () => (evicted += 1));
-    const newerRefusal = refusals.begin(envA, "att-1", () => (evicted += 1));
+    const earlierRequest = refusals.begin(envA, "att-1");
+    const newerRefusal = refusals.begin(envA, "att-1");
     newerRefusal("refused");
-    refusals.refuse(envA, "att-1", () => (evicted += 1));
-    expect(evicted).toBe(1);
+    refusals.begin(envA, "att-1")("refused");
+    expect(evictedKeys).toEqual(["att-1"]);
     expect(refusals.isRefused("att-1")).toBe(true);
 
     // Late success from the older request must NOT clear the newer refusal.
@@ -628,11 +632,22 @@ describe("storedImageUse", () => {
       expect(storedImageUse(failure, phase, refusals.isRefused("att-1"))).toBe("none");
     }
 
-    // Other environments remain independent; clearing envA only clears envA keys.
-    refusals.refuse(envB, "att-2");
+    // Other environments remain independent; clearing envA ignores stale in-flight outcomes too,
+    // while new requests started after clearEnvironment work normally.
+    const inFlightBeforeClear = refusals.begin(envA, "att-1");
+    refusals.begin(envB, "att-2")("refused");
     refusals.clearEnvironment(envA);
     expect(refusals.isRefused("att-1")).toBe(false);
     expect(refusals.isRefused("att-2")).toBe(true);
+    inFlightBeforeClear("refused");
+    expect(refusals.isRefused("att-1")).toBe(false);
+    expect(evictedKeys).toEqual(["att-1", "att-2"]);
+
+    refusals.begin(envA, "att-1")("refused");
+    expect(refusals.isRefused("att-1")).toBe(true);
+    expect(evictedKeys).toEqual(["att-1", "att-2", "att-1"]);
+    refusals.clearEnvironment(envA);
+    expect(refusals.isRefused("att-1")).toBe(false);
 
     // Fresh authorized response started after the refusal clears it so offline lookup works again.
     const freshSuccess = refusals.begin(envB, "att-2");
@@ -641,12 +656,51 @@ describe("storedImageUse", () => {
     expect(storedImageUse(failure, "offline", refusals.isRefused("att-2"))).toBe("look-up");
 
     // An older in-flight refusal settling after a newer fresh success must not reinstate a refusal.
-    const staleRefusal = refusals.begin(envB, "att-2", () => (evicted += 1));
+    const staleRefusal = refusals.begin(envB, "att-2");
     const newerSuccess = refusals.begin(envB, "att-2");
     newerSuccess("authorized");
     staleRefusal("refused");
     expect(refusals.isRefused("att-2")).toBe(false);
-    expect(evicted).toBe(1);
+    expect(evictedKeys).toEqual(["att-1", "att-2", "att-1"]);
+  });
+
+  it("notifies key subscribers on refusal, re-authorization, and environment clear transitions", () => {
+    const envA = EnvironmentId.make("env-sub-a");
+    const envB = EnvironmentId.make("env-sub-b");
+    const refusals = createStoredImageRefusals();
+    const eventsA: Array<boolean> = [];
+    const eventsB: Array<boolean> = [];
+    const unsubA = refusals.subscribe("att-1", () => eventsA.push(refusals.isRefused("att-1")));
+    const unsubB = refusals.subscribe("att-2", () => eventsB.push(refusals.isRefused("att-2")));
+
+    // Operational ignore and initial authorization do not change refused state -> no notification.
+    refusals.begin(envA, "att-1")("ignore");
+    refusals.begin(envA, "att-1")("authorized");
+    expect(eventsA).toEqual([]);
+
+    // Refusal notifies once; duplicate refusal does not re-notify.
+    refusals.begin(envA, "att-1")("refused");
+    refusals.begin(envA, "att-1")("refused");
+    expect(eventsA).toEqual([true]);
+    expect(eventsB).toEqual([]);
+
+    // Re-authorization notifies once; duplicate authorization does not re-notify.
+    refusals.begin(envA, "att-1")("authorized");
+    refusals.begin(envA, "att-1")("authorized");
+    expect(eventsA).toEqual([true, false]);
+
+    // Clearing an environment notifies only keys whose refused state flipped to false.
+    refusals.begin(envA, "att-1")("refused");
+    refusals.begin(envB, "att-2")("refused");
+    refusals.clearEnvironment(envA);
+    expect(eventsA).toEqual([true, false, true, false]);
+    expect(eventsB).toEqual([true]);
+
+    // Unsubscribed listeners stop receiving notifications.
+    unsubA();
+    refusals.begin(envA, "att-1")("refused");
+    expect(eventsA).toEqual([true, false, true, false]);
+    unsubB();
   });
 
   it.effect(
@@ -722,8 +776,12 @@ describe("storedImageUse", () => {
 
         const registry = AtomRegistry.make();
         yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-        const refusals = createStoredImageRefusals();
         let evicted = 0;
+        const refusals = createStoredImageRefusals({
+          onRefuse: () => {
+            evicted += 1;
+          },
+        });
         const atoms = createAssetEnvironmentAtoms(
           Atom.runtime(
             AssetUrlMinter.layer.pipe(
@@ -733,15 +791,7 @@ describe("storedImageUse", () => {
             ),
           ),
           undefined,
-          {
-            observeAuthorization: ({ environmentId, resource }) => {
-              if (resource._tag !== "attachment") return undefined;
-              const key = assetImageCacheKey(environmentId, resource);
-              return key === undefined
-                ? undefined
-                : refusals.begin(environmentId, key, () => (evicted += 1));
-            },
-          },
+          { observeAuthorization: refusals.observe },
         );
 
         const plainAtom = atoms.createUrl({ environmentId: env, input: { resource: repPlain } });

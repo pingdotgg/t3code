@@ -23,7 +23,7 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
-import { observeStoredAttachmentImageAuthorization } from "./storedAttachmentImageRefusals.ts";
+import { storedAttachmentImageRefusals } from "./storedAttachmentImageRefusals.ts";
 import { liveAssetUrlState, watchAssetUrlAtoms } from "./watchAssetUrl.ts";
 
 export type { AssetUrlState };
@@ -36,7 +36,7 @@ const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: strin
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime, undefined, {
-  observeAuthorization: observeStoredAttachmentImageAuthorization,
+  observeAuthorization: storedAttachmentImageRefusals.observe,
 });
 
 /** A project's favicon URL, shared by every row that shows the project. */

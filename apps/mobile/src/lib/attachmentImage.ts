@@ -3,28 +3,24 @@ import { storedImageUse } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Image } from "expo-image";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { type AssetUrlState, useImageAssetUrlState } from "../state/assets";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations, useEnvironmentConnection } from "../state/presentation";
-import {
-  observeStoredAttachmentImageAuthorization,
-  storedAttachmentImageRefusals,
-} from "./storedAttachmentImageRefusals";
+import { storedAttachmentImageRefusals } from "./storedAttachmentImageRefusals";
 
 // Both platforms answer with a bare path.
 const toFileUri = (path: string) => (path.startsWith("file:") ? path : `file://${path}`);
+const noopUnsubscribe = () => undefined;
 
-/**
- * Begins tracking a fresh attachment URL authorization request (e.g. full-screen preview refresh).
- * Only the settled outcome of that request may record or clear a refusal.
- */
-export function beginStoredAttachmentImageAuthorization(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-) {
-  return observeStoredAttachmentImageAuthorization({ environmentId, resource });
+function useStoredAttachmentImageRefused(key: string | undefined): boolean {
+  return useSyncExternalStore(
+    (listener) =>
+      key === undefined ? noopUnsubscribe : storedAttachmentImageRefusals.subscribe(key, listener),
+    () => key !== undefined && storedAttachmentImageRefusals.isRefused(key),
+    () => false,
+  );
 }
 
 /**
@@ -64,7 +60,7 @@ export function useStoredAttachmentImageUri(
     environmentId !== null && resource?._tag === "attachment"
       ? assetImageCacheKey(environmentId, resource)
       : undefined;
-  const refused = cacheKey !== undefined && storedAttachmentImageRefusals.isRefused(cacheKey);
+  const refused = useStoredAttachmentImageRefused(cacheKey);
   const use = cacheKey === undefined ? "none" : storedImageUse(state, phase, refused);
   const [stored, setStored] = useState<{ readonly key: string; readonly uri: string } | null>(null);
   if (use === "none" && stored !== null) setStored(null);

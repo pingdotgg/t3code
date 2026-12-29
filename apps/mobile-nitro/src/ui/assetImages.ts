@@ -4,7 +4,7 @@ import { type AssetUrlState, storedImageUse } from "@t3tools/client-runtime/stat
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
-import { useEffect, useLayoutEffect, useReducer, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useState, useSyncExternalStore } from "react";
 
 import { imageStore } from "../connection/cache.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -68,7 +68,7 @@ function scheduleFree() {
   freeTimer ??= setTimeout(freeUnseenImages, MIN_UNSEEN_MS);
 }
 
-onStoredAttachmentImageRefused((_environmentId, key) => {
+onStoredAttachmentImageRefused((key) => {
   const known = imageByKey.get(key);
   if (known !== undefined) {
     imageByKey.delete(key);
@@ -221,6 +221,17 @@ export async function copyStoredAttachmentImageUrl(
   return { url, dispose };
 }
 
+const noopUnsubscribe = () => undefined;
+
+function useStoredAttachmentImageRefused(key: string | undefined): boolean {
+  return useSyncExternalStore(
+    (listener) =>
+      key === undefined ? noopUnsubscribe : storedAttachmentImageRefusals.subscribe(key, listener),
+    () => key !== undefined && storedAttachmentImageRefusals.isRefused(key),
+    () => false,
+  );
+}
+
 /**
  * A temporary file URL for a cached attachment image shown in full-screen preview while its
  * environment is away, removed when the preview closes or the live URL arrives.
@@ -239,7 +250,7 @@ export function useStoredAttachmentImageUrl(
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
-  const refused = key !== undefined && storedAttachmentImageRefusals.isRefused(key);
+  const refused = useStoredAttachmentImageRefused(key);
   const storedUse = mayUseStored ? storedImageUse(state, connectionPhase, refused) : "none";
   const [stored, setStored] = useState<{ readonly key: string; readonly url: string } | null>(null);
   if (storedUse === "none" && stored !== null) setStored(null);
@@ -295,10 +306,7 @@ export function useAssetImageLoader(
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
-  const refused =
-    key !== undefined &&
-    resource._tag === "attachment" &&
-    storedAttachmentImageRefusals.isRefused(key);
+  const refused = useStoredAttachmentImageRefused(resource._tag === "attachment" ? key : undefined);
   const storedUse = mayUseStored ? storedImageUse(state, connectionPhase, refused) : "none";
   const image =
     key === undefined

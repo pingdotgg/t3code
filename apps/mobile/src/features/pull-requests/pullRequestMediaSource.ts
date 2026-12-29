@@ -42,7 +42,10 @@ export function pullRequestMediaUri(
   proxied: boolean,
   asset: AssetUrlState,
 ): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
-  if (!proxied || (asset._tag === "Failure" && asset.reason === "failed")) {
+  if (
+    !proxied ||
+    (asset._tag === "Failure" && (asset.reason === "failed" || asset.reason === "refused"))
+  ) {
     return { uri: url, proxied: false, unavailable: false };
   }
   return {
