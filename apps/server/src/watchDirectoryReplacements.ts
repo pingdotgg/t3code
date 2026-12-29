@@ -17,7 +17,9 @@ import * as Stream from "effect/Stream";
 interface DirectoryWatchHandle {
   on(event: "error", listener: (error: unknown) => void): unknown;
   on(event: "close", listener: () => void): unknown;
-  readonly close: () => void;
+  /** For a watch that does not register at once: resolves when it has, rejects when it cannot. */
+  readonly ready?: Promise<void>;
+  close(): void | Promise<void>;
 }
 
 interface DirectoryWatchBackendService {
@@ -55,6 +57,19 @@ export const DirectoryWatchBackend = Context.Reference<DirectoryWatchBackendServ
     }),
   },
 );
+
+// Only a watch on the worker thread has something to wait for; the others must not lose a turn.
+const settled = <E = never>(
+  wait: () => void | Promise<void>,
+  onError?: (cause: unknown) => E,
+): Effect.Effect<void, E> =>
+  Effect.suspend(() => {
+    const pending = wait();
+    if (!pending) return Effect.void;
+    return onError
+      ? Effect.tryPromise({ try: () => pending, catch: onError })
+      : Effect.promise(() => pending);
+  });
 
 /** Buffer parent events before opening the child watch so a replacement cannot strand it. */
 export const watchDirectoryReplacements = <R>(
@@ -115,8 +130,8 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
           },
           catch: watchError,
         }),
-        (watcher) => Effect.sync(() => watcher.close()),
-      );
+        (watcher) => settled(() => watcher.close()),
+      ).pipe(Effect.tap((watcher) => settled(() => watcher.ready, watchError)));
       watched = yield* backend.statIdentity(path);
       yield* Deferred.succeed(ready, undefined);
       return Stream.fromQueue(changes).pipe(
