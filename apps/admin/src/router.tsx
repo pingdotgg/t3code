@@ -1,4 +1,5 @@
 import type {
+  CabriCodeAnalyticsDays,
   CabriCodeEnvironmentOwnershipMode,
   CabriCodePolicyCompliance,
 } from "@t3tools/contracts/cabricodeAdmin";
@@ -17,6 +18,7 @@ import {
 import { OWNERSHIP_MODES, POLICY_COMPLIANCE } from "./lib/access";
 import { AppShell } from "./components/AppShell";
 import { SessionGate } from "./components/SessionGate";
+import { ANALYTICS_DAYS, AnalyticsPage } from "./pages/Analytics";
 import { AuditLogsPage } from "./pages/AuditLogs";
 import { EnvironmentsPage } from "./pages/Environments";
 import { IntegrationsPage } from "./pages/Integrations";
@@ -63,6 +65,14 @@ const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   component: OverviewPage,
+});
+const analyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/analytics",
+  validateSearch: (search): { days?: CabriCodeAnalyticsDays | undefined } => ({
+    days: ANALYTICS_DAYS.find((days) => days === search.days),
+  }),
+  component: AnalyticsPage,
 });
 const organizationsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -133,6 +143,7 @@ const integrationsRoute = createRoute({
 });
 const routeTree = rootRoute.addChildren([
   overviewRoute,
+  analyticsRoute,
   organizationsRoute,
   environmentsRoute,
   sharedThreadsRoute,

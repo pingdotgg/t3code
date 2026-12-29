@@ -21,6 +21,7 @@ import { callAdmin, errorMessage } from "../lib/adminApi";
 import { rawText } from "../lib/formFields";
 import { fromLocalInput, toLocalInput } from "../lib/localDateTime";
 import { auditLogsQuery } from "../lib/queries";
+import { saveFile } from "../lib/saveFile";
 
 const route = getRouteApi("/audit-logs");
 /** Without it the year takes six digits, which is no date to the API. */
@@ -43,26 +44,12 @@ export const exportAuditLogs = (query: CabriCodeAuditLogExportQuery) =>
     ),
   );
 
-/** A link cannot carry the session token, so the page fetches the file and hands it over. */
-const saveFile = (fileName: string, content: string, type: string) => {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-};
-
 function ExportButton({ query }: { readonly query: CabriCodeAuditLogExportQuery }) {
   const label = `Export ${query.format.toUpperCase()}`;
   const download = useMutation({
     mutationFn: () => exportAuditLogs(query),
     onSuccess: ({ content, truncated }) => {
-      saveFile(
-        `cabricode-audit-logs.${query.format}`,
-        content,
-        query.format === "csv" ? "text/csv" : "application/json",
-      );
+      saveFile(`cabricode-audit-logs.${query.format}`, content, query.format);
       if (truncated) {
         toast.info(
           `Only the newest ${CABRICODE_AUDIT_EXPORT_MAX_ROWS.toLocaleString("en")} events were exported. Pick a shorter period for the rest.`,

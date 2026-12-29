@@ -559,10 +559,11 @@ describe("an open instance", () => {
       });
       // These two answer everyone signed in, with what is theirs.
       const listings = ["GET /v1/orgs", "GET /v1/issue-scopes"];
-      // For a machine about itself, no org role counts: fleet-ownership.test.ts has its callers.
-      const machineOnly = ["POST /v1/environments/:environmentId/posture"];
+      // No org role counts for these: fleet-ownership.test.ts and usage-analytics.test.ts have
+      // their callers.
+      const reports = ["POST /v1/environments/:environmentId/posture", "POST /v1/usage/report"];
       expect(guarded.toSorted()).toEqual(
-        [...Object.keys(OPERATIONS), ...listings, ...machineOnly].toSorted(),
+        [...Object.keys(OPERATIONS), ...listings, ...reports].toSorted(),
       );
     });
 

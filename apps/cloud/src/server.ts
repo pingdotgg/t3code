@@ -16,12 +16,14 @@ import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
 import * as AccountService from "./account/AccountService.ts";
 import * as AdminService from "./admin/AdminService.ts";
 import * as AdminTokens from "./admin/AdminTokens.ts";
+import * as AnalyticsAdminService from "./admin/AnalyticsAdminService.ts";
 import * as IssueAdminService from "./admin/IssueAdminService.ts";
 import * as PolicyAdminService from "./admin/PolicyAdminService.ts";
 import * as ScimAdminService from "./admin/ScimAdminService.ts";
 import * as SsoAdminService from "./admin/SsoAdminService.ts";
 import * as TeamAdminService from "./admin/TeamAdminService.ts";
 import * as WebhookService from "./admin/WebhookService.ts";
+import * as UsageIngestService from "./analytics/UsageIngestService.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
@@ -66,6 +68,8 @@ export const layerServices = Layer.mergeAll(
   PolicyAdminService.layer,
   WebhookService.layer,
   AdminTokens.layer,
+  AnalyticsAdminService.layer,
+  UsageIngestService.layer,
   ScimAdminService.layer,
   TeamAdminService.layer,
   ScimService.layer,

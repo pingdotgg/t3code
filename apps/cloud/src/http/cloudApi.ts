@@ -22,6 +22,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as AccountService from "../account/AccountService.ts";
+import * as UsageIngestService from "../analytics/UsageIngestService.ts";
 import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
 import { findPendingInvitation } from "../auth/auth.ts";
 import * as Bootstrap from "../auth/Bootstrap.ts";
@@ -391,6 +392,17 @@ const layerEnvironmentPosture = HttpApiBuilder.group(
   }),
 );
 
+const layerUsageReports = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "usageReports",
+  Effect.fnUntraced(function* (handlers) {
+    const usage = yield* UsageIngestService.UsageIngestService;
+    return handlers.handle("report", ({ payload }) =>
+      asCaller((caller) => usage.report(caller, payload)).pipe(answerRateLimit),
+    );
+  }),
+);
+
 const layerSharedThreads = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "sharedThreads",
@@ -440,6 +452,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerIssueScopes,
     layerIssues,
     layerEnvironmentPosture,
+    layerUsageReports,
     layerSharedThreads,
     layerSharedThreadReader,
   ]),

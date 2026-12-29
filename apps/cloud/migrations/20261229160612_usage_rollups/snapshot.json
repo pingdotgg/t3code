@@ -1,0 +1,488 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d136fcda-de48-4236-991c-4246786009be",
+  "prevIds": ["13c97828-8095-4619-a9da-c31448ee952e"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_usage_rollups"],
+      "writes": [
+        "s|tbl|public.cabricode_usage_rollups",
+        "n|tbl|public.cabricode_usage_rollups",
+        "e|tbl|public.cabricode_usage_rollups",
+        "n|rel|public.cabricode_usage_rollups",
+        "n|type|public.cabricode_usage_rollups",
+        "n|rel|public.cabricode_usage_rollups_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_usage_rollups",
+        "cabricode_usage_rollups_org_date"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_usage_rollups_org_date",
+        "n|idx|public.cabricode_usage_rollups_org_date",
+        "e|idx|public.cabricode_usage_rollups_org_date",
+        "n|rel|public.cabricode_usage_rollups_org_date"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_usage_rollups",
+        "n|sch|public",
+        "n|col|public.cabricode_usage_rollups.org_id",
+        "n|col|public.cabricode_usage_rollups.bucket_date"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_usage_rollups",
+        "cabricode_usage_rollups_user"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_usage_rollups_user",
+        "n|idx|public.cabricode_usage_rollups_user",
+        "e|idx|public.cabricode_usage_rollups_user",
+        "n|rel|public.cabricode_usage_rollups_user"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_usage_rollups",
+        "n|sch|public",
+        "n|col|public.cabricode_usage_rollups.user_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_usage_rollups"],
+      "writes": [
+        "s|fk|public.cabricode_usage_rollups.cabricode_usage_rollups_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_usage_rollups.cabricode_usage_rollups_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_usage_rollups.cabricode_usage_rollups_org_id_organization_id_fkey",
+        "n|con|public.cabricode_usage_rollups.cabricode_usage_rollups_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_usage_rollups",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_usage_rollups.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_usage_rollups"],
+      "writes": [
+        "s|fk|public.cabricode_usage_rollups.cabricode_usage_rollups_user_id_user_id_fkey",
+        "n|fk|public.cabricode_usage_rollups.cabricode_usage_rollups_user_id_user_id_fkey",
+        "e|fk|public.cabricode_usage_rollups.cabricode_usage_rollups_user_id_user_id_fkey",
+        "n|con|public.cabricode_usage_rollups.cabricode_usage_rollups_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_usage_rollups",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_usage_rollups.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_usage_rollups",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "bucket_date",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "model",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "turn_count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "input_tokens",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "output_tokens",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cache_read_tokens",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cache_write_tokens",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "estimated_cost_usd_micros",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_org_date",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "bucket_date",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_user",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_pkey",
+        "columns": ["org_id", "user_id", "environment_id", "bucket_date", "provider", "model"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_bucket_date",
+        "value": "\"bucket_date\" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_turn_count",
+        "value": "\"turn_count\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_input_tokens",
+        "value": "\"input_tokens\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_output_tokens",
+        "value": "\"output_tokens\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_cache_read_tokens",
+        "value": "\"cache_read_tokens\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_cache_write_tokens",
+        "value": "\"cache_write_tokens\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_usage_rollups",
+        "name": "cabricode_usage_rollups_estimated_cost",
+        "value": "\"estimated_cost_usd_micros\" >= 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

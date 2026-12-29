@@ -148,7 +148,7 @@ function SettingsForm({
         </Setting>
         <Setting
           indent
-          hint="Records that this organization agrees. CabriCode does not collect usage analytics yet, so nothing is sent."
+          hint="Linked machines report how many turns and tokens each person used of each model per day, and about what it cost, for the last 7 days and from then on. Only agents that a machine shows in its own Usage are counted. The reports hold no prompts, source code, file paths or thread titles. Turning this off stops new reports and keeps what was reported."
         >
           <Checkbox
             label="Enable privacy-preserving usage analytics"

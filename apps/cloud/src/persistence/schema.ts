@@ -35,6 +35,7 @@ import type {
 } from "@t3tools/contracts/relay";
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   foreignKey,
@@ -224,6 +225,61 @@ export const orgSettings = pgTable(
       "cabricode_org_settings_default_grant_max_hours",
       sql`${table.defaultGrantMaxHours} is null or (${table.defaultGrantMaxHours} >= 1 and ${table.defaultGrantMaxHours} <= 8760)`,
     ),
+  ],
+);
+
+const counter = (name: string) => bigint(name, { mode: "number" }).notNull().default(0);
+
+/**
+ * What a person used of a model on one UTC day through one machine: counts alone, never what was
+ * written. Each counter holds the day's total and only grows, so a repeated report changes nothing.
+ */
+export const usageRollups = pgTable(
+  "cabricode_usage_rollups",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** Not a foreign key: what was spent stays on record once the machine is unlinked. */
+    environmentId: text("environment_id").notNull(),
+    bucketDate: text("bucket_date").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    turnCount: integer("turn_count").notNull().default(0),
+    inputTokens: counter("input_tokens"),
+    outputTokens: counter("output_tokens"),
+    cacheReadTokens: counter("cache_read_tokens"),
+    cacheWriteTokens: counter("cache_write_tokens"),
+    estimatedCostUsdMicros: counter("estimated_cost_usd_micros"),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.orgId,
+        table.userId,
+        table.environmentId,
+        table.bucketDate,
+        table.provider,
+        table.model,
+      ],
+    }),
+    index("cabricode_usage_rollups_org_date").on(table.orgId, table.bucketDate),
+    // For deleting an account, which takes its rows along.
+    index("cabricode_usage_rollups_user").on(table.userId),
+    check(
+      "cabricode_usage_rollups_bucket_date",
+      sql`${table.bucketDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`,
+    ),
+    check("cabricode_usage_rollups_turn_count", sql`${table.turnCount} >= 0`),
+    check("cabricode_usage_rollups_input_tokens", sql`${table.inputTokens} >= 0`),
+    check("cabricode_usage_rollups_output_tokens", sql`${table.outputTokens} >= 0`),
+    check("cabricode_usage_rollups_cache_read_tokens", sql`${table.cacheReadTokens} >= 0`),
+    check("cabricode_usage_rollups_cache_write_tokens", sql`${table.cacheWriteTokens} >= 0`),
+    check("cabricode_usage_rollups_estimated_cost", sql`${table.estimatedCostUsdMicros} >= 0`),
   ],
 );
 

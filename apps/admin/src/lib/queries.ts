@@ -1,11 +1,13 @@
 import type {
   CabriCodeAdminEnvironmentQuery,
+  CabriCodeAnalyticsQuery,
   CabriCodeAuditLogQuery,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { CabriCodeIssueScopeKey, CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import {
   infiniteQueryOptions,
+  keepPreviousData,
   MutationCache,
   QueryClient,
   queryOptions,
@@ -37,6 +39,13 @@ export const overviewQuery = (orgId?: CabriCodeOrgId) =>
     queryFn: ({ signal }) =>
       callAdmin((client) => client.overview.get({ query: { orgId } }), signal),
     refetchInterval: LIVE_REFRESH_MS,
+  });
+
+export const analyticsQuery = (query: CabriCodeAnalyticsQuery) =>
+  queryOptions({
+    queryKey: ["analytics", query],
+    queryFn: ({ signal }) => callAdmin((client) => client.analytics.summary({ query }), signal),
+    placeholderData: keepPreviousData,
   });
 
 export const orgsQuery = queryOptions({

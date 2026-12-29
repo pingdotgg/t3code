@@ -434,7 +434,8 @@ export const CabriCodeEnvironmentThreadLinksResult = Schema.Struct({
 export type CabriCodeEnvironmentThreadLinksResult =
   typeof CabriCodeEnvironmentThreadLinksResult.Type;
 
-const postureText = (maxLength: number) =>
+/** Bounded, and without control characters. */
+const shortText = (maxLength: number) =>
   TrimmedNonEmptyString.check(Schema.isMaxLength(maxLength), Schema.isPattern(/^[^\p{Cc}]+$/u));
 
 /**
@@ -442,16 +443,66 @@ const postureText = (maxLength: number) =>
  * account, or secret.
  */
 export const CabriCodeEnvironmentPostureInput = Schema.Struct({
-  serverVersion: postureText(64),
-  osPlatform: postureText(32),
-  hostname: Schema.NullOr(postureText(253)),
+  serverVersion: shortText(64),
+  osPlatform: shortText(32),
+  hostname: Schema.NullOr(shortText(253)),
   /** As `cabricode policy show` prints it. Null without a managed policy. */
   policyFingerprint: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[0-9a-f]{12}$/))),
-  policyOrganization: Schema.NullOr(postureText(200)),
+  policyOrganization: Schema.NullOr(shortText(200)),
   /** The kinds of providers that are switched on. */
-  activeProviders: Schema.Array(postureText(64)).check(Schema.isMaxLength(32)),
+  activeProviders: Schema.Array(shortText(64)).check(Schema.isMaxLength(32)),
 });
 export type CabriCodeEnvironmentPostureInput = typeof CabriCodeEnvironmentPostureInput.Type;
+
+// Usage reporting
+
+/** A UTC calendar day. */
+export const CabriCodeUtcDay = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+
+/** The largest value of the integer column it is stored in. */
+const TurnCount = NonNegativeInt.check(Schema.isLessThanOrEqualTo(2_147_483_647));
+
+/**
+ * What one person used of one model on one UTC day: counts alone, never what was written. Totals
+ * of the day so far rather than an increment, so that sending one twice changes nothing.
+ */
+export const CabriCodeUsageBucketInput = Schema.Struct({
+  bucketDate: CabriCodeUtcDay,
+  provider: shortText(64),
+  model: shortText(128),
+  /** Answers of the model, as the provider recorded them. */
+  turnCount: TurnCount,
+  /** Without what was read from or written to the cache. */
+  inputTokens: NonNegativeInt,
+  outputTokens: NonNegativeInt,
+  cacheReadTokens: NonNegativeInt,
+  cacheWriteTokens: NonNegativeInt,
+  estimatedCostUsdMicros: NonNegativeInt,
+  /** Who used it, when that was not the machine's owner: an active member of the org. */
+  actorUserId: Schema.optional(shortText(256)),
+});
+export type CabriCodeUsageBucketInput = typeof CabriCodeUsageBucketInput.Type;
+
+export const CABRICODE_USAGE_REPORT_MAX_BUCKETS = 100;
+
+/** A machine's credential already says which machine and org it is; a session has to name both. */
+export const CabriCodeUsageReportInput = Schema.Struct({
+  environmentId: Schema.optional(EnvironmentId.check(Schema.isMaxLength(256))),
+  orgId: Schema.optional(CabriCodeOrgId),
+  buckets: Schema.Array(CabriCodeUsageBucketInput).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(CABRICODE_USAGE_REPORT_MAX_BUCKETS),
+  ),
+});
+export type CabriCodeUsageReportInput = typeof CabriCodeUsageReportInput.Type;
+
+export const CabriCodeUsageReportResult = Schema.Struct({
+  /** Buckets now on record. One that counts nothing is not kept. */
+  accepted: NonNegativeInt,
+  /** False while the org has not opted in, and then nothing was kept. */
+  reportingEnabled: Schema.Boolean,
+});
+export type CabriCodeUsageReportResult = typeof CabriCodeUsageReportResult.Type;
 
 /**
  * What to read again; never the content itself. `reset` opens every connection, since missed
@@ -790,6 +841,17 @@ const EnvironmentPostureGroup = HttpApiGroup.make("environmentPosture")
   )
   .middleware(CabriCodeCloudAuth);
 
+/** A machine's credential or a session JWT. API keys are refused. */
+const UsageReportsGroup = HttpApiGroup.make("usageReports")
+  .add(
+    HttpApiEndpoint.post("report", "/v1/usage/report", {
+      payload: CabriCodeUsageReportInput,
+      success: CabriCodeUsageReportResult,
+      error: [...WriteErrors, CabriCodeRateLimitError],
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
 const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
   .add(
     HttpApiEndpoint.post("create", "/v1/orgs/:orgId/shared-threads", {
@@ -832,6 +894,7 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   IssueScopesGroup,
   IssuesGroup,
   EnvironmentPostureGroup,
+  UsageReportsGroup,
   SharedThreadsGroup,
   SharedThreadReaderGroup,
 );

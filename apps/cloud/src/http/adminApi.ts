@@ -6,6 +6,8 @@ import * as Layer from "effect/Layer";
 import * as AdminAuth from "../admin/AdminAuth.ts";
 import * as AdminService from "../admin/AdminService.ts";
 import * as AdminTokens from "../admin/AdminTokens.ts";
+import * as AnalyticsAdminService from "../admin/AnalyticsAdminService.ts";
+import { analyticsDownload } from "../admin/analyticsExport.ts";
 import { auditLogsDownload } from "../admin/auditExport.ts";
 import type { AdminCaller } from "../admin/guards.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
@@ -215,6 +217,21 @@ const layerAuditLogs = HttpApiBuilder.group(
   }),
 );
 
+const layerAnalytics = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "analytics",
+  Effect.fnUntraced(function* (handlers) {
+    const analytics = yield* AnalyticsAdminService.AnalyticsAdminService;
+    return handlers
+      .handle("summary", ({ query }) => asAdmin((caller) => analytics.summary(caller, query)))
+      .handle("export", ({ query }) =>
+        asAdmin((caller) => analytics.summary(caller, query)).pipe(
+          Effect.map(analyticsDownload(query.format)),
+        ),
+      );
+  }),
+);
+
 const layerSharedThreadSnapshots = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "sharedThreadSnapshots",
@@ -377,6 +394,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerEnvironments,
     layerGrants,
     layerAuditLogs,
+    layerAnalytics,
     layerSharedThreadSnapshots,
     layerSsoProviders,
     layerIssueConfig,

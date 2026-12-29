@@ -34,6 +34,7 @@ import {
   CabriCodeRateLimitError,
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
+  CabriCodeUtcDay,
   CabriCodeValidationError,
 } from "./cabricodeCloud.ts";
 import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
@@ -83,7 +84,6 @@ export const CabriCodeAdminTokenScope = Schema.Literals([
   "environments:read",
   "members:read",
   "policies:read",
-  /** No endpoint reports usage yet. */
   "usage:read",
 ]);
 export type CabriCodeAdminTokenScope = typeof CabriCodeAdminTokenScope.Type;
@@ -232,7 +232,7 @@ const OrgSettingsFields = {
   defaultGrantMaxHours: Schema.NullOr(GrantHours),
   /** Off refuses the API keys of members and viewers, but not of owners, admins and superadmins. */
   allowMemberApiKeys: Schema.Boolean,
-  /** Consent only: nothing reports usage yet. */
+  /** Lets the org's machines report daily usage totals. Off refuses them and keeps what is there. */
   usageReportingEnabled: Schema.Boolean,
 };
 
@@ -995,6 +995,86 @@ export const CabriCodeScimTokenCreateInput = Schema.Struct({
 });
 export type CabriCodeScimTokenCreateInput = typeof CabriCodeScimTokenCreateInput.Type;
 
+// Analytics
+
+/** How many UTC days up to and including today; 30 when left out. */
+const AnalyticsDays = Schema.Literals([7, 30, 90]);
+export type CabriCodeAnalyticsDays = typeof AnalyticsDays.Type;
+
+export const CabriCodeAnalyticsQuery = Schema.Struct({
+  orgId: Schema.optional(CabriCodeOrgId),
+  days: Schema.optional(AnalyticsDays),
+});
+export type CabriCodeAnalyticsQuery = typeof CabriCodeAnalyticsQuery.Type;
+
+export const CabriCodeAnalyticsExportQuery = Schema.Struct({
+  ...CabriCodeAnalyticsQuery.fields,
+  format: Schema.Literals(["csv", "json"]),
+});
+export type CabriCodeAnalyticsExportQuery = typeof CabriCodeAnalyticsExportQuery.Type;
+
+const UsageCounts = {
+  turnCount: NonNegativeInt,
+  totalTokens: NonNegativeInt,
+  estimatedCostUsdMicros: NonNegativeInt,
+};
+const TokenCounts = {
+  inputTokens: NonNegativeInt,
+  outputTokens: NonNegativeInt,
+  cacheReadTokens: NonNegativeInt,
+  cacheWriteTokens: NonNegativeInt,
+};
+
+/**
+ * What machines reported, in the orgs that are not suspended. The totals, days and models include
+ * people who have left since. Seats are who is a member now, so days can count more active users.
+ */
+export const CabriCodeAnalyticsSummary = Schema.Struct({
+  /** `instance` only for a superadmin who named no org. */
+  scope: Schema.Literals(["instance", "org"]),
+  days: AnalyticsDays,
+  reportingEnabledOrgs: NonNegativeInt,
+  totalOrgs: NonNegativeInt,
+  totals: Schema.Struct({
+    /** Members with usage in these days. */
+    activeUsers: NonNegativeInt,
+    dormantUsers: NonNegativeInt,
+    /** Without banned accounts. Someone in several orgs counts once. */
+    totalMembers: NonNegativeInt,
+    totalTurns: NonNegativeInt,
+    ...TokenCounts,
+    totalTokens: NonNegativeInt,
+    estimatedCostUsdMicros: NonNegativeInt,
+  }),
+  /** Every day, oldest first, quiet ones included. */
+  daily: Schema.Array(
+    Schema.Struct({ date: CabriCodeUtcDay, activeUsers: NonNegativeInt, ...UsageCounts }),
+  ),
+  /** The most expensive first, as are the members. */
+  byProviderModel: Schema.Array(
+    Schema.Struct({
+      provider: Schema.String,
+      model: Schema.String,
+      activeUsers: NonNegativeInt,
+      turnCount: NonNegativeInt,
+      ...TokenCounts,
+      estimatedCostUsdMicros: NonNegativeInt,
+    }),
+  ),
+  members: Schema.Array(
+    Schema.Struct({
+      userId: TrimmedNonEmptyString,
+      email: Schema.String,
+      name: Schema.String,
+      active: Schema.Boolean,
+      ...UsageCounts,
+      /** Also from before these days. */
+      lastActiveDate: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type CabriCodeAnalyticsSummary = typeof CabriCodeAnalyticsSummary.Type;
+
 // Endpoints
 
 const OrgParams = { orgId: CabriCodeOrgId };
@@ -1285,6 +1365,27 @@ const AuditLogsGroup = HttpApiGroup.make("auditLogs").add(
     .middleware(CabriCodeAdminReadAuth),
 );
 
+const AnalyticsGroup = HttpApiGroup.make("analytics").add(
+  HttpApiEndpoint.get("summary", "/v1/admin/analytics/summary", {
+    query: CabriCodeAnalyticsQuery,
+    success: CabriCodeAnalyticsSummary,
+    error: Errors,
+  })
+    .annotate(CabriCodeAdminTokenAccess, "usage:read")
+    .middleware(CabriCodeAdminReadAuth),
+  // A download of the same summary.
+  HttpApiEndpoint.get("export", "/v1/admin/analytics/export", {
+    query: CabriCodeAnalyticsExportQuery,
+    success: [
+      Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/csv" })),
+      CabriCodeAnalyticsSummary,
+    ],
+    error: Errors,
+  })
+    .annotate(CabriCodeAdminTokenAccess, "usage:read")
+    .middleware(CabriCodeAdminReadAuth),
+);
+
 /** Session only: a compliance token must not send the log elsewhere. */
 const WebhooksGroup = HttpApiGroup.make("webhooks")
   .add(
@@ -1553,6 +1654,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   EnvironmentsGroup,
   GrantsGroup,
   AuditLogsGroup,
+  AnalyticsGroup,
   SharedThreadSnapshotsGroup,
   SsoProvidersGroup,
   IssueConfigGroup,
