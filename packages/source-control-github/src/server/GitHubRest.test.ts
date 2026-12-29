@@ -179,6 +179,13 @@ describe("GitHubRest", () => {
         .pipe(Effect.flip);
       expect(denied.message).toContain("write access");
       expect(requests.slice(4).map((request) => request.method)).toEqual(["GET", "POST"]);
+
+      const html = "<div>\n![View](<shots/before & after.png>)\n</div>";
+      yield* api.updatePullRequest({ ...input, body: html });
+      const htmlPatch = requests.at(-1)!.body;
+      expect(
+        htmlPatch._tag === "Uint8Array" && JSON.parse(new TextDecoder().decode(htmlPatch.body)),
+      ).toEqual({ body: `${html}\n\n![before & after.png](${url})` });
     }).pipe(
       Effect.provide(Layer.mergeAll(layer, TestSourceControlHost.layer(), NodeServices.layer)),
     );

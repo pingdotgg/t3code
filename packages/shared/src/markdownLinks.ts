@@ -4,7 +4,9 @@
 
 import type { ElementContent } from "hast";
 import type { PhrasingContent } from "mdast";
+import { parse, postprocess, preprocess } from "micromark";
 import { decodeString } from "micromark-util-decode-string";
+import type { Event } from "micromark-util-types";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
@@ -1191,14 +1193,7 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (
-    href: string,
-    from: number,
-    to: number,
-    start: number,
-    image: boolean,
-    hrefStart: number,
-  ) => void,
+  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1257,24 +1252,41 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image, destination.hrefStart);
+      visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
 }
 
-/** Inline destinations in source order, excluding code and HTML comments. */
+/** Source ranges of inline link and image destinations, excluding code and raw HTML. */
 export function markdownLinkDestinations(text: string) {
   const links: Array<{ href: string; hrefStart: number; start: number; image: boolean }> = [];
   if (!text.includes("](")) return links;
-  const markdown = normalizeLoneCarriageReturns(text);
-  visitLinkTails(
-    markdown,
-    (href, _from, _to, start, image, hrefStart) => {
-      links.push({ href, hrefStart, start, image });
-    },
-    undefined,
-    linkScanSource(markdown, true),
-  );
+
+  let events: Event[];
+  try {
+    events = postprocess(
+      parse()
+        .document()
+        .write(preprocess()(text, undefined, true)),
+    );
+  } catch {
+    // Deep nesting can exhaust the parser's stack. Leave the source untouched and append instead.
+    return links;
+  }
+  // micromark excludes a leading byte order mark from offsets.
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  const parents: Array<{ start: number; image: boolean }> = [];
+  for (const [kind, { type, start, end }] of events) {
+    if (type === "link" || type === "image") {
+      if (kind === "enter") parents.push({ start: start.offset + bom, image: type === "image" });
+      else parents.pop();
+    } else if (kind === "enter" && type === "resourceDestinationString") {
+      const parent = parents.at(-1);
+      if (!parent) continue;
+      const hrefStart = start.offset + bom;
+      links.push({ ...parent, hrefStart, href: text.slice(hrefStart, end.offset + bom) });
+    }
+  }
   return links;
 }
 
