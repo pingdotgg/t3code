@@ -87,6 +87,7 @@ import {
   TYPING_THROTTLE_SECONDS,
   typingDraft,
 } from "./presence.ts";
+import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
 import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
@@ -681,6 +682,7 @@ const make = Effect.gen(function* () {
       botDirectory,
       directory,
       hostBeats,
+      myPersonId,
     ] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.groupMetadata] }]),
@@ -689,7 +691,11 @@ const make = Effect.gen(function* () {
         s.connection.query([{ kinds: [KIND.profile] }]),
         s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
         relay.myPermissions,
-        relay.bots.pipe(Effect.orElseSucceed(() => [])),
+        relay.bots.pipe(
+          // Without the directory every bot is dropped below, so say so rather than show none quietly.
+          Effect.tapError((error) => Effect.logWarning("Team Relay bot directory failed", error)),
+          Effect.orElseSucceed(() => []),
+        ),
         loadDirectory(relay),
         // Shared threads' host liveness and deletion (kind 4011 `host` activity).
         s.connection
@@ -702,6 +708,11 @@ const make = Effect.gen(function* () {
             { kinds: [KIND.threadActivity], "#t": [DELETED_TOPIC] },
           ])
           .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
+        relay.call("teamrelay.whoami", []).pipe(
+          Effect.flatMap(decodeIdentity),
+          Effect.map((identity): string | undefined => identity.personId),
+          Effect.orElseSucceed((): string | undefined => undefined),
+        ),
         loadConfidential(s),
       ],
       { concurrency: "unbounded" },
@@ -832,7 +843,17 @@ const make = Effect.gen(function* () {
     // Approval can precede the first profile. The directory also includes pending, disabled
     // and personal bots visible to the owner or an admin, never channel invite targets.
     const teamBots = new Set<string>();
+    // An Admin's bot list and profile list hold everyone's bots. A bot this person cannot message
+    // is left out of the people list entirely: its name, key and photo go to no client.
+    const allowedBots = messageableBotPubkeys(botDirectory, myPersonId);
+    for (const pubkey of bots) {
+      if (allowedBots.has(pubkey)) continue;
+      bots.delete(pubkey);
+      people.delete(pubkey);
+      pictures.delete(pubkey);
+    }
     for (const bot of botDirectory) {
+      if (!allowedBots.has(bot.pubkey)) continue;
       bots.add(bot.pubkey);
       if (bot.kind !== "team" || teamRelayBotState(bot) !== "live") continue;
       teamBots.add(bot.pubkey);

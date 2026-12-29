@@ -128,6 +128,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly presence?: boolean;
   /** A relay from before `teamrelay.listcontacts`: unknown method. */
   readonly noContacts?: boolean;
+  /** `teamrelay.listbots` as an Admin gets it: every bot, whoever owns it. */
+  readonly adminSeesAllBots?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -662,7 +664,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
           case "teamrelay.listbots":
             return reply({
               result: [...bots].flatMap(([pubkey, bot]) =>
-                bot.ownerId === caller.id || (bot.kind === "team" && bot.state === "live")
+                options.adminSeesAllBots === true ||
+                bot.ownerId === caller.id ||
+                (bot.kind === "team" && bot.state === "live")
                   ? [
                       {
                         pubkey,
@@ -1307,6 +1311,51 @@ describe("TeamRelayChat", () => {
         expect(overview.channels[0]?.readCursor).toEqual(cursor);
       }),
   );
+
+  it.effect("keeps bots a person may not message out of the people list, even for an Admin", () => {
+    const botKey = (fill: number) => new Uint8Array(32).fill(fill);
+    const mine = botKey(21);
+    const carols = botKey(22);
+    const team = botKey(23);
+    const pending = botKey(24);
+    return withRelay({ checkLevels: true, carol: true, adminSeesAllBots: true }, (fake) =>
+      Effect.gen(function* () {
+        const add = (
+          key: Uint8Array,
+          name: string,
+          ownerId: string,
+          kind: "personal" | "team",
+          state: "pending" | "live",
+        ) => {
+          fake.bots.set(publicKeyOf(key), { name, ownerId, kind, host: HOST, state });
+          fake.events.push(
+            signEvent(key, {
+              kind: KIND.profile,
+              created_at: NOW,
+              tags: [],
+              content: JSON.stringify({ name, bot: true }),
+            }),
+          );
+        };
+        add(mine, "Alice Bot", "p-alice", "personal", "live");
+        add(carols, "Carol Private Bot", "p-carol", "personal", "live");
+        add(pending, "Carol Pending Bot", "p-carol", "team", "pending");
+        add(team, "Shared Team Bot", "p-carol", "team", "live");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const overview = yield* chat.overview;
+        const shown = overview.people.filter((person) => person.bot === true).map((p) => p.pubkey);
+        expect(shown).toContain(publicKeyOf(mine));
+        expect(shown).toContain(publicKeyOf(team));
+        expect(shown).not.toContain(publicKeyOf(carols));
+        expect(shown).not.toContain(publicKeyOf(pending));
+        // Nothing about the others' bots goes to the client, not even a name or a key.
+        const wire = JSON.stringify(overview);
+        expect(wire).not.toContain("Carol Private Bot");
+        expect(wire).not.toContain("Carol Pending Bot");
+        expect(wire).not.toContain(publicKeyOf(carols));
+      }),
+    );
+  });
 
   it.effect("treats a person's several keys as one person in DMs and the people list", () => {
     return withRelay({ checkLevels: true, laptops: true }, (fake) =>
