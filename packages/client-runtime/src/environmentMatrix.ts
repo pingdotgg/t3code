@@ -53,8 +53,12 @@ export interface MatrixRow {
 /** Small text right after a plain row's name, such as a version. */
 export interface MatrixAside {
   readonly text: string;
-  /** Marks a version that can or should be replaced. */
-  readonly notice: { readonly tone: "warning" | "muted"; readonly text: string } | null;
+  /** Marks a version that can or should be replaced, or one that could not be checked. */
+  readonly notice: {
+    readonly tone: "warning" | "muted";
+    readonly text: string;
+    readonly isUpdate: boolean;
+  } | null;
 }
 
 /** The environments the filter counts, offline ones included and ones switched off left out. */
@@ -254,8 +258,10 @@ export function matrixSignInNote(
       : msg`Needs sign-in on ${{ count: waiting.length }} environments`;
 }
 
+export type WrittenEnvironment = Pick<MatrixEnvironment, "environmentId" | "label">;
+
 /** What a write to several environments left behind. */
-export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> {
+export interface EnvironmentWriteOutcome<Environment extends WrittenEnvironment> {
   readonly saved: ReadonlyArray<Environment>;
   readonly failed: ReadonlyArray<{
     readonly environment: Environment;
@@ -273,7 +279,7 @@ export interface RefusedWrite {
 }
 
 /** One write per environment, all at once; one that fails doesn't stop the others. */
-export async function writeToEnvironments<Environment extends MatrixEnvironment>(
+export async function writeToEnvironments<Environment extends WrittenEnvironment>(
   environments: ReadonlyArray<Environment>,
   write: (environment: Environment) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>,
 ): Promise<EnvironmentWriteOutcome<Environment>> {
@@ -311,7 +317,7 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
 
 /** Which environments took a write and which didn't, or null when all of them did. */
 export function environmentWriteFailure(
-  { saved, failed }: EnvironmentWriteOutcome<MatrixEnvironment>,
+  { saved, failed }: EnvironmentWriteOutcome<WrittenEnvironment>,
   resolve: M,
 ): { readonly title: string; readonly message: string } | null {
   if (failed.length === 0) return null;

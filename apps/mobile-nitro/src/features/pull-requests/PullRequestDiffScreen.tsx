@@ -183,12 +183,16 @@ export function PullRequestDiffScreen() {
     [data.rows, target?.id, params.focus],
   );
   // Android counts only the rows it draws, iOS every row.
-  const countedRows =
-    Platform.OS === "android"
-      ? data.rows.filter((row) => row.kind === "file" || !collapsedIds.includes(row.fileId ?? ""))
-      : data.rows;
-  const focusIndex =
-    focusedRowIds.length === 0 ? -1 : countedRows.findIndex((row) => row.id === focusedRowIds[0]);
+  const focusIndex = (() => {
+    const firstFocusedRowId = focusedRowIds[0];
+    if (firstFocusedRowId === undefined) return -1;
+    if (Platform.OS !== "android")
+      return data.rows.findIndex((row) => row.id === firstFocusedRowId);
+    const collapsed = new Set(collapsedIds);
+    return data.rows
+      .filter((row) => row.kind === "file" || !collapsed.has(row.fileId ?? ""))
+      .findIndex((row) => row.id === firstFocusedRowId);
+  })();
   // Native scrolls to its first row again whenever rows or folds change, so it is dropped once the
   // reader scrolls away from where it was shown, or picks, folds or marks a file.
   const [focusShown, setFocusShown] = useState(false);

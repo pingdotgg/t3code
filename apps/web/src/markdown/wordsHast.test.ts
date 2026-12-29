@@ -434,13 +434,13 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> ![g](attachment:g.png) [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
     ).toBe(
-      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+      '<p dir="ltr">a b c  <img alt="g" data-local-src="attachment:g.png"> <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
     );
   });
 
@@ -484,6 +484,13 @@ describe("wordsHast", () => {
     expect(wordsHtml("## Energy $E=mc^2$", { math: true })).toContain(
       'id="user-content-energy-emc2"',
     );
+    // Text after `\\[` makes it inline, where a lone `=` would underline a heading.
+    const split = wordsHtml("\\[ x_a\n=\ny_b \\]\n\n\\[Note] Identity\n=\nEnd with `\\]`.", {
+      math: true,
+    });
+    expect(split.match(/<svg /g)).toHaveLength(1);
+    expect(split.match(/<h1/g)).toHaveLength(1);
+    expect(split).toContain(">\\]</code>");
     for (const [source, expected] of [
       ["$x^2$", '<p dir="ltr">$x^2$</p>'],
       ["$$\n\\frac{a}{b}\n$$", '<p dir="ltr">$$\n\\frac{a}{b}\n$$</p>'],
