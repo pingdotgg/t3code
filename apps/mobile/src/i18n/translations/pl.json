@@ -1372,6 +1372,8 @@
   "a7ddc2e3231f2462": "Odśwież środowiska",
   "b7a9f45c51f95881": ["Zaloguj się do swojego konta T3, aby skonfigurować ", ["product"], "."],
   "ec88a8212d95fe67": "Nie pokazuj tego ponownie",
+  "0a0aefcbfebac904": [["hop"], " · Niepowodzenie"],
+  "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "f340e3b7ed882d90": ["Pozostaje na Twoim koncie ", ["connect"], " i zachowuje swoje miejsce na hoście. Wyrejestruj je w ", ["account"], " → ", ["connect"], ", aby je zwolnić."],
   "69d9229628160937": ["Nie ma go już na Twoim koncie ", ["connect"], "."],
   "bc2ca92986f086c5": ["To nie zmienia Twojego konta ", ["connect"], ". Aby wyrejestrować je tam, użyj ", ["account"], " → ", ["connect"], "."],

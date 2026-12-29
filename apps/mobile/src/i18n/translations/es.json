@@ -1372,6 +1372,8 @@
   "a7ddc2e3231f2462": "Actualizar entornos",
   "b7a9f45c51f95881": ["Inicia sesión en tu cuenta de T3 para configurar ", ["product"], "."],
   "ec88a8212d95fe67": "No volver a mostrar",
+  "0a0aefcbfebac904": [["hop"], " · Falló"],
+  "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "f340e3b7ed882d90": ["Sigue en tu cuenta de ", ["connect"], " y conserva su espacio de host. Dalo de baja en ", ["account"], " → ", ["connect"], " para liberarlo."],
   "69d9229628160937": ["Ya no está en tu cuenta de ", ["connect"], "."],
   "bc2ca92986f086c5": ["Esto no cambia tu cuenta de ", ["connect"], ". Para darlo de baja allí, usa ", ["account"], " → ", ["connect"], "."],

@@ -1372,6 +1372,8 @@
   "a7ddc2e3231f2462": "Uppdatera miljöer",
   "b7a9f45c51f95881": ["Logga in på ditt T3-konto för att konfigurera ", ["product"], "."],
   "ec88a8212d95fe67": "Visa inte det här igen",
+  "0a0aefcbfebac904": [["hop"], " · Misslyckades"],
+  "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "f340e3b7ed882d90": ["Den finns kvar på ditt ", ["connect"], "-konto och behåller sin värdplats. Avregistrera den under ", ["account"], " → ", ["connect"], " för att frigöra den."],
   "69d9229628160937": ["Den finns inte längre på ditt ", ["connect"], "-konto."],
   "bc2ca92986f086c5": ["Detta ändrar inte ditt ", ["connect"], "-konto. Använd ", ["account"], " → ", ["connect"], " för att avregistrera den där."],

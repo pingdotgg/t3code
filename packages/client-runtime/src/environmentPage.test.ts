@@ -1,0 +1,31 @@
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { expect, it } from "vite-plus/test";
+
+import { environmentUpdateView } from "./environmentPage.ts";
+
+const view = (over: Partial<Parameters<typeof environmentUpdateView>[0]>, refused = false) =>
+  environmentUpdateView({
+    config: {
+      environment: { serverVersion: "0.1.17", capabilities: { serverSelfUpdate: "standalone" } },
+      ...(refused
+        ? { refusedUpdates: [{ targetVersion: "0.1.19", reason: "Its disk is full." }] }
+        : {}),
+    } as unknown as ServerConfig,
+    outdated: false,
+    check: { fromVersion: "0.1.17", targetVersion: "0.1.19" },
+    checking: false,
+    checkError: null,
+    update: { status: "idle" },
+    accessNote: null,
+    ...over,
+  });
+
+it("offers an update only where the server can take it, and always asks for one when it must", () => {
+  expect(view({}).offer).toMatchObject({ kind: "install", targetVersion: "0.1.19" });
+  expect(view({}, true).offer).toMatchObject({ kind: "blocked", problem: "Its disk is full." });
+  // The server was updated elsewhere since the check.
+  expect(view({ check: { fromVersion: "0.1.16", targetVersion: "0.1.17" } }).offer).toBeNull();
+  // A server too old for this app says nothing until it is asked for an update.
+  expect(view({ config: null, outdated: true, check: null }).offer?.kind).toBe("required");
+  expect(view({ config: null, outdated: true }).offer?.kind).toBe("install");
+});

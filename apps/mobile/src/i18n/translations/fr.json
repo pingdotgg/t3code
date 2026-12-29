@@ -1372,6 +1372,8 @@
   "a7ddc2e3231f2462": "Actualiser les environnements",
   "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
   "ec88a8212d95fe67": "Ne plus afficher",
+  "0a0aefcbfebac904": [["hop"], " · Échec"],
+  "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "f340e3b7ed882d90": ["Il reste sur votre compte ", ["connect"], " et conserve son emplacement d’hôte. Désinscrivez-le dans ", ["account"], " → ", ["connect"], " pour le libérer."],
   "69d9229628160937": ["Il n’est plus sur votre compte ", ["connect"], "."],
   "bc2ca92986f086c5": ["Cela ne modifie pas votre compte ", ["connect"], ". Pour l’y désinscrire, utilisez ", ["account"], " → ", ["connect"], "."],

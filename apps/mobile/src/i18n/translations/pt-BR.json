@@ -1372,6 +1372,8 @@
   "a7ddc2e3231f2462": "Atualizar ambientes",
   "b7a9f45c51f95881": ["Entre na sua conta T3 para configurar o ", ["product"], "."],
   "ec88a8212d95fe67": "Não mostrar novamente",
+  "0a0aefcbfebac904": [["hop"], " · Falhou"],
+  "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "f340e3b7ed882d90": ["Ele continua na sua conta ", ["connect"], " e mantém o espaço de host. Cancele o registro em ", ["account"], " → ", ["connect"], " para liberá-lo."],
   "69d9229628160937": ["Ele não está mais na sua conta ", ["connect"], "."],
   "bc2ca92986f086c5": ["Isso não altera sua conta ", ["connect"], ". Para cancelar o registro lá, use ", ["account"], " → ", ["connect"], "."],

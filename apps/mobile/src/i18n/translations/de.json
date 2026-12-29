@@ -1400,6 +1400,8 @@
   "a7ddc2e3231f2462": "Umgebungen aktualisieren",
   "b7a9f45c51f95881": ["Melde dich bei deinem T3-Konto an, um ", ["product"], " einzurichten."],
   "ec88a8212d95fe67": "Nicht mehr anzeigen",
+  "0a0aefcbfebac904": [["hop"], " · Fehlgeschlagen"],
+  "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "f340e3b7ed882d90": ["Er bleibt in deinem ", ["connect"], "-Konto und belegt weiterhin seinen Host-Platz. Melde ihn unter ", ["account"], " → ", ["connect"], " ab, um den Platz freizugeben."],
   "69d9229628160937": ["Er ist nicht mehr in deinem ", ["connect"], "-Konto."],
   "bc2ca92986f086c5": ["Dein ", ["connect"], "-Konto wird dadurch nicht geändert. Um ihn dort abzumelden, verwende ", ["account"], " → ", ["connect"], "."],
