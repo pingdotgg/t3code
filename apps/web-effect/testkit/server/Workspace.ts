@@ -35,10 +35,12 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
       ctx.miss(`a search for ${JSON.stringify(query)}, whose ranked answer the story never gave`);
     }
     return {
-      entries: (given ?? []).map((path) => ({
-        path,
-        kind: path.endsWith("/") ? ("directory" as const) : ("file" as const),
-      })),
+      // A trailing slash marks a folder, which the server names without one.
+      entries: (given ?? []).map((path) =>
+        path.endsWith("/")
+          ? { path: path.slice(0, -1), kind: "directory" as const }
+          : { path, kind: "file" as const },
+      ),
       truncated: false,
     };
   });

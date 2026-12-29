@@ -803,7 +803,7 @@ export const FileBrowserNoDeps = Html.component({
           .run(StampFilePress.make({ path, offset: $.model.offset }));
       }
       if (searchResultsOf($.model, treeData($.queries)) !== null) {
-        // A folder picked from search results opens in the tree.
+        // A folder picked from search results opens in the tree, with its only-child folders.
         const ancestors = path
           .split("/")
           .map((_, index, parts) => parts.slice(0, index + 1).join("/"));
@@ -811,8 +811,9 @@ export const FileBrowserNoDeps = Html.component({
           ...$.model.expanded,
           ...Object.fromEntries(ancestors.map((ancestor) => [ancestor, true])),
         };
+        const opening = { ...$.model.opening, [path]: MAX_FOLDERS_OPENED_WITH_PARENT };
         return selected
-          .evolve({ expanded, search: "" })
+          .evolve({ expanded, opening, search: "" })
           .run(saveExpanded($.props, expandedList(expanded)));
       }
       const changes = folderToggled($.model, path, $.model.expanded[path] !== true);
