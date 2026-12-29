@@ -10,11 +10,17 @@ import {
   generateProposal as generateEngineProposal,
   preflight,
   preflightDiff,
+  proposeInstincts,
+  proposeSessionSummary,
   readSrp,
+  scanAgentSurface,
   validateSrp,
   type ApplyResult,
   type GenerateOptions,
+  type AgentSurfaceScan,
+  type InstinctCandidate,
   type Proposal,
+  type SessionSummaryInput,
   type SrpAgentContext,
   type ValidationResult,
 } from "@t3tools/srp-engine/engine";
@@ -112,6 +118,22 @@ export class SrpService extends Context.Service<
       readonly repositoryRoot: string;
       readonly diff: string;
     }) => Effect.Effect<SrpDiffPreflight, SrpServiceError>;
+    /** Deterministic agent-surface scan; findings warn, never block. */
+    readonly scanAgentSurface: (
+      repositoryRoot: string,
+    ) => Effect.Effect<AgentSurfaceScan, SrpServiceError>;
+    /** Proposed session-summary knowledge record; writes nothing. */
+    readonly proposeSessionSummary: (input: {
+      readonly repositoryRoot: string;
+      readonly summary: SessionSummaryInput;
+    }) => Effect.Effect<Proposal, SrpServiceError>;
+    /** Candidate rules from approved summaries; proposal only. */
+    readonly proposeInstincts: (
+      repositoryRoot: string,
+    ) => Effect.Effect<
+      Proposal & { readonly candidates: readonly InstinctCandidate[] },
+      SrpServiceError
+    >;
   }
 >()("t3/srp/SrpService") {}
 
@@ -144,6 +166,7 @@ const readProjectState = (repositoryRoot: string): SrpProjectState => {
       resolutionCondition: unknown.resolutionCondition,
     })),
     errors: [...read.errors],
+    scanFindings: scanAgentSurface(repositoryRoot).findings.map((finding) => ({ ...finding })),
   };
 };
 
@@ -211,6 +234,26 @@ const pruneExpired = (
   nowMs: number,
 ): Map<string, HeldProposal> =>
   new Map(Array.from(held).filter(([, entry]) => entry.expiresAtMs > nowMs));
+
+const scanAgentSurfaceService: SrpService["Service"]["scanAgentSurface"] = Effect.fn(
+  "SrpService.scanAgentSurface",
+)(function* (repositoryRoot) {
+  return yield* attempt("read", repositoryRoot, () => scanAgentSurface(repositoryRoot));
+});
+
+const proposeSessionSummaryService: SrpService["Service"]["proposeSessionSummary"] = Effect.fn(
+  "SrpService.proposeSessionSummary",
+)(function* (input) {
+  return yield* attempt("generate", input.repositoryRoot, () =>
+    proposeSessionSummary(input.repositoryRoot, input.summary),
+  );
+});
+
+const proposeInstinctsService: SrpService["Service"]["proposeInstincts"] = Effect.fn(
+  "SrpService.proposeInstincts",
+)(function* (repositoryRoot) {
+  return yield* attempt("generate", repositoryRoot, () => proposeInstincts(repositoryRoot));
+});
 
 const make = Effect.gen(function* () {
   const heldProposals = yield* Ref.make<ReadonlyMap<string, HeldProposal>>(new Map());
@@ -308,6 +351,9 @@ const make = Effect.gen(function* () {
     validate,
     preflightPaths,
     preflightDiff: preflightDiffService,
+    scanAgentSurface: scanAgentSurfaceService,
+    proposeSessionSummary: proposeSessionSummaryService,
+    proposeInstincts: proposeInstinctsService,
   });
 });
 

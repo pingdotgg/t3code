@@ -65,7 +65,11 @@ export function srpPanelSummaryLines(state: SrpProjectState): ReadonlyArray<stri
       lines.push(msg`Unknown ${{ id: unknown.id }}: ${{ question: unknown.question }}`);
     }
   }
-  // Declaration errors are server-authored text and stay as written.
+  // Scan findings and declaration errors are server-authored evidence
+  // text and stay as written; findings warn, they never block.
+  for (const finding of state.scanFindings ?? []) {
+    lines.push(`SRP scan (${finding.severity}): ${finding.evidence}`);
+  }
   lines.push(...state.errors);
   return lines;
 }

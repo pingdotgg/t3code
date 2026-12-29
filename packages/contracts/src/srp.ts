@@ -28,6 +28,16 @@ export const SrpUnknownSummary = Schema.Struct({
 });
 export type SrpUnknownSummary = typeof SrpUnknownSummary.Type;
 
+/** One agent-surface scan finding: warning only, evidence by path/line. */
+export const SrpScanFinding = Schema.Struct({
+  rule: TrimmedNonEmptyString,
+  severity: Schema.Literals(["warning", "critical"]),
+  path: Schema.String,
+  line: NonNegativeInt,
+  evidence: Schema.String,
+});
+export type SrpScanFinding = typeof SrpScanFinding.Type;
+
 /** Project-visible SRP state: the badge/panel data for one repository. */
 export const SrpProjectState = Schema.Struct({
   status: SrpRepositoryStatus,
@@ -35,6 +45,8 @@ export const SrpProjectState = Schema.Struct({
   contracts: Schema.Array(SrpContractSummary),
   unknowns: Schema.Array(SrpUnknownSummary),
   errors: Schema.Array(Schema.String),
+  // Optional so older payloads still decode; absence means not scanned.
+  scanFindings: Schema.optionalKey(Schema.Array(SrpScanFinding)),
 });
 export type SrpProjectState = typeof SrpProjectState.Type;
 
