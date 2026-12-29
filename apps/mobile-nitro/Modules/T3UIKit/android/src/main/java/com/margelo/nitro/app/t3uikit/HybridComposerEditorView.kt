@@ -409,6 +409,9 @@ internal class ComposerChipSpan(
   private val padH = 6f * density
   private val cornerRadius = 6f * density
 
+  fun looksLike(other: ComposerChipSpan): Boolean =
+    chip == other.chip && maxWidthPx == other.maxWidthPx && chipColor == other.chipColor
+
   private fun configurePaints(base: Paint) {
     labelPaint.textSize = base.textSize * 0.92f
     labelPaint.typeface = chipTypeface
@@ -585,23 +588,31 @@ class ComposerEditText(context: Context) : EditText(context) {
     activeChips = chips
     val editable = text ?: return
     if (editable.toString() != expectedText) return
-    val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
-    val prevApplying = applying
-    applying = true
-    for (span in existing) editable.removeSpan(span)
     val density = resources.displayMetrics.density
     val maxWidth = (width.takeIf { it > 0 }?.toFloat() ?: (280f * density)) * 0.85f
     val defaultColor = currentTextColor
-    for (chip in chips) {
+    val next = chips.filter { chip ->
       val start = chip.start.toInt()
       val end = chip.end.toInt()
-      if (start < 0 || end <= start || end > editable.length) continue
-      if (editable.substring(start, end) != chip.source) continue
-      val color = HybridComposerEditorView.parseColor(chip.color) ?: defaultColor
+      start >= 0 && end > start && end <= editable.length && editable.substring(start, end) == chip.source
+    }.map { ComposerChipSpan(it, density, maxWidth, HybridComposerEditorView.parseColor(it.color) ?: defaultColor) }
+    val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    // Typing beside a chip lands here with the same chips; replacing their spans would lay the
+    // text out again.
+    val alreadyApplied = existing.size == next.size && existing.all { span ->
+      next.any(span::looksLike) &&
+        editable.getSpanStart(span) == span.chip.start.toInt() &&
+        editable.getSpanEnd(span) == span.chip.end.toInt()
+    }
+    if (alreadyApplied) return
+    val prevApplying = applying
+    applying = true
+    for (span in existing) editable.removeSpan(span)
+    for (span in next) {
       editable.setSpan(
-        ComposerChipSpan(chip, density, maxWidth, color),
-        start,
-        end,
+        span,
+        span.chip.start.toInt(),
+        span.chip.end.toInt(),
         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
       )
     }
