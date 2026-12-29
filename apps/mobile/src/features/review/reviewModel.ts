@@ -1,5 +1,6 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
+import { gitGraphRepositoryScopeKey } from "@t3tools/client-runtime/git-graph";
 import { createReviewMetadataCache } from "@t3tools/client-runtime/review-diff-reuse";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
@@ -575,12 +576,14 @@ export function getReviewSectionIdForGit(
   kind: ReviewGitSectionKind,
   repositoryScope?: string,
 ): string {
-  return repositoryScope ? `git:repo:${repositoryScope}:${kind}` : `git:${kind}`;
+  return repositoryScope
+    ? `git:r:${gitGraphRepositoryScopeKey(repositoryScope)}:${kind}`
+    : `git:${kind}`;
 }
 
 export function getReviewSectionIdForCommit(commitSha: string, repositoryScope?: string): string {
   return repositoryScope
-    ? `git:repo:${repositoryScope}:commit:${commitSha}`
+    ? `git:r:${gitGraphRepositoryScopeKey(repositoryScope)}:commit:${commitSha}`
     : `git:commit:${commitSha}`;
 }
 

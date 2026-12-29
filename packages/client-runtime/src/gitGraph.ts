@@ -553,3 +553,18 @@ export function summarizeCommitGraphDiffPreview(
     incomplete: preview?.incomplete === true || source.truncated,
   };
 }
+
+/**
+ * Deterministic 16-character hex key for scoping Git review section IDs by repository path while
+ * staying well within the 255-character review-comment sectionId limit.
+ */
+export function gitGraphRepositoryScopeKey(repositoryScope: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < repositoryScope.length; i++) {
+    const code = repositoryScope.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}

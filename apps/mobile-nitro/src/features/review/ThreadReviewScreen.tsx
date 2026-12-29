@@ -189,18 +189,17 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       ),
     [thread],
   );
-  const [storedSectionId, setStoredSectionId] = useState<string | null>(() => {
-    if (target?.commitSha !== undefined) {
-      return getReviewSectionIdForCommit(target.commitSha, repositoryScope);
-    }
-    if (target?.turnCount !== undefined) {
-      return getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount });
-    }
-    if (target?.initialSection !== undefined) {
-      return getReviewSectionIdForGit(target.initialSection, repositoryScope);
-    }
-    return null;
-  });
+  const [storedSectionId, setStoredSectionId] = useState<string | null>(null);
+  const requestedSectionId =
+    storedSectionId !== null
+      ? storedSectionId
+      : target?.commitSha !== undefined
+        ? getReviewSectionIdForCommit(target.commitSha, repositoryScope)
+        : target?.turnCount !== undefined
+          ? getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount })
+          : target?.initialSection !== undefined
+            ? getReviewSectionIdForGit(target.initialSection, repositoryScope)
+            : null;
   const baseSections = buildReviewSectionItems({
     checkpoints,
     gitSections,
@@ -224,7 +223,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     resolve: m,
   });
   const defaultSection = useAtomValue(preferencesAtom, (p) => p.reviewDefaultSection);
-  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId, defaultSection);
+  const selectedId = resolveReviewSelectedSectionId(
+    baseSections,
+    requestedSectionId,
+    defaultSection,
+  );
   const checkpoint =
     checkpoints.find((item) => getReviewSectionIdForCheckpoint(item) === selectedId) ?? null;
 

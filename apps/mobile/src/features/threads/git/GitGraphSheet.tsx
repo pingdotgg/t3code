@@ -22,6 +22,7 @@ import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
+import { threadGitRepositories } from "@t3tools/client-runtime/state/thread-repositories";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ReviewCommitGraphCommit,
@@ -50,6 +51,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { SheetPane } from "../../../components/ui/SheetPane";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
+import { filesystemEnvironment } from "../../../state/filesystem";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../../state/query";
 import { reviewEnvironment } from "../../../state/review";
 import { environmentSession } from "../../../state/session";
@@ -57,6 +59,7 @@ import {
   gitRepositoryRouteParams,
   gitRepositoryTargetFromRoute,
   type GitRepositoryRouteParams,
+  type GitRepositoryTarget,
 } from "../../../state/thread-git-target";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
@@ -72,6 +75,8 @@ const DEFAULT_LANE_W = 14;
 const MIN_LANE_W = 10;
 const MAX_VISIBLE_LANES = 7;
 const MAX_RAIL_W = 96;
+const THREAD_FOLDER = "__thread__";
+const NO_GIT_REPOSITORIES: ReadonlyArray<never> = [];
 
 type GitGraphSheetProps = StaticScreenProps<
   {
@@ -435,10 +440,57 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
 
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
-  const { selectedEnvironmentRuntime } = useThreadSelection();
-  const repository = gitRepositoryTargetFromRoute(props.route.params);
+  const { selectedEnvironmentRuntime, selectedThreadProject } = useThreadSelection();
+  const routeRepository = gitRepositoryTargetFromRoute(props.route.params);
   const threadWorktree = useSelectedThreadWorktree();
-  const cwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
+  const threadCwd = threadWorktree.selectedThreadCwd;
+  const worktreePath = threadWorktree.selectedThreadWorktreePath;
+  const tracksFolders = (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const taskFolderQuery = useEnvironmentQuery(
+    tracksFolders && worktreePath !== null
+      ? filesystemEnvironment.taskFolder({
+          environmentId,
+          input: { worktreePath },
+        })
+      : null,
+  );
+  const projectFoldersQuery = useEnvironmentQuery(
+    tracksFolders && worktreePath === null && selectedThreadProject !== null
+      ? filesystemEnvironment.listFolders({
+          environmentId,
+          input: { projectId: selectedThreadProject.id },
+        })
+      : null,
+  );
+  const threadFolderStatus = useEnvironmentQuery(
+    threadCwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd: threadCwd } }) : null,
+  );
+  const threadFolderIsRepo = threadFolderStatus.data?.isRepo ?? true;
+  const gitRepositories = threadGitRepositories({
+    changed: NO_GIT_REPOSITORIES,
+    taskFolder: taskFolderQuery.data?.taskFolder ?? null,
+    folders: projectFoldersQuery.data?.folders ?? null,
+    threadCwd,
+  });
+  const [selectedRepoCwd, setSelectedRepoCwd] = useState<string | null>(
+    () => routeRepository?.cwd ?? null,
+  );
+  const matchedRepo =
+    selectedRepoCwd === null
+      ? undefined
+      : gitRepositories.find((repo) => repo.cwd === selectedRepoCwd);
+  const activeRepo = matchedRepo ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+  const repository: GitRepositoryTarget | undefined =
+    selectedRepoCwd !== null
+      ? matchedRepo
+        ? { key: matchedRepo.cwd, cwd: matchedRepo.cwd, name: matchedRepo.name }
+        : routeRepository?.cwd === selectedRepoCwd
+          ? routeRepository
+          : { key: selectedRepoCwd, cwd: selectedRepoCwd, name: selectedRepoCwd }
+      : activeRepo !== null
+        ? { key: activeRepo.cwd, cwd: activeRepo.cwd, name: activeRepo.name }
+        : undefined;
+  const cwd = repository?.cwd ?? threadCwd;
 
   const fileAccessSession = useEnvironmentQuery(environmentSession.sessionStateAtom(environmentId));
   const fileEnvironment = useEnvironmentConnection(environmentId);
@@ -489,9 +541,12 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
     uncommitted: graph.data?.uncommitted,
     maxVisibleLanes: MAX_VISIBLE_LANES,
   });
-  const headerSubtitle = graph.data
+  const countText = graph.data
     ? `${gt`Commits`} · ${pageView.commits.length}${pageView.hasMore ? "+" : ""}`
-    : undefined;
+    : null;
+  const headerSubtitle = [repository?.name, countText].filter(Boolean).join(" · ") || undefined;
+  const showRepoPicker = gitRepositories.length > (threadFolderIsRepo ? 0 : 1);
+  const selectedRepoId = repository?.cwd ?? THREAD_FOLDER;
 
   const handleRefresh = () => {
     paginationGenRef.current += 1;
@@ -781,6 +836,44 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
         subtitle={headerSubtitle}
         hideBottomBorder={!isInspector}
         onClose={isInspector ? undefined : () => navigation.goBack()}
+        menus={
+          showRepoPicker
+            ? [
+                {
+                  title: gt`Repository`,
+                  icon: "folder",
+                  items: [
+                    ...(threadFolderIsRepo
+                      ? [
+                          {
+                            id: `repo:${THREAD_FOLDER}`,
+                            title: selectedThreadProject?.title ?? gt`Workspace`,
+                            selected: selectedRepoId === THREAD_FOLDER,
+                            onPress: () => {
+                              paginationGenRef.current += 1;
+                              setSelectedRepoCwd(null);
+                              setPagination(null);
+                              setExpandedCommitSha(null);
+                            },
+                          },
+                        ]
+                      : []),
+                    ...gitRepositories.map((repo) => ({
+                      id: `repo:${repo.cwd}`,
+                      title: repo.name,
+                      selected: selectedRepoId === repo.cwd,
+                      onPress: () => {
+                        paginationGenRef.current += 1;
+                        setSelectedRepoCwd(repo.cwd);
+                        setPagination(null);
+                        setExpandedCommitSha(null);
+                      },
+                    })),
+                  ],
+                },
+              ]
+            : undefined
+        }
         refresh={{
           accessibilityLabel: gt`Refresh`,
           disabled: graph.isPending,

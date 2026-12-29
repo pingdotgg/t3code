@@ -928,9 +928,22 @@ export default function GitGraphPanel({
                     const diffStore = useDiffPanelStore.getState();
                     diffStore.selectGitRepository(threadRef, nextPath);
                     if (nextPath !== effectiveRepositoryPath) {
-                      diffStore.selectBranchBaseRef(threadRef, null);
-                      if (activeDiffSelection?.kind === "commit") {
-                        diffStore.selectGitScope(threadRef, "branch");
+                      const rememberedBaseRef =
+                        diffStore.branchBaseRefByThreadKey[threadKey] ?? null;
+                      if (activeDiffSelection?.kind === "commit" || rememberedBaseRef !== null) {
+                        diffStore.selectBranchBaseRef(threadRef, null);
+                        if (activeDiffSelection?.kind === "unstaged") {
+                          diffStore.selectGitScope(threadRef, "unstaged");
+                        } else if (activeDiffSelection?.kind === "turn") {
+                          diffStore.selectTurn(
+                            threadRef,
+                            activeDiffSelection.turnId,
+                            activeDiffSelection.filePath ?? undefined,
+                          );
+                        } else if (activeDiffSelection?.kind === "tool-call") {
+                          const { kind: _kind, ...toolTarget } = activeDiffSelection;
+                          diffStore.selectToolCall(threadRef, toolTarget);
+                        }
                       }
                     }
                     paginationGenRef.current += 1;

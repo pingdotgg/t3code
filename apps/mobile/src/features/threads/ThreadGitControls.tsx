@@ -432,7 +432,10 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
         id: "git-graph",
         title: gt`Git graph`,
         icon: "point.topleft.down.curvedto.point.bottomright.up",
-        disabled: !model.isRepo || !model.supportsCommitGraph || props.hasThread === false,
+        disabled:
+          !(model.isRepo || repositoriesOnly) ||
+          !model.supportsCommitGraph ||
+          props.hasThread === false,
         subtitle:
           props.hasThread === false
             ? gt`Available after the first message`

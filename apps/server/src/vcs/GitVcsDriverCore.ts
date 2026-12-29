@@ -8677,7 +8677,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const head = yield* executeGit(
       "GitVcsDriver.getReviewCommitGraph.head",
       cwd,
-      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "rev-parse", "--verify", "--quiet", "HEAD"],
       { allowNonZeroExit: true },
     );
     const hasHead = head.exitCode === 0;
@@ -8695,7 +8695,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? executeGit(
             "GitVcsDriver.getReviewCommitGraph.status",
             cwd,
-            ["status", "--porcelain=v1", "--untracked-files=all", "-z"],
+            [
+              ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+              "status",
+              "--porcelain=v1",
+              "--untracked-files=all",
+              "-z",
+            ],
             {
               allowNonZeroExit: true,
               env: { GIT_OPTIONAL_LOCKS: "0" },
@@ -8731,7 +8737,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const anchored = yield* executeGit(
           "GitVcsDriver.getReviewCommitGraph.anchor",
           cwd,
-          ["rev-parse", "--verify", "--quiet", `${expectedToken}^{commit}`],
+          [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `${expectedToken}^{commit}`,
+          ],
           { allowNonZeroExit: true },
         );
         if (anchored.exitCode !== 0) {
@@ -8765,6 +8777,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.getReviewCommitGraph.refs",
         cwd,
         [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           "for-each-ref",
           "--format=%(objectname) %(refname)",
           "refs/heads",
@@ -8829,6 +8842,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.getReviewCommitGraph",
           cwd,
           [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
             "log",
             "-z",
             "--no-notes",
