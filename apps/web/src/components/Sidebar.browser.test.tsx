@@ -1900,16 +1900,16 @@ describe("sidebar nested thread groups", () => {
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
 
     const proj = project("t3code");
-    const rootRef = { id: "emergency-money", name: "Fatih Emergency Money" };
-    const midRef = { id: "funneling", name: "Funneling" };
+    const rootRef = { id: "platform", name: "Platform" };
+    const midRef = { id: "backend", name: "Backend" };
     const leafGroup = {
-      id: "warm-leads",
-      name: "Warm Leads",
+      id: "auth",
+      name: "Auth",
       parents: [rootRef, midRef],
     };
     const siblingLeafGroup = {
-      id: "cold-leads",
-      name: "Cold Leads",
+      id: "billing",
+      name: "Billing",
       parents: [rootRef, midRef],
     };
 
@@ -1921,27 +1921,27 @@ describe("sidebar nested thread groups", () => {
       activeOrderKey: "a",
       group: rootRef,
     });
-    const warmLead1 = makeThreadFixture({
+    const authThread1 = makeThreadFixture({
       environmentId: proj.environmentId,
       projectId: proj.id,
-      id: ThreadId.make("warm-1"),
-      title: "Follow up Sarah",
+      id: ThreadId.make("auth-1"),
+      title: "OAuth callback fix",
       activeOrderKey: "b",
       group: leafGroup,
     });
-    const warmLead2 = makeThreadFixture({
+    const authThread2 = makeThreadFixture({
       environmentId: proj.environmentId,
       projectId: proj.id,
-      id: ThreadId.make("warm-2"),
-      title: "Send deck to Budi",
+      id: ThreadId.make("auth-2"),
+      title: "Session refresh tokens",
       activeOrderKey: "c",
       group: leafGroup,
     });
-    const coldLead = makeThreadFixture({
+    const billingThread = makeThreadFixture({
       environmentId: proj.environmentId,
       projectId: proj.id,
-      id: ThreadId.make("cold-1"),
-      title: "Cold outreach list",
+      id: ThreadId.make("billing-1"),
+      title: "Webhook retries",
       activeOrderKey: "d",
       group: siblingLeafGroup,
     });
@@ -1954,7 +1954,12 @@ describe("sidebar nested thread groups", () => {
     vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
     vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
     vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([rootDirect, warmLead1, warmLead2, coldLead]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      rootDirect,
+      authThread1,
+      authThread2,
+      billingThread,
+    ]);
     vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
@@ -1991,42 +1996,42 @@ describe("sidebar nested thread groups", () => {
         `li:not([aria-hidden="true"]) > button[data-sidebar-row="group:active:${groupId}"]`,
       );
 
-    await expect.poll(() => headingBtn("emergency-money")).not.toBeNull();
-    await expect.poll(() => headingBtn("funneling")).not.toBeNull();
-    await expect.poll(() => headingBtn("warm-leads")).not.toBeNull();
-    await expect.poll(() => headingBtn("cold-leads")).not.toBeNull();
+    await expect.poll(() => headingBtn("platform")).not.toBeNull();
+    await expect.poll(() => headingBtn("backend")).not.toBeNull();
+    await expect.poll(() => headingBtn("auth")).not.toBeNull();
+    await expect.poll(() => headingBtn("billing")).not.toBeNull();
 
-    // Parent-only intermediate group ("Funneling") has 0 direct threads and aggregate count 3;
-    // root ("Fatih Emergency Money") has aggregate count 4; "Warm Leads" has 2.
-    expect(headingBtn("emergency-money")!.textContent).toContain("Fatih Emergency Money");
-    expect(headingBtn("emergency-money")!.textContent).toContain("4");
-    expect(headingBtn("funneling")!.textContent).toContain("Funneling");
-    expect(headingBtn("funneling")!.textContent).toContain("3");
-    expect(headingBtn("warm-leads")!.textContent).toContain("Warm Leads");
-    expect(headingBtn("warm-leads")!.textContent).toContain("2");
+    // Parent-only intermediate group ("Backend") has 0 direct threads and aggregate count 3;
+    // root ("Platform") has aggregate count 4; "Auth" has 2.
+    expect(headingBtn("platform")!.textContent).toContain("Platform");
+    expect(headingBtn("platform")!.textContent).toContain("4");
+    expect(headingBtn("backend")!.textContent).toContain("Backend");
+    expect(headingBtn("backend")!.textContent).toContain("3");
+    expect(headingBtn("auth")!.textContent).toContain("Auth");
+    expect(headingBtn("auth")!.textContent).toContain("2");
 
     // Keyboard tree parent wiring connects nested headings to their parent outline.
-    expect(headingBtn("funneling")!.dataset.sidebarParent).toBe("group:active:emergency-money");
-    expect(headingBtn("warm-leads")!.dataset.sidebarParent).toBe("group:active:funneling");
+    expect(headingBtn("backend")!.dataset.sidebarParent).toBe("group:active:platform");
+    expect(headingBtn("auth")!.dataset.sidebarParent).toBe("group:active:backend");
 
-    // Visual DOM order: root -> rootDirect -> Funneling -> Warm Leads -> warm1 -> warm2 -> Cold Leads -> cold1.
+    // Visual DOM order: root -> rootDirect -> Backend -> Auth -> auth1 -> auth2 -> Billing -> billing1.
     const rowIds = Array.from(
       screen.container.querySelectorAll<HTMLElement>("[data-sidebar-row]"),
     ).map((el) => el.dataset.sidebarRow);
     expect(rowIds.slice(0, 8)).toEqual([
-      "group:active:emergency-money",
+      "group:active:platform",
       "local:root-direct",
-      "group:active:funneling",
-      "group:active:warm-leads",
-      "local:warm-1",
-      "local:warm-2",
-      "group:active:cold-leads",
-      "local:cold-1",
+      "group:active:backend",
+      "group:active:auth",
+      "local:auth-1",
+      "local:auth-2",
+      "group:active:billing",
+      "local:billing-1",
     ]);
 
     // Parent-only intermediate group's actions menu still offers "New thread in group" and "New subgroup…" using descendant destinations.
-    const funnelingActions = screen.getByRole("button", { name: "Group actions for Funneling" });
-    await userEvent.click(funnelingActions);
+    const backendActions = screen.getByRole("button", { name: "Group actions for Backend" });
+    await userEvent.click(backendActions);
     const newThreadInGroup = page.getByRole("menuitem", { name: "New thread in group" });
     await expect.element(newThreadInGroup).toBeEnabled();
     await expect.element(page.getByRole("menuitem", { name: "New subgroup…" })).toBeEnabled();
@@ -2034,40 +2039,40 @@ describe("sidebar nested thread groups", () => {
     await userEvent.click(newThreadInGroup);
     expect(startThread).toHaveBeenCalledWith(
       { environmentId: proj.environmentId, projectId: proj.id },
-      { group: { id: "funneling", name: "Funneling", parents: [rootRef] } },
+      { group: { id: "backend", name: "Backend", parents: [rootRef] } },
     );
 
-    // Collapsing intermediate child ("Funneling") hides grandchild headings & threads while parent & direct thread stay visible.
-    await userEvent.click(headingBtn("funneling")!);
-    await expect.element(headingBtn("funneling")!).toHaveAttribute("aria-expanded", "false");
+    // Collapsing intermediate child ("Backend") hides grandchild headings & threads while parent & direct thread stay visible.
+    await userEvent.click(headingBtn("backend")!);
+    await expect.element(headingBtn("backend")!).toHaveAttribute("aria-expanded", "false");
     await expect.element(screen.getByText("Root overview")).toBeInTheDocument();
-    expect(headingBtn("warm-leads")).toBeNull();
-    expect(headingBtn("cold-leads")).toBeNull();
-    await expect.element(screen.getByText("Follow up Sarah")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Cold outreach list")).not.toBeInTheDocument();
+    expect(headingBtn("auth")).toBeNull();
+    expect(headingBtn("billing")).toBeNull();
+    await expect.element(screen.getByText("OAuth callback fix")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Webhook retries")).not.toBeInTheDocument();
 
-    // Re-expand Funneling, then collapse root ("Fatih Emergency Money"): all descendants hide.
-    await userEvent.click(headingBtn("funneling")!);
-    await expect.poll(() => headingBtn("warm-leads")).not.toBeNull();
-    await userEvent.click(headingBtn("emergency-money")!);
-    await expect.element(headingBtn("emergency-money")!).toHaveAttribute("aria-expanded", "false");
-    expect(headingBtn("funneling")).toBeNull();
-    expect(headingBtn("warm-leads")).toBeNull();
+    // Re-expand Backend, then collapse root ("Platform"): all descendants hide.
+    await userEvent.click(headingBtn("backend")!);
+    await expect.poll(() => headingBtn("auth")).not.toBeNull();
+    await userEvent.click(headingBtn("platform")!);
+    await expect.element(headingBtn("platform")!).toHaveAttribute("aria-expanded", "false");
+    expect(headingBtn("backend")).toBeNull();
+    expect(headingBtn("auth")).toBeNull();
     await expect.element(screen.getByText("Root overview")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Follow up Sarah")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("OAuth callback fix")).not.toBeInTheDocument();
 
     // When a grandchild thread is the active route thread, collapsing parent keeps that active thread
     // and its ancestor chain visible while hiding non-active siblings and non-active sibling subgroups.
     vi.mocked(useThreadRouteTarget).mockReturnValue({
       kind: "server",
-      threadRef: scopeThreadRef(warmLead1.environmentId, warmLead1.id),
+      threadRef: scopeThreadRef(authThread1.environmentId, authThread1.id),
     });
     await screen.rerender(tree());
-    await expect.element(screen.getByText("Follow up Sarah")).toBeInTheDocument();
-    expect(headingBtn("funneling")).not.toBeNull();
-    expect(headingBtn("warm-leads")).not.toBeNull();
-    expect(headingBtn("cold-leads")).toBeNull();
-    await expect.element(screen.getByText("Send deck to Budi")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("OAuth callback fix")).toBeInTheDocument();
+    expect(headingBtn("backend")).not.toBeNull();
+    expect(headingBtn("auth")).not.toBeNull();
+    expect(headingBtn("billing")).toBeNull();
+    await expect.element(screen.getByText("Session refresh tokens")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Root overview")).not.toBeInTheDocument();
   });
 
@@ -2083,22 +2088,22 @@ describe("sidebar nested thread groups", () => {
     window.localStorage.removeItem(collapsedKey);
 
     const proj = project("t3code");
-    const emergencyGroup = { id: "emergency-money", name: "Fatih Emergency Money" };
-    const funnelGroup = { id: "funneling", name: "Funneling" };
+    const platformGroup = { id: "platform", name: "Platform" };
+    const backendGroup = { id: "backend", name: "Backend" };
     const parentThread = makeThreadFixture({
       environmentId: proj.environmentId,
       projectId: proj.id,
       id: ThreadId.make("parent-thread"),
-      title: "Emergency budget",
-      group: emergencyGroup,
+      title: "Platform roadmap",
+      group: platformGroup,
       activeOrderKey: "a0",
     });
-    const funnelThread = makeThreadFixture({
+    const childThread = makeThreadFixture({
       environmentId: proj.environmentId,
       projectId: proj.id,
-      id: ThreadId.make("lead-thread"),
-      title: "LEAD",
-      group: funnelGroup,
+      id: ThreadId.make("child-thread"),
+      title: "API gateway",
+      group: backendGroup,
       activeOrderKey: "a1",
     });
 
@@ -2123,7 +2128,7 @@ describe("sidebar nested thread groups", () => {
     vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
     vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([parentThread, funnelThread]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([parentThread, childThread]);
     vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
@@ -2147,15 +2152,15 @@ describe("sidebar nested thread groups", () => {
     );
 
     const parentHeading = screen.container.querySelector<HTMLLIElement>(
-      'li[data-group-id="emergency-money"]',
+      'li[data-group-id="platform"]',
     )!;
-    const funnelHeading = screen.container.querySelector<HTMLLIElement>(
-      'li[data-group-id="funneling"]',
+    const childHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="backend"]',
     )!;
     await expect.element(page.elementLocator(parentHeading)).toBeVisible();
-    await expect.element(page.elementLocator(funnelHeading)).toBeVisible();
+    await expect.element(page.elementLocator(childHeading)).toBeVisible();
 
-    const startRect = funnelHeading.getBoundingClientRect();
+    const startRect = childHeading.getBoundingClientRect();
     const targetRect = parentHeading.getBoundingClientRect();
     const pointer = (type: string, x: number, y: number, buttons: number) =>
       new PointerEvent(type, {
@@ -2174,7 +2179,7 @@ describe("sidebar nested thread groups", () => {
     const targetY = targetRect.top + targetRect.height / 2;
 
     await act(() => {
-      funnelHeading.dispatchEvent(pointer("pointerdown", startX, startY, 1));
+      childHeading.dispatchEvent(pointer("pointerdown", startX, startY, 1));
       // Move past dnd-kit activation distance first so DndContext activates the drag.
       document.dispatchEvent(pointer("pointermove", startX, startY - 10, 1));
     });
@@ -2195,7 +2200,7 @@ describe("sidebar nested thread groups", () => {
       .poll(() =>
         commandCalls.find(
           (call) =>
-            call.input.threadId === funnelThread.id &&
+            call.input.threadId === childThread.id &&
             typeof call.input.group === "object" &&
             call.input.group !== null,
         ),
@@ -2203,13 +2208,13 @@ describe("sidebar nested thread groups", () => {
       .toEqual({
         environmentId: proj.environmentId,
         input: {
-          threadId: funnelThread.id,
+          threadId: childThread.id,
           group: {
-            id: "funneling",
-            name: "Funneling",
-            parents: [{ id: "emergency-money", name: "Fatih Emergency Money" }],
+            id: "backend",
+            name: "Backend",
+            parents: [{ id: "platform", name: "Platform" }],
           },
-          expectedGroup: funnelGroup,
+          expectedGroup: backendGroup,
         },
       });
   });

@@ -494,10 +494,10 @@ describe("buildThreadGroupDissolveChanges", () => {
 });
 
 describe("pinnedThreadsByGroup, listedThreadGroups cache, breadcrumb search, and editor", () => {
-  const root: ThreadGroup = { id: "money", name: "Fatih Emergency Money", icon: bugIcon };
-  const mid = buildNewSubgroup(root, { id: "funnel", name: "Funneling" });
-  const leaf = buildNewSubgroup(mid, { id: "warm", name: "Warm" });
-  const cafe = buildNewSubgroup({ id: "cafe", name: "Café" }, { id: "leads", name: "Leads" });
+  const root: ThreadGroup = { id: "platform", name: "Platform", icon: bugIcon };
+  const mid = buildNewSubgroup(root, { id: "backend", name: "Backend" });
+  const leaf = buildNewSubgroup(mid, { id: "auth", name: "Auth" });
+  const cafe = buildNewSubgroup({ id: "cafe", name: "Café" }, { id: "billing", name: "Billing" });
 
   it("indexes pinned threads under every group id in their ancestor path", () => {
     const pinnedLeaf = makeThread("p1", leaf, { pinnedAt: "2026-06-01T00:00:00.000Z" });
@@ -508,11 +508,11 @@ describe("pinnedThreadsByGroup, listedThreadGroups cache, breadcrumb search, and
     const unpinned = makeThread("u1", leaf);
 
     const byGroup = pinnedThreadsByGroup([pinnedLeaf, archivedPinned, unpinned]);
-    expect(byGroup.get("money")?.map((t) => t.id)).toEqual(["p1"]);
-    expect(byGroup.get("funnel")?.map((t) => t.id)).toEqual(["p1"]);
-    expect(byGroup.get("warm")?.map((t) => t.id)).toEqual(["p1"]);
+    expect(byGroup.get("platform")?.map((t) => t.id)).toEqual(["p1"]);
+    expect(byGroup.get("backend")?.map((t) => t.id)).toEqual(["p1"]);
+    expect(byGroup.get("auth")?.map((t) => t.id)).toEqual(["p1"]);
     expect(
-      threadGroupEditTargets([pinnedLeaf, archivedPinned, unpinned], "money").map((t) => t.id),
+      threadGroupEditTargets([pinnedLeaf, archivedPinned, unpinned], "platform").map((t) => t.id),
     ).toEqual(["p1", "u1"]);
   });
 
@@ -525,37 +525,36 @@ describe("pinnedThreadsByGroup, listedThreadGroups cache, breadcrumb search, and
 
     const first = read(initialThreads);
     expect(first.map(threadGroupBreadcrumb)).toEqual([
-      "Fatih Emergency Money",
-      "Fatih Emergency Money / Funneling",
-      "Fatih Emergency Money / Funneling / Warm",
+      "Platform",
+      "Platform / Backend",
+      "Platform / Backend / Auth",
     ]);
     expect(listedThreadGroups(initialThreads)).toEqual(first);
 
     // Same hierarchy keeps the exact array identity.
     expect(read([...initialThreads])).toBe(first);
 
-    // Re-parenting Warm directly under root invalidates the cache.
-    const movedLeaf = buildNewSubgroup(root, { id: "warm", name: "Warm" });
+    // Re-parenting Auth directly under root invalidates the cache.
+    const movedLeaf = buildNewSubgroup(root, { id: "auth", name: "Auth" });
     const second = read([makeThread("t1", movedLeaf)]);
     expect(second).not.toBe(first);
-    expect(second.map(threadGroupBreadcrumb)).toEqual([
-      "Fatih Emergency Money",
-      "Fatih Emergency Money / Warm",
-    ]);
+    expect(second.map(threadGroupBreadcrumb)).toEqual(["Platform", "Platform / Auth"]);
   });
 
   it("searches both group names and full breadcrumbs with case-insensitive accent folding", () => {
     const searchable = searchableThreadGroups([root, mid, leaf, cafe]);
-    expect(searchable.filter(threadGroupSearch("funneling / warm")).map((g) => g.group.id)).toEqual(
-      ["warm"],
-    );
-    expect(searchable.filter(threadGroupSearch("emergency")).map((g) => g.group.id)).toEqual([
-      "money",
-      "funnel",
-      "warm",
+    expect(searchable.filter(threadGroupSearch("backend / auth")).map((g) => g.group.id)).toEqual([
+      "auth",
     ]);
-    expect(searchable.filter(threadGroupSearch("cafe")).map((g) => g.group.id)).toEqual(["leads"]);
-    expect(searchable.filter(threadGroupSearch("warm")).map((g) => g.group.id)).toEqual(["warm"]);
+    expect(searchable.filter(threadGroupSearch("platform")).map((g) => g.group.id)).toEqual([
+      "platform",
+      "backend",
+      "auth",
+    ]);
+    expect(searchable.filter(threadGroupSearch("cafe")).map((g) => g.group.id)).toEqual([
+      "billing",
+    ]);
+    expect(searchable.filter(threadGroupSearch("auth")).map((g) => g.group.id)).toEqual(["auth"]);
   });
 
   it("preserves group.parents in threadGroupEditor drafts and propagates edits to descendants", () => {
@@ -571,34 +570,34 @@ describe("pinnedThreadsByGroup, listedThreadGroups cache, breadcrumb search, and
       { ...sampleB!, id: ThreadId.make("leaf-thread"), group: leaf },
     ];
     const draft = groupDraft(mid, threads);
-    expect(editedThreadGroup({ ...draft, name: "Funneling v2" })).toEqual({
-      id: "funnel",
-      name: "Funneling v2",
-      parents: [{ id: "money", name: "Fatih Emergency Money", icon: bugIcon }],
+    expect(editedThreadGroup({ ...draft, name: "Backend v2" })).toEqual({
+      id: "backend",
+      name: "Backend v2",
+      parents: [{ id: "platform", name: "Platform", icon: bugIcon }],
     });
 
     const edits = threadGroupEdits(
-      { ...draft, name: "Funneling v2", iconName: "star", color: "amber" },
+      { ...draft, name: "Backend v2", iconName: "star", color: "amber" },
       threads,
     );
     expect(edits.map((e) => [e.thread.id, e.group])).toEqual([
       [
         "mid-thread",
         {
-          id: "funnel",
-          name: "Funneling v2",
+          id: "backend",
+          name: "Backend v2",
           icon: starIcon,
-          parents: [{ id: "money", name: "Fatih Emergency Money", icon: bugIcon }],
+          parents: [{ id: "platform", name: "Platform", icon: bugIcon }],
         },
       ],
       [
         "leaf-thread",
         {
-          id: "warm",
-          name: "Warm",
+          id: "auth",
+          name: "Auth",
           parents: [
-            { id: "money", name: "Fatih Emergency Money", icon: bugIcon },
-            { id: "funnel", name: "Funneling v2", icon: starIcon },
+            { id: "platform", name: "Platform", icon: bugIcon },
+            { id: "backend", name: "Backend v2", icon: starIcon },
           ],
         },
       ],

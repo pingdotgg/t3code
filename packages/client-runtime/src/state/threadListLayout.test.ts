@@ -477,9 +477,9 @@ describe("buildThreadListRowItems time labels", () => {
   });
 
   it("emits nested group headings with aggregate counts, hides collapsed descendants, and applies heading actions across subtrees", () => {
-    const rootRef = { id: "root", name: "Emergency" };
-    const midRef = { id: "mid", name: "Funneling" };
-    const leafGroup = { id: "leaf", name: "Warm Leads", parents: [rootRef, midRef] };
+    const rootRef = { id: "root", name: "Platform" };
+    const midRef = { id: "mid", name: "Backend" };
+    const leafGroup = { id: "leaf", name: "Auth", parents: [rootRef, midRef] };
     const directRoot = { ...active!, id: ThreadId.make("direct-root"), group: rootRef };
     const leafOne = {
       ...working!,

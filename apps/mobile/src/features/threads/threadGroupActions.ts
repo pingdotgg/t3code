@@ -12,7 +12,6 @@ import {
   currentThreadGroup,
   threadGroupEditTargets,
   threadGroupName,
-  type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   resolveThreadGroupHeadingAction,
@@ -160,12 +159,10 @@ export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M
 
 export function createThreadSubgroup(
   parentGroup: ThreadGroup,
-  destinations: ReadonlyArray<ThreadGroupDestination>,
+  projectRef: ScopedProjectRef,
   onNewThreadInGroup: (group: ThreadGroup, projectRef: ScopedProjectRef) => void,
   m: M,
 ) {
-  const destination = destinations[0];
-  if (!destination) return;
   Dialog.prompt({
     title: m(msg("New subgroup")),
     message: m(msg`Inside ${{ name: parentGroup.name }}`),
@@ -180,7 +177,7 @@ export function createThreadSubgroup(
         liveThreads().filter((thread) => thread.archivedAt === null),
       );
       const subgroup = buildNewSubgroup(liveParent, { id: uuidv4(), name });
-      onNewThreadInGroup(subgroup, destination.projectRef);
+      onNewThreadInGroup(subgroup, projectRef);
     },
   });
 }
@@ -195,8 +192,11 @@ export function ungroupThreadGroup(group: ThreadGroup, m: M) {
       : m(msg("Threads stay in their current lists.")),
     confirmText: m(msg("Ungroup threads")),
     onConfirm: () => {
-      const changes = buildThreadGroupDissolveChanges(liveThreads(), group.id);
-      if (changes.length === 0) return;
+      const changes = buildThreadGroupDissolveChanges(liveThreads(), group.id, {
+        includeArchived: true,
+      });
+      const targets = changes.map(({ thread }) => thread);
+      if (targets.length === 0 || !canChange(targets, m)) return;
       void setThreadGroups(changes);
     },
   });

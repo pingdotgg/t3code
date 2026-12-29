@@ -269,17 +269,17 @@ describe("thread menu groups", () => {
   it("lists nested groups with breadcrumbs and preserves parents when joining", async () => {
     state.granted.add("secondary");
     const nestedGroup: ThreadGroup = {
-      id: "funneling",
-      name: "Funneling",
-      parents: [{ id: "fem", name: "Fatih Emergency Money" }],
+      id: "backend",
+      name: "Backend",
+      parents: [{ id: "platform", name: "Platform" }],
     };
     state.joinableGroups = [nestedGroup];
     const menu = createMenu().readMenu();
     const groupsSubmenu = menu?.items.find((item) => item.id === "groups");
-    expect(groupsSubmenu?.children?.find((item) => item.id === "group:funneling")?.label).toBe(
-      "Fatih Emergency Money / Funneling",
+    expect(groupsSubmenu?.children?.find((item) => item.id === "group:backend")?.label).toBe(
+      "Platform / Backend",
     );
-    await menu?.run("group:funneling");
+    await menu?.run("group:backend");
     expect(state.setThreadGroups).toHaveBeenCalledWith([
       expect.objectContaining({ group: nestedGroup }),
     ]);

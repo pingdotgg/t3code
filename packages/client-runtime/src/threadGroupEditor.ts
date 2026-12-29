@@ -187,11 +187,16 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
     const liveNode = canonicalThreadGroupForest(
       threads.filter((thread) => thread.archivedAt === null),
     ).get(draft.id);
-    return buildThreadGroupEditChanges(threads, draft.id, {
-      name: keepName ? (liveNode?.name ?? next.name) : next.name,
-      icon: keepIcon ? (liveNode ? liveNode.icon : next.icon) : next.icon,
-      parentGroup: draft.parentGroup,
-    });
+    return buildThreadGroupEditChanges(
+      threads,
+      draft.id,
+      {
+        name: keepName ? (liveNode?.name ?? next.name) : next.name,
+        icon: keepIcon ? (liveNode ? liveNode.icon : next.icon) : next.icon,
+        parentGroup: draft.parentGroup,
+      },
+      { includeArchived: true },
+    );
   }
   return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
     const live = thread.group!;

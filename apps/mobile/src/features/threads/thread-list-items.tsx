@@ -854,12 +854,26 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           image: "square.and.pencil",
           attributes: { disabled: destinations.length === 0 },
         },
-    {
-      id: GROUP_MENU_ACTION_IDS.newSubgroup,
-      title: gt`New subgroup…`,
-      image: "folder.badge.plus",
-      attributes: { disabled: destinations.length === 0 || !props.canEdit },
-    },
+    destinations.length > 1
+      ? {
+          id: GROUP_MENU_ACTION_IDS.newSubgroup,
+          title: gt`New subgroup…`,
+          image: "folder.badge.plus",
+          attributes: { disabled: !props.canEdit },
+          // Native submenus do not inherit the parent's disabled state.
+          subactions: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+            id: `${GROUP_MENU_ACTION_IDS.newSubgroup}:${scopedProjectKey(projectRef)}`,
+            title: projectLabel,
+            ...(environmentLabel ? { subtitle: environmentLabel } : {}),
+            attributes: { disabled: !props.canEdit },
+          })),
+        }
+      : {
+          id: `${GROUP_MENU_ACTION_IDS.newSubgroup}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+          title: gt`New subgroup…`,
+          image: "folder.badge.plus",
+          attributes: { disabled: destinations.length === 0 || !props.canEdit },
+        },
     ...(threadGroupPinnable(heading.section)
       ? [
           {
@@ -927,8 +941,12 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       if (destination) props.onNewThreadInGroup(heading.group, destination.projectRef);
       return;
     }
-    if (event === GROUP_MENU_ACTION_IDS.newSubgroup && props.canEdit) {
-      createThreadSubgroup(heading.group, destinations, props.onNewThreadInGroup, m);
+    if (event.startsWith(`${GROUP_MENU_ACTION_IDS.newSubgroup}:`) && props.canEdit) {
+      const key = event.slice(GROUP_MENU_ACTION_IDS.newSubgroup.length + 1);
+      const destination = destinations.find((entry) => scopedProjectKey(entry.projectRef) === key);
+      if (destination) {
+        createThreadSubgroup(heading.group, destination.projectRef, props.onNewThreadInGroup, m);
+      }
       return;
     }
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);

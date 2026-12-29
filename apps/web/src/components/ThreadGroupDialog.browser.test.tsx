@@ -44,9 +44,9 @@ function makeThread(
 
 describe("ThreadGroupDialog nested groups", () => {
   it("creates a subgroup by invoking onStartNewThreadInSubgroup or moving checked threads", async () => {
-    const parentGroup: ThreadGroup = { id: "fem", name: "Fatih Emergency Money" };
-    const t1 = makeThread("t-1", "Budget triage", parentGroup);
-    const t2 = makeThread("t-2", "Invoice follow-up", parentGroup);
+    const parentGroup: ThreadGroup = { id: "platform", name: "Platform" };
+    const t1 = makeThread("t-1", "Core API", parentGroup);
+    const t2 = makeThread("t-2", "Release checklist", parentGroup);
     const shells = [t1, t2];
 
     {
@@ -69,8 +69,8 @@ describe("ThreadGroupDialog nested groups", () => {
         </RegistryContext.Provider>,
       );
 
-      await expect.element(page.getByText("Inside Fatih Emergency Money")).toBeVisible();
-      await page.getByPlaceholder("Subgroup name").fill("Funneling");
+      await expect.element(page.getByText("Inside Platform")).toBeVisible();
+      await page.getByPlaceholder("Subgroup name").fill("Backend");
       await expect
         .element(page.getByRole("button", { name: "Create & start thread" }))
         .toBeVisible();
@@ -78,8 +78,8 @@ describe("ThreadGroupDialog nested groups", () => {
       await page.getByRole("button", { name: "Create & start thread" }).click();
       expect(onStartNew).toHaveBeenCalledOnce();
       expect(onStartNew.mock.calls[0]?.[0]).toMatchObject({
-        name: "Funneling",
-        parents: [{ id: "fem", name: "Fatih Emergency Money" }],
+        name: "Backend",
+        parents: [{ id: "platform", name: "Platform" }],
       });
       expect(setGroups).not.toHaveBeenCalled();
       expect(close).toHaveBeenCalledOnce();
@@ -103,9 +103,9 @@ describe("ThreadGroupDialog nested groups", () => {
         </RegistryContext.Provider>,
       );
 
-      await page.getByPlaceholder("Subgroup name").fill("Outreach");
+      await page.getByPlaceholder("Subgroup name").fill("Docs");
       await expect.element(page.getByRole("button", { name: "Create subgroup" })).toBeDisabled();
-      await page.getByText("Budget triage").click();
+      await page.getByText("Core API").click();
       await expect.element(page.getByRole("button", { name: "Move 1 thread" })).toBeEnabled();
       await page.getByRole("button", { name: "Move 1 thread" }).click();
 
@@ -114,8 +114,8 @@ describe("ThreadGroupDialog nested groups", () => {
         {
           thread: t1,
           group: expect.objectContaining({
-            name: "Outreach",
-            parents: [{ id: "fem", name: "Fatih Emergency Money" }],
+            name: "Docs",
+            parents: [{ id: "platform", name: "Platform" }],
           }),
         },
       ]);
@@ -126,16 +126,16 @@ describe("ThreadGroupDialog nested groups", () => {
   it("allows creating same-named subgroups under different parents from Add to group", async () => {
     const work: ThreadGroup = { id: "work", name: "Work" };
     const personal: ThreadGroup = { id: "personal", name: "Personal" };
-    const workFunneling: ThreadGroup = {
-      id: "work-funneling",
-      name: "Funneling",
+    const workDocs: ThreadGroup = {
+      id: "work-docs",
+      name: "Docs",
       parents: [{ id: "work", name: "Work" }],
     };
     const shells = [
       makeThread("t-work", "Work task", work),
-      makeThread("t-work-f", "Work funnel", workFunneling),
+      makeThread("t-work-docs", "Work docs", workDocs),
       makeThread("t-personal", "Personal task", personal),
-      makeThread("t-target", "New funnel thread", null),
+      makeThread("t-target", "New docs thread", null),
     ];
     const target = shells[3]!;
     const setGroups = vi.fn().mockResolvedValue([]);
@@ -153,7 +153,7 @@ describe("ThreadGroupDialog nested groups", () => {
     );
 
     await expect.element(page.getByText("Work /")).toBeVisible();
-    await page.getByPlaceholder("Group name").fill("Funneling");
+    await page.getByPlaceholder("Group name").fill("Docs");
 
     await userEvent.click(page.getByRole("combobox", { name: "Parent group" }));
     await userEvent.click(page.getByRole("option", { name: "Personal" }));
@@ -164,7 +164,7 @@ describe("ThreadGroupDialog nested groups", () => {
       {
         thread: target,
         group: expect.objectContaining({
-          name: "Funneling",
+          name: "Docs",
           parents: [{ id: "personal", name: "Personal" }],
         }),
       },

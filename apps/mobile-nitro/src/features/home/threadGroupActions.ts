@@ -193,7 +193,9 @@ export async function ungroupThreadGroup(group: ThreadGroup) {
     confirmText: m(msg("Ungroup threads")),
   });
   if (!confirmed) return;
-  const changes = buildThreadGroupDissolveChanges(liveThreads(), group.id);
+  const changes = buildThreadGroupDissolveChanges(liveThreads(), group.id, {
+    includeArchived: true,
+  });
   const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();
