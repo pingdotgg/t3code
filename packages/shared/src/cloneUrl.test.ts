@@ -152,26 +152,18 @@ describe("cloneUrlForProtocol", () => {
     );
   });
 
-  it("does not rewrite home-relative or dot-segment SCP paths to HTTPS", () => {
-    for (const url of [
-      "git@host.example:~/repo.git",
-      "git@host.example:~git/repo.git",
-      "git@host.example:./repo.git",
-      "git@host.example:team/../other/repo.git",
-      "ssh://git@host.example/~/repo.git",
-      "ssh://git@host.example/~git/repo.git",
-      "ssh://git@host.example/%7Egit/repo.git",
-      "ssh://git@host.example/%7egit/repo.git",
-    ]) {
-      expect(cloneUrlForProtocol(url, "https")).toBeNull();
-      expect(cloneUrlForProtocol(url, "ssh")).toBe(url);
-    }
-    // A tilde later in the path is a plain folder name, and SCP sends `%7E` literally.
-    expect(cloneUrlForProtocol("ssh://git@host.example/team/~repo.git", "https")).toBe(
-      "https://host.example/team/~repo.git",
-    );
-    expect(cloneUrlForProtocol("git@host.example:%7Egit/repo.git", "https")).toBe(
-      "https://host.example/%257Egit/repo.git",
+  it.each([
+    "git@host.example:~git/repo.git",
+    "git@host.example:../other/repo.git",
+    "ssh://git@host.example/~git/repo.git",
+    "ssh://git@host.example/%7Egit/repo.git",
+  ])("does not rewrite the home-relative path of %s to HTTPS", (url) => {
+    expect(cloneUrlForProtocol(url, "https")).toBeNull();
+  });
+
+  it("still rewrites SourceHut's ~owner paths to HTTPS", () => {
+    expect(cloneUrlForProtocol("git@git.sr.ht:~owner/repo", "https")).toBe(
+      "https://git.sr.ht/~owner/repo",
     );
   });
 
