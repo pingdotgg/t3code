@@ -926,39 +926,55 @@ it.effect(
           Layer.build,
         );
         const httpClient = yield* HttpClient.HttpClient;
-        const openCall = Effect.fnUntraced(function* (authorization: string) {
-          const call = yield* httpClient
-            .post("/mcp", {
-              headers: {
-                accept: "application/json, text/event-stream",
-                authorization,
-                "mcp-method": "tools/call",
-                "mcp-name": "wait",
-                "mcp-protocol-version": "2026-07-28",
-              },
-              body: HttpBody.text(
-                `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"mcp-test","version":"1.0.0"}}}}`,
-                "application/json",
-              ),
-            })
-            .pipe(Effect.forkChild);
+        const post = (headers: Record<string, string>, message: string) =>
+          httpClient.post("/mcp", {
+            headers: { accept: "application/json, text/event-stream", ...headers },
+            body: HttpBody.text(message, "application/json"),
+          });
+        const openCall = Effect.fnUntraced(function* (
+          headers: Record<string, string>,
+          meta = "{}",
+        ) {
+          const call = yield* post(
+            headers,
+            `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait","arguments":{},"_meta":${meta}}}`,
+          ).pipe(Effect.forkChild);
           yield* Queue.take(started);
           yield* TestClock.adjust("299 seconds");
           return yield* Fiber.join(call);
         });
 
-        const agent = issued.config.authorizationHeader;
-        const body = yield* Effect.flatMap(openCall(agent), (response) => response.text);
+        const agentCall = openCall(
+          {
+            authorization: issued.config.authorizationHeader,
+            "mcp-method": "tools/call",
+            "mcp-name": "wait",
+            "mcp-protocol-version": "2026-07-28",
+          },
+          `{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"mcp-test","version":"1.0.0"}}`,
+        );
+        const body = yield* Effect.flatMap(agentCall, (response) => response.text);
         expect(body).toMatch(/^: ping\n\n/);
         expect(body).toMatch(
           /\ndata: [^\n]*"structuredContent":\{"answer":"approved"\}[^\n]*\n\n$/,
         );
 
-        const abandoned = yield* openCall(agent);
+        const abandoned = yield* agentCall;
         yield* abandoned.stream.pipe(Stream.take(1), Stream.runDrain);
         yield* Queue.take(stopped);
 
-        const revoked = yield* openCall(`Bearer ${outside.token}`);
+        const authorization = `Bearer ${outside.token}`;
+        const initialized = yield* post(
+          { authorization },
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-test","version":"1.0.0"}}}`,
+        );
+        const revoked = yield* openCall({
+          authorization,
+          // This protocol leaves the method header unchecked, so it cannot exempt the call.
+          "mcp-method": "events/stream",
+          "mcp-protocol-version": "2025-06-18",
+          "mcp-session-id": initialized.headers["mcp-session-id"]!,
+        });
         yield* auth.revokeSession(outside.sessionId);
         yield* Stream.runDrain(revoked.stream);
         yield* Queue.take(stopped);
