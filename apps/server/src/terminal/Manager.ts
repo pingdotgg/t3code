@@ -1542,6 +1542,7 @@ function isStrippableCsiFinalByte(codePoint: number): boolean {
     codePoint === 0x6e ||
     codePoint === 0x52 ||
     codePoint === 0x63 ||
+    codePoint === 0x6d ||
     codePoint === 0x70 ||
     codePoint === 0x79 ||
     codePoint === 0x71 ||
@@ -1567,6 +1568,10 @@ function shouldStripCsiSequence(body: string, finalByte: string): boolean {
   }
   // Strip DECRQM/DECRPM query traffic to prevent echoed replies during replay; $ guards preserve setters.
   if ((finalByte === "p" || finalByte === "y") && /^[0-9;?]*\$$/.test(body)) {
+    return true;
+  }
+  // XTQMODKEYS query (?4m). SGR and XTMODKEYS (>m) stay.
+  if (finalByte === "m" && /^\?[0-9;]*$/.test(body)) {
     return true;
   }
   // XTVERSION query (>q). DECSCUSR (space-intermediate q) stays.
@@ -1712,7 +1717,8 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
 // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
 // Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
 // passes through as it came.
-const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
+const UNKEPT_SEQUENCE_START =
+  /\u001b(?!\[(?!\?[\x20-\x3f]*m)[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
 
 // Clients keep this much output and drop a sequence their trim cuts through, so none of them
 // could replay a longer string or CSI whole.

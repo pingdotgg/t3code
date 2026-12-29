@@ -444,10 +444,10 @@ function clearOutput(
   return { ...cleared, textStartOffset: cleared.nextOffset };
 }
 
-// Status, attribute, mode, version, keyboard, size and colour queries, which an emulator answers
-// into the PTY. The server strips them from the history it sends; live output still has them.
+// Status, attribute, mode, version, keyboard, modified key, size and colour queries, which an
+// emulator answers into the PTY. The server strips them from the history it sends; live output still has them.
 const TERMINAL_QUERIES =
-  /\x1b(?:\[(?:\??[\d;]*n|[>=?]?[\d;]*c|\??[\d;]*\$p|>[\d;]*q|\?u|(?:1[468]|21)t)|\](?:1[0-2](?:;\?){1,3}|4(?:;\d+;\?){1,256})(?:\x07|\x1b\\)|P[$+]q[\x20-\x7e]*\x1b\\)/g;
+  /\x1b(?:\[(?:\??[\d;]*n|[>=?]?[\d;]*c|\??[\d;]*\$p|>[\d;]*q|\?u|\?4m|(?:1[468]|21)t)|\](?:1[0-2](?:;\?){1,3}|4(?:;\d+;\?){1,256})(?:\x07|\x1b\\)|P[$+]q[\x20-\x7e]*\x1b\\)/g;
 
 /**
  * Blanks queries that were already answered live, so a new view does not answer them again.
