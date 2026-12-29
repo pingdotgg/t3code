@@ -112,6 +112,7 @@ const PEER_LINK_THREAD_ROUTE_PREFIX = "/api/links/thread";
 export const PEER_LINK_THREAD_STREAM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/stream`;
 export const PEER_LINK_THREAD_HISTORY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/history`;
 export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/item`;
+export const PEER_LINK_THREAD_TITLE_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/title`;
 
 /** A thread on a linked environment, as a client of this environment names it. */
 export const PeerLinkThreadInput = Schema.Struct({
@@ -120,6 +121,9 @@ export const PeerLinkThreadInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
+
+export const PeerLinkThreadTitle = Schema.Struct({ title: Schema.String });
+export type PeerLinkThreadTitle = typeof PeerLinkThreadTitle.Type;
 
 export const PeerLinkSubscribeThreadInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,

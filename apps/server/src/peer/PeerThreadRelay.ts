@@ -7,7 +7,9 @@ import {
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
+  PEER_LINK_THREAD_TITLE_ROUTE,
   PeerLinkThreadReadError,
+  PeerLinkThreadTitle,
   type PeerLinkError,
   type PeerLinkSubscribeThreadInput,
   type PeerLinkThreadHistoryInput,
@@ -59,6 +61,10 @@ export class PeerThreadRelay extends Context.Service<
     readonly item: (
       input: PeerLinkThreadItemInput,
     ) => Effect.Effect<OrchestrationV2GetTurnItemResult, PeerLinkThreadReadError>;
+    /** The thread's current title, without reading the thread. */
+    readonly title: (
+      input: PeerLinkThreadInput,
+    ) => Effect.Effect<PeerLinkThreadTitle, PeerLinkThreadReadError>;
   }
 >()("t3/peer/PeerThreadRelay") {}
 
@@ -69,6 +75,7 @@ const decodeHistoryPage = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
 const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const decodeTitle = Schema.decodeUnknownEffect(PeerLinkThreadTitle);
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const unreachable = (label: string, cause?: unknown) =>
@@ -135,6 +142,7 @@ const make = Effect.gen(function* () {
     input: PeerLinkThreadInput,
     route: string,
     params: Record<string, string>,
+    capability: "linkThreadStream" | "linkThreadTitle" = "linkThreadStream",
   ): Effect.fn.Return<
     {
       readonly label: string;
@@ -174,7 +182,7 @@ const make = Effect.gen(function* () {
     const resolved = yield* links
       .resolve(input.environmentId)
       .pipe(Effect.mapError((error) => fromLinkError(error, label)));
-    if (resolved.capabilities.linkThreadStream !== true) {
+    if (resolved.capabilities[capability] !== true) {
       return yield* fromStatus(404, undefined, label);
     }
     const timeout = PeerLinks.probeTimeout(resolved.url);
@@ -286,6 +294,9 @@ const make = Effect.gen(function* () {
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
       readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),
+    ),
+    title: Effect.fn("PeerThreadRelay.title")((input) =>
+      readJson(open(input, PEER_LINK_THREAD_TITLE_ROUTE, {}, "linkThreadTitle"), decodeTitle),
     ),
   });
 });

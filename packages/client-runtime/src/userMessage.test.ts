@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, GuestMessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  relabelThreadMentions,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
+
+// regression: #64941 mobile drew a mention with the title its thread had when it was sent
+it("names a thread mention by its current title and keeps the saved one without it", () => {
+  const ref = { environmentId: EnvironmentId.make("box"), threadId: ThreadId.make("t1") };
+  const record = threadContextRecord(ref, "Draft plan");
+  const text = `Compare with ${formatComposerContextReference(record)}`;
+  expect(relabelThreadMentions(text, [record], () => "Release plan")).toBe(
+    `Compare with ${formatComposerContextReference({ ...record, label: "Release plan" })}`,
+  );
+  expect(relabelThreadMentions(text, [record], () => undefined)).toBe(text);
+});
 
 describe("resolveUserMessageFileCards", () => {
   const file = {

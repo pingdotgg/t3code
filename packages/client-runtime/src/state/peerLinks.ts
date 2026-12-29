@@ -16,6 +16,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type {
+  EnvironmentConnectionPhase,
+  EnvironmentServerConfig,
+} from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   lazyScopedThreadKeySet,
@@ -27,6 +31,7 @@ import {
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
+import { offersLinkedEnvironments } from "../linkRequest.ts";
 import { request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
@@ -162,6 +167,12 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       tag: WS_METHODS.peerLinksThreadItem,
       idleTtlMs: 0,
     }),
+    /** A linked environment's thread by name. Rows that mention it remount as they scroll. */
+    threadTitle: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:peer-links:thread-title",
+      tag: WS_METHODS.peerLinksThreadTitle,
+      staleTimeMs: 10_000,
+    }),
     /** Asks for a one-time pairing with a linked environment. Its answer is a credential: never cached. */
     pairClient: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:pair-client",
@@ -188,6 +199,44 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
     }),
   };
+}
+
+/**
+ * The current title of a thread this client can reach only through `viaEnvironmentId`'s link, or
+ * null. A connection of the client's own knows the title itself, so nothing is asked then.
+ */
+export function createLinkedThreadTitleAtoms(input: {
+  readonly peerLinks: Pick<
+    ReturnType<typeof createPeerLinkEnvironmentAtoms<never, never>>,
+    "threadTitle"
+  >;
+  readonly presentations: {
+    readonly connectionPhaseAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+    readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>;
+  };
+}) {
+  const titleAtom = Atom.family((key: string) => {
+    const { environmentId: via, input: ref } = JSON.parse(key) as LinkedThreadViewTarget;
+    return Atom.make((get): string | null => {
+      if (ref.environmentId === via) return null;
+      if (get(input.presentations.connectionPhaseAtom(ref.environmentId)) === "connected") {
+        return null;
+      }
+      const config = get(input.presentations.serverConfigsAtom).get(via);
+      if (
+        !offersLinkedEnvironments(config) ||
+        config?.environment.capabilities.linkThreadTitle !== true
+      ) {
+        return null;
+      }
+      const result = get(input.peerLinks.threadTitle({ environmentId: via, input: ref }));
+      return AsyncResult.getOrElse(result, () => null)?.title.trim() || null;
+    }).pipe(Atom.withLabel(`linked-thread-title:${key}`));
+  });
+  return (viaEnvironmentId: EnvironmentId, ref: ScopedThreadRef) =>
+    titleAtom(threadViewKey({ environmentId: viaEnvironmentId, input: ref }));
 }
 
 /** Moving threads to linked environments, as one environment's server does it. */

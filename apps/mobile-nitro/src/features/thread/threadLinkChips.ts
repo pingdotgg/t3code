@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { mentionedThreadRefs, relabelThreadMentions } from "@t3tools/client-runtime/user-message";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -9,7 +11,7 @@ import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
-import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { linkedThreadTitleAtom, peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
@@ -53,13 +55,18 @@ const threadTitleAtom = Atom.family((key: string) => {
 const threadLinkTitlesAtom = Atom.family((key: string) => {
   const [environment = "", ...refKeys] = decodeTitlesKey(JSON.parse(key));
   const environmentId = EnvironmentId.make(environment);
-  const refs = refKeys.map((refKey) => ({
-    refKey,
-    environmentId: decodeThreadKey(JSON.parse(refKey))[0],
-  }));
+  const refs = refKeys.map((refKey) => {
+    const [refEnvironmentId, threadId] = decodeThreadKey(JSON.parse(refKey));
+    return { refKey, environmentId: refEnvironmentId, threadId };
+  });
   return Atom.make((get) => {
     const titles = new Map<string, ThreadLinkTitle>();
     for (const ref of refs) {
+      const linkedTitle = get(linkedThreadTitleAtom(environmentId, ref));
+      if (linkedTitle !== null) {
+        titles.set(ref.refKey, linkedTitle);
+        continue;
+      }
       const title = get(threadTitleAtom(ref.refKey));
       if (typeof title !== "string" && ref.environmentId !== environmentId) {
         // Read only for a thread on another machine that has no title here: the machines the
@@ -82,6 +89,28 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
     return titles;
   }).pipe(Atom.withLabel(`nitro:thread-link-titles:${key}`));
 });
+
+const NO_TITLES_ATOM = Atom.make<ReadonlyMap<string, ThreadLinkTitle>>(new Map()).pipe(
+  Atom.withLabel("nitro:thread-link-titles:none"),
+);
+
+/** A sent message's text with each thread mention named by its thread's current title. */
+export function useLiveThreadMentions(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+  environmentId: EnvironmentId,
+): string {
+  const refs = mentionedThreadRefs(records);
+  const titles = useAtomValue(
+    refs.length === 0
+      ? NO_TITLES_ATOM
+      : threadLinkTitlesAtom(JSON.stringify([environmentId, ...refs.map(threadLinkKey)])),
+  );
+  return relabelThreadMentions(text, records, (ref) => {
+    const title = titles.get(threadLinkKey(ref));
+    return typeof title === "string" ? title : undefined;
+  });
+}
 
 /**
  * A message's markdown with its thread links as apps/mobile's chips: each written with its

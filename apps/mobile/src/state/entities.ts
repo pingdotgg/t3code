@@ -12,6 +12,8 @@ import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/envir
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { mentionedThreadRefs, relabelThreadMentions } from "@t3tools/client-runtime/user-message";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
@@ -27,6 +29,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react-native";
 
 import { orchestrationEnvironment } from "./orchestration";
+import { linkedThreadTitleAtom } from "./peerLinks";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
@@ -77,12 +80,15 @@ const threadTitleAtom = Atom.family((key: string) => {
 
 const decodeThreadKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String));
 
+/** The titles of one message's threads; its key is the message's environment, then theirs. */
 const threadLinkTitlesAtom = Atom.family((key: string) => {
-  const refKeys = decodeThreadKeys(JSON.parse(key));
+  const [environment = "", ...refKeys] = decodeThreadKeys(JSON.parse(key));
+  const environmentId = EnvironmentId.make(environment);
   return Atom.make((get) => {
     const titles = new Map<string, ThreadLinkTitle>();
     for (const refKey of refKeys) {
-      const title = get(threadTitleAtom(refKey));
+      const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(refKey)));
+      const title = get(linkedThreadTitleAtom(environmentId, ref)) ?? get(threadTitleAtom(refKey));
       if (title !== null) titles.set(refKey, title);
     }
     return titles;
@@ -203,26 +209,38 @@ export function useSideChats(ref: ScopedThreadRef | null) {
 
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
-/** `linked` names the machines `environmentId` links to, whose threads open read-only. */
+/**
+ * `linked` names the machines `environmentId` links to, whose threads open read-only. `records`
+ * are a sent message's, so its thread mentions read as their threads' current titles too.
+ */
 export function useLiveThreadLinkLabels(
   markdown: string,
   environmentId: EnvironmentId,
   linked = NO_LINKED_ENVIRONMENTS,
+  records?: ReadonlyArray<ComposerContextRecord>,
 ): string {
   const resolve = useMessages();
   const gt = useGT();
+  const refs = [
+    ...(hasThreadLinks(markdown) ? threadLinkRefs(markdown, environmentId) : []),
+    ...mentionedThreadRefs(records),
+  ];
   const titles = useAtomValue(
-    hasThreadLinks(markdown)
-      ? threadLinkTitlesAtom(JSON.stringify(threadLinkRefs(markdown, environmentId).map(threadKey)))
+    refs.length > 0
+      ? threadLinkTitlesAtom(JSON.stringify([environmentId, ...refs.map(threadKey)]))
       : EMPTY_THREAD_LINK_TITLES_ATOM,
   );
+  const mentioned = relabelThreadMentions(markdown, records, (ref) => {
+    const title = titles.get(threadKey(ref));
+    return typeof title === "string" ? title : undefined;
+  });
   return relabelThreadLinks(
-    markdown,
+    mentioned,
     environmentId,
     (ref, label) => {
       const title = titles.get(threadKey(ref));
       if (typeof title === "string") return title;
-      // A thread only the message's environment can reach keeps its written name.
+      // A thread the link has not named keeps its written name.
       const machine = linked.get(ref.environmentId);
       if (machine !== undefined) {
         return label?.trim() || gt`Thread on ${{ label: machine }}`;

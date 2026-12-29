@@ -106,6 +106,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { useLiveThreadMentions } from "./threadLinkChips.ts";
 import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
@@ -673,10 +674,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
-  const body = splitUserMessageFileQuotes(
-    withSecretNames(presentation.text),
+  const liveText = useLiveThreadMentions(
+    presentation.text,
     message.context?.records,
+    threadRef.environmentId,
   );
+  const body = splitUserMessageFileQuotes(withSecretNames(liveText), message.context?.records);
   const citations = collectAssistantCitations(body.text);
   const withoutRefs = replaceComposerContextReferences(
     body.text,
@@ -796,6 +799,12 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  const presentation = resolveUserMessagePresentation(message);
+  const liveText = useLiveThreadMentions(
+    presentation.text,
+    message.context?.records,
+    threadRef.environmentId,
+  );
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -814,11 +823,8 @@ const UserMessage = memo(function UserMessage(props: {
       </View>
     );
   }
-  const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
-    withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
-    ),
+    withSecretNames(withoutVoiceReferences(liveText, message.context, message.attachments ?? [])),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);

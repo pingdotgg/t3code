@@ -5,7 +5,9 @@ import type {
   GuestMessageAttribution,
   OrchestrationMessageContext,
   ReviewCommentContextRecord,
+  ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -15,6 +17,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -109,6 +112,34 @@ export function splitUserMessageFileQuotes(
     if (source[cursor] === " " && (!text || text.endsWith(" "))) cursor++;
   }
   return { text: text + source.slice(cursor), quotes };
+}
+
+const threadMention = (record: ComposerContextRecord): record is ThreadContextRecord =>
+  record.kind === "thread" && "threadId" in record;
+
+/** The threads a sent message mentions as context chips. */
+export const mentionedThreadRefs = (
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): ReadonlyArray<ScopedThreadRef> =>
+  records
+    ?.filter(threadMention)
+    .map(({ environmentId, threadId }) => ({ environmentId, threadId })) ?? [];
+
+/** Names each thread mention by its thread's current title. One without a title keeps its label. */
+export function relabelThreadMentions(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+  title: (ref: ScopedThreadRef) => string | undefined,
+): string {
+  const threads = records?.filter(threadMention) ?? [];
+  if (threads.length === 0) return text;
+  return replaceComposerContextReferences(text, (reference) => {
+    const record = threads.find((item) => item.contextId === reference.contextId);
+    const current = record && title(record)?.trim();
+    return current
+      ? formatComposerContextReference({ ...reference, label: current })
+      : text.slice(reference.start, reference.end);
+  });
 }
 
 export function resolveUserMessageFileCards(message: {
