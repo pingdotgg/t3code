@@ -1131,9 +1131,6 @@ export default function DiffPanel({
       : JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
   const scopedExternalRevealKey =
     externalRevealKey === null ? null : JSON.stringify([collapseScopeKey, externalRevealKey]);
-  const rememberedExternalReveal = useDiffPanelSessionStore((state) =>
-    collapseScopeKey === null ? undefined : state.revealedFileRequestByScopeKey[collapseScopeKey],
-  );
   const queuedExternalRevealRef = useRef<string | null>(null);
   const rememberExternalReveal = () => {
     if (collapseScopeKey === null || externalRevealKey === null) return;
@@ -1160,8 +1157,10 @@ export default function DiffPanel({
     }
     if (
       !selectedFilePath ||
-      rememberedExternalReveal === externalRevealKey ||
-      queuedExternalRevealRef.current === scopedExternalRevealKey
+      collapseScopeKey === null ||
+      queuedExternalRevealRef.current === scopedExternalRevealKey ||
+      useDiffPanelSessionStore.getState().revealedFileRequestByScopeKey[collapseScopeKey] ===
+        externalRevealKey
     ) {
       return;
     }
@@ -1170,9 +1169,9 @@ export default function DiffPanel({
     }
   }, [
     codeViewReveal,
+    collapseScopeKey,
     externalRevealKey,
     rememberExternalReveal,
-    rememberedExternalReveal,
     revealDiffFile,
     scopedExternalRevealKey,
     selectedFilePath,

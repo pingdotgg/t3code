@@ -37,6 +37,19 @@ const handledRevealsByExpansionKey = new Map<
   string,
   { path: string; revealRequestId: number | string }
 >();
+const MAX_HANDLED_REVEALS = 128;
+
+function rememberHandledReveal(
+  expansionKey: string,
+  reveal: { path: string; revealRequestId: number | string },
+) {
+  handledRevealsByExpansionKey.delete(expansionKey);
+  handledRevealsByExpansionKey.set(expansionKey, reveal);
+  const [oldest] = handledRevealsByExpansionKey.keys();
+  if (handledRevealsByExpansionKey.size > MAX_HANDLED_REVEALS && oldest !== undefined) {
+    handledRevealsByExpansionKey.delete(oldest);
+  }
+}
 
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
@@ -229,6 +242,8 @@ export function DiffFileTree({
         if (model.getSelectedPaths().length === 0) {
           syncingSelectionRef.current = true;
           item.select();
+          // Does nothing while a folder above the file is collapsed.
+          model.scrollToPath(modelPath, { offset: "nearest" });
           queueMicrotask(() => {
             syncingSelectionRef.current = false;
           });
@@ -238,7 +253,7 @@ export function DiffFileTree({
     }
     const nextHandled = { path: selectedPath, revealRequestId };
     if (expansionKey === undefined) handledRevealRef.current = nextHandled;
-    else handledRevealsByExpansionKey.set(expansionKey, nextHandled);
+    else rememberHandledReveal(expansionKey, nextHandled);
     syncedSelectionModelRef.current = model;
     syncingSelectionRef.current = true;
     for (const path of model.getSelectedPaths()) {
