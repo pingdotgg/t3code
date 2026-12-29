@@ -3,6 +3,7 @@ import type {
   PullRequestListFilters,
   PullRequestListResult,
 } from "@t3tools/contracts/pullRequest";
+import { rankPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import {
   sortPullRequestsByRecency,
   type EnvironmentPullRequestEntry,
@@ -18,7 +19,6 @@ import {
   partitionPullRequestsWithPriority,
   pullRequestEntryKey,
   pullRequestEntryViewer,
-  rankPullRequestMatches,
   type PullRequestPartitionsSnapshot,
 } from "./pullRequestList.logic";
 

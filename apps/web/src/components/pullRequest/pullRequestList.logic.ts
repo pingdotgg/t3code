@@ -699,64 +699,6 @@ export function resolveSelectedEnvironmentId<Id extends string>(
   return knownEnvironmentIds.has(namedEnvironmentId) ? namedEnvironmentId : fallbackEnvironmentId;
 }
 
-/** Host search also matches bodies and commits absent from visible row fields. */
-export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = foldPullRequestCompletionSearch(query.trim());
-  if (needle.length === 0) return 0;
-  const number = String(entry.number);
-  if (number === needle.replace(/^#/u, "")) return 100;
-
-  const title = foldPullRequestCompletionSearch(entry.title);
-  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
-  const everyTermShown = (branch: string, author: string, repository: string) =>
-    terms.every(
-      (term) =>
-        title.includes(term) ||
-        branch.includes(term) ||
-        author.includes(term) ||
-        repository.includes(term) ||
-        `#${number}`.includes(term),
-    );
-  // The row a search names by number stays first when more words narrow that search.
-  if (
-    terms.length > 1 &&
-    terms.some((term) => term.replace(/^#/u, "") === number) &&
-    everyTermShown(
-      foldPullRequestCompletionSearch(entry.headBranch),
-      foldPullRequestCompletionSearch(entry.author?.login ?? ""),
-      foldPullRequestCompletionSearch(entry.repository),
-    )
-  )
-    return 95;
-  if (title === needle) return 90;
-  if (title.includes(needle)) return 80;
-  if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  const branch = foldPullRequestCompletionSearch(entry.headBranch);
-  if (branch.includes(needle)) return 60;
-  const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
-  if (author.includes(needle)) return 50;
-  const repository = foldPullRequestCompletionSearch(entry.repository);
-  if (repository.includes(needle)) return 40;
-  if (terms.length > 1 && everyTermShown(branch, author, repository)) return 35;
-  if (terms.some((term) => title.includes(term))) return 30;
-  return 10;
-}
-
-export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
-  entries: ReadonlyArray<Entry>,
-  query: string,
-): ReadonlyArray<Entry> {
-  if (query.trim().length === 0) return entries;
-  return entries
-    .map((entry) => ({
-      entry,
-      score: scorePullRequestMatch(entry, query),
-      updated: toSortableTimestamp(entry.updatedAt),
-    }))
-    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
-    .map(({ entry }) => entry);
-}
-
 export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   hasMeasuredSize: (entry: Entry) => boolean = (entry) => entry.additions + entry.deletions > 0,
