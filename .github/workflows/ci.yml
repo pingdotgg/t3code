@@ -55,6 +55,26 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
+  # Always runs, and only reads: a fork archive ships only when the fork's own CI built it.
+  fork_archives:
+    name: Fork archives
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/scripts/fork-archives.cjs
+            /apps/*/deps/
+          sparse-checkout-cone-mode: false
+
+      - name: Require archives to come from the fork's CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/fork-archives.cjs
+
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint always runs: it formats every file, docs included, and type checks
   # the whole workspace. The `Check` job at the end of this file passes only
@@ -987,6 +1007,7 @@ jobs:
     needs:
       [
         changes,
+        fork_archives,
         lint,
         build,
         test,

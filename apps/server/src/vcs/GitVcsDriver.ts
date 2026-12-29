@@ -458,6 +458,12 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t3/vcs/
 
 export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 
+export interface SavedWorktreeHead {
+  readonly savedRef: string;
+  /** What to check out: the branch, or `savedRef` for a detached HEAD or a branch since deleted. */
+  readonly refName: string;
+}
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -648,6 +654,22 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
       readonly branch?: string;
+    }) => Effect.Effect<void, GitCommandError>;
+    /**
+     * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
+     * can resume there. `branch` is the one it would come back on, so that needs no record.
+     */
+    readonly removeKeepingHead: <A, E, R>(
+      input: { readonly path: string; readonly branch: string | null },
+      removal: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | GitCommandError, R>;
+    readonly findSavedWorktreeHead: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
+    readonly forgetWorktreeHead: (input: {
+      readonly cwd: string;
+      readonly saved: SavedWorktreeHead;
     }) => Effect.Effect<void, GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (
@@ -3153,6 +3175,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly targetTreeOid: string;
     readonly sparseCheckout: boolean;
     readonly ignoreCase: boolean;
+    readonly submoduleRecurse: boolean;
     readonly indexLockPath: string;
     readonly ignoreRulesInWorkspace: boolean;
     readonly cleanDryRunDirs: ReadonlyArray<string> | undefined;
@@ -3172,7 +3195,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "config",
         "--null",
         "--get-regexp",
-        "^core\\.(sparsecheckout|ignorecase|excludesfile)$",
+        "^(core\\.(sparsecheckout|ignorecase|excludesfile)|submodule\\.recurse)$",
       ],
       allowNonZeroExit: true,
     }).pipe(
@@ -3184,10 +3207,130 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return {
           sparseCheckout: enabled("core.sparsecheckout"),
           ignoreCase: enabled("core.ignorecase"),
+          submoduleRecurse: enabled("submodule.recurse"),
           excludesFile: CheckpointCaptureIndex.lastConfigValue(stdout, "core.excludesfile"),
         };
       }),
     );
+
+  // The parent restore runs without Git's recursion, which is also what recreated a submodule
+  // checkout removed since the capture. Under submodule.recurse this puts back the ones whose
+  // folder is missing or empty, from their local clone, at the commit the checkpoint recorded.
+  const repopulateSubmodules = Effect.fn("GitVcsDriver.checkpoints.repopulateSubmodules")(
+    function* (
+      cwd: string,
+      source: string,
+      checkpointRef: string,
+      excludePaths: ReadonlyArray<string> = [],
+    ): Effect.fn.Return<void, VcsError> {
+      const operation = "GitVcsDriver.checkpoints.repopulateSubmodules";
+      const configured = yield* execute({
+        operation,
+        cwd,
+        args: [
+          "config",
+          "--null",
+          `--blob=${source}:.gitmodules`,
+          "--get-regexp",
+          "^submodule\\..*\\.path$",
+        ],
+        allowNonZeroExit: true,
+      });
+      const names = new Map(
+        configured.stdout.split("\0").flatMap((record) => {
+          const newline = record.indexOf("\n");
+          const name = record.slice("submodule.".length, newline - ".path".length);
+          return newline === -1 ? [] : [[record.slice(newline + 1), name] as const];
+        }),
+      );
+      if (names.size === 0) return;
+      const { located, listed } = yield* Effect.all(
+        {
+          // Both options predate Git 2.31, which the driver still supports.
+          located: execute({
+            operation,
+            cwd,
+            args: ["rev-parse", "--show-prefix", "--absolute-git-dir"],
+          }),
+          listed: execute({
+            operation,
+            cwd,
+            // Literal: a path may start with ":" or hold a glob character.
+            args: [
+              "--literal-pathspecs",
+              "ls-tree",
+              "--full-tree",
+              "-z",
+              source,
+              "--",
+              ...names.keys(),
+            ],
+          }),
+        },
+        { concurrency: "unbounded" },
+      );
+      const [prefix = "", gitDir = ""] = located.stdout.split("\n");
+      for (const record of listed.stdout.split("\0")) {
+        const fullPath = record.slice(record.indexOf("\t") + 1);
+        const name = names.get(fullPath);
+        if (!record.startsWith("160000 ") || name === undefined) continue;
+        if (!fullPath.startsWith(prefix)) continue;
+        const entry = fullPath.slice(prefix.length);
+        if (excludePaths.some((folder) => `${entry}/`.startsWith(`${folder}/`))) continue;
+        const checkout = path.join(cwd, entry);
+        yield* Effect.gen(function* () {
+          if (yield* fileSystem.exists(path.join(checkout, ".git"))) {
+            // A submodule's own checkpoint names the commits of the ones nested in it. One without
+            // a checkpoint keeps its files, and its HEAD still records the nested commits.
+            const captured = yield* resolveCheckpointCommit(checkout, checkpointRef);
+            return yield* repopulateSubmodules(checkout, captured ?? "HEAD", checkpointRef);
+          }
+          // Without a local clone, Git would fail and leave a broken .git file behind.
+          const clone = path.join(gitDir, "modules", name);
+          if (!(yield* fileSystem.exists(clone))) return;
+          // Files without a checkout are in no checkpoint when the submodule was not populated at
+          // the capture, as after a deinit. One that was has the ref, and they took its place since.
+          if (
+            (yield* fileSystem.exists(checkout)) &&
+            (yield* fileSystem.readDirectory(checkout)).length > 0
+          ) {
+            const captured = yield* execute({
+              operation,
+              cwd,
+              args: [
+                `--git-dir=${clone}`,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                `${checkpointRef}^{commit}`,
+              ],
+              allowNonZeroExit: true,
+            });
+            if (captured.exitCode !== 0) return;
+          }
+          yield* execute({
+            operation,
+            cwd,
+            args: [
+              ...longPaths,
+              "-c",
+              "submodule.recurse=true",
+              "restore",
+              "--source",
+              source,
+              "--worktree",
+              "--",
+              `:(top,literal)${fullPath}`,
+            ],
+          });
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("submodule checkout restore failed", { cwd: checkout, cause }),
+          ),
+        );
+      }
+    },
+  );
 
   const listRewritePaths = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
     execute({
@@ -3768,6 +3911,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           targetTreeOid,
           sparseCheckout: config.sparseCheckout,
           ignoreCase: config.ignoreCase,
+          submoduleRecurse: config.submoduleRecurse,
           ignoreRulesInWorkspace,
           indexLockPath: `${indexPath}.lock`,
           cleanDryRunDirs,
@@ -3847,7 +3991,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           : Effect.void,
       );
 
-      const restoreSubmodules = Effect.gen(function* () {
+      // Submodules restore from their own checkpoints below. Under the user's submodule.recurse, Git
+      // would detach their HEADs and overwrite edits, even in one without a checkpoint.
+      const restore = [
+        ...longPaths,
+        "-c",
+        "submodule.recurse=false",
+        "restore",
+        "--source",
+        commitOid,
+        "--worktree",
+        // Records the written size; status reports a file whose size left the index.
+        "--staged",
+      ];
+      const restoreSubmodules = Effect.fnUntraced(function* (submoduleRecurse: boolean) {
+        if (submoduleRecurse) {
+          yield* repopulateSubmodules(
+            input.cwd,
+            commitOid,
+            input.checkpointRef,
+            input.excludePaths,
+          ).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("submodule checkout restore failed", { cwd: input.cwd, cause }),
+            ),
+          );
+        }
         if (!(yield* hasGitlinks(input.cwd))) return;
         // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
         // The root is already restored, so a failing submodule must not hide that from the caller.
@@ -3965,13 +4134,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 operation,
                 cwd: input.cwd,
                 args: [
-                  ...longPaths,
-                  "restore",
-                  "--source",
-                  commitOid,
-                  "--worktree",
-                  // Records the written size; status reports a file whose size left the index.
-                  "--staged",
+                  ...restore,
                   "--ignore-skip-worktree-bits",
                   "--pathspec-from-file=-",
                   "--pathspec-file-nul",
@@ -3982,7 +4145,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               })).exitCode === 0;
             if (written) {
               yield* resetIndex;
-              yield* restoreSubmodules;
+              yield* restoreSubmodules(prepared.submoduleRecurse);
               return true;
             }
           }
@@ -4092,7 +4255,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         },
         { concurrency: "unbounded" },
       );
-      const { sparseCheckout = false, ignoreCase = false } = prepared ?? config ?? {};
+      const {
+        sparseCheckout = false,
+        ignoreCase = false,
+        submoduleRecurse = false,
+      } = prepared ?? config ?? {};
       const ignoreRulesInWorkspace =
         prepared?.ignoreRulesInWorkspace ??
         (yield* hasIgnoreRulesInWorkspace(input.cwd, config?.excludesFile));
@@ -4101,7 +4268,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // that is kept decodes to "" when it starts a longer character, so ask whether more was cut.
       if (tracked.stdoutTruncated) {
         yield* keepUntouched;
-        const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreArgs = sparseCheckout ? restore : [...restore, "--ignore-skip-worktree-bits"];
@@ -4260,7 +4426,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
       yield* resetIndex;
-      yield* restoreSubmodules;
+      yield* restoreSubmodules(submoduleRecurse);
 
       return true;
     }, Effect.scoped),

@@ -3,8 +3,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Duration from "effect/Duration";
@@ -36,7 +38,9 @@ import {
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
@@ -355,6 +359,48 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       })
       .pipe(Effect.mapError(input.mapError));
     return unlisted ? (legacyAntigravityFamily(listed, resolved) ?? resolved) : resolved;
+  },
+);
+
+/** agy keeps the session's level when only the model is set, so an unpicked level is sent too. */
+export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinkingLevel")(
+  function* (input: {
+    readonly runtime: Pick<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      "getConfigOptions" | "setConfigOption"
+    >;
+    readonly modelSelection: ModelSelection;
+    /** The model `applyAntigravityAcpModelSelection` selected. */
+    readonly appliedModel: string | undefined;
+    readonly models: ReadonlyArray<ServerProviderModel>;
+  }): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
+    const thinking = antigravityThinkingConfig(yield* input.runtime.getConfigOptions);
+    if (thinking === undefined) return;
+    const { model, options } = input.modelSelection;
+    // A saved 1.3 ID sets its own level and is not in the catalog, so it gets no default.
+    const slug = model === ANTIGRAVITY_DEFAULT_MODEL ? input.appliedModel : model;
+    const catalogDefault = getProviderOptionCurrentValue(
+      input.models
+        .find((entry) => entry.slug === slug)
+        ?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === thinking.id),
+    );
+    const offered = collectSessionConfigOptionValues(thinking);
+    const level = [
+      options?.find((option) => option.id === thinking.id)?.value,
+      catalogDefault,
+    ].find((value) => typeof value === "string" && offered.includes(value));
+    if (level === undefined || level === thinking.currentValue) return;
+    yield* input.runtime.setConfigOption(thinking.id, level).pipe(
+      Effect.catchTags({
+        AcpRequestError: (error) =>
+          error.code === -32602
+            ? Effect.logDebug("Antigravity rejected the thinking level", {
+                optionId: thinking.id,
+                value: level,
+              })
+            : Effect.fail(error),
+      }),
+    );
   },
 );
 
