@@ -7,6 +7,7 @@ import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsStatusResult } from "@t3tools/contracts/git";
@@ -23,6 +24,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -431,14 +433,16 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
         };
 
-  const refresh = () => {
+  const reload = async () => {
+    const options = { refresh: true, reportFailure: false, reportDefect: false };
     if (section?.kind === "turn") {
-      if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
+      if (turnAtom !== null) await executeAtomQuery(appAtomRegistry, turnAtom, options);
       return;
     }
     const { atom } = section === null ? branch : previewFor(section.kind);
-    if (atom !== null) appAtomRegistry.refresh(atom);
+    if (atom !== null) await executeAtomQuery(appAtomRegistry, atom, options);
   };
+  const pull = usePullRefresh(reload);
 
   const commentCount = pending.length;
   const subtitle = [
@@ -534,7 +538,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           wordWrap={wordWrap}
           extraBottomInset={selectionTitle !== null ? 80 : 0}
           handle={handle}
-          refreshing={loading}
+          refreshing={loading || pull.refreshing}
           onPressLine={onPressLine}
           onToggleComment={(commentId) =>
             setCollapsedComments((current) => toggled(current, commentId))
@@ -548,7 +552,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               marking === current.has(fileId) ? current : toggled(current, fileId),
             );
           }}
-          onPullToRefresh={refresh}
+          onPullToRefresh={pull.onRefresh}
         />
       )}
       {selectionTitle === null ? null : (
