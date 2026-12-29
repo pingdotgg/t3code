@@ -2925,26 +2925,16 @@ function OpenCommandPaletteDialog(props: {
     const targetEnvironment = environments.find(
       (candidate) => candidate.environmentId === environmentId,
     );
-    const targetPlatform = getEnvironmentBrowsePlatform(
-      targetEnvironment?.serverConfig?.environment.platform.os,
-    );
-    const targetCwd = getBrowseCwdForEnvironment(environmentId);
-    const rawInitialQuery = getAddProjectInitialQueryForEnvironment(environmentId);
-    const targetInitialQuery =
-      isExplicitRelativeProjectPath(rawInitialQuery.trim()) && targetCwd === null
-        ? "~/"
-        : rawInitialQuery;
-    const adaptedQuery = adaptBrowseQueryForEnvironment({
+    const nextQuery = adaptBrowseQueryForEnvironment({
       query,
       sourcePlatform: browseEnvironmentPlatform,
-      targetPlatform,
-      targetInitialQuery,
+      targetPlatform: getEnvironmentBrowsePlatform(
+        targetEnvironment?.serverConfig?.environment.platform.os,
+      ),
+      targetInitialQuery: getAddProjectInitialQueryForEnvironment(environmentId),
+      targetHasCwd: getBrowseCwdForEnvironment(environmentId) !== null,
     });
-    const nextQuery =
-      isExplicitRelativeProjectPath(adaptedQuery.trim()) && targetCwd === null
-        ? targetInitialQuery
-        : adaptedQuery;
-    viewGeneration.current += 1;
+    // An add still pending on the previous machine finishes without opening its project here.
     if (addProjectSubmission.current !== null) {
       addProjectSubmission.current = null;
       latestProjectOpen.delete(addProjectDraftId);
@@ -2953,9 +2943,7 @@ function OpenCommandPaletteDialog(props: {
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);
     setAddProjectEnvironmentId(environmentId);
-    if (nextQuery !== query) {
-      setQuery(nextQuery);
-    }
+    setQuery(nextQuery);
     setBrowseGeneration((generation) => generation + 1);
   };
 
@@ -3784,7 +3772,7 @@ function OpenCommandPaletteDialog(props: {
                 variant={selected ? "secondary" : "ghost-muted"}
                 size="xs"
                 aria-pressed={selected}
-                disabled={!option.isConnected}
+                disabled={isPickingProjectFolder}
                 onMouseDown={(event) => {
                   event.preventDefault();
                 }}
@@ -3816,7 +3804,7 @@ function OpenCommandPaletteDialog(props: {
       ) : null}
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
         <CommandPaletteVirtualizedResults
-          rows={willCreateProjectPath && resultRows.itemValues.length === 0 ? [] : resultRows.rows}
+          rows={resultRows.rows}
           listRef={resultListRef}
           highlight={highlight}
           highlightsFirstRow={autoHighlightsFirstRow}

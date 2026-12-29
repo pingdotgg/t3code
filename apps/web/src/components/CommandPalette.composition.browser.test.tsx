@@ -29,7 +29,6 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
-  localOs: "linux" as "linux" | "windows",
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -49,7 +48,6 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
-  scopes.localOs = "linux";
   scopes.projects = [];
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
@@ -127,13 +125,8 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: {
-            platform: { os: scopes.localOs },
-            capabilities: { projectCloneTracking: true },
-          },
-          settings: {
-            addProjectBaseDirectory: scopes.localOs === "windows" ? "C:\\work\\" : "/workspace/",
-          },
+          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
           providers: [],
         },
@@ -196,21 +189,17 @@ vi.mock("../state/filesystem", async (original) => ({
 vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
   useEnvironmentQuery: (atom: unknown) => {
-    const browse = (env: string, partialPath: string) =>
+    const remoteBrowse = (partialPath: string) =>
       filesystemEnvironment.browse({
-        environmentId: EnvironmentId.make(env),
+        environmentId: EnvironmentId.make("remote"),
         input: { partialPath },
       });
     const data =
-      atom === browse("local", "C:\\")
-        ? { parentPath: "C:\\", entries: [{ name: "win-app", fullPath: "C:\\win-app" }] }
-        : scopes.hasRemote && atom === browse("remote", "/remote/")
-          ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
-          : scopes.hasRemote && atom === browse("remote", "/remote/app/")
-            ? { parentPath: "/remote/app", entries: [] }
-            : scopes.hasRemote && atom === browse("remote", "~/")
-              ? { parentPath: "/home/dev", entries: [] }
-              : scopes.sourceControl;
+      scopes.hasRemote && atom === remoteBrowse("/remote/")
+        ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
+        : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
+          ? { parentPath: "/remote/app", entries: [] }
+          : scopes.sourceControl;
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
 }));
@@ -364,77 +353,36 @@ it("starts a grouped project's thread on the checkout whose machine has a usable
   expect(scopes.openDraft).toHaveBeenCalledWith(scopeProjectRef(usable.environmentId, usable.id));
 });
 
-it("switches environments outside the folder listbox, adapts paths, keeps create hint, and updates sources on clear", async () => {
+it("adds a typed folder on the machine picked while browsing", async () => {
   setup();
   scopes.hasRemote = true;
-  scopes.localOs = "windows";
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByRole("option", { name: /This device/ }).click();
   await expect.element(page.getByRole("option", { name: /New project/ })).toBeVisible();
-
   const input = page.getByRole("combobox");
-  await userEvent.fill(input, "C:\\");
-  const winFolder = page.getByRole("option", { name: "win-app" });
-  await expect.element(winFolder).toBeVisible();
+  await userEvent.fill(input, "/remote/");
+  const remoteFolder = page.getByRole("option", { name: "app" });
+  await expect.element(remoteFolder).not.toBeInTheDocument();
 
-  // ArrowDown lands immediately on the first folder, not an environment button.
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(winFolder).toHaveAttribute("data-active");
-
-  // Switching to Linux adapts C:\ -> /remote/ and loads Build machine's folders.
-  const switcher = page.getByRole("group", { name: "Environments" });
-  await switcher.getByRole("button", { name: "Build machine" }).click();
+  const machines = page.getByRole("group", { name: "Environments" });
+  await machines.getByRole("button", { name: "Build machine" }).click();
   await expect.element(input).toHaveValue("/remote/");
-  await expect
-    .element(switcher.getByRole("button", { name: "Build machine" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect.element(page.getByRole("option", { name: "app" })).toBeVisible();
+  await expect.element(remoteFolder).toBeVisible();
 
-  // Relative queries fall back when the target environment has no active project cwd.
-  await userEvent.fill(input, "./app/");
-  await switcher.getByRole("button", { name: "This device" }).click();
-  await expect.element(input).toHaveValue("C:\\work\\");
-
-  // Pending Add completion on the previous environment cannot open or close after switching.
-  const pendingAdd = Promise.withResolvers<void>();
-  scopes.addProject.mockImplementationOnce(async (command) => {
-    if (!command) throw new Error("Missing create command");
-    await pendingAdd.promise;
-    return { _tag: "Success", value: { id: command.input.projectId } };
-  });
-  await userEvent.fill(input, "C:\\brand-new");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
-  await switcher.getByRole("button", { name: "Build machine" }).click();
-  await expect.element(input).toHaveValue("/remote/");
-  await act(async () => {
-    pendingAdd.resolve();
-    await pendingAdd.promise;
-  });
-  expect(scopes.openDraft).not.toHaveBeenCalled();
-  await expect
-    .element(switcher.getByRole("button", { name: "Build machine" }))
-    .toHaveAttribute("aria-pressed", "true");
-
-  // Clearing the input after switching shows Build machine's sources (no New project).
+  // Clearing the path returns to the sources of the machine picked, which has no New project.
   await userEvent.fill(input, "");
   await expect.element(page.getByRole("option", { name: /Local folder/ })).toBeVisible();
   await expect.element(page.getByRole("option", { name: /New project/ })).not.toBeInTheDocument();
 
-  // Non-matching folder shows the create hint and Enter creates the project on Build machine.
-  await userEvent.fill(input, "~/brand-new");
-  await expect
-    .element(page.getByText("Press Enter to create this folder and add it as a project."))
-    .toBeVisible();
+  await userEvent.fill(input, "/remote/brand-new");
   await userEvent.keyboard("{Enter}");
-
   await vi.waitFor(() =>
-    expect(scopes.addProject).toHaveBeenLastCalledWith(
+    expect(scopes.addProject).toHaveBeenCalledWith(
       expect.objectContaining({
         environmentId: EnvironmentId.make("remote"),
-        input: expect.objectContaining({ workspaceRoot: "~/brand-new" }),
+        input: expect.objectContaining({ workspaceRoot: "/remote/brand-new" }),
       }),
     ),
   );

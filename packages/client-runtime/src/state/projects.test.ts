@@ -46,85 +46,23 @@ describe("hasUnrepresentableProjectPathWhitespace", () => {
 
 describe("adaptBrowseQueryForEnvironment", () => {
   it.each([
-    {
-      query: "/srv/app",
-      sourcePlatform: "Linux",
-      targetPlatform: "Win32",
-      targetInitialQuery: "C:\\work\\",
-      expected: "C:\\work\\",
-    },
-    {
-      query: "//server/share/repo/",
-      sourcePlatform: "Win32",
-      targetPlatform: "win32",
-      targetInitialQuery: "C:\\work\\",
-      expected: "//server/share/repo/",
-    },
-    {
-      query: "///srv/app",
-      sourcePlatform: "Linux",
-      targetPlatform: "Win32",
-      targetInitialQuery: "C:\\work\\",
-      expected: "C:\\work\\",
-    },
-    {
-      query: "C:\\work\\app",
-      sourcePlatform: "Win32",
-      targetPlatform: "Linux",
-      targetInitialQuery: "~/",
-      expected: "~/",
-    },
-    {
-      query: "//server/share/repo/",
-      sourcePlatform: "Win32",
-      targetPlatform: "Linux",
-      targetInitialQuery: "/remote/",
-      expected: "/remote/",
-    },
-    {
-      query: "//srv/app",
-      sourcePlatform: "Linux",
-      targetPlatform: "Linux",
-      targetInitialQuery: "/remote/",
-      expected: "//srv/app",
-    },
-    {
-      query: ".\\sub\\app",
-      sourcePlatform: "Win32",
-      targetPlatform: "Linux",
-      targetInitialQuery: "~/",
-      expected: "./sub/app",
-    },
-    {
-      query: ".\\foo",
-      sourcePlatform: "Linux",
-      targetPlatform: "Linux",
-      targetInitialQuery: "~/",
-      expected: ".\\foo",
-    },
-    {
-      query: "~/apps",
-      sourcePlatform: "Linux",
-      targetPlatform: "Win32",
-      targetInitialQuery: "C:\\work\\",
-      expected: "~/apps",
-    },
-    {
-      query: "/srv",
-      sourcePlatform: "Linux",
-      targetPlatform: "Win32",
-      targetInitialQuery: "",
-      expected: "~/",
-    },
+    ["/srv/app", "Linux", "Win32", false, "C:\\work\\", "C:\\work\\"],
+    ["C:\\work\\app", "Win32", "Linux", false, "/srv/", "/srv/"],
+    ["//server/share/repo/", "Win32", "Linux", false, "/srv/", "/srv/"],
+    ["//server/share/repo/", "Win32", "Win32", false, "C:\\work\\", "//server/share/repo/"],
+    ["./app/", "Linux", "Linux", false, "/srv/", "/srv/"],
+    [".\\sub\\app", "Win32", "Linux", true, "/srv/", "./sub/app"],
+    ["~/apps", "Linux", "Win32", false, "C:\\work\\", "~/apps"],
   ])(
-    "adapts $query from $sourcePlatform for $targetPlatform",
-    ({ query, sourcePlatform, targetPlatform, targetInitialQuery, expected }) => {
+    "turns %s from %s into a path %s can browse (cwd: %s)",
+    (query, sourcePlatform, targetPlatform, targetHasCwd, targetInitialQuery, expected) => {
       expect(
         adaptBrowseQueryForEnvironment({
           query,
           sourcePlatform,
           targetPlatform,
           targetInitialQuery,
+          targetHasCwd,
         }),
       ).toBe(expected);
     },

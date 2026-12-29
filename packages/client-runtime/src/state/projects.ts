@@ -97,30 +97,28 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+/** Keeps a typed path when the target machine can browse it, else starts at that machine's own folder. */
 export function adaptBrowseQueryForEnvironment(input: {
   readonly query: string;
   readonly sourcePlatform: string;
   readonly targetPlatform: string;
   readonly targetInitialQuery: string;
+  readonly targetHasCwd: boolean;
 }): string {
-  const trimmed = input.query.trim();
-  const fallback = isFilesystemBrowseQuery(input.targetInitialQuery, input.targetPlatform)
-    ? input.targetInitialQuery
-    : "~/";
-  if (isWindowsPlatform(input.targetPlatform)) {
-    return trimmed.startsWith("/") && !/^\/\/(?!\/)/.test(trimmed) ? fallback : input.query;
-  }
+  const canBrowse = (path: string) =>
+    isFilesystemBrowseQuery(path, input.targetPlatform) &&
+    (input.targetHasCwd || !isExplicitRelativePath(path));
+  const initialQuery = input.targetInitialQuery.trim();
+  const fallback = canBrowse(initialQuery) ? initialQuery : "~/";
+  const query = input.query.trim();
+  if (!canBrowse(query)) return fallback;
+
   const fromWindows = isWindowsPlatform(input.sourcePlatform);
-  if (
-    isUnsupportedWindowsProjectPath(trimmed, input.targetPlatform) ||
-    (fromWindows && /^\/\/(?!\/)/.test(trimmed))
-  ) {
-    return fallback;
-  }
-  if (fromWindows && (trimmed.startsWith(".\\") || trimmed.startsWith("..\\"))) {
-    return input.query.replaceAll("\\", "/");
-  }
-  return input.query;
+  const toWindows = isWindowsPlatform(input.targetPlatform);
+  if (fromWindows === toWindows) return input.query;
+  // "//server/share" is a network share on Windows and a local folder elsewhere.
+  if (query.startsWith("/")) return fallback;
+  return fromWindows ? input.query.replaceAll("\\", "/") : input.query;
 }
 
 export function resolveProjectPathForDispatch(
