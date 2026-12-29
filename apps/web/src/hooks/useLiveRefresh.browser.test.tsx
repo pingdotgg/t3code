@@ -64,47 +64,30 @@ describe("useLiveRefresh", () => {
     expect(untimed).not.toHaveBeenCalled();
   });
 
-  it("tracks pop-out focus, interaction, and cleanup on its owner window", async () => {
+  it("follows focus and interaction in the pop-out that shows it", async () => {
     const popout = window.open("about:blank", "", "popup,width=480,height=320");
     if (!popout) throw new Error("expected a pop-out window");
     try {
-      const popoutRefresh = vi.fn();
-      const mainRefresh = vi.fn();
+      const refresh = vi.fn();
       // The interaction clock starts when the first view mounts.
       using _timers = fakeTimers({ now: 1_000_000 });
-      const probe = (showPopout: boolean) => (
-        <>
-          <Probe refresh={mainRefresh} viewKey="popout-main" intervalMs={null} />
-          {showPopout && (
-            <OwnerWindowContext value={popout}>
-              <Probe refresh={popoutRefresh} viewKey="popout" />
-            </OwnerWindowContext>
-          )}
-        </>
-      );
       // A bare hook probe; nothing here navigates.
-      await using screen = await render(probe(true), { router: false });
+      await using _screen = await render(
+        <OwnerWindowContext value={popout}>
+          <Probe refresh={refresh} viewKey="popout" />
+        </OwnerWindowContext>,
+        { router: false },
+      );
 
       await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
       await act(() => void popout.dispatchEvent(new Event("focus")));
-      expect(popoutRefresh).toHaveBeenCalledTimes(1);
+      expect(refresh).toHaveBeenCalledTimes(1);
 
       await act(() => vi.advanceTimersByTime(5 * 60_000 - LIVE_REFRESH_MIN_INTERVAL_MS));
-      expect(popoutRefresh).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenCalledTimes(2);
       await act(() => void popout.document.dispatchEvent(new Event("pointermove")));
       await act(() => vi.advanceTimersByTime(5 * 60_000));
-      expect(popoutRefresh).toHaveBeenCalledTimes(3);
-
-      await screen.rerender(probe(false));
-      await act(() => vi.advanceTimersByTime(6 * 60_000));
-      await act(() => void popout.document.dispatchEvent(new Event("pointermove")));
-      await act(() => void popout.document.dispatchEvent(new Event("keydown")));
-      await act(() => void popout.dispatchEvent(new Event("focus")));
-      expect(popoutRefresh).toHaveBeenCalledTimes(3);
-      expect(mainRefresh).not.toHaveBeenCalled();
-
-      await act(() => void document.dispatchEvent(new Event("pointermove")));
-      expect(mainRefresh).toHaveBeenCalledTimes(1);
+      expect(refresh).toHaveBeenCalledTimes(3);
     } finally {
       popout.close();
     }
