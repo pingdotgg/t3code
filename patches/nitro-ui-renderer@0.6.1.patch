@@ -3132,7 +3132,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b50014dc577a 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..4f116614413c69281c73d2e41f0c286e40d21b94 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,64 @@
@@ -3598,9 +3598,12 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +659,69 @@ class HybridListView private constructor(
+@@ -334,25 +658,78 @@ class HybridListView private constructor(
+       }
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
++      if (crossAxisChanged && !horizontal) recyclerView.stopScroll()
++      val reading = if (crossAxisChanged) readingPlace(appliedCrossAxisSize) else null
        appliedCrossAxisSize = crossAxisSize
 -      val snapshot = pendingSnapshot
 -      pendingSnapshot = null
@@ -3634,6 +3637,10 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +      } else if (shouldPinToEnd) {
 +        layoutManager.scrollToPositionWithOffset(items.lastIndex, -1_000_000)
 +        needsContentLayout = true
++      } else if (reading != null) {
++        // Attaches the row, so its height at the new width is known when its place is restored.
++        val position = items.indexOfFirst { it.descriptor.id == reading.id }
++        if (position != -1) layoutManager.scrollToPositionWithOffset(position, 0)
        }
 +      val laysOutContent =
 +        needsContentLayout || hasAnchor || (refreshLayout ?: recyclerView).isLayoutRequested
@@ -3671,11 +3678,13 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +        if (remaining > 0 && layoutManager.findViewByPosition(items.lastIndex) != null) {
 +          recyclerView.scrollBy(0, remaining)
 +        }
++      } else if (reading != null) {
++        restoreReadingPlace(reading, crossAxisSize)
 +      }
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +729,7 @@ class HybridListView private constructor(
+@@ -360,6 +737,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3683,7 +3692,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      } finally {
        isApplying = false
-@@ -369,6 +739,7 @@ class HybridListView private constructor(
+@@ -369,6 +747,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3691,7 +3700,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +751,46 @@ class HybridListView private constructor(
+@@ -380,14 +759,94 @@ class HybridListView private constructor(
      }
    }
  
@@ -3721,6 +3730,54 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +    if (position != -1) layoutManager.scrollToPositionWithOffset(position, held.offset)
 +  }
 +
++  /** Where the reader was before the first of a run of width changes, and where the last one left that row. */
++  private var originalPlace: ReadingPlace? = null
++  private var restoredTop = 0
++
++  private val readingLine: Int
++    get() = if (_anchorsToEnd) recyclerView.height / 2 else recyclerView.paddingTop
++
++  private fun rowView(id: String): View? {
++    val position = items.indexOfFirst { it.descriptor.id == id }
++    return if (position == -1) null else layoutManager.findViewByPosition(position)
++  }
++
++  /**
++   * The row under the reading line and how far down it the line falls, taken before a new width
++   * reflows its text. LinearLayoutManager keeps a row's top edge, which moves the text being read
++   * inside a tall row.
++   */
++  private fun readingPlace(width: Double): ReadingPlace? {
++    val earlier = originalPlace
++    originalPlace = null
++    if (horizontal || width <= 0 || isPinnedToEnd || anchorPosition != RecyclerView.NO_POSITION) return null
++    if (!_anchorsToEnd && !recyclerView.canScrollVertically(-1)) return null
++    val line = readingLine
++    for (index in 0 until layoutManager.childCount) {
++      val cell = layoutManager.getChildAt(index) ?: continue
++      if (cell.top > line || cell.bottom <= line) continue
++      val item = items.getOrNull(layoutManager.getPosition(cell)) ?: return null
++      val place = ReadingPlace(item.descriptor.id, width, cell.top, (line - cell.top).toFloat() / cell.height)
++      // A row that is still where the last change left it has not been scrolled since.
++      val unmoved = earlier != null && rowView(earlier.id)?.top == restoredTop
++      originalPlace = if (unmoved) earlier else place
++      return place
++    }
++    return null
++  }
++
++  private fun restoreReadingPlace(reading: ReadingPlace, width: Double) {
++    val original = originalPlace
++    val returned = original?.takeIf { it.width == width }?.let { place -> rowView(place.id)?.let { place to it } }
++    if (returned != null) {
++      recyclerView.scrollBy(0, returned.second.top - returned.first.top)
++    } else {
++      val cell = rowView(reading.id) ?: return
++      recyclerView.scrollBy(0, cell.top - (readingLine - reading.fraction * cell.height).roundToInt())
++    }
++    restoredTop = original?.let { rowView(it.id)?.top } ?: Int.MIN_VALUE
++  }
++
    private fun applySnapshotUpdate(snapshot: PendingSnapshot) {
      snapshotGeneration += 1
      val previous = items
@@ -3739,7 +3796,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +804,8 @@ class HybridListView private constructor(
+@@ -401,7 +860,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3749,7 +3806,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +832,13 @@ class HybridListView private constructor(
+@@ -428,9 +888,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3763,7 +3820,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +904,52 @@ class HybridListView private constructor(
+@@ -496,6 +960,54 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3813,10 +3870,12 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 +
 +  private class HeldRow(val id: String, val position: Int, val offset: Int)
 +
++  private class ReadingPlace(val id: String, val width: Double, val top: Int, val fraction: Float)
++
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +997,12 @@ class HybridListView private constructor(
+@@ -543,9 +1055,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3830,7 +3889,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +1011,23 @@ class HybridListView private constructor(
+@@ -554,12 +1069,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
