@@ -438,8 +438,9 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
 }
 
 /**
- * `resolveUrl` resolves the forge's root-relative links. With it, a video written as an image, as
- * GitLab writes its uploads, is lifted too: a native image view cannot play one.
+ * `resolveUrl` resolves the forge's root-relative links, for a client whose Markdown cannot play a
+ * video. With it, a relative `<video>` and a video written as an image, as GitLab writes its
+ * uploads, are lifted too. Web plays both in place, which keeps a `<details>` around them whole.
  */
 export function splitPullRequestBody(
   body: string,
@@ -672,13 +673,13 @@ function splitBodyAt(
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
       ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
       : undefined;
-    if (source !== undefined && webUrl(source) !== null) {
+    const url = source === undefined ? undefined : (resolveUrl?.(source) ?? source);
+    if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
       segments.push({
         id: `attachment:${segments.length}`,
         kind: "attachment",
-        url: source,
-
+        url,
         media: "video",
       });
       for (; index < cursor; index += 1) lineStart += lines[index]!.length + 1;

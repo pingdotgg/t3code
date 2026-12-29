@@ -1045,6 +1045,28 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+const WEB_URL = /^https?:/i;
+
+/**
+ * Sanitizing drops a `<video>`, so one whose source is relative to its forge page becomes an image,
+ * which the renderer plays. Only its leading sources are read: an unclosed tag nests all that
+ * follows it.
+ */
+function forgeVideoImage(video: Element, page: { provider: string; url: string }): boolean {
+  let src = video.properties.src;
+  for (let index = 0; typeof src !== "string" && index < video.children.length; index++) {
+    const part = video.children[index]!;
+    if (isElement(part, "source")) src = part.properties.src;
+    else if (part.type !== "text" || part.value.trim() !== "") break;
+  }
+  if (typeof src !== "string" || WEB_URL.test(src)) return false;
+  const url = resolveChangeRequestMediaUrl(src, page);
+  if (!WEB_URL.test(url)) return false;
+  video.tagName = "img";
+  video.properties = { src: normalizeUri(url), dataVideo: true };
+  return true;
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -1125,6 +1147,19 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       props.src = windowsPath(src) ?? normalizeUri(src);
       // Sanitizing drops the scheme from `src`.
       if (walk.options.extensions.inert && src.startsWith("attachment:")) props.dataLocalSrc = src;
+    } else if (tagName === "video") {
+      const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
+      if (page && forgeVideoImage(child, page)) {
+        // With `/>` or no end tag, what followed the video was read as nested in it. It moves
+        // back out, and this loop goes on to it. Not `splice(...)`: that can be too many arguments.
+        const nested = child.children;
+        const after = children.splice(index + 1);
+        child.children = [];
+        for (const part of nested) {
+          if (!isElement(part, "source") && !isElement(part, "track")) children.push(part);
+        }
+        for (const part of after) children.push(part);
+      }
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
         props.dataCodeMeta = props.dataMeta;

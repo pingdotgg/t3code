@@ -245,6 +245,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "dataLocalSrc",
       "dataMarkdownTitle",
       "dataStandalone",
+      "dataVideo",
     ],
   },
   protocols: {

@@ -520,6 +520,55 @@ describe("wordsHast", () => {
     expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
   });
 
+  describe("a forge-relative video", () => {
+    const extensions = {
+      mediaPage: { provider: "gitcafe", url: "https://git.cafe/pingdotgg/t3code/pulls/1" },
+    };
+    const player = '<img src="https://git.cafe/api/attachments/a1" data-video';
+
+    it("plays inside its disclosure, without its sources", () => {
+      const video = '<video controls>\n  <source src="/api/attachments/a1">\n</video>';
+      const html = wordsHtml(
+        `<details>\n<summary>Replay</summary>\n\n${video}\n\nNotes\n\n</details>\n\nAfter`,
+        { extensions },
+      );
+      const disclosure = html.slice(html.indexOf("<details"), html.indexOf("</details>"));
+      expect(disclosure).toContain(player);
+      expect(disclosure).toContain("Notes");
+      expect(html).not.toContain("<source");
+      expect(html.slice(html.indexOf("</details>"))).toContain("After");
+    });
+
+    // regression: HTML ignores the `/>`, so the rest of the body nests in the video and went with it
+    it.each([
+      ['<video src="/api/attachments/a1" controls />'],
+      ['<video src="/api/attachments/a1">'],
+    ])("keeps the blocks after %s", (video) => {
+      const html = wordsHtml(
+        `## Demo\n\n${video}\n\n## Testing\n\n- [ ] ran #12\n\nSee /o/r/pulls/2`,
+        { extensions },
+      );
+      expect(html).toContain(player);
+      expect(html).toMatch(/<h2[^>]*>Testing<\/h2>/u);
+      expect(html).toContain('type="checkbox"');
+      expect(html.indexOf(player)).toBeLessThan(html.indexOf("Testing"));
+    });
+
+    it("keeps the text after an inline one", () => {
+      const html = wordsHtml('Demo: <video src="/api/attachments/a1" controls /> and *then* text', {
+        extensions,
+      });
+      expect(html).toContain(`>Demo: ${player}`);
+      expect(html).toContain(" and <em>then</em> text</p>");
+    });
+
+    it("leaves a video alone without a forge page or with an absolute source", () => {
+      expect(wordsHtml('<video src="/api/attachments/a1"></video>\n\nAfter')).not.toContain("<img");
+      const absolute = '<video src="https://example.com/clip.mp4"></video>';
+      expect(wordsHtml(absolute, { extensions })).not.toContain("<img");
+    });
+  });
+
   it("resolves an issue's GitLab uploads on its project and still typesets its math", () => {
     const upload = `/uploads/${"0".repeat(32)}/shot.png`;
     const html = wordsHtml(`![shot](${upload}) \\(x^2\\)`, {

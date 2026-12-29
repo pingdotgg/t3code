@@ -2146,3 +2146,18 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
 });
+
+// regression: a `<video>` named by a forge-relative path was dropped, as was the body after `/>`
+it("plays a forge-relative video tag in place and keeps what follows it", async () => {
+  setup();
+  await using screen = await renderText('<video src="/files/clip" controls />\n\n## Testing', {
+    sourceControlContent: true,
+    extensions: {
+      mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/1" },
+    },
+  });
+  expect(screen.container.querySelector("video")?.getAttribute("src")).toBe(
+    "https://gitlab.example.com/files/clip",
+  );
+  expect(screen.container.querySelector("h2")?.textContent).toBe("Testing");
+});

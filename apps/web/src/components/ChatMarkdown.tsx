@@ -2098,7 +2098,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
     }
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
-    const mediaKind = mediaKindFromPath(classifiedSrc);
+    // A `<video>` names its kind itself; its URL may have no extension.
+    const mediaKind =
+      node?.properties?.dataVideo === true ? "video" : mediaKindFromPath(classifiedSrc);
     if (sourceControlContent && imageSource._tag === "WorkspaceFile") {
       return (
         <ChatMarkdownImageFallback
