@@ -723,7 +723,8 @@ it("reads the provider's commands only for a stopped queue with a dotted name", 
       workspaceSnapshots: [{ cwd: "/work/b", slashCommands: names.map((name) => ({ name })) }],
     },
   ];
-  const providers = Atom.make(provider([]));
+  // A known list without the name makes it a path, which Stop keeps from steering.
+  const providers = Atom.make(provider(["compact"]));
   let reads = 0;
   const queue = createEnvironmentThreadDetailAtoms(() => stateAtom, {
     providersAtom: () =>

@@ -21,8 +21,8 @@ type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
 /**
- * The commands a queued run's provider lists for the thread's folder. Called only for a message
- * that opens with a dotted name, which reads the same as a path such as `/index.html`.
+ * The commands a queued run's provider lists for the thread's folder, when known. Called only for
+ * a message that opens with a dotted name, which reads the same as a path such as `/index.html`.
  */
 export type QueuedRunCommands = (run: Run) => SlashCommandNames | null | undefined;
 

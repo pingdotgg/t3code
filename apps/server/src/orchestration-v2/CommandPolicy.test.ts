@@ -217,7 +217,7 @@ it("queues a steer for a provider that cannot steer either way", () => {
 it.each([
   ["/compact", { type: "queue_after_active" }],
   ["/home/me/x.ts fails", { type: "steer_active", targetRunId: activeRunId }],
-  // A dotted name is a command only when the provider lists it; a path has the same shape.
+  // A dotted name has the shape of a path; it steers only when the folder's known list lacks it.
   ["/speckit.specify add login", { type: "queue_after_active" }],
   ["/index.html is missing, stop the deploy", { type: "steer_active", targetRunId: activeRunId }],
 ] as const)("steers %j only when it is not a slash command", (text, expected) => {
@@ -248,6 +248,29 @@ it.each([
     );
   }
 });
+
+// A provider that lists no commands, such as the replay agent, cannot tell a command from a path.
+it.each([undefined, []])(
+  "queues a dotted command when the provider lists none (%j)",
+  (commands) => {
+    const projection = dispatchProjection(baseCapabilities);
+    for (const deliveryIntent of ["auto", "steer"] as const) {
+      assert.deepEqual(
+        CommandPolicy.resolveMessageDispatch(
+          projection,
+          {
+            dispatchMode: { type: "start_immediately" },
+            deliveryIntent,
+            text: "/speckit.specify add login",
+            attachments: [],
+          },
+          commands,
+        ),
+        { type: "queue_after_active" },
+      );
+    }
+  },
+);
 
 it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
   const projection = dispatchProjection(baseCapabilities);

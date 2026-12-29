@@ -260,26 +260,35 @@ export function dottedCommandName(message: TextMessage): string | undefined {
   return name?.includes(".") ? name : undefined;
 }
 
-/** The commands a provider lists for the folder a thread works in, else the machine's. */
+/**
+ * The commands a provider lists for the folder a thread works in, else the machine's. Undefined
+ * while that folder's scan is still running, when its commands are not known yet.
+ */
 export function workspaceSlashCommands(
   provider: {
     readonly slashCommands: SlashCommandNames;
     readonly workspaceSnapshots?:
-      | ReadonlyArray<{ readonly cwd: string; readonly slashCommands: SlashCommandNames }>
+      | ReadonlyArray<{
+          readonly cwd: string;
+          readonly slashCommands: SlashCommandNames;
+          readonly slashCommandsPending?: boolean | undefined;
+        }>
       | undefined;
   },
   cwd: string | null | undefined,
-): SlashCommandNames {
-  return (
-    (cwd ? provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd) : undefined)
-      ?.slashCommands ?? provider.slashCommands
-  );
+): SlashCommandNames | undefined {
+  const snapshot = cwd
+    ? provider.workspaceSnapshots?.find((candidate) => candidate.cwd === cwd)
+    : undefined;
+  if (snapshot?.slashCommandsPending === true) return undefined;
+  return snapshot?.slashCommands ?? provider.slashCommands;
 }
 
 /**
  * A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`.
- * A dotted name is a command only when `commands`, the provider's list for the thread's folder,
- * has it. Pass a function to read that list only for a dotted name.
+ * A dotted name is a command too, and so waits for the turn, unless `commands`, the provider's
+ * list for the thread's folder, is known and lacks it: then it is a path. A provider that lists no
+ * commands tells nothing. Pass a function to read that list only for a dotted name.
  */
 export function isSlashCommand(
   message: TextMessage,
@@ -289,7 +298,7 @@ export function isSlashCommand(
   if (name === undefined) return false;
   if (!name.includes(".")) return true;
   const listed = typeof commands === "function" ? commands() : commands;
-  return listed?.some((command) => command.name === name) ?? false;
+  return !listed?.length || listed.some((command) => command.name === name);
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

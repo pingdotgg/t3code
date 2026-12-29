@@ -328,6 +328,7 @@ describe("isSlashCommand", () => {
     workspaceSnapshots: [
       { cwd: "/work/a", slashCommands: [{ name: "index.html" }] },
       { cwd: "/work/b", slashCommands: [{ name: "speckit.specify" }] },
+      { cwd: "/work/pending", slashCommands: [], slashCommandsPending: true },
     ],
   };
 
@@ -339,6 +340,8 @@ describe("isSlashCommand", () => {
     ["/index.html is missing, stop the deploy", "/work/a", true],
     // A folder that was never scanned has the machine's commands.
     ["/speckit.specify add login", "/work/c", false],
+    // Its commands are not known while the scan runs, so the name waits like a command.
+    ["/speckit.specify add login", "/work/pending", true],
     ["/.dockerenv exists", "/work/b", false],
     ["/src/a.ts fails", "/work/b", false],
   ])("reads %j in %s as a command: %j", (text, cwd, expected) => {
@@ -353,6 +356,13 @@ describe("isSlashCommand", () => {
     };
     expect(isSlashCommand({ text: "/compact", attachments: [] }, commands)).toBe(true);
     expect(isSlashCommand({ text: "Fix the build", attachments: [] }, commands)).toBe(false);
-    expect(isSlashCommand({ text: "/speckit.specify add login", attachments: [] })).toBe(false);
   });
+
+  it.each([undefined, null, []])(
+    "reads a dotted name as a command when the provider lists none (%j)",
+    (commands) => {
+      const message = { text: "/speckit.specify add login", attachments: [] };
+      expect(isSlashCommand(message, commands)).toBe(true);
+    },
+  );
 });

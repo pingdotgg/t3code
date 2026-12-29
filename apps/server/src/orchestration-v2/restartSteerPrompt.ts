@@ -65,17 +65,15 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly listedCommands: Effect.Effect<SlashCommandNames | undefined>;
   }) {
     const { run, session } = input;
-    const commandsFor = (messages: ReadonlyArray<OrchestrationV2ConversationMessage>) =>
-      messages.some((message) => dottedCommandName(message) !== undefined)
-        ? input.listedCommands
-        : Effect.undefined;
+    const commandsFor = (message: OrchestrationV2ConversationMessage) =>
+      dottedCommandName(message) === undefined ? Effect.undefined : input.listedCommands;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const steers: Array<{
       readonly queued: OrchestrationV2Run;
       readonly message: OrchestrationV2ConversationMessage;
     }> = [];
     let { promptText, attachments } = input;
-    if (!canJoinPrompt(input.providerMessage, yield* commandsFor([input.providerMessage]))) {
+    if (!canJoinPrompt(input.providerMessage, yield* commandsFor(input.providerMessage))) {
       return { steers, promptText, attachments };
     }
     const { thread, runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
@@ -89,13 +87,12 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
     );
-    const commands = yield* commandsFor([...messages.values()]);
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
       if (
         message === undefined ||
-        !canJoinPrompt(message, commands) ||
+        !canJoinPrompt(message, yield* commandsFor(message)) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(
