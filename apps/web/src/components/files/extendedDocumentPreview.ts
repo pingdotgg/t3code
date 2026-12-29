@@ -211,9 +211,9 @@ async function odfHtml(
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
-  list: [style: string, level: number, markerless?: boolean] = ["", 0],
+  list: [style: string, level: number, subEnds?: (number | undefined)[] | undefined] = ["", 0],
   orderedLevel?: XmlNode,
-  listEnds = new Map<string, number | undefined>(),
+  listEnds = new Map<string, number>(),
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
@@ -221,6 +221,7 @@ async function odfHtml(
   decorations: readonly ("u" | "s")[] = [],
   symbol = false,
   caps = false,
+  subLists = new Map<string, (number | undefined)[]>(),
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight(
@@ -303,7 +304,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists)}`;
   }
   if (
     [
@@ -359,20 +360,17 @@ async function odfHtml(
   // Sub-lists nest directly in list items; a list in a table cell, frame or note restarts at level 1.
   const nextList: typeof list =
     node.name === "text:list"
-      ? [node.attrs["text:style-name"] || list[0], list[1] + 1]
+      ? [node.attrs["text:style-name"] || list[0], list[1] + 1, list[2]]
       : node.name === "text:list-item" || node.name === "text:list-header"
-        ? [list[0], list[1], odfMarkerlessItem(node)]
+        ? list
         : ["", 0];
-  // Lower levels count on through a split list, until an item above them or another list starts them again.
-  const topList = node.name === "text:list" && !list[1];
-  const continuedList = topList ? node.attrs["text:continue-list"] : undefined;
-  if (
-    topList
-      ? continuedList || node.attrs["text:continue-numbering"] !== "true"
-      : node.name === "text:list-item" && !nextList[2]
-  )
-    for (let level = nextList[1] + 1; level <= 10; level++)
-      listEnds.set(`${nextList[0]}\n${level}`, listEnds.get(`${continuedList}#${level}`));
+  // A list shares the last number of each lower level with the lists that continue it.
+  if (node.name === "text:list" && !list[1]) {
+    const styleLists = `\n${nextList[0]}`;
+    const continued = node.attrs["text:continue-numbering"] === "true" ? styleLists : "";
+    nextList[2] = subLists.get(node.attrs["text:continue-list"] ?? continued) ?? [];
+    for (const key of [styleLists, node.attrs["xml:id"]]) if (key) subLists.set(key, nextList[2]);
+  }
   const numberStyle =
     node.name === "text:list"
       ? listStyles
@@ -416,6 +414,8 @@ async function odfHtml(
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
     : node.children) {
+    // Lower levels start again under an item with its own number.
+    if (node.name === "text:list-item" && !odfMarkerlessItem(node)) list[2]?.splice(list[1] + 1);
     const html = await odfHtml(
       child,
       archive,
@@ -430,6 +430,7 @@ async function odfHtml(
       childDecorations,
       childSymbol,
       childCaps,
+      subLists,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -493,12 +494,13 @@ async function odfHtml(
   const continueNumbering = node.attrs["text:continue-numbering"];
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (continueNumbering === "true" || (list[2] && list[0] === nextList[0])
+    (continueNumbering === "true"
       ? styleKey
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
+  const continuedFrom =
+    numberingLevel && (continueKey ? listEnds.get(continueKey) : list[2]?.[nextList[1]]);
   let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
@@ -519,9 +521,8 @@ async function odfHtml(
     }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
-  if (topList && node.attrs["xml:id"])
-    for (let level = 2; level <= 10; level++)
-      listEnds.set(`${node.attrs["xml:id"]}#${level}`, listEnds.get(`${nextList[0]}\n${level}`));
+  if (node.name === "text:list" && nextList[2])
+    nextList[2][nextList[1]] = numberingLevel && listEnds.get(styleKey);
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";

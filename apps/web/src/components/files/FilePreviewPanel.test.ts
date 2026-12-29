@@ -1312,6 +1312,69 @@ describe("document preview contents", () => {
     );
   });
 
+  it.each(["odt", "odp"] as const)(
+    "keeps %s sub-list numbers with their own list",
+    async (kind) => {
+      const list = (attributes: string, ...items: string[]) =>
+        `<text:list ${attributes}>${items.map((item) => `<text:list-item>${item}</text:list-item>`).join("")}</text:list>`;
+      const top = (id: string, ...items: string[]) =>
+        list(`text:style-name="Steps" xml:id="${id}"`, ...items);
+      const p = (name: string) => `<text:p>${name}</text:p>`;
+      const inner = (...items: string[]) => list('text:style-name="Inner"', ...items);
+      const levels = [1, 2, 3].map(
+        (level) =>
+          `<text:list-level-style-number text:level="${level}" style:num-suffix="." style:num-format="1"/>`,
+      );
+      const styles = ["Steps", "Inner"].map(
+        (name) => `<text:list-style style:name="${name}">${levels.join("")}</text:list-style>`,
+      );
+      const starts = async (...lists: string[]) => {
+        const body = lists.join("<text:p>Note</text:p>");
+        const content = {
+          odt: `<office:text>${body}</office:text>`,
+          odp: `<office:presentation><draw:page><draw:frame><draw:text-box>${body}</draw:text-box></draw:frame></draw:page></office:presentation>`,
+        }[kind];
+        const archive = new JSZip().file(
+          "content.xml",
+          `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles>${styles.join("")}</office:automatic-styles><office:body>${content}</office:body></office:document-content>`,
+        );
+        const result = await openDocument(archive, kind);
+        if (result.type !== "document") throw new Error("Expected document");
+        // The start of the list that holds the last item.
+        return /.*<ol(?: start="(\d+)")?><li><p>d</.exec(result.pages[0]!.html)?.[1] ?? "1";
+      };
+      const deep = (...items: string[]) => p("a") + inner(p("b") + list("", ...items));
+      const deepOnly = inner(list("", p("d")));
+      const continued = list('text:style-name="Steps" text:continue-list="one"', deepOnly);
+      expect({
+        idNamedUndefined: await starts(
+          top("undefined", p("a") + list("", p("b"), p("c"))),
+          top("x", list("", p("d"))),
+        ),
+        explicit: await starts(
+          top(
+            "x",
+            p("a") + list("", p("b"), p("c")),
+            p("a") + list('text:continue-numbering="true"', p("d")),
+          ),
+        ),
+        newList: await starts(top("x", deep(p("b"), p("c"))), top("y", deepOnly)),
+        named: await starts(top("one", deep(p("b"), p("c"))), continued),
+        namedOverAnother: await starts(
+          top("one", deep(p("b"), p("c"))),
+          top("two", deep(p("b"))),
+          continued,
+        ),
+      }).toEqual({
+        idNamedUndefined: "1",
+        explicit: "3",
+        newList: "1",
+        named: "3",
+        namedOverAnother: "3",
+      });
+    },
+  );
+
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
       "content.xml",
