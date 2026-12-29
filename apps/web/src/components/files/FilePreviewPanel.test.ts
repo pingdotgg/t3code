@@ -531,6 +531,7 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg1251 A;}{\f0\fcharset0 B;}}\f0 \'df}`, "ß"],
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
+      [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b}`, "日本"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
@@ -629,6 +630,7 @@ describe("document preview contents", () => {
                   },
                 },
                 { data: { "text/plain": "x**2", "text/latex": "$x^{2}$" } },
+                { output_type: "display_data", data: { "text/latex": ["$$\\frac{a}", "{b}$$"] } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
                   data: {
@@ -699,6 +701,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "$\\displaystyle x^2$" },
             { kind: "text", text: "$y$" },
             { kind: "text", text: "x**2" },
+            { kind: "text", text: "$$\\frac{a}{b}$$" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
