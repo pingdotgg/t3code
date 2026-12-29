@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { useThreadPopoutStore } from "../threadPopoutStore";
-import { isPageInView, subscribePageInView } from "./documentActivity";
+import { isWindowInView, subscribeWindowInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -142,7 +142,7 @@ function createActivityReport(
       scopes.push(entry.scope);
     }
   }
-  const visible = views.some((view) => !view.closed && isPageInView(view));
+  const visible = views.some((view) => !view.closed && isWindowInView(view));
   return {
     environmentId,
     clientId: getClientId(),
@@ -256,7 +256,7 @@ export const layer = Layer.effectDiscard(
     let disposed = false;
 
     const isAnyViewInView = () =>
-      [...views.keys()].some((view) => !view.closed && isPageInView(view));
+      [...views.keys()].some((view) => !view.closed && isWindowInView(view));
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -341,8 +341,11 @@ export const layer = Layer.effectDiscard(
     const watchView = (view: Window) => {
       const controller = new AbortController();
       const { signal } = controller;
-      // Distinct callback per view so removing a pop-out never drops main from pageListeners.
-      const stopPageInView = subscribePageInView(() => handleVisibilityChange(), view);
+      const stopWindowInView =
+        view === window ? subscribeWindowInView(handleVisibilityChange, view) : undefined;
+      if (view !== window) {
+        view.document.addEventListener("visibilitychange", handleVisibilityChange, { signal });
+      }
       view.addEventListener("focus", requestReport, { signal });
       view.addEventListener("blur", requestReport, { signal });
       view.addEventListener("pointermove", recordInteraction, { signal });
@@ -350,7 +353,7 @@ export const layer = Layer.effectDiscard(
       view.addEventListener("wheel", recordInteraction, { passive: true, signal });
       view.addEventListener("touchstart", recordInteraction, { passive: true, signal });
       return () => {
-        stopPageInView();
+        stopWindowInView?.();
         controller.abort();
       };
     };
