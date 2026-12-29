@@ -80,10 +80,6 @@ export type PdfViewState = {
   left: number;
 };
 
-function isNodeOfAnyWindow(target: EventTarget | null): target is Node {
-  return target !== null && "nodeType" in target && typeof target.nodeType === "number";
-}
-
 function readDevicePixelRatio(view: Window): number {
   const ratio = view.devicePixelRatio;
   return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
@@ -114,15 +110,11 @@ function subscribeDevicePixelRatio(view: Window, onChange: () => void): () => vo
   };
 }
 
-function getServerDevicePixelRatio(): number {
-  return 1;
-}
-
 function useOwnerDevicePixelRatio(view: Window): number {
   return useSyncExternalStore(
     (onStoreChange) => subscribeDevicePixelRatio(view, onStoreChange),
     () => readDevicePixelRatio(view),
-    getServerDevicePixelRatio,
+    () => 1,
   );
 }
 
@@ -806,7 +798,7 @@ export default function PdfViewer(props: {
           event.keyCode === 229
         )
           return;
-        if (!isNodeOfAnyWindow(event.target) || !event.currentTarget.contains(event.target)) return;
+        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
