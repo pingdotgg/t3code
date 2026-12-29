@@ -13,9 +13,8 @@ import type {
   AdvertisedEndpointProvider,
 } from "@t3tools/contracts/remoteAccess";
 import {
-  disableTailscaleServe,
+  disableOwnedTailscaleServe,
   isTailscaleIpv4Address,
-  readTailscaleServeRoutesTo,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
@@ -297,9 +296,11 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
-    // Removes Serve routes retired by turning Tailscale HTTPS off or moving its
-    // port. Runs after the backends have stopped, so nothing can republish them.
-    readonly disableRetiredTailscaleServeRoutes: Effect.Effect<void>;
+    /**
+     * Removes the Serve route this launch published if the settings no longer want it. Run it once
+     * the backends have stopped: a running one republishes a missing route.
+     */
+    readonly disableRetiredTailscaleServe: Effect.Effect<void>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
@@ -472,10 +473,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const stateRef = yield* Ref.make(initialRuntimeState());
-  // Serve routes retired since launch, by serve port. The old backend's repair
-  // loop can republish one after the immediate removal below, so shutdown
-  // removes them again once the backends have stopped.
-  const retiredServeRoutesRef = yield* Ref.make<ReadonlyArray<RuntimeState>>([]);
+  const launchedStateRef = yield* Ref.make(initialRuntimeState());
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
 
@@ -533,6 +531,7 @@ export const make = Effect.gen(function* () {
         advertisedHostOverride: config.desktopLanHostOverride,
       });
       yield* Ref.set(stateRef, resolved.state);
+      yield* Ref.set(launchedStateRef, resolved.state);
       return toContractState(resolved.state);
     },
   );
@@ -577,66 +576,27 @@ export const make = Effect.gen(function* () {
     };
   }, changePermit.withPermit);
 
-  // Turning Serve off (or moving it to another port) relaunches the backend, and on
-  // Windows the old backend is force-killed, so its scope release never removes the
-  // Serve route it published. Remove the root route we still own here, before the
-  // relaunch, or paired devices keep reaching the restarted backend. A route under
-  // a former machine name is left alone: `off` acts on the current name, where the
-  // root handler could be another app's. The old backend is still running here and
-  // its repair loop can republish the route before it dies, so the retired route is
-  // also recorded for disableRetiredTailscaleServeRoutes at shutdown.
-  const disableOwnedTailscaleServeRoute = Effect.fn(
-    "desktop.serverExposure.disableOwnedTailscaleServeRoute",
-  )(function* (previous: RuntimeState) {
-    yield* Effect.all(
-      [
-        readTailscaleServeRoutesTo({
-          host:
-            previous.bindHost === DESKTOP_LAN_BIND_HOST ? DESKTOP_LOOPBACK_HOST : previous.bindHost,
-          port: previous.port,
-        }),
-        readTailscaleStatus,
-      ],
-      { concurrency: 2 },
-    ).pipe(
-      Effect.map(([routes, status]) =>
-        routes.some(
-          (route) =>
-            route.servePort === previous.tailscaleServePort &&
-            route.mount === "/" &&
-            route.owner === undefined &&
-            route.ambiguous === undefined &&
-            route.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-        ),
-      ),
-      Effect.flatMap((ours) =>
-        ours
-          ? disableTailscaleServe({ servePort: previous.tailscaleServePort }).pipe(
-              Effect.tap(() =>
-                Effect.logInfo("Tailscale Serve disabled", {
-                  servePort: previous.tailscaleServePort,
-                }),
-              ),
-            )
-          : Effect.logInfo("Tailscale Serve left on; its root route is not known to be ours", {
-              servePort: previous.tailscaleServePort,
-            }),
-      ),
+  // Windows force-kills the backend, so its own release of the route never runs there.
+  const disableRetiredTailscaleServe = Effect.gen(function* () {
+    const launched = yield* Ref.get(launchedStateRef);
+    const current = yield* Ref.get(stateRef);
+    const servePort = launched.tailscaleServePort;
+    if (
+      !launched.tailscaleServeEnabled ||
+      (current.tailscaleServeEnabled && current.tailscaleServePort === servePort)
+    ) {
+      return;
+    }
+    yield* disableOwnedTailscaleServe({
+      servePort,
+      target: { host: DESKTOP_LOOPBACK_HOST, port: launched.port },
+    }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.catch((cause) =>
-        Effect.logWarning("Failed to disable Tailscale Serve", {
-          cause,
-          servePort: previous.tailscaleServePort,
-        }),
+        Effect.logWarning("Failed to disable Tailscale Serve", { cause, servePort }),
       ),
     );
-  });
-
-  const disableRetiredTailscaleServeRoutes = Ref.getAndSet(retiredServeRoutesRef, []).pipe(
-    Effect.flatMap((retired) =>
-      Effect.forEach(retired, disableOwnedTailscaleServeRoute, { discard: true }),
-    ),
-  );
+  }).pipe(Effect.withSpan("desktop.serverExposure.disableRetiredTailscaleServe"));
 
   const setTailscaleServeEnabled = Effect.fn("desktop.serverExposure.setTailscaleServeEnabled")(
     function* (input: { readonly enabled: boolean; readonly port?: number }) {
@@ -644,7 +604,6 @@ export const make = Effect.gen(function* () {
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
       });
-      const previous = yield* Ref.get(stateRef);
       const result = yield* desktopSettings
         .setTailscaleServe({
           enabled: input.enabled,
@@ -660,27 +619,6 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-
-      if (
-        previous.tailscaleServeEnabled &&
-        previous.port > 0 &&
-        (!input.enabled || result.settings.tailscaleServePort !== previous.tailscaleServePort)
-      ) {
-        yield* Ref.update(retiredServeRoutesRef, (retired) => [
-          ...retired.filter((route) => route.tailscaleServePort !== previous.tailscaleServePort),
-          previous,
-        ]);
-        yield* disableOwnedTailscaleServeRoute(previous);
-      }
-      if (input.enabled) {
-        // Turning Serve back on at a retired port wants that route again; the
-        // relaunched backend republishes it, so shutdown must not remove it.
-        yield* Ref.update(retiredServeRoutesRef, (retired) =>
-          retired.filter(
-            (route) => route.tailscaleServePort !== result.settings.tailscaleServePort,
-          ),
-        );
-      }
 
       const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
         ...current,
@@ -733,7 +671,7 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
-    disableRetiredTailscaleServeRoutes,
+    disableRetiredTailscaleServe,
     getAdvertisedEndpoints,
   });
 });
