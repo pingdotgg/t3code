@@ -514,6 +514,44 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
+  it.each([
+    { place: "at the end of the thread", after: "", scrolledUp: false },
+    { place: "inside a tall message", after: "After the fold\n\n".repeat(8), scrolledUp: true },
+  ])("keeps a Markdown details summary in place when opened $place", async (row) => {
+    const props = { ...baseProps(), liveFollowEnabled: !row.scrolledUp };
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const fold = `<details><summary>Build log</summary>\n\n${"Log line\n\n".repeat(12)}</details>`;
+    const entries = [
+      message("Question", {}, "question"),
+      message(
+        `${"Before the fold\n\n".repeat(40)}${fold}\n\n${row.after}`,
+        { role: "assistant" },
+        "reply",
+      ),
+      ...(row.scrolledUp ? [message("Thanks", {}, "thanks")] : []),
+    ];
+    await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
+      container,
+    });
+    const summary = screen.getByRole("button", { name: "Build log" });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    await summary.hover();
+    const top = () => summary.element().getBoundingClientRect().top;
+    const before = top();
+    const closedHeight = viewport.scrollHeight;
+
+    await summary.click();
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - closedHeight).toBeGreaterThan(200);
+      expect(Math.abs(top() - before)).toBeLessThan(2);
+    });
+  });
+
   it("keeps a turn the reader expanded open when the next run starts", async () => {
     const readRunId = RunId.make("read-run");
     const nextRunId = RunId.make("next-run");
