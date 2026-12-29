@@ -577,6 +577,46 @@ it.effect("a tab the user takes back while a request waits is left alone", () =>
     assert.include((yield* responseTo(socket, evaluating)).error?.message, "took this tab back");
     assert.isTrue((yield* responseTo(socket, navigating)).ok);
 
+    // Taken back while the browser is asked where the tab is, it raises no question of its own.
+    const next = yield* responseTo(
+      socket,
+      request(socket, {
+        threadId,
+        operation: "open",
+        input: { url: "https://example.com/next", reuseExistingTab: false },
+      }),
+    );
+    const looked = (next.result as { readonly tabId: string }).tabId;
+    yield* Effect.promise(() =>
+      worker.browser.api.tabs.update(worker.browser.tabs()[2]?.id ?? 0, {
+        url: "https://third.example/",
+      }),
+    );
+    const answerNow = worker.browser.api.tabs.get;
+    const asking = yield* Deferred.make<void>();
+    let letAnswer = () => {};
+    const held = new Promise<void>((resolve) => {
+      letAnswer = resolve;
+    });
+    worker.browser.api.tabs.get = (id) => {
+      Deferred.doneUnsafe(asking, Effect.void);
+      return held.then(() => answerNow(id));
+    };
+    const looking = request(socket, {
+      threadId,
+      tabId: looked,
+      operation: "evaluate",
+      input: { expression: "1" },
+      autoAllowOrigins,
+    });
+    yield* Deferred.await(asking);
+    yield* worker.popup.TakeBackAgentTab({ tabId: looked });
+    worker.browser.api.tabs.get = answerNow;
+    letAnswer();
+    assert.include((yield* responseTo(socket, looking)).error?.message, "took this tab back");
+    yield* settle;
+    assert.deepStrictEqual((yield* now(worker)).environments[0]?.pendingApprovals, []);
+
     // A new tab is taken back before its first page is asked for.
     const { tabs } = worker.browser.api;
     const get = tabs.get;
@@ -978,6 +1018,13 @@ it("a script run without the debugger answers its last statement's value, and ru
     assert.deepStrictEqual(await run("const a = 1;\nconst b = 2;\na + b"), { ok: true, value: 3 });
     assert.deepStrictEqual(await run("await Promise.resolve(4)"), { ok: true, value: 4 });
     assert.deepStrictEqual(await run("return 5;"), { ok: true, value: 5 });
+    // Told not to wait, it does not, in whichever form the script runs.
+    for (const pending of ["new Promise(() => {})", "return new Promise(() => {})"]) {
+      assert.deepStrictEqual(
+        await PageEngineDom.evaluateInPage(pending, "https://example.com", false),
+        { ok: true, value: {} },
+      );
+    }
     // A script that throws a SyntaxError of its own is not run again in another form.
     const runs = await run(
       "globalThis.__t3Runs = (globalThis.__t3Runs ?? 0) + 1;\nJSON.parse('{')",
@@ -1210,5 +1257,31 @@ it.effect("a remote pairing page offers over another tab's offer and an earlier 
 
     const again = yield* visitToPair(worker, `${REMOTE}/pair-browser#token=y`);
     assert.strictEqual(urlOf(worker, again), `${REMOTE}/pair-browser#paired`);
+  }),
+);
+
+it.effect("a page that takes the place of the one that offered to pair supplies no link", () =>
+  Effect.gen(function* () {
+    const hosted = "https://app.t3.codes";
+    const worker = yield* startWorker;
+    worker.browser.apps.add(hosted);
+    yield* visit(worker, `${hosted}/`);
+    assert.deepStrictEqual((yield* now(worker)).pairingOffers, [{ origin: hosted }]);
+
+    // The hosted app may offer any server, so a page mistaken for it could as well.
+    const { scripting } = worker.browser.api;
+    scripting.executeScript = async (injection) => {
+      const link = `${REMOTE}/pair#token=planted`;
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("location", { origin: REMOTE, href: link, hash: "#token=planted" });
+      const read = injection.func as unknown as (...args: ReadonlyArray<unknown>) => unknown;
+      try {
+        return [{ result: await read(...injection.args) }];
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    yield* Effect.flip(worker.popup.AcceptPairingOffer({ origin: hosted }));
+    assert.deepStrictEqual(yield* pairedIds(worker), []);
   }),
 );

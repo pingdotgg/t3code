@@ -29,9 +29,11 @@ const WAKE_ALARM = "t3-redial";
 /**
  * Runs in a T3 Code page, in the page's own world, when the user asks the popup to pair with
  * the open tab. Self-contained: the browser serializes it. The page offers a pairing link
- * through `window.__T3_BROWSER_HOST_BRIDGE__`, or is itself a pairing link.
+ * through `window.__T3_BROWSER_HOST_BRIDGE__`, or is itself a pairing link. The tab can go to
+ * another site before this runs, so the document itself says whether it is on `origin`.
  */
-async function readPairingLinkInPage(): Promise<string | null> {
+async function readPairingLinkInPage(origin: string): Promise<string | null> {
+  if (location.origin !== origin) return null;
   const bridge = (
     window as {
       __T3_BROWSER_HOST_BRIDGE__?: { version?: number; createPairingLink?: () => unknown };
@@ -167,29 +169,25 @@ const layerPopup = PopupRpcs.toLayer(
       tab: BrowserTab | undefined,
     ) {
       const tabId = tab?.id;
-      if (tabId === undefined) return yield* noLink;
+      const origin = originOf(tab?.url ?? "");
+      if (tabId === undefined || origin === null) return yield* noLink;
       const [frame] = yield* call("scripting.executeScript", () =>
         api.scripting.executeScript({
           target: { tabId },
           world: "MAIN",
-          func: readPairingLinkInPage,
-          args: [],
+          func: readPairingLinkInPage as (...args: Array<never>) => unknown,
+          args: [origin],
         }),
       ).pipe(Effect.mapError(() => noLink));
       const link = frame?.result;
       if (typeof link !== "string") return yield* noLink;
       // Any page can claim to be T3 Code. One that is not the hosted app may only offer itself,
       // which the user is looking at, never some other server.
-      const target = yield* Effect.try({
-        try: () => ({
-          tab: new URL(tab?.url ?? "").origin,
-          environment: new URL(resolveRemotePairingTarget({ pairingUrl: link }).httpBaseUrl).origin,
-        }),
+      const environment = yield* Effect.try({
+        try: () => new URL(resolveRemotePairingTarget({ pairingUrl: link }).httpBaseUrl).origin,
         catch: () => noLink,
       });
-      if (target.tab !== HOSTED_APP_ORIGIN && target.tab !== target.environment) {
-        return yield* noLink;
-      }
+      if (origin !== HOSTED_APP_ORIGIN && origin !== environment) return yield* noLink;
       return link;
     });
 
