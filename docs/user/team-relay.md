@@ -114,7 +114,7 @@ When it asks an operator, they can also choose **Allow for 15 min**, **1 hour**,
 Bots act on their own, within a few limits that no setting lifts:
 
 - **No HR, payroll or payment tools.** A bot can't call tools from HR or payroll systems, or tools that pay, sign contracts, submit expenses or place orders. The refusal is recorded in the bot's audit log.
-- **Labeled messages.** Every message a bot posts in Team Relay ends with "posted by AI bot · on behalf of <the person who asked>".
+- **Labeled messages.** Every message a bot posts in Team Relay carries an AI-bot tag naming the person who asked, so clients can badge it.
 - **Memory per person.** When anyone but the bot's owner or an operator asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell. Only the owner can change the bot's routines directly. Anyone else, operators included, proposes changes for the owner to approve.
 - **Operators keep every limit on this list.** No setting lets an operator use the tools in the first item, start other agents or scheduled tasks, use the kill switch, or read your Ping conversations.
 - **Only fresh, signed messages wake a bot.** A bot answers messages sent in the last ten minutes, never `@channel` or `@here`. A bot connected to a TruSphere gateway sends the asker's own signed message with each request, so TruSphere can confirm who asked.

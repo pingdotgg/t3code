@@ -2787,10 +2787,8 @@ describe("TeamRelayBots", () => {
           asker: woke.asker,
         });
         const answer = yield* fake.next((e) => e.kind === KIND.chat && e.pubkey === helper);
-        // Every bot post says an AI posted it, and for whom.
-        expect(answer.content).toBe(
-          `Shipped.\n\n(posted by AI bot · on behalf of ${woke.asker.displayName})`,
-        );
+        // The text is the bot's own; the tag says an AI posted it, and for whom.
+        expect(answer.content).toBe("Shipped.");
         expect(answer.tags).toContainEqual(["ai", "bot", woke.asker.displayName]);
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
@@ -2915,7 +2913,7 @@ describe("TeamRelayBots", () => {
         expect(question.tags).toContainEqual(["p", BOB]);
         // The asker sees what they are approving, as T3's approval card says it.
         expect(question.content).toBe(
-          'Bob, may I go ahead with mcp__ops__deploy: {"service":"web"}? Answer Yes or No; no answer in 10 minutes is No.\n\n(posted by AI bot · on behalf of Bob)',
+          'Bob, may I go ahead with mcp__ops__deploy: {"service":"web"}? Answer Yes or No; no answer in 10 minutes is No.',
         );
         expect(question.tags).toContainEqual(["ai", "bot", "Bob"]);
         // Clients see who's a bot, and the question with the keys that may answer it.
