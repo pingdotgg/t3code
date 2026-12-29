@@ -97,8 +97,11 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
-/** What a docked effort column needs from its picker: the model it serves. */
-export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+/** What a docked effort column needs from its picker: the model, or several, it serves. */
+export const DockedPickerContext = createContext<{
+  modelLabel: string;
+  selectedModelLabels: ReadonlyArray<string>;
+}>({ modelLabel: "", selectedModelLabels: [] });
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -106,6 +109,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
+  /** Each selected model's effort, in the order of `selectedModels`; the trigger pairs them. */
+  selectedModelEfforts?: ReadonlyArray<{ level: string | null; detail: string | null }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
@@ -342,7 +347,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const shortcutLabel = props.keybindings
     ? shortcutLabelForCommand(props.keybindings, "modelPicker.toggle")
     : null;
-  const selectedEntries = props.selectedModels?.map((selection) => {
+  const selectedEntries = props.selectedModels?.map((selection, index) => {
     const entry = props.instanceEntries.find(
       (candidate) => candidate.instanceId === selection.instanceId,
     );
@@ -351,15 +356,20 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       model: selection.model,
       options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
     });
+    const effort = props.selectedModelEfforts?.[index];
+    const name = model
+      ? withUnavailable(getTriggerDisplayModelName(model, entry?.driverKind), model.isUnavailable)
+      : selection.model;
+    const fullLabel = model
+      ? withUnavailable(getDisplayModelName(model), model.isUnavailable)
+      : selection.model;
     return {
       ...selection,
       entry,
-      label: model
-        ? withUnavailable(getTriggerDisplayModelName(model, entry?.driverKind), model.isUnavailable)
-        : selection.model,
-      fullLabel: model
-        ? withUnavailable(getDisplayModelName(model), model.isUnavailable)
-        : selection.model,
+      name,
+      label: effort?.level ? `${name} ${effort.level}` : name,
+      fullLabel,
+      detail: effort?.detail ? `${fullLabel} ${effort.detail}` : null,
     };
   });
   const multipleLabel = selectedEntries
@@ -389,7 +399,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
     : undefined;
   const chosenLabel = props.triggerLabel ?? allModelNames ?? triggerLabel;
-  const triggerTooltipContent = [chosenLabel, props.triggerDetail, shortcutLabel]
+  const triggerDetail = selectedEntries
+    ? selectedEntries.flatMap(({ detail }) => detail ?? []).join(", ")
+    : props.triggerDetail;
+  const triggerTooltipContent = [chosenLabel, triggerDetail, shortcutLabel]
     .filter(Boolean)
     .join(" · ");
 
@@ -398,7 +411,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
-      props.isComposerOwned && "max-w-56",
+      // Two models with their efforts need more room.
+      props.isComposerOwned && (props.selectedModelEfforts ? "max-w-80" : "max-w-56"),
     ),
     "data-chat-provider-model-picker-label": "true",
   } as const;
@@ -523,7 +537,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               props.settingLabel
                 ? gt`${{ label: props.settingLabel }}: ${{ value: chosenLabel }}`
                 : chosenLabel,
-              props.triggerDetail,
+              triggerDetail,
             ]
               .filter(Boolean)
               .join(", ")}
@@ -601,7 +615,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
-          {props.triggerSuffix}
+          {selectedEntries ? null : props.triggerSuffix}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>
@@ -640,7 +654,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         {props.effortColumn ? (
           <>
             {isMenuOpen && <OpenPopupRegistration />}
-            <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+            <DockedPickerContext
+              value={{
+                modelLabel: triggerTitle,
+                selectedModelLabels: selectedEntries?.map(({ name }) => name) ?? [],
+              }}
+            >
               <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col [--transform-origin:initial]">
                 {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}

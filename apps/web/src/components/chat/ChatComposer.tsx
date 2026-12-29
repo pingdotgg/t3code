@@ -4768,6 +4768,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
           return;
         }
+        // The draft's own model can be deselected while others stay selected.
+        if (
+          multipleModelSelections?.some(
+            (selection) =>
+              selection.instanceId === selectedInstanceId && selection.model === selectedModel,
+          ) === false
+        ) {
+          return;
+        }
         const change = getComposerReasoningStep(
           {
             provider: selectedProvider,

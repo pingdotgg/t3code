@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
@@ -19,6 +20,7 @@ import { PortalContainerContext } from "../ui/portal-container";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
+import { rememberedModelOptions } from "./useComposerSelection";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
 const models: ReadonlyArray<ServerProviderModel> = [
@@ -171,49 +173,54 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });
 
-it("shows the effort of every model a new thread is sent to", async () => {
-  const instanceId = ProviderInstanceId.make("codex");
-  const driver = ProviderDriverKind.make("codex");
-  const model = (slug: string, name: string, levels: ReadonlyArray<string>) => ({
-    slug,
-    name,
-    isCustom: false,
-    capabilities: createModelCapabilities({
-      optionDescriptors: [
-        {
-          id: "reasoningEffort",
-          label: "Reasoning",
-          type: "select",
-          role: "reasoning",
-          options: levels.map((label) => ({ id: label.toLowerCase(), label })),
-        },
-      ],
-    }),
-  });
-  const providerModels = [
-    model("first", "First model", ["Low", "High"]),
-    model("second", "Second model", ["Low", "High", "Ultra"]),
-  ];
-  const first = createModelSelection(instanceId, "first", [
-    { id: "reasoningEffort", value: "high" },
-  ]);
-  const second = createModelSelection(instanceId, "second", [
-    { id: "reasoningEffort", value: "ultra" },
-  ]);
-  const environmentId = EnvironmentId.make("environment");
+const codexInstanceId = ProviderInstanceId.make("codex");
+const codexDriver = ProviderDriverKind.make("codex");
+const reasoningModel = (slug: string, name: string, levels: ReadonlyArray<string>) => ({
+  slug,
+  name,
+  isCustom: false,
+  capabilities: createModelCapabilities({
+    optionDescriptors: [
+      {
+        id: "reasoningEffort",
+        label: "Reasoning",
+        type: "select",
+        role: "reasoning",
+        options: levels.map((label) => ({ id: label.toLowerCase(), label })),
+      },
+    ],
+  }),
+});
+const providerModels = [
+  reasoningModel("first", "First model", ["Low", "High"]),
+  reasoningModel("second", "Second model", ["Low", "High", "Ultra"]),
+];
+const first = createModelSelection(codexInstanceId, "first", [
+  { id: "reasoningEffort", value: "high" },
+]);
+const second = createModelSelection(codexInstanceId, "second", [
+  { id: "reasoningEffort", value: "ultra" },
+]);
+const environmentId = EnvironmentId.make("environment");
 
-  await using screen = await render(
+function MultipleModelsBar() {
+  const [selections, setSelections] = useState<ReadonlyArray<ModelSelection> | null>([
+    first,
+    second,
+  ]);
+  const [modelPickerOpen] = useState(() => createStore(() => false));
+  return (
     <ComposerControlsBar
       environmentId={environmentId}
       workspaceCwd={null}
       routeKind="draft"
       routeThreadRef={{ environmentId, threadId: ThreadId.make("thread") }}
       draftId={DraftId.make("draft")}
-      selectedProvider={driver}
-      selectedInstanceId={instanceId}
+      selectedProvider={codexDriver}
+      selectedInstanceId={codexInstanceId}
       selectedModel="first"
       selectedProviderModels={providerModels}
-      composerModelOptions={{ [instanceId]: first.options }}
+      composerModelOptions={{ [codexInstanceId]: first.options }}
       reportedModelSelection={null}
       promptUltrathink="none"
       onPromptEdit={() => {}}
@@ -234,8 +241,8 @@ it("shows the effort of every model a new thread is sent to", async () => {
       providerCatalogPending={false}
       isSendBusy={false}
       multipleModelsEnabled
-      multipleModelSelections={[first, second]}
-      onMultipleModelSelectionsChange={() => {}}
+      multipleModelSelections={selections}
+      onMultipleModelSelectionsChange={setSelections}
       selectedModelSelection={first}
       onProviderModelSelect={() => {}}
       activeThreadModelSelection={undefined}
@@ -244,8 +251,8 @@ it("shows the effort of every model a new thread is sent to", async () => {
       lockedContinuationGroupKey={null}
       providerInstanceEntries={deriveProviderInstanceEntries([
         {
-          instanceId,
-          driver,
+          instanceId: codexInstanceId,
+          driver: codexDriver,
           enabled: true,
           installed: true,
           version: null,
@@ -258,17 +265,40 @@ it("shows the effort of every model a new thread is sent to", async () => {
         },
       ])}
       keybindings={[]}
-      modelOptionsByInstance={new Map([[instanceId, providerModels]])}
+      modelOptionsByInstance={new Map([[codexInstanceId, providerModels]])}
       terminalOpen={false}
-      modelPickerOpen={createStore(() => false)}
+      modelPickerOpen={modelPickerOpen}
       modelPickerIconClassName={undefined}
       getModelDisabledReason={() => null}
-    />,
+    />
   );
+}
+
+it("shows the effort of every model a new thread is sent to", async () => {
+  await using screen = await render(<MultipleModelsBar />);
 
   await screen.getByRole("button", { name: /First model, Second model/ }).click();
   await expect.element(page.getByRole("dialog", { name: "Choose model" })).toBeVisible();
   await expect
     .element(page.getByText("Ultra", { exact: true }).first(), { timeout: 2000 })
     .toBeVisible();
+});
+
+it("changes one selected model's effort and leaves the others alone", async () => {
+  await using screen = await render(<MultipleModelsBar />);
+  const trigger = screen.getByRole("button", { name: /First model, Second model/ });
+  await expect.element(trigger).toHaveTextContent("First model High, Second model Ultra");
+
+  await trigger.click();
+  const firstLevels = page.getByRole("group", { name: "First model" });
+  const secondLevels = page.getByRole("group", { name: "Second model" });
+  await expect.element(firstLevels.getByRole("radio", { name: "Ultra" })).not.toBeInTheDocument();
+  await secondLevels.getByRole("radio", { name: "Low" }).click();
+
+  await expect.element(trigger).toHaveTextContent("First model High, Second model Low");
+  await expect.element(firstLevels.getByRole("radio", { name: "High" })).toBeChecked();
+  // Picking the model alone again starts from these options.
+  expect(rememberedModelOptions(codexInstanceId, "second")).toEqual([
+    { id: "reasoningEffort", value: "low" },
+  ]);
 });

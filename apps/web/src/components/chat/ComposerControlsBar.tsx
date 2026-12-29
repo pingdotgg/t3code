@@ -19,15 +19,18 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
+import { createModelSelection } from "@t3tools/shared/model";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   ComposerEffortColumn,
+  ComposerMultipleModelEffortColumn,
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
@@ -152,6 +155,7 @@ export function ComposerControlsBar(props: {
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
+  const rememberModelOptions = useComposerDraftStore((store) => store.rememberModelOptions);
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -169,6 +173,42 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const multipleModels = multipleModelSelections?.map((selection) => {
+    const { instanceId, model } = selection;
+    const key = `${instanceId}:${model}`;
+    // A send takes this model's options from the draft, not from the selection.
+    if (instanceId === selectedInstanceId && model === selectedModel) {
+      return { key, traits: traitsInput };
+    }
+    const entry = providerInstanceEntries.find((candidate) => candidate.instanceId === instanceId);
+    const traits = entry
+      ? resolveComposerTraitsInput({
+          provider: entry.driverKind,
+          instanceId,
+          model,
+          models: entry.models,
+          modelOptions: selection.options,
+          promptUltrathink,
+          onPromptEdit,
+          onModelOptionsChange: (next) => {
+            // Deselecting the other models picks this one again with its remembered options.
+            rememberModelOptions(instanceId, model, next ?? []);
+            onMultipleModelSelectionsChange(
+              (current) =>
+                current?.map((candidate) =>
+                  candidate.instanceId === instanceId && candidate.model === model
+                    ? createModelSelection(instanceId, model, next)
+                    : candidate,
+                ) ?? null,
+            );
+          },
+        })
+      : null;
+    return { key, traits };
+  });
+  const multipleModelEfforts = multipleModels?.map(({ traits }) =>
+    describeComposerEffort(traits, props.effortDisplay, controlSize, m),
+  );
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -225,13 +265,21 @@ export function ComposerControlsBar(props: {
       )}
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}
+      {...(multipleModelEfforts ? { selectedModelEfforts: multipleModelEfforts } : {})}
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
-      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      effortColumn={
+        multipleModels ? (
+          <ComposerMultipleModelEffortColumn models={multipleModels} />
+        ) : (
+          <ComposerEffortColumn traits={traitsInput} />
+        )
+      }
       footer={
         <ComposerPickerFooter
-          traits={traitsInput}
+          // Speed belongs to one model; with several it sits in each model's section.
+          traits={multipleModels ? null : traitsInput}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}

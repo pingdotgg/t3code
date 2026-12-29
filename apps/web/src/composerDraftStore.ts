@@ -749,6 +749,12 @@ interface ComposerDraftStoreState {
   finalizePromotedDraftThread: (threadRef: ComposerThreadTarget) => void;
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
+  /** Remembers a model's options for its next pick, leaving every draft and the default model alone. */
+  rememberModelOptions: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    options: ReadonlyArray<ProviderOptionSelection>,
+  ) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
@@ -3527,6 +3533,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               stickyActiveProvider: normalized.instanceId,
             };
           });
+        },
+        rememberModelOptions: (instanceId, model, options) => {
+          set((state) => ({
+            stickyOptionsByModelByProvider: {
+              ...state.stickyOptionsByModelByProvider,
+              [instanceId]: {
+                ...state.stickyOptionsByModelByProvider[instanceId],
+                [model]: options,
+              },
+            },
+          }));
         },
         applyStickyState: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

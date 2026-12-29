@@ -71,8 +71,12 @@ type ColumnControl =
 function columnControls(
   selects: ReadonlyArray<SelectDescriptor>,
   toggles: ReadonlyArray<BooleanDescriptor>,
+  /** Lists speed and Ultracode here too, for a picker whose footer cannot hold them. */
+  includeSpeed = false,
 ) {
-  const { columnSelects, columnToggles } = splitSpeed(selects, toggles);
+  const { columnSelects, columnToggles } = includeSpeed
+    ? { columnSelects: selects, columnToggles: toggles }
+    : splitSpeed(selects, toggles);
   const controls: ReadonlyArray<ColumnControl> = [
     ...columnSelects.map((descriptor) => ({ kind: "select" as const, descriptor })),
     ...columnToggles.map((descriptor) => ({ kind: "boolean" as const, descriptor })),
@@ -91,10 +95,15 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   resolve: MessageResolver = mSource,
-): { suffix: ReactNode; detail: string | null } {
-  if (!traits) return { suffix: null, detail: null };
+): {
+  suffix: ReactNode;
+  detail: string | null;
+  /** The effort in words whatever the Appearance setting, for a label that names several models. */
+  level: string | null;
+} {
+  if (!traits) return { suffix: null, detail: null, level: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
-  if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+  if (!visibility.hasAnyControls) return { suffix: null, detail: null, level: null };
   const modelSelection =
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
@@ -124,9 +133,8 @@ export function describeComposerEffort(
             : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
         )
       : null;
-  // Workflow levels such as Ultracode always show their name; the setting names every level.
-  const word = glyph
-    ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
+  const level = glyph
+    ? (glyph.special ?? glyph.label)
     : !reasoning
       ? null
       : reasoning.type === "boolean"
@@ -140,6 +148,8 @@ export function describeComposerEffort(
               modelSelection,
               traits.reportedModelSelection,
             ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
+  // Workflow levels such as Ultracode always show their name; the setting names every level.
+  const word = glyph && !glyph.special && effortDisplay !== "label" ? null : level;
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
     visibility.contextWindowDescriptor &&
@@ -149,9 +159,10 @@ export function describeComposerEffort(
       traits.reportedModelSelection,
     );
   if (!word && !glyph && !display.speedIcon && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: display.label };
+    return { suffix: null, detail: display.label, level };
   return {
     detail: display.label,
+    level,
     suffix: (
       <span
         className={cn(
@@ -278,9 +289,13 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   next.scrollIntoView({ block: "nearest" });
 }
 
-function EffortLevels(props: { traits: TraitsSelectionInput }) {
+function EffortLevels(props: { traits: TraitsSelectionInput; includeSpeed?: boolean }) {
   const traits = useTraitsSelection(props.traits);
-  const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  const { effort, others } = columnControls(
+    traits.selectDescriptors,
+    traits.booleanDescriptors,
+    props.includeSpeed,
+  );
   if (traits.modelIsUnavailable) {
     return (
       <>
@@ -588,6 +603,41 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
         onKeyDownCapture={moveBetweenRows}
       >
         {props.traits ? <EffortLevels traits={props.traits} /> : <NoEffortRow />}
+      </div>
+    </>
+  );
+}
+
+/** The effort column while one prompt goes to several models: a section for each, in order. */
+export function ComposerMultipleModelEffortColumn(props: {
+  models: ReadonlyArray<{ key: string; traits: TraitsSelectionInput | null }>;
+}) {
+  const gt = useGT();
+  const { selectedModelLabels } = use(DockedPickerContext);
+  return (
+    <>
+      <div className="shrink-0 px-3 pt-2.5">
+        <div className="flex h-8.25 -translate-y-px items-center border-b border-border/70 pb-1.5 text-muted-foreground text-sm">
+          {gt({ context: "heading for reasoning effort levels" })`Effort`}
+        </div>
+      </div>
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-2 pt-1 pb-1.5"
+        onKeyDownCapture={moveBetweenRows}
+      >
+        {props.models.map(({ key, traits }, index) => (
+          <div
+            key={key}
+            role="group"
+            aria-label={selectedModelLabels[index]}
+            className="flex shrink-0 flex-col gap-0.5"
+          >
+            <div dir="auto" className={cn(COLUMN_LABEL, "truncate")}>
+              {selectedModelLabels[index]}
+            </div>
+            {traits ? <EffortLevels traits={traits} includeSpeed /> : <NoEffortRow />}
+          </div>
+        ))}
       </div>
     </>
   );
