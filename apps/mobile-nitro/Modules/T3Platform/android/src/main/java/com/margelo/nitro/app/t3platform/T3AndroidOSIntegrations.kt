@@ -19,6 +19,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -123,6 +126,8 @@ internal object T3AndroidIncomingShareStore {
   private const val PREFS_NAME = "t3-incoming-share"
   private const val KEY_PAYLOADS = "payloads"
   private const val SHARE_REL_DIR = "incoming-share"
+  // Keep in sync with PROVIDER_SEND_TURN_MAX_FILE_BYTES in packages/contracts/src/chatAttachment.ts.
+  private const val MAX_FILE_BYTES = 50L * 1024 * 1024
 
   private val lock = Any()
   private var listener: Callback<() -> Unit>? = null
@@ -306,9 +311,17 @@ internal object T3AndroidIncomingShareStore {
       .replace('/', '_')
       .replace(':', '_')
     val dest = File(batchDir, "$index-$safeName")
+    // The importer (T3UIKit's AttachmentImporter) knows the staged file only by its extension, and
+    // shrinks an image to fit. Providers may report an image as a generic type.
+    val isImage = MimeTypeMap.getSingleton()
+      .getMimeTypeFromExtension(safeName.substringAfterLast('.', "").lowercase(Locale.ROOT))
+      ?.startsWith("image/") == true
     val copied = runCatching {
       resolver.openInputStream(uri)?.use { input ->
-        FileOutputStream(dest).use { output -> input.copyTo(output) }
+        FileOutputStream(dest).use { output ->
+          if (isImage) input.copyTo(output)
+          else copyAtMost(input, output, MAX_FILE_BYTES + 1)
+        }
         true
       } ?: false
     }.getOrDefault(false)
@@ -316,13 +329,27 @@ internal object T3AndroidIncomingShareStore {
       dest.delete()
       return null
     }
+    val sizeBytes = dest.length()
+    val tooLarge = !isImage && sizeBytes > MAX_FILE_BYTES
+    if (tooLarge) dest.delete()
     return IncomingSharePayload(
-      shareType = shareType,
+      shareType = if (tooLarge) "too-large" else shareType,
       value = Uri.fromFile(dest).toString(),
       mimeType = mime,
       originalName = safeName,
-      sizeBytes = dest.length().toDouble(),
+      sizeBytes = sizeBytes.toDouble(),
     )
+  }
+
+  private fun copyAtMost(input: InputStream, output: OutputStream, maxBytes: Long) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var remaining = maxBytes
+    while (remaining > 0) {
+      val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+      if (read < 0) return
+      output.write(buffer, 0, read)
+      remaining -= read
+    }
   }
 }
 

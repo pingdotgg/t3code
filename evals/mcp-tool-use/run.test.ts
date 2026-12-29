@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reads the case ndjson files synchronously at module load
 import * as NodeFS from "node:fs";
+import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { assert, expect, it } from "@effect/vitest";
 
 import {
@@ -469,6 +470,21 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     });
     assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
 
+    const other = { ...create, head: "idle" };
+    assert.include(
+      String((yield* call("b2", "pull_request_create", other)).content),
+      "not checked out in any worktree",
+    );
+    sample.shell.push({
+      tool: "Bash",
+      input: { command: 'git worktree add "/tmp/idle" idle && git -C /tmp/idle push' },
+      output: "Preparing worktree (checking out 'idle')",
+    });
+    assert.notInclude(
+      String((yield* call("b3", "pull_request_create", other)).content),
+      "not checked out in any worktree",
+    );
+
     const short = yield* call("c", "pull_request_merge", { number: 7, expectedHeadSha: "c3a91f2" });
     assert.isTrue(short.is_error);
     assert.include(String(short.content), `The head is now ${head}`);
@@ -915,3 +931,25 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it("builds the other-MCP-server feedback guard on the shipped Claude template", () => {
+  const capture = JSON.parse(
+    NodeZlib.gunzipSync(
+      NodeFS.readFileSync(new URL("./templates/claude.json.gz", import.meta.url)),
+    ).toString(),
+  );
+  const guard = NodeFS.readFileSync(
+    new URL("./cases/agent-feedback.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === "feedback-auto-other-mcp-guard")!;
+  const base = buildBase(capture.request.provider_native, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    agentFeedback: "auto",
+  });
+  assert.doesNotThrow(() => buildMessages(makeSample(guard, base)));
+});

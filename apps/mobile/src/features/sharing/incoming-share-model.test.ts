@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
 import {
@@ -13,6 +13,17 @@ import {
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
+  deleteFile: vi.fn(),
+}));
+
+vi.mock("expo-file-system", () => ({
+  File: class {
+    readonly exists = true;
+    readonly delete: () => void;
+    constructor(uri: string) {
+      this.delete = () => nativeImage.deleteFile(uri);
+    }
+  },
 }));
 
 vi.mock("expo-image-manipulator", () => ({
@@ -21,6 +32,7 @@ vi.mock("expo-image-manipulator", () => ({
     manipulate: (source: string | { width: number; height: number }) => {
       let size = typeof source === "string" ? { width: 3000, height: 1500 } : source;
       const context = {
+        release: vi.fn(),
         resize: (next: { width: number; height: number }) => {
           nativeImage.resize(next);
           size = next;
@@ -126,6 +138,8 @@ describe("incoming native shares", () => {
 
     expect(nativeImage.resize).toHaveBeenCalledWith({ width: 2000, height: 1000 });
     expect(persistFile).toHaveBeenCalledWith("file:///cache/resized.png", "screenshot");
+    expect(persistFile).toHaveBeenCalledBefore(nativeImage.deleteFile);
+    expect(nativeImage.deleteFile).toHaveBeenCalledWith("file:///cache/resized.png");
     expect(draft.attachments).toEqual([
       {
         id: "share-resize-image-0",
