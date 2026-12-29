@@ -3,6 +3,7 @@ import {
   pickTriageEnvironment,
 } from "@t3tools/client-runtime/state/triage-target";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -11,23 +12,31 @@ import type { EnvironmentPresentation } from "./environments";
 import { environmentPresentations, environmentSummaries } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
+import { environmentSession } from "./session";
 
 export const triageEnvironmentIdsAtom = createTriageEnvironmentIdsAtom({
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   permissionAtom: (environmentId) => serverEnvironment.prepareTriage.permissionAtom(environmentId),
 });
 
+const connectedIdsAtom = environmentSummaries.connectedEnvironmentIdsAtom;
+
 /** Whether a window that just opened knows which machine triage starts on. */
 export const triageLaunchReadyAtom = Atom.make((get) => {
   const canTriage = get(triageEnvironmentIdsAtom);
   const primary = get(primaryEnvironmentIdAtom);
   if (primary !== null) {
-    const phase = get(environmentPresentations.presentationAtom(primary))?.connection.phase;
-    // A remote machine may connect first and must not be picked over this one.
+    if (canTriage.includes(primary) && get(connectedIdsAtom).includes(primary)) return true;
+    // A remote machine may be ready first and must not be picked while this one could still be.
+    const presentation = get(environmentPresentations.presentationAtom(primary));
+    const phase = presentation?.connection.phase;
     if (phase === "available" || phase === "connecting") return false;
-    if (phase === "connected") return canTriage.includes(primary);
+    const answered =
+      presentation?.serverConfig != null &&
+      !AsyncResult.isInitial(get(environmentSession.sessionStateAtom(primary)));
+    if (phase === "connected" && !answered) return false;
   }
-  return get(environmentSummaries.connectedEnvironmentIdsAtom).some((id) => canTriage.includes(id));
+  return get(connectedIdsAtom).some((id) => canTriage.includes(id));
 }).pipe(Atom.withLabel("web-triage-launch-ready"));
 
 export function resolveTriageTarget(input: {
