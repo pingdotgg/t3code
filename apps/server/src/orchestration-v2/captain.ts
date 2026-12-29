@@ -268,10 +268,13 @@ export function captainBrief(
     Date.parse(since),
     thread.captain == null || compactedAt === null ? 0 : DateTime.toEpochMillis(compactedAt),
   );
-  const told = heard.some(
-    ({ startedAt, sameConversation }) =>
-      DateTime.toEpochMillis(startedAt) >= sinceMs && (thread.captain == null || sameConversation),
-  );
+  const heardSince = heard.filter(({ startedAt }) => DateTime.toEpochMillis(startedAt) >= sinceMs);
+  const told =
+    heardSince.some(({ sameConversation }) => sameConversation) ||
+    // A conversation from before the role ended can still hold the captain's brief. A new one cannot.
+    (thread.captain == null &&
+      heardSince.length > 0 &&
+      !heard.some(({ sameConversation }) => sameConversation));
   return told ? "" : `[T3 Code: ${thread.captain ? PROMOTED_PROMPT : DEMOTED_PROMPT}]`;
 }
 

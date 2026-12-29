@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -219,6 +219,42 @@ describe("Spec: Captains", () => {
       Story.turnStarts(captain, /^thanks\n(?![\s\S]*You are this thread's captain)/),
     ),
   );
+
+  it.effect("a conversation that knew the captain hears that the role ended", () => {
+    const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const claudeModel = {
+      instanceId: ProviderInstanceId.make("claude"),
+      model: "claude-sonnet-4-6",
+    };
+    const switching = Story.make({
+      name: "captain-switch",
+      settings: { captainModeEnabled: true },
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+    });
+    const { codex, claude } = switching.providers;
+    return switching(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain, /You are this thread's captain/, { provider: codex }),
+      Story.emit(sent("ready", "On it.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("1 minute"),
+      Story.when(Thread.captain(captain, false)),
+      Story.call(codex.unloadThread, { threadId: captain }),
+      Story.succeed(codex.unloadThread),
+      Story.when(Thread.switchProvider(captain, claudeModel)),
+      Story.when(Thread.send(captain, "thanks")),
+      Story.turnStarts(captain, /thanks/, { provider: claude }),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("1 minute"),
+      Story.when(Thread.switchProvider(captain, codexModel)),
+      Story.when(Thread.send(captain, "bye")),
+      Story.call(claude.unloadThread, { threadId: captain }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(captain, /You are no longer a captain/, { provider: codex }),
+    );
+  });
 
   it.effect("starts no captain while the lab is off", () =>
     Story.make({ name: "captain-off" })(
