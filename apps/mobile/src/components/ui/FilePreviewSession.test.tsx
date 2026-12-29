@@ -33,6 +33,10 @@ vi.mock("../../lib/attachmentDownload", () => ({
   shareLocalAttachment: vi.fn(),
 }));
 vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
+vi.mock("../../lib/tiffPreviews", () => ({
+  useConvertedImageUris: () => new Map(),
+  drawableUri: (_converted: unknown, uri: string) => uri,
+}));
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
