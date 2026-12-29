@@ -186,7 +186,7 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
       sheet.requestLayout()
       sheet.doOnNextLayout(AndroidNavigationChrome::styleSheetSurface)
       dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-      AndroidNavigationChrome.easeSheetDismissal(dialog.behavior, tall = true)
+      AndroidNavigationChrome.easeSheetDismissal(sheet, dialog.behavior)
     }
     dialog.setOnDismissListener {
       store.clear()

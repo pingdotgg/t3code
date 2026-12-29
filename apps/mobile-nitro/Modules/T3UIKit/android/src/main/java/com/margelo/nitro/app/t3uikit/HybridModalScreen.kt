@@ -139,6 +139,7 @@ private constructor(
 class SheetModalFragment : BottomSheetDialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
+  private var sizedSheet: View? = null
 
   // The app's palette arrives from JS after the sheet is up again in a new Activity, and when the
   // theme changes under an open sheet; the surface and handle strip follow it.
@@ -199,6 +200,12 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     super.onStop()
   }
 
+  override fun onDestroyView() {
+    AndroidNavigationChrome.setSheetCloser(contentContainer, null)
+    sizedSheet = null
+    super.onDestroyView()
+  }
+
   override fun onStart() {
     super.onStart()
     AndroidNavigationChrome.removeListener(paletteListener)
@@ -206,6 +213,9 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     val modal = owner ?: return
     val sheetDialog = dialog as? BottomSheetDialog ?: return
     val sheet = sheetDialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return
+    // Also runs when the app comes back to the foreground, with the sheet as it was left.
+    if (sizedSheet === sheet) return
+    sizedSheet = sheet
     // Material keeps an expanded sheet below the status bar, so heights are fractions of the space
     // under it; measured from the whole window, the sheet's bottom would hang off the screen.
     val screenHeight = AndroidNavigationChrome.fullSheetHeight(requireActivity())
@@ -223,7 +233,7 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     } else {
       BottomSheetBehavior.STATE_EXPANDED
     }
-    AndroidNavigationChrome.easeSheetDismissal(sheetDialog.behavior, tall = maxFraction > 0.6)
+    AndroidNavigationChrome.easeSheetDismissal(sheet, sheetDialog.behavior)
     if (modal.fitsContent) SheetContentFit(sheet, sheetDialog.behavior, maxHeight, peekHeight)
   }
 

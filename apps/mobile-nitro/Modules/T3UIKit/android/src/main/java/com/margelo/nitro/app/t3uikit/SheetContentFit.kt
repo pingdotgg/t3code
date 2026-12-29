@@ -94,7 +94,8 @@ internal class SheetContentFit(
   private fun resize() {
     val height = heightWith(sheet.paddingBottom)
     // Content that does not fit opens at the sheet's usual height, and a drag up shows more of it.
-    val peek = if (height < maxHeight) height else openHeight
+    val isOpen = behavior.state == BottomSheetBehavior.STATE_EXPANDED
+    val peek = if (height < maxHeight || isOpen) height else openHeight
     if (abs(sheet.layoutParams.height - height) <= 1 && behavior.peekHeight == peek) return
     sheet.layoutParams.height = height
     behavior.peekHeight = peek
