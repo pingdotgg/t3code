@@ -431,7 +431,10 @@ export function SidebarThreadGroup(props: {
         {pullRequestCount > 0 ? (
           <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
-            <span aria-hidden>{pullRequestLabel}</span>
+            <span aria-hidden>
+              {/* A bare number is a pull request's own number on thread rows. */}
+              {props.outline.partial ? pullRequestLabel : `+${pullRequestLabel}`}
+            </span>
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
           </span>
         ) : null}

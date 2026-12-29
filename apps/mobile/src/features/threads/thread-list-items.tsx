@@ -1029,7 +1029,10 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
                 size={11}
                 tintColorClassName={mutedTint}
               />
-              <Text className={cn("text-xs tabular-nums", mutedText)}>{pullRequestLabel}</Text>
+              <Text className={cn("text-xs tabular-nums", mutedText)}>
+                {/* A bare number is a pull request's own number on thread rows. */}
+                {heading.partial ? pullRequestLabel : `+${pullRequestLabel}`}
+              </Text>
             </View>
           ) : null}
           <Text className={cn("min-w-3 text-center text-xs tabular-nums", mutedText)}>
