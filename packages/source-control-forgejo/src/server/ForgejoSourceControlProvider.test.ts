@@ -468,6 +468,8 @@ it.effect("loads Forgejo pull request references from files and commits views", 
     for (const reference of [
       "42",
       "#42",
+      "42\u00a0",
+      "#42\u00a0",
       "https://forgejo.test/maria/project/pulls/42",
       "https://forgejo.test/maria/project/pulls/42/",
       "https://forgejo.test/maria/project/pulls/42/files?w=1#diff-1",
