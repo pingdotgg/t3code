@@ -268,7 +268,7 @@ export function environmentUpdateView(
   const policy = config?.managedPolicy;
   const denial = managedUpdatesDenial(policy, resolve) ?? null;
   const target = denial === null ? (release?.targetVersion ?? null) : null;
-  const upToDate = release !== null && release.targetVersion === null;
+  const upToDate = release !== null && release.targetVersion === null && input.checkError === null;
 
   const shortVersion = version === undefined ? null : shortReleaseVersion(version);
   const shortTarget = target === null ? null : shortReleaseVersion(target);
