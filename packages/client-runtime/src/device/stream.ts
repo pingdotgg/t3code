@@ -160,6 +160,8 @@ const ANDROID_MAX_TEXT_BYTES = 300;
 // The pinned hub queue depth is 128; the client does not read queue rejections.
 const ANDROID_MAX_TEXT_CHUNKS = 64;
 const HOME_DOUBLE_TAP_MS = 400;
+// Apple Watch screens are at most 514 px on the long side, iPhones and iPads at least 1136.
+const WATCH_MAX_SCREEN_SIDE = 600;
 
 const IOS_MSG_TOUCH = 0x03;
 const IOS_MSG_BUTTON = 0x04;
@@ -1526,6 +1528,19 @@ export function createDeviceStreamClient(
       if (chunk.length > 0) send(JSON.stringify({ type: "text", text: chunk }));
     },
     pressButton: (pressed) => {
+      if (
+        platform === "ios" &&
+        pressed === "home" &&
+        screen &&
+        Math.max(screen.width, screen.height) <= WATCH_MAX_SCREEN_SIDE
+      ) {
+        // serve-sim's "home" relaunches SpringBoard, which watchOS lacks. Page and usage are the
+        // Digital Crown's.
+        send(
+          taggedJson(IOS_MSG_BUTTON, { button: "home", page: 0x0c, usage: 0x40, phase: "press" }),
+        );
+        return;
+      }
       const now = Date.now();
       const doubleHome = pressed === "home" && now - lastHomePress < HOME_DOUBLE_TAP_MS;
       lastHomePress = pressed === "home" && !doubleHome ? now : -Infinity;

@@ -455,6 +455,31 @@ describe("shared device stream readiness and recovery", () => {
     ]);
     client.stop();
   });
+
+  it("presses the Digital Crown for Home on an Apple Watch and keeps SpringBoard's Home on iPhone", async () => {
+    const homeOn = async (screen: string) => {
+      const { client, sockets } = recoveryFixture();
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const input = sockets[0]!;
+      input.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      input.onmessage?.({
+        data: new Uint8Array([0x82, ...new TextEncoder().encode(screen)]).buffer,
+      });
+      client.pressButton("home");
+      const bytes = input.send.mock.lastCall![0] as Uint8Array;
+      client.stop();
+      return [bytes[0], JSON.parse(new TextDecoder().decode(bytes.subarray(1)))];
+    };
+    expect(await homeOn('{"width":422,"height":514,"orientation":"portrait"}')).toEqual([
+      0x04,
+      { button: "home", page: 0x0c, usage: 0x40, phase: "press" },
+    ]);
+    expect(await homeOn('{"width":640,"height":1136,"orientation":"portrait"}')).toEqual([
+      0x04,
+      { button: "home" },
+    ]);
+  });
 });
 
 describe("WebRTC device streams", () => {
