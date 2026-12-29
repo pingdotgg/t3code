@@ -34,6 +34,7 @@ import {
 } from "../provider/CodexManagedErrors.ts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { workspaceSlashCommands } from "@t3tools/shared/composerTrigger";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -4096,11 +4097,14 @@ export const layer: Layer.Layer<
               promptText: userText,
               attachments: promptAttachments,
               session,
-              provider: Option.isNone(providerRegistry)
-                ? undefined
-                : (yield* providerRegistry.value.getProviders).find(
-                    (candidate) => candidate.instanceId === run.providerInstanceId,
-                  ),
+              listedCommands: Option.isNone(providerRegistry)
+                ? Effect.undefined
+                : Effect.map(providerRegistry.value.getProviders, (providers) => {
+                    const provider = providers.find(
+                      (candidate) => candidate.instanceId === run.providerInstanceId,
+                    );
+                    return provider && workspaceSlashCommands(provider, resolvedRuntimePolicy.cwd);
+                  }),
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
               // The run is already running; left queued, they are steered in once its turn starts.

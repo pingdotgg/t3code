@@ -26,6 +26,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   selectThreadCreationDetail,
 } from "./pending-thread-creation";
+import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
@@ -47,7 +48,11 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
-  serverEnvironment.providersValueAtom,
+  {
+    providersAtom: serverEnvironment.providersValueAtom,
+    projectAtom: (environmentId, projectId) =>
+      environmentProjects.projectAtom({ environmentId, projectId }),
+  },
 );
 /** When the app was last opened: null in the background, 0 since its launch. `App.tsx` sets it. */
 export const appOpenedAtAtom = Atom.make<number | null>(0).pipe(

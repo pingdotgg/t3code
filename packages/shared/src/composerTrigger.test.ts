@@ -8,6 +8,7 @@ import {
   isSlashCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
+  workspaceSlashCommands,
 } from "./composerTrigger.ts";
 
 interface MarkdownNode {
@@ -321,23 +322,37 @@ describe("parseSideChatCommand", () => {
 });
 
 describe("isSlashCommand", () => {
+  // One provider in two projects: only project A has a command named like a file.
   const provider = {
     slashCommands: [{ name: "compact" }],
-    workspaceSnapshots: [{ slashCommands: [{ name: "speckit.specify" }] }],
+    workspaceSnapshots: [
+      { cwd: "/work/a", slashCommands: [{ name: "index.html" }] },
+      { cwd: "/work/b", slashCommands: [{ name: "speckit.specify" }] },
+    ],
   };
 
   it.each([
-    ["/context all", true],
-    ["/speckit.specify add login", true],
-    // The same shape as a dotted command, and no command of that name.
-    ["/index.html is missing, stop the deploy", false],
-    ["/.dockerenv exists", false],
-    ["/src/a.ts fails", false],
-  ])("reads %j as a command: %j", (text, expected) => {
-    expect(isSlashCommand({ text, attachments: [] }, provider)).toBe(expected);
+    ["/context all", "/work/b", true],
+    ["/speckit.specify add login", "/work/b", true],
+    // The same shape as a dotted command, and listed only in another project.
+    ["/index.html is missing, stop the deploy", "/work/b", false],
+    ["/index.html is missing, stop the deploy", "/work/a", true],
+    // A folder that was never scanned has the machine's commands.
+    ["/speckit.specify add login", "/work/c", false],
+    ["/.dockerenv exists", "/work/b", false],
+    ["/src/a.ts fails", "/work/b", false],
+  ])("reads %j in %s as a command: %j", (text, cwd, expected) => {
+    expect(isSlashCommand({ text, attachments: [] }, workspaceSlashCommands(provider, cwd))).toBe(
+      expected,
+    );
   });
 
-  it("reads a dotted name as a path when the provider's commands are unknown", () => {
+  it("reads the commands only for a dotted name", () => {
+    const commands = () => {
+      throw new Error("read");
+    };
+    expect(isSlashCommand({ text: "/compact", attachments: [] }, commands)).toBe(true);
+    expect(isSlashCommand({ text: "Fix the build", attachments: [] }, commands)).toBe(false);
     expect(isSlashCommand({ text: "/speckit.specify add login", attachments: [] })).toBe(false);
   });
 });

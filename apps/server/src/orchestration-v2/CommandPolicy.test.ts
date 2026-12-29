@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import { CursorProviderCapabilities } from "@t3tools/provider-cursor/testing";
+import { workspaceSlashCommands } from "@t3tools/shared/composerTrigger";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -231,10 +232,17 @@ it.each([
           text,
           attachments: [],
         },
-        {
-          slashCommands: [],
-          workspaceSnapshots: [{ slashCommands: [{ name: "speckit.specify" }] }],
-        },
+        // One provider in two projects; the thread works in B, and only A lists `index.html`.
+        workspaceSlashCommands(
+          {
+            slashCommands: [],
+            workspaceSnapshots: [
+              { cwd: "/work/a", slashCommands: [{ name: "index.html" }] },
+              { cwd: "/work/b", slashCommands: [{ name: "speckit.specify" }] },
+            ],
+          },
+          "/work/b",
+        ),
       ),
       expected,
     );

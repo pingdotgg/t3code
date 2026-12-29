@@ -82,7 +82,15 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     }).pipe(
       Layer.provideMerge(
         ProviderRegistryMock.layer([
-          { instanceId, slashCommands: [{ name: "speckit.specify" }] } as unknown as ServerProvider,
+          {
+            instanceId,
+            slashCommands: [],
+            // The thread works in B; a command only another project has stays a path here.
+            workspaceSnapshots: [
+              { cwd: "/work/a", slashCommands: [{ name: "index.html" }] },
+              { cwd: "/work/b", slashCommands: [{ name: "speckit.specify" }] },
+            ],
+          } as unknown as ServerProvider,
         ]),
       ),
     ),
@@ -109,7 +117,7 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
-      worktreePath: null,
+      worktreePath: "/work/b",
       createdBy: "user",
       creationSource: "web",
     });
@@ -177,7 +185,7 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     expect(yield* edit(`${build}, then ${tests}`)).toBe(`${build}, then ${tests}`);
     // An empty edit stays refused instead of sending the links alone.
     expect(yield* edit(" ")).toBe(`${build}, then ${tests}`);
-    // A path the provider lists no command for is prose, so it keeps the links too.
+    // A path this project has no command for is prose, so it keeps the links too.
     expect(yield* edit("/index.html fails, check this build")).toBe(
       `/index.html fails, check this build\n\n${build} ${tests}`,
     );

@@ -242,34 +242,54 @@ export function replaceTextRange(
   return { text: nextText, cursor: safeStart + replacement.length };
 }
 
-/** A provider's command names, as its snapshot and each workspace snapshot list them. */
-export interface SlashCommandCatalog {
-  readonly slashCommands: ReadonlyArray<{ readonly name: string }>;
-  readonly workspaceSnapshots?:
-    | ReadonlyArray<{ readonly slashCommands: ReadonlyArray<{ readonly name: string }> }>
-    | undefined;
+export type SlashCommandNames = ReadonlyArray<{ readonly name: string }>;
+
+type TextMessage = { readonly text: string; readonly attachments: ReadonlyArray<unknown> };
+
+const commandName = (message: TextMessage) =>
+  message.attachments.length === 0
+    ? /^\/([\w:.-]+)(?:\s|$)/u.exec(message.text.trim())?.[1]
+    : undefined;
+
+/**
+ * The first word of a message when it is a command name with a dot, such as `speckit.specify`.
+ * It reads the same as a path such as `/index.html`, so only the provider's commands can tell.
+ */
+export function dottedCommandName(message: TextMessage): string | undefined {
+  const name = commandName(message);
+  return name?.includes(".") ? name : undefined;
+}
+
+/** The commands a provider lists for the folder a thread works in, else the machine's. */
+export function workspaceSlashCommands(
+  provider: {
+    readonly slashCommands: SlashCommandNames;
+    readonly workspaceSnapshots?:
+      | ReadonlyArray<{ readonly cwd: string; readonly slashCommands: SlashCommandNames }>
+      | undefined;
+  },
+  cwd: string | null | undefined,
+): SlashCommandNames {
+  return (
+    (cwd ? provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd) : undefined)
+      ?.slashCommands ?? provider.slashCommands
+  );
 }
 
 /**
  * A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`.
- * A dotted name such as `/speckit.specify` reads the same as a path such as `/index.html`, so it is
- * a command only when `provider` lists it.
+ * A dotted name is a command only when `commands`, the provider's list for the thread's folder,
+ * has it. Pass a function to read that list only for a dotted name.
  */
 export function isSlashCommand(
-  message: { readonly text: string; readonly attachments: ReadonlyArray<unknown> },
-  provider?: SlashCommandCatalog | null,
+  message: TextMessage,
+  commands?: SlashCommandNames | (() => SlashCommandNames | null | undefined) | null,
 ): boolean {
-  if (message.attachments.length > 0) return false;
-  const name = /^\/([\w:.-]+)(?:\s|$)/u.exec(message.text.trim())?.[1];
+  const name = commandName(message);
   if (name === undefined) return false;
   if (!name.includes(".")) return true;
-  if (!provider) return false;
-  const listed = (commands: SlashCommandCatalog["slashCommands"]) =>
-    commands.some((command) => command.name === name);
-  return (
-    listed(provider.slashCommands) ||
-    (provider.workspaceSnapshots?.some((snapshot) => listed(snapshot.slashCommands)) ?? false)
-  );
+  const listed = typeof commands === "function" ? commands() : commands;
+  return listed?.some((command) => command.name === name) ?? false;
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

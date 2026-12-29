@@ -5,7 +5,11 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand, type SlashCommandCatalog } from "@t3tools/shared/composerTrigger";
+import {
+  isSlashCommand,
+  type SlashCommandNames,
+  workspaceSlashCommands,
+} from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -16,11 +20,25 @@ type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
-/** Each provider's listed commands, which tell a dotted command from a path such as `/index.html`. */
-export type QueueCommandCatalogs = ReadonlyArray<
-  SlashCommandCatalog & { readonly instanceId: Run["providerInstanceId"] }
->;
-const NO_CATALOGS: QueueCommandCatalogs = [];
+/**
+ * The commands a queued run's provider lists for the thread's folder. Called only for a message
+ * that opens with a dotted name, which reads the same as a path such as `/index.html`.
+ */
+export type QueuedRunCommands = (run: Run) => SlashCommandNames | null | undefined;
+
+export type QueueCommandProvider = Parameters<typeof workspaceSlashCommands>[0] & {
+  readonly instanceId: Run["providerInstanceId"];
+};
+
+/** The commands `run`'s provider lists for `cwd`, the thread's folder. */
+export function queuedRunCommands(
+  providers: ReadonlyArray<QueueCommandProvider> | null | undefined,
+  run: Run,
+  cwd: string | null | undefined,
+): SlashCommandNames | undefined {
+  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
+  return provider && workspaceSlashCommands(provider, cwd);
+}
 type ProviderSessionSource = Pick<
   Projection,
   "thread" | "runs" | "providerThreads" | "providerSessions"
@@ -254,7 +272,7 @@ export function getUserQueuedThreadRuns(
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: M = mSource,
-  providers: QueueCommandCatalogs | null = NO_CATALOGS,
+  listedCommands?: QueuedRunCommands,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
   const session = resolveThreadProviderSession(projection, activeRun);
@@ -288,13 +306,7 @@ export function deriveThreadQueueWorkflowState(
       messageId: run.userMessageId,
       stopBlocksPromotion:
         stopRequested &&
-        !(
-          message !== undefined &&
-          isSlashCommand(
-            message,
-            providers?.find((provider) => provider.instanceId === run.providerInstanceId),
-          )
-        ),
+        !(message !== undefined && isSlashCommand(message, () => listedCommands?.(run))),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),

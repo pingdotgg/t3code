@@ -1,19 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveThreadQueueWorkflowState,
+  queuedRunCommands,
   queuedRunMoves,
+  type QueuedRunCommands,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { collectModelMentionsOutsideCodeBlocks } from "@t3tools/client-runtime/composer-model-mentions";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { dottedCommandName, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -38,12 +40,13 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import * as Atom from "effect/reactivity/Atom";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
-import { useQuietThreadProjection } from "../../state/entities";
+import { useProject, useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -74,6 +77,8 @@ export interface EditQueuedRunRequest {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
+const NO_PROVIDERS_ATOM = Atom.make(null);
+
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
   editLatest: (repeat: boolean) => boolean;
@@ -140,10 +145,26 @@ export function QueuedRunsControl({
     props.environmentId,
     queuedImageAttachmentResources,
   );
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
-  const workflow = projection
-    ? deriveThreadQueueWorkflowState(projection, messages, providers)
-    : null;
+  const plainWorkflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
+  // A dotted name reads the same as a path, so only then the provider's commands for the
+  // thread's folder decide. Any other queue reads neither the providers nor the project.
+  const hasDottedName =
+    projection !== undefined &&
+    plainWorkflow !== null &&
+    plainWorkflow.queuedRuns.some(
+      ({ message }) => message !== undefined && dottedCommandName(message) !== undefined,
+    );
+  const providers = useAtomValue(
+    hasDottedName ? serverEnvironment.providersValueAtom(props.environmentId) : NO_PROVIDERS_ATOM,
+  );
+  const project = useProject(
+    hasDottedName ? scopeProjectRef(props.environmentId, projection.thread.projectId) : null,
+  );
+  const listedCommands: QueuedRunCommands = (run) =>
+    queuedRunCommands(providers, run, projection?.thread.worktreePath ?? project?.workspaceRoot);
+  const workflow = hasDottedName
+    ? deriveThreadQueueWorkflowState(projection, messages, listedCommands)
+    : plainWorkflow;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
@@ -165,7 +186,7 @@ export function QueuedRunsControl({
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
       message,
-      providerInstanceId: run.providerInstanceId,
+      run,
       runId: run.id,
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
@@ -188,7 +209,7 @@ export function QueuedRunsControl({
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
-      providerInstanceId: undefined,
+      run: undefined,
       runId: null,
       messageId: null,
       startsOwnTurn: false,
@@ -344,10 +365,8 @@ export function QueuedRunsControl({
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst =
-            isSlashCommand(
-              sentText,
-              providers?.find((provider) => provider.instanceId === item.providerInstanceId),
-            ) && parseGoalCommand(sentText) === null;
+            isSlashCommand(sentText, () => item.run && listedCommands(item.run)) &&
+            parseGoalCommand(sentText) === null;
           return (
             <li
               key={item.key}

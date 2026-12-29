@@ -11,7 +11,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { isSlashCommand, type SlashCommandCatalog } from "@t3tools/shared/composerTrigger";
+import {
+  dottedCommandName,
+  isSlashCommand,
+  type SlashCommandNames,
+} from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
@@ -42,11 +46,11 @@ const promptPartText = (
 
 const canJoinPrompt = (
   message: OrchestrationV2ConversationMessage,
-  provider: SlashCommandCatalog | undefined,
+  commands: SlashCommandNames | undefined,
 ) =>
   message.delegatedCompletion === undefined &&
   message.notification === undefined &&
-  !isSlashCommand(message, provider) &&
+  !isSlashCommand(message, commands) &&
   !isProviderCommand(message);
 
 /** Adds the queued steers waiting for `run` to its first prompt, in order, while they fit. */
@@ -57,17 +61,23 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
-    /** The run's provider, whose listed commands tell a dotted command from a path. */
-    readonly provider: SlashCommandCatalog | undefined;
+    /** The provider's commands for the run's folder, read only for a dotted first word. */
+    readonly listedCommands: Effect.Effect<SlashCommandNames | undefined>;
   }) {
-    const { run, session, provider } = input;
+    const { run, session } = input;
+    const commandsFor = (messages: ReadonlyArray<OrchestrationV2ConversationMessage>) =>
+      messages.some((message) => dottedCommandName(message) !== undefined)
+        ? input.listedCommands
+        : Effect.undefined;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const steers: Array<{
       readonly queued: OrchestrationV2Run;
       readonly message: OrchestrationV2ConversationMessage;
     }> = [];
     let { promptText, attachments } = input;
-    if (!canJoinPrompt(input.providerMessage, provider)) return { steers, promptText, attachments };
+    if (!canJoinPrompt(input.providerMessage, yield* commandsFor([input.providerMessage]))) {
+      return { steers, promptText, attachments };
+    }
     const { thread, runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
       runStatuses: ["queued"],
     });
@@ -79,12 +89,13 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
     );
+    const commands = yield* commandsFor([...messages.values()]);
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
       if (
         message === undefined ||
-        !canJoinPrompt(message, provider) ||
+        !canJoinPrompt(message, commands) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(

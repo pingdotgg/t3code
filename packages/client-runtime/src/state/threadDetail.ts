@@ -15,7 +15,9 @@ import {
   canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
-  type QueueCommandCatalogs,
+  type QueueCommandProvider,
+  queuedRunCommands,
+  type QueuedRunCommands,
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
   runStopRequested,
@@ -585,14 +587,18 @@ export function makeQueueWorkflowSelector() {
     "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
   > | null = null;
   let previousStopRequested = false;
-  let previousProviders: QueueCommandCatalogs | null = null;
+  // The lists the last derivation read, so a provider change recomputes only when one was used.
+  let commandsRead: Array<readonly [run: Parameters<QueuedRunCommands>[0], list: unknown]> = [];
   let previousStructure: EnvironmentThreadStructure | null = null;
   let stopRequested = false;
   let value: ThreadQueueWorkflowState | null = null;
   return (
     state: EnvironmentThreadState,
     structure: EnvironmentThreadStructure | null,
-    providers: QueueCommandCatalogs | null = null,
+    listedCommands?: (
+      thread: ThreadStructure["thread"],
+      run: Parameters<QueuedRunCommands>[0],
+    ) => ReturnType<QueuedRunCommands>,
   ): ThreadQueueWorkflowState | null => {
     const projection = Option.getOrNull(state.data);
     if (structure !== previousStructure) {
@@ -607,7 +613,8 @@ export function makeQueueWorkflowSelector() {
     } else if (
       previous === null ||
       stopRequested !== previousStopRequested ||
-      providers !== previousProviders ||
+      (listedCommands !== undefined &&
+        commandsRead.some(([run, list]) => listedCommands(projection.thread, run) !== list)) ||
       projection.thread !== previous.thread ||
       projection.runs !== previous.runs ||
       projection.providerThreads !== previous.providerThreads ||
@@ -617,13 +624,22 @@ export function makeQueueWorkflowSelector() {
         (value === null ||
           !isNonWorkflowMessageReplacement(previous.messages, projection.messages, value)))
     ) {
-      const next = deriveThreadQueueWorkflowState(projection, undefined, providers);
+      commandsRead = [];
+      const next = deriveThreadQueueWorkflowState(
+        projection,
+        undefined,
+        listedCommands &&
+          ((run) => {
+            const list = listedCommands(projection.thread, run);
+            commandsRead.push([run, list]);
+            return list;
+          }),
+      );
       if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
         projection;
       previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
       previousStopRequested = stopRequested;
-      previousProviders = providers;
     } else if (projection.messages !== previous.messages) {
       // Keep the latest messages reference so consecutive streamed replacements stay linked.
       previous = { ...previous, messages: projection.messages };
@@ -816,10 +832,16 @@ export function createEnvironmentThreadDetailAtoms<E>(
     environmentId: ScopedThreadRef["environmentId"],
     threadId: ScopedThreadRef["threadId"],
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>,
-  /** The environment's providers, whose listed commands decide which queued messages are commands. */
-  providersAtom?: (
-    environmentId: ScopedThreadRef["environmentId"],
-  ) => Atom.Atom<QueueCommandCatalogs | null>,
+  /** Read only while a queued message opens with a dotted name, to tell a command from a path. */
+  commandSources?: {
+    readonly providersAtom: (
+      environmentId: ScopedThreadRef["environmentId"],
+    ) => Atom.Atom<ReadonlyArray<QueueCommandProvider> | null>;
+    readonly projectAtom: (
+      environmentId: ScopedThreadRef["environmentId"],
+      projectId: ThreadStructure["thread"]["projectId"],
+    ) => Atom.Atom<{ readonly workspaceRoot: string } | null>;
+  },
 ) {
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -1033,7 +1055,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
       select(
         get(threadStateValueAtomFamily(key)),
         get(quietThreadAtomFamily(key)),
-        providersAtom === undefined ? null : get(providersAtom(environmentId)),
+        commandSources &&
+          ((thread, run) =>
+            queuedRunCommands(
+              get(commandSources.providersAtom(environmentId)),
+              run,
+              thread.worktreePath ??
+                get(commandSources.projectAtom(environmentId, thread.projectId))?.workspaceRoot,
+            )),
       ),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
   });

@@ -693,6 +693,62 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   registry.dispose();
 });
 
+it("reads the provider's commands only for a stopped queue with a dotted name", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const stop = { runId: "active", type: "run_interrupt_request" };
+  const queued = (text: string) =>
+    ({
+      ...v2Projection,
+      thread: { ...v2Projection.thread, worktreePath: "/work/b" },
+      runs: [
+        { id: "active", ordinal: 1, status: "running", userMessageId: "first" },
+        {
+          id: "queued",
+          ordinal: 2,
+          status: "queued",
+          userMessageId: "second",
+          providerInstanceId: "codex",
+        },
+      ],
+      messages: [{ id: "second", text, attachments: [] }],
+      turnItems: [stop],
+    }) as unknown as OrchestrationV2ThreadProjection;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(queued("Follow up")));
+  const provider = (names: ReadonlyArray<string>) => [
+    {
+      instanceId: "codex" as never,
+      slashCommands: [],
+      workspaceSnapshots: [{ cwd: "/work/b", slashCommands: names.map((name) => ({ name })) }],
+    },
+  ];
+  const providers = Atom.make(provider([]));
+  let reads = 0;
+  const queue = createEnvironmentThreadDetailAtoms(() => stateAtom, {
+    providersAtom: () =>
+      Atom.make((get) => {
+        reads += 1;
+        return get(providers);
+      }),
+    projectAtom: () => Atom.make(null),
+  }).queueWorkflowAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(queue);
+  const blocked = () => registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion;
+
+  expect(blocked()).toBe(true);
+  registry.set(stateAtom, state(queued("/compact")));
+  expect(blocked()).toBe(false);
+  expect(reads).toBe(0);
+
+  registry.set(stateAtom, state(queued("/speckit.specify add login")));
+  expect(blocked()).toBe(true);
+  registry.set(providers, provider(["speckit.specify"]));
+  expect(blocked()).toBe(false);
+  registry.dispose();
+});
+
 it("follows a Stop and its unresponsive mark through the quiet thread", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
   const running = {

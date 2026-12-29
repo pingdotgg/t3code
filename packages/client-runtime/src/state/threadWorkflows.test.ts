@@ -5,6 +5,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  queuedRunCommands,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -204,7 +205,7 @@ describe("thread workflows", () => {
     ["a message before Stop", "Follow up", false, false],
     ["a message once Stop reaches the run", "Follow up", true, true],
     ["a dotted command the provider lists", "/speckit.specify add login", true, false],
-    ["a path shaped like a dotted command", "/index.html is missing", true, true],
+    ["a path another project has a command for", "/index.html is missing", true, true],
   ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
     const state = deriveThreadQueueWorkflowState(
       {
@@ -239,7 +240,21 @@ describe("thread workflows", () => {
         turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
       } as never,
       undefined,
-      [{ instanceId: "codex" as never, slashCommands: [{ name: "speckit.specify" }] }],
+      (run) =>
+        queuedRunCommands(
+          [
+            {
+              instanceId: "codex" as never,
+              slashCommands: [],
+              workspaceSnapshots: [
+                { cwd: "/work/a", slashCommands: [{ name: "index.html" }] },
+                { cwd: "/work/b", slashCommands: [{ name: "speckit.specify" }] },
+              ],
+            },
+          ],
+          run,
+          "/work/b",
+        ),
     );
 
     expect(state.canPromoteToSteer).toBe(true);

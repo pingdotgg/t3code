@@ -32,6 +32,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
@@ -53,7 +54,11 @@ const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRunti
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
-  serverEnvironment.providersValueAtom,
+  {
+    providersAtom: serverEnvironment.providersValueAtom,
+    projectAtom: (environmentId, projectId) =>
+      environmentProjects.projectAtom({ environmentId, projectId }),
+  },
 );
 
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the
