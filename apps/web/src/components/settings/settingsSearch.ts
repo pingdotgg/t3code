@@ -855,6 +855,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem extended tools read screen windows tabs browser elements")],
   },
   {
+    id: "tandem-routines",
+    title: msg("Routines and screen capture"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem routines record replay macro screenshot screen clip capture file")],
+  },
+  {
     id: "tandem-actor-model",
     title: msg("Actor model"),
     to: "/settings/tandem",
@@ -2106,6 +2114,10 @@ const SETTINGS_SUBSECTIONS = {
   "tandem-tools": {
     title: msg("Tools"),
     rows: ["tandem-extended-tools"],
+  },
+  "tandem-routines": {
+    title: msg("Routines and capture"),
+    rows: ["tandem-routines"],
   },
   "tandem-models": {
     title: msg("Models"),

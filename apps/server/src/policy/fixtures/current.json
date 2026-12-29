@@ -153,6 +153,7 @@
     "tandemCursorStyle": { "value": "named", "locked": true },
     "tandemExtendedToolsEnabled": { "value": true, "locked": true },
     "tandemMemoryEnabled": { "value": true, "locked": true },
+    "tandemRoutinesEnabled": { "value": true, "locked": true },
     "tandemTaskLedgerEnabled": { "value": true, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },

@@ -71,6 +71,14 @@ With **Settings → Tandem → Task ledger & reader card** on (the default), Tan
 
 To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
 
+## Routines and screen capture
+
+**Settings → Tandem → Routines and screen capture** is on by default (turn it off there at any time).
+
+- **Routines:** after an agent has done something on your Mac, ask it to "save that as a routine called datto components". Later, ask it to run that routine, list your routines, or change or remove one. Stopping the agent stops a running routine too.
+- **Capture:** ask for a screenshot or a short screen clip (up to 15 seconds, no sound) as a file, to attach or send somewhere. The Hub keeps the latest 50 captures, up to 100 MB.
+- **Android phones:** a phone connected to your Mac over wireless debugging shows up with the other devices, and agents use it the same way. One thread at a time can drive it.
+
 ## What to know
 
 - **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.

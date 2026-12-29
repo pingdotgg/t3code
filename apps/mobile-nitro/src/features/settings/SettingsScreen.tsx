@@ -543,6 +543,7 @@ function settingsSections(input: {
                   msg("What Tandem remembers"),
                   msg({ context: "settings search keyword" })`task ledger`,
                   msg({ context: "settings search keyword" })`reader card`,
+                  msg("Routines and screen capture"),
                   msg("Click finder URL"),
                   msg("Click finder key"),
                   msg("Extended tools"),

@@ -271,6 +271,19 @@ function TandemMacSettings({
         />
       ) : null}
       <SettingsSection
+        title={title(gt`Routines and capture`)}
+        footer={footer(null, "tandemRoutinesEnabled")}
+      >
+        <SettingsSwitchRow
+          icon="doc.text"
+          label={gt`Routines and screen capture`}
+          subtitle={gt`Agents replay named routines and save screenshots or clips as files.`}
+          value={settings.tandemRoutinesEnabled}
+          disabled={locked("tandemRoutinesEnabled")}
+          onValueChange={(value) => void save({ tandemRoutinesEnabled: value })}
+        />
+      </SettingsSection>
+      <SettingsSection
         title={title(gt`Models`)}
         footer={footer(
           gt`The actor model finds things on screen and clicks and types for your agents, and screenshots also go to its provider. The planner model handles requests from the Tandem pill.`,

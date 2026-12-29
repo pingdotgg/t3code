@@ -97,6 +97,7 @@
     "./speech": "./src/speech.ts",
     "./studio": "./src/studio.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
+    "./tandemRoutines": "./src/tandemRoutines.ts",
     "./teamRelay": "./src/teamRelay.ts",
     "./teamRelayCapabilities": "./src/teamRelayCapabilities.ts",
     "./teamRelayChat": "./src/teamRelayChat.ts",

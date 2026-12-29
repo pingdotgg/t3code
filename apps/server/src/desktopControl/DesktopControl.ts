@@ -499,6 +499,10 @@ const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 // may have lost them, never with every utterance or turn: copies grow the conversation.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then call tandem_speak_reply: its text fills that card.`;
 
+// Phones have their own tools already; the pill's agent only needs to be told to use them.
+const ROUTINES_RULES =
+  " Connected Android and iOS phones are driven with device_list, device_open, device_screenshot and device_close; DEVICE_IN_USE means another thread holds that phone, so wait or pick another. For a named routine use tandem_list_routines and tandem_run_routine, and tandem_capture_media for a screenshot or clip file.";
+
 /** The longest reply tandem_speak_reply takes; the callout or bubble shows all of it. */
 const SPOKEN_REPLY_MAX_LENGTH = 600;
 
@@ -512,6 +516,7 @@ const pillRules = (
   answerOnScreen: boolean,
   realtime = false,
   ledger?: { readonly summary: string | undefined },
+  routines = false,
 ) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     realtime
@@ -525,7 +530,7 @@ const pillRules = (
       : " Each message is marked [Tandem · quick] or [Tandem · research]; for research the one or two sentence limit is off: answer in full, as it goes in a long-form card on screen, not a short pill bubble."
   } Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
     ledger === undefined ? "" : LEDGER_RULES
-  }]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
+  }${routines ? ROUTINES_RULES : ""}]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
 const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(request)}]`;
 
@@ -751,6 +756,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         current?.tandemTaskLedgerEnabled === true
           ? { summary: yield* ledger.summaryForPrompt }
           : undefined,
+        current?.tandemRoutinesEnabled === true,
       );
       const messageId =
         utterance === undefined
@@ -840,6 +846,15 @@ export interface Caller {
   readonly threadId?: ThreadId | undefined;
 }
 
+export interface DesktopSnapshot {
+  /** Index into the displays, 0 being the main one. */
+  readonly display: number;
+  /** A JPEG, base64. */
+  readonly data: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export class DesktopControl extends Context.Service<
   DesktopControl,
   {
@@ -847,6 +862,11 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined },
       caller: Caller,
     ) => Effect.Effect<DesktopObserveResult, DesktopControlError>;
+    /** One display's frame for a file, under `observe`'s rules but without its turn notes. */
+    readonly snapshot: (
+      input: { readonly display?: number | undefined },
+      caller: Caller,
+    ) => Effect.Effect<DesktopSnapshot, DesktopControlError>;
     readonly act: (
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
@@ -1110,6 +1130,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       current?.tandemAnswerOnScreen === true,
       current?.desktopControlRealtimeVoice === true,
       current?.tandemTaskLedgerEnabled === true ? { summary } : undefined,
+      current?.tandemRoutinesEnabled === true,
     );
   });
   const joinPill = Effect.fn("DesktopControl.joinPill")(function* (
@@ -1756,7 +1777,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
 
-  const observe = Effect.fn("DesktopControl.observe")(function* (
+  const look = Effect.fn("DesktopControl.look")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
   ) {
@@ -1770,6 +1791,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
     }
+    return { info, displayIndex, display, size, shot };
+  });
+
+  const snapshot = Effect.fn("DesktopControl.snapshot")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { displayIndex, shot } = yield* look(input, caller);
+    return { display: displayIndex, data: shot.data, width: shot.width, height: shot.height };
+  });
+
+  const observe = Effect.fn("DesktopControl.observe")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    const { info, displayIndex, display, size, shot } = yield* look(input, caller);
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -2118,6 +2155,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   return DesktopControl.of({
     observe,
+    snapshot,
     act,
     extended,
     speakReply,

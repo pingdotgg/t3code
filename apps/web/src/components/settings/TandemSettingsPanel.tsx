@@ -67,6 +67,9 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-tools")}>
         <ExtendedToolsRow />
       </SettingsSection>
+      <SettingsSection {...subsection("tandem-routines")}>
+        <RoutineRows />
+      </SettingsSection>
       <SettingsSection {...subsection("tandem-models")}>
         <TandemModelSettings />
       </SettingsSection>
@@ -82,6 +85,29 @@ function TandemNotice({ children }: { readonly children: ReactNode }) {
     <SettingsPageContainer>
       <p className="text-sm text-muted-foreground">{children}</p>
     </SettingsPageContainer>
+  );
+}
+
+function RoutineRows() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-routines")}
+      settingKeys={["tandemRoutinesEnabled"]}
+      description={gt`Agents can save and replay named desktop routines, and save screenshots or short screen clips as files.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemRoutinesEnabled"]}
+          checked={settings.tandemRoutinesEnabled}
+          onCheckedChange={(checked) => updateSettings({ tandemRoutinesEnabled: Boolean(checked) })}
+          aria-label={gt`Routines and screen capture`}
+        />
+      }
+    />
   );
 }
 
