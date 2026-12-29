@@ -118,8 +118,8 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
 
       const secure = (flags & FLAG_SECURE) !== 0;
       const rebasedExpiry = Math.floor(expiry) + APPLE_EPOCH_OFFSET_SECONDS;
-      const expirationDate =
-        expiry !== 0 && Number.isSafeInteger(rebasedExpiry) ? rebasedExpiry : undefined;
+      if (expiry !== 0 && !Number.isSafeInteger(rebasedExpiry)) continue;
+      const expirationDate = expiry === 0 ? undefined : rebasedExpiry;
 
       cookies.push({
         ...cookieScope(domain, path, secure),
