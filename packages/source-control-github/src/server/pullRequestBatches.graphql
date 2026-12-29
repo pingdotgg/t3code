@@ -191,6 +191,7 @@ query PullRequestWatchFingerprint(
   $name: String!
   $number: Int!
   $mergeQueue: Boolean!
+  $checkIds: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -204,7 +205,12 @@ query PullRequestWatchFingerprint(
   }
 }
 
-query PullRequestWatchFingerprintLegacy($owner: String!, $name: String!, $number: Int!) {
+query PullRequestWatchFingerprintLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $checkIds: Boolean!
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...WatchFields
@@ -235,7 +241,15 @@ fragment WatchFields on PullRequest {
     nodes {
       commit {
         statusCheckRollup {
-          contexts {
+          contexts(first: 100) {
+            nodes @include(if: $checkIds) {
+              ... on CheckRun {
+                id
+              }
+            }
+            pageInfo @include(if: $checkIds) {
+              hasNextPage
+            }
             checkRunCountsByState {
               state
               count
@@ -243,6 +257,26 @@ fragment WatchFields on PullRequest {
             statusContextCountsByState {
               state
               count
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+# The REST files list omits modes and cannot distinguish binary files from empty ones.
+query DiffFileEntry($owner: String!, $name: String!, $revision: GitObjectID!, $path: String!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $revision) {
+      ... on Commit {
+        file(path: $path) {
+          mode
+          oid
+          object {
+            ... on Blob {
+              byteSize
+              isBinary
             }
           }
         }

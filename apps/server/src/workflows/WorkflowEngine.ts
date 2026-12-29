@@ -348,9 +348,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         });
       }
       const [definition, engine] = found;
-      // A key is one run of the workflow: the engine's own id also counts the version, so a
-      // start after a new version would otherwise begin the same work again.
-      const other = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
+      // A retry may be the first to reach the engine. Only the saved run says what to execute.
+      const reuse = Effect.fnUntraced(function* (earlier: WorkflowStore.RunRow) {
         if (
           options.parent !== undefined &&
           (earlier.parent_run_id !== options.parent.runId ||
@@ -360,24 +359,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
           });
         }
+        // An ended run's journal may be pruned, so executing it again would start the work over.
         if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
         return { runId: earlier.run_id };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
-      // An ended run's journal may be pruned, so executing it again would start the work over.
-      if (
-        earlier !== undefined &&
-        (earlier.engine_tag !== engineTag(definition) || earlier.ended_at !== null)
-      ) {
-        return yield* other(earlier);
-      }
-      // A pruned run has no row to answer with, and its work must not start again. A live row
-      // another start just wrote is not a receipt: it goes on to the holder check below.
-      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
-        return yield* new WorkflowInputError({
+      if (earlier !== undefined) return yield* reuse(earlier);
+      // A pruned run has no row to answer with, and its work must not start again.
+      const pruned = () =>
+        new WorkflowInputError({
           problem: `The run of ${name} under this key was skipped and has since been deleted, so it is not started again. Give the start a key of its own.`,
         });
-      }
+      if (yield* store.runPruned(name, options.idempotencyKey)) return yield* pruned();
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const encode = Schema.encodeUnknownEffect(payloadCodec);
       const encoded = yield* encode(input).pipe(
@@ -392,7 +385,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
-      yield* store.runStarted({
+      const inserted = yield* store.runStarted({
         runId,
         workflow: definition.name,
         version: definition.version,
@@ -401,25 +394,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         input: payload.input,
         parent: options.parent,
       });
-      // The key is unique, so the row holding it is the run, even one another version started.
-      const holder = yield* store.runByKey(name, options.idempotencyKey);
-      if (holder !== undefined && holder.run_id !== runId) return yield* other(holder);
-      if (earlier === undefined && options.subject !== undefined) {
-        yield* subjectSet(store, runId, options.subject);
+      if (!inserted) {
+        // Two starts of the same version and key have the same run id, even with different inputs.
+        const holder = yield* store.runByKey(name, options.idempotencyKey);
+        if (holder === undefined) return yield* pruned();
+        return yield* reuse(holder);
       }
+      if (options.subject !== undefined) yield* subjectSet(store, runId, options.subject);
       yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
-      if (options.parent !== undefined) {
-        // The key named a run that someone else started: it would never tell this parent.
-        const row = yield* store.run(runId);
-        if (
-          row?.parent_run_id !== options.parent.runId ||
-          row.parent_wait !== options.parent.wait
-        ) {
-          return yield* new WorkflowInputError({
-            problem: `Run ${runId} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
-          });
-        }
-      }
       return { runId };
     },
   );
@@ -1383,7 +1365,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     },
   );
   const answer: Workflows["Service"]["answer"] = Effect.fn("Workflows.answer")(
-    function* (runId, name, value, answeredBy) {
+    function* (runId, name, value, lookupAnsweredBy) {
+      const answeredBy = lookupAnsweredBy === undefined ? undefined : yield* lookupAnsweredBy;
       const wait = yield* store.waitAt({ runId, wait: name });
       // Answered already, or never asked: kept, it would answer whatever asks there next.
       if (wait === undefined || wait.request_json === null) return;
