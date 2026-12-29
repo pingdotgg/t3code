@@ -5,8 +5,13 @@
 > integrated natively: a generator engine (`packages/srp-engine`) that
 > proposes a `.srp/` declaration for any repository you open, process
 > gates injected into the agent context, an SRP panel with a generator
-> thread (human approval before anything is written), and contract
-> preflight warnings on checkpoint diffs. Start with
+> thread (human approval before anything is written), contract
+> preflight warnings on checkpoint diffs, session summaries proposed as
+> knowledge records, candidate rules proposed from repeated approved
+> decisions (never auto-applied), a deterministic scan of the agent
+> surface (secrets, over-broad permissions, missing approval gates,
+> injection-shaped instructions; warnings with evidence), declared
+> planner/reviewer/security roles, and a visible context budget. Start with
 > [SRP-CASE-STUDY.md](./SRP-CASE-STUDY.md) for what was built, the
 > evidence, and the honest limits.
 >
