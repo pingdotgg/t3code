@@ -85,17 +85,13 @@ async function pruneRecordings(now: number): Promise<void> {
 }
 
 /** Recording names are unique (`recording-<ms>.wav`), so the name keys the bytes. */
-export async function saveVoiceRecording(file: File): Promise<boolean> {
-  if (typeof indexedDB === "undefined") return false;
+export function saveVoiceRecording(file: File): void {
+  if (typeof indexedDB === "undefined") return;
   const now = Date.now();
   const entry: StoredRecording = { file, savedAt: now };
-  try {
-    await withStore("readwrite", (store) => store.put(entry, file.name));
-  } catch {
-    return false;
-  }
-  void pruneRecordings(now).catch(() => undefined);
-  return true;
+  void withStore("readwrite", (store) => store.put(entry, file.name))
+    .then(() => pruneRecordings(now))
+    .catch(() => undefined);
 }
 
 export async function readVoiceRecording(file: {

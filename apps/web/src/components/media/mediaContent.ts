@@ -96,11 +96,7 @@ export async function readMediaBlob(src: string): Promise<Blob> {
 }
 
 export async function downloadMedia(src: string, name: string): Promise<void> {
-  downloadMediaBlob(await readMediaBlob(src), name);
-}
-
-export function downloadMediaBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(await readMediaBlob(src));
   try {
     const anchor = document.createElement("a");
     anchor.href = url;

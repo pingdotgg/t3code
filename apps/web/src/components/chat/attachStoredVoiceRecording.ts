@@ -3,49 +3,29 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttac
 import {
   composerTargetKey,
   resolveLiveComposerDraftTarget,
-  type ComposerFileAttachment,
   type ComposerThreadTarget,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { randomUUID } from "../../lib/utils";
-import { forgetVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { recordingFile } from "../files/voiceWaveform";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 
-type StoredVoiceTarget = {
+/** Attaches a recording to its own draft while no editor shows it; false when it does not fit. */
+export function attachStoredVoiceRecording(input: {
   readonly target: ComposerThreadTarget;
+  readonly wav: Uint8Array<ArrayBuffer>;
   readonly addition: AttachmentAddition;
-  readonly readFileStagingLimit: () => number | null;
+  readonly fileStagingLimit: number | null;
   readonly pendingImports: ReadonlyMap<string, number>;
-};
-
-export async function attachStoredVoiceRecording(
-  input: StoredVoiceTarget & {
-    readonly wav: Uint8Array<ArrayBuffer>;
-    readonly signal: AbortSignal;
-    readonly onSaveFailed: (file: File) => void;
-  },
-) {
+}): boolean {
+  const target = resolveLiveComposerDraftTarget(input.target);
+  if (target === null) return false;
   const file = recordingFile(input.wav);
-  const saved = await saveVoiceRecording(file);
-  // The draft or its attachment limits can change while IndexedDB commits the bytes.
-  if (!input.signal.aborted) {
-    if (saved && commitStoredVoiceRecording(input, file)) return true;
-    input.onSaveFailed(file);
-  }
-  if (saved) forgetVoiceRecording(file.name);
-  return false;
-}
-
-/** The original editor may now be answering a question. Only touch the recording's own draft. */
-export function commitStoredVoiceRecording(input: StoredVoiceTarget, file: File) {
-  const live = resolveLiveComposerDraftTarget(input.target);
-  if (!live) return false;
-  const limit = input.readFileStagingLimit();
-  if (limit === null || file.size > limit) return false;
+  if (input.fileStagingLimit === null || file.size > input.fileStagingLimit) return false;
   const store = useComposerDraftStore.getState();
-  const key = composerTargetKey(live);
-  const draft = store.getComposerDraft(live);
+  const key = composerTargetKey(target);
+  const draft = store.getComposerDraft(target);
   const reserved =
     (draft?.images.length ?? 0) +
     (draft?.files.length ?? 0) +
@@ -53,17 +33,21 @@ export function commitStoredVoiceRecording(input: StoredVoiceTarget, file: File)
     (input.pendingImports.get(key) ?? 0);
   if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
 
-  const recording: ComposerFileAttachment = {
-    type: "file",
-    id: randomUUID(),
-    name: file.name,
-    mimeType: file.type,
-    sizeBytes: file.size,
-    file,
-  };
-  const { committedIds } = store.addFiles(live, [recording], {
-    addition: input.addition,
-    appendReference: true,
-  });
-  return committedIds.length > 0;
+  const { committedIds } = store.addFiles(
+    target,
+    [
+      {
+        type: "file",
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+      },
+    ],
+    { addition: input.addition, appendReference: true },
+  );
+  if (committedIds.length === 0) return false;
+  saveVoiceRecording(file);
+  return true;
 }

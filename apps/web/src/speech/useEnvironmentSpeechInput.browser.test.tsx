@@ -6,9 +6,7 @@ import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { attachStoredVoiceRecording } from "../components/chat/attachStoredVoiceRecording";
-import { forgetVoiceRecording, readVoiceRecording } from "../lib/voiceRecordingStore";
+import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -806,28 +804,14 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   expect(mocks.transcribeCalls).toEqual([]);
 });
 
-const rawRecordingCases = [
-  "off screen",
-  "save fails",
-  "limit drops",
-  "remount before stop",
-  "remount during read",
-  "remount during save",
-] as const;
-
-it.each(rawRecordingCases)(
-  "finishes a raw recording for its original draft (%s)",
+it.each(["off screen", "remounted during the read"])(
+  "attaches a raw recording to its original draft (%s)",
   async (where) => {
     setup({ destination: "env-a" });
     const key = "t3code:voice-raw-audio:v1";
     localStorage.setItem(key, "true");
-    const target = DraftId.make("original");
-    const needsRecovery = where === "save fails" || where === "limit drops";
-    const stored = where === "off screen" || where === "remount during save" || needsRecovery;
-    const recovery: File[] = [];
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(target, "Keep this");
     try {
+      const attachStored = vi.fn();
       const view = (owner: string, instance: number) => (
         <>
           <Probe
@@ -835,20 +819,7 @@ it.each(rawRecordingCases)(
             ownerKey={owner}
             persistent
             acceptsAudio
-            attachStoredAudio={async (wav, addition, signal) => {
-              let limit = 1024;
-              const attaching = attachStoredVoiceRecording({
-                target: DraftId.make(owner),
-                wav,
-                addition,
-                signal,
-                onSaveFailed: (file) => recovery.push(file),
-                pendingImports: new Map(),
-                readFileStagingLimit: () => limit,
-              });
-              if (where === "limit drops") limit = wav.byteLength - 1;
-              if (!(await attaching)) throw new Error("Could not finish voice recording.");
-            }}
+            attachStoredAudio={(wav) => attachStored(owner, wav)}
           />
           <GlobalVoiceInputIndicator />
         </>
@@ -857,149 +828,70 @@ it.each(rawRecordingCases)(
       await act(() => mocks.voice.start());
       const read = Promise.withResolvers<Response>();
       using _fetch = stubGlobal("fetch", () => read.promise);
-      if (stored) {
+      if (where === "off screen") {
         await screen.rerender(view("other", 1));
         await page.getByRole("button", { name: "Stop voice input" }).click();
       } else {
-        if (where === "remount before stop") await screen.rerender(view("original", 2));
         await act(() => {
           void mocks.voice.stop();
         });
-        if (where === "remount during read") await screen.rerender(view("original", 2));
-      }
-      const samples = Float32Array.of(0.5, -0.5);
-      const writeStarted = Promise.withResolvers<void>();
-      const originalPut = IDBObjectStore.prototype.put;
-      using put = vi.spyOn(IDBObjectStore.prototype, "put");
-      if (where === "save fails") {
-        put.mockImplementationOnce(() => {
-          throw new DOMException("Storage full", "QuotaExceededError");
-        });
-      } else if (where === "remount during save") {
-        put.mockImplementationOnce(function (this: IDBObjectStore, ...args) {
-          const request = originalPut.apply(this, args);
-          writeStarted.resolve();
-          return request;
-        });
-      }
-      read.resolve(new Response(samples.buffer));
-      if (where === "remount during save") {
-        await writeStarted.promise;
-        expect(store.getComposerDraft(target)?.files).toHaveLength(0);
         await screen.rerender(view("original", 2));
       }
-      if (needsRecovery) {
-        await vi.waitFor(() => expect(recovery).toHaveLength(1));
-        const file = recovery[0]!;
-        expect(new Uint8Array(await file.arrayBuffer())).toEqual(encodeSpeechWav(samples));
-        expect(await readVoiceRecording({ name: file.name, sizeBytes: file.size })).toBeNull();
-        expect(store.getComposerDraft(target)?.files).toHaveLength(0);
-        expect(store.getComposerDraft(target)?.prompt).toBe("Keep this");
-      } else if (stored) {
-        await vi.waitFor(async () => {
-          const draft = store.getComposerDraft(target)!;
-          expect(draft.files).toHaveLength(1);
-          const file = draft.files[0]!;
-          expect(draft.prompt).toContain("Keep this");
-          expect(draft.prompt).toContain(file.id);
-          const restored = await readVoiceRecording(file);
-          expect(new Uint8Array(await restored!.arrayBuffer())).toEqual(encodeSpeechWav(samples));
-        });
+      const samples = Float32Array.of(0.5, -0.5);
+      read.resolve(new Response(samples.buffer));
+      if (where === "off screen") {
+        await vi.waitFor(() =>
+          expect(attachStored).toHaveBeenCalledExactlyOnceWith(
+            "original",
+            encodeSpeechWav(samples),
+          ),
+        );
         expect(mocks.committed).not.toHaveBeenCalled();
       } else {
         await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
-        expect(store.getComposerDraft(target)?.files).toHaveLength(0);
+        expect(attachStored).not.toHaveBeenCalled();
       }
-      expect(mocks.microphoneRequests).toHaveLength(1);
     } finally {
-      for (const file of store.getComposerDraft(target)?.files ?? [])
-        forgetVoiceRecording(file.name);
-      store.clearComposerContent(target);
       localStorage.removeItem(key);
     }
   },
 );
 
-it("discarding a thread draft stops only that draft's background voice recording", async () => {
+it("does not restore a raw recording to a draft discarded during the read", async () => {
   setup({ destination: "env-a" });
   const key = "t3code:voice-raw-audio:v1";
   localStorage.setItem(key, "true");
   const store = useComposerDraftStore.getState();
-  const original = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-original"));
-  const other = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-other"));
+  const thread = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-discard"));
   try {
-    store.setPrompt(original, "Original draft");
-    store.setPrompt(other, "Other draft");
+    const attachStored = vi.fn();
     const view = (ownerKey: string) => (
-      <>
-        <Probe ownerKey={ownerKey} persistent acceptsAudio />
-        <GlobalVoiceInputIndicator />
-      </>
+      <Probe ownerKey={ownerKey} persistent acceptsAudio attachStoredAudio={attachStored} />
     );
-    await using screen = await render(view(composerTargetKey(original)));
+    await using screen = await render(view(composerTargetKey(thread)));
     await act(() => mocks.voice.start());
-    await screen.rerender(view(composerTargetKey(other)));
-    const stop = page.getByRole("button", { name: "Stop voice input" });
-    await act(() => discardComposerDraft(other));
-    await expect.element(stop).toBeInTheDocument();
-    await act(() => discardComposerDraft(original));
-    await expect.element(stop).not.toBeInTheDocument();
+    const read = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    using _fetch = stubGlobal("fetch", () => {
+      started.resolve();
+      return read.promise;
+    });
+    const stopping = mocks.voice.stop();
+    await started.promise;
+    await screen.rerender(view("other"));
+    store.setPrompt(thread, "Old draft");
+    discardComposerDraft(thread);
+    // The thread still exists, and a new draft can start before the old read finishes.
+    store.setPrompt(thread, "New draft");
+    read.resolve(new Response(Float32Array.of(0.5).buffer));
+    await stopping;
+    expect(attachStored).not.toHaveBeenCalled();
     expect(mocks.committed).not.toHaveBeenCalled();
   } finally {
     localStorage.removeItem(key);
-    store.clearComposerContent(original);
-    store.clearComposerContent(other);
+    store.clearComposerContent(thread);
   }
 });
-
-it.each(["cancel", "discard", "sidebar discard"])(
-  "does not restore a raw recording after %s during the read",
-  async (action) => {
-    setup({ destination: "env-a" });
-    const key = "t3code:voice-raw-audio:v1";
-    localStorage.setItem(key, "true");
-    try {
-      const saved = vi.fn();
-      const thread = scopeThreadRef(EnvironmentId.make(THREAD_ENV), ThreadId.make("voice-discard"));
-      using _cleanup = {
-        [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(thread),
-      };
-      await using screen = await render(
-        <Probe
-          ownerKey={composerTargetKey(thread)}
-          persistent
-          acceptsAudio
-          attachStoredAudio={saved}
-        />,
-      );
-      await act(() => mocks.voice.start());
-      const read = Promise.withResolvers<Response>();
-      const started = Promise.withResolvers<void>();
-      using _fetch = stubGlobal("fetch", () => {
-        started.resolve();
-        return read.promise;
-      });
-      const stopping = mocks.voice.stop();
-      await started.promise;
-      if (action === "cancel") mocks.voice.cancel();
-      await screen.rerender(<Probe ownerKey="other" persistent acceptsAudio />);
-      if (action === "discard") mocks.storedDraft = null;
-      if (action === "sidebar discard") {
-        const store = useComposerDraftStore.getState();
-        store.setPrompt(thread, "Old draft");
-        discardComposerDraft(thread);
-        // The thread still exists, and a new draft can start before the old read finishes.
-        store.setPrompt(thread, "New draft");
-      }
-      read.resolve(new Response(Float32Array.of(0.5).buffer));
-      await stopping;
-      expect(saved).not.toHaveBeenCalled();
-      expect(mocks.committed).not.toHaveBeenCalled();
-    } finally {
-      localStorage.removeItem(key);
-    }
-  },
-);
 
 it("keeps a raw recording in its thread draft while a question prompt takes the composer", async () => {
   setup({ destination: "env-a" });

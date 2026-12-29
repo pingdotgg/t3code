@@ -69,11 +69,7 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly attachRecording?:
-    | ((
-        wav: Uint8Array<ArrayBuffer>,
-        addition: AttachmentAddition,
-        signal: AbortSignal,
-      ) => Promise<void>)
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
     | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -264,24 +260,22 @@ export class VoiceInputSession {
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
         if (!this.target?.attachRecording) return null;
-        const owner = this.target.ownerKey;
         return async (uri, options) => {
-          // Reserve the recording's place now, but let a remounted editor take over during the read.
+          // The recording has ended: what joins the draft while it is read goes behind it.
           const addition = beginAttachmentAddition();
           try {
             const response = await fetch(uri, { signal: options.signal });
             const samples = new Float32Array(await response.arrayBuffer());
             options.signal.throwIfAborted();
-            const target = this.target;
-            if (target?.ownerKey !== owner || !target.attachRecording) {
-              throw translatableError(msg("This draft is no longer available."));
-            }
-            await target.attachRecording(encodeSpeechWav(samples), addition, options.signal);
+            // An editor that remounted during the read has replaced the target.
+            const attach = this.target?.attachRecording;
+            if (!attach) throw translatableError(msg("This draft is no longer available."));
+            await attach(encodeSpeechWav(samples), addition);
           } finally {
             endAttachmentAddition(addition);
           }
           const target = this.target;
-          if (target?.ownerKey !== owner) return;
+          if (!target) return;
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
