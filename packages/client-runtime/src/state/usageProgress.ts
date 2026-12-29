@@ -46,10 +46,14 @@ export function usageCoverage(
   {
     selectedEnvironmentIds,
     hiddenProviders,
+    isPending: scanning = false,
+    progressLabel,
   }: {
     /** Null for the default, every environment. */
     readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
     readonly hiddenProviders?: ReadonlySet<UsageProviderKind>;
+    readonly isPending?: boolean;
+    readonly progressLabel?: string | null;
   },
   resolve: M = mSource,
 ) {
@@ -65,6 +69,7 @@ export function usageCoverage(
   const sources: UsageSource[] = [];
   const offline = new Set<string>();
   const missing: string[] = [];
+  const waiting: string[] = [];
   for (const environment of environments) {
     const { environmentId, label, isConnected, isPending, error, summary, presentation } =
       environment;
@@ -75,22 +80,27 @@ export function usageCoverage(
       continue;
     else if (error !== null) missing.push(resolve(msg`${{ environment: label }}: ${{ error }}`));
     else if (!isConnected && isPending)
-      missing.push(resolve(msg`Connecting to ${{ target: label }}…`));
+      waiting.push(resolve(msg`Connecting to ${{ target: label }}…`));
     else if (!isConnected) offline.add(label);
-    else if (records === 0) missing.push(resolve(msg`Updating ${{ environment: label }}…`));
+    else if (records === 0) waiting.push(resolve(msg`Updating ${{ environment: label }}…`));
   }
   if (offline.size > 0) {
     missing.push(
       resolve(msg`Not shown while offline: ${{ environments: [...offline].join(", ") }}`),
     );
   }
+  // Keep the initial scan uncluttered unless a machine has already failed.
+  if (scanning && missing.length === 0) return { messages: [], unavailable: null };
+  const unavailable = records === 0 && (missing.length > 0 || waiting.length > 0);
+  // The chart normally carries this label, but an unavailable subtotal replaces the chart.
+  if (unavailable && progressLabel) waiting.push(progressLabel);
   const visible = hiddenProviders?.size
     ? sources.filter((source) => !hiddenProviders.has(source.fingerprint.provider))
     : sources;
-  const messages = [...new Set([...missing, ...usageSourceMessages(visible, resolve)])];
+  const messages = [...new Set([...missing, ...waiting, ...usageSourceMessages(visible, resolve)])];
   return {
     messages,
-    unavailable: records === 0 && missing.length > 0 ? messages.join("\n") : null,
+    unavailable: unavailable ? messages.join("\n") : null,
   };
 }
 
@@ -109,9 +119,11 @@ export function usageProgress(
   {
     refreshing = false,
     providerLabel,
+    records,
   }: {
     readonly refreshing?: boolean;
     readonly providerLabel: (provider: UsageProviderKind) => string;
+    readonly records?: number;
   },
   resolve: M = mSource,
 ) {
@@ -119,7 +131,10 @@ export function usageProgress(
     label: environment.label,
     ...usageEnvironmentProgress(environment, refreshing),
   }));
-  const waiting = progress.filter(({ phase }) => phase === "loading" || phase === "stale");
+  // At zero records, coverage already names every machine still awaiting its first report.
+  const waiting = progress.filter(
+    ({ phase }) => phase === "stale" || (phase === "loading" && records !== 0),
+  );
   const providers = [
     ...new Set(progress.flatMap((entry) => (entry.phase === "partway" ? entry.providers : []))),
   ];

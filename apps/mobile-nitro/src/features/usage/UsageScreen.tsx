@@ -161,6 +161,7 @@ export function UsageScreen() {
         {
           refreshing: refreshingUsage,
           providerLabel,
+          records: merged.records,
         },
         m,
       );
@@ -372,9 +373,15 @@ export function UsageScreen() {
         </Text>,
       );
     }
-    const coverage = usageCoverage(selectedEnvironments, merged, { selectedEnvironmentIds }, m);
+    const coverage = usageCoverage(
+      selectedEnvironments,
+      merged,
+      { selectedEnvironmentIds, isPending, progressLabel: progress.label },
+      m,
+    );
     if (isPending) {
-      muted("pending", m(msg("Scanning provider transcripts…")));
+      const label = m(msg("Scanning provider transcripts…"));
+      muted("pending", coverage.unavailable !== null ? `${label}\n${coverage.unavailable}` : label);
     } else if (selectedEnvironments.length === 0) {
       muted(
         "none",

@@ -181,7 +181,6 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
-  const coverage = usageCoverage(selectedEnvironments, merged, { selectedEnvironmentIds }, m);
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -216,7 +215,14 @@ function UsageScreen(props: {
     {
       refreshing: refreshingUsage,
       providerLabel,
+      records: merged.records,
     },
+    m,
+  );
+  const coverage = usageCoverage(
+    selectedEnvironments,
+    merged,
+    { selectedEnvironmentIds, isPending, progressLabel: progress.label },
     m,
   );
   const selectWindow = (days: number) => {
@@ -414,6 +420,7 @@ function UsageScreen(props: {
                   {isPending ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>Scanning provider transcripts…</T>
+                      {coverage.unavailable !== null ? `\n${coverage.unavailable}` : null}
                     </Text>
                   ) : selectedEnvironments.length === 0 ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">

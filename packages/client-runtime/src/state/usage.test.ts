@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
-import { usageCoverage } from "./usageProgress.ts";
+import { usageCoverage, usageProgress } from "./usageProgress.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -235,6 +235,29 @@ it("distinguishes zero usage from missing or incompatible reports without hiding
   const denied = { ...desktop, error: "Access denied" };
   const other = { ...denied, environmentId: EnvironmentId.make("other") };
   expect(coverage([laptop, denied, other], empty).messages).toEqual(["Desktop: Access denied"]);
+
+  const connecting = {
+    ...laptop,
+    isConnected: false,
+    isPending: true,
+    summary: null,
+    presentation: presentation("laptop", "connecting"),
+  };
+  const scanning = { selectedEnvironmentIds: null, isPending: true };
+  expect(usageCoverage([connecting], empty, scanning).unavailable).toBeNull();
+  expect(usageCoverage([connecting, denied], empty, scanning).messages).toEqual([
+    "Desktop: Access denied",
+    "Connecting to Laptop…",
+  ]);
+
+  const refreshing = [{ ...laptop, isPending: true }, denied];
+  const progress = usageProgress(refreshing, { providerLabel: (provider) => provider, records: 0 });
+  expect(
+    usageCoverage(refreshing, empty, {
+      selectedEnvironmentIds: null,
+      progressLabel: progress.label,
+    }).unavailable,
+  ).toBe("Desktop: Access denied\nUpdating Laptop…");
 
   for (const [contractVersion, reason] of [
     [USAGE_MERGE_COMPATIBLE_SINCE - 1, "Desktop runs an older server version"],
