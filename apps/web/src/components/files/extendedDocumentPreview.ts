@@ -868,6 +868,9 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    if (trimmedPlain === "<IPython.display.GeoJSON object>") {
+      return notebookJsonText(data["application/geo+json"], NOTEBOOK_TEXT_LIMIT) || plain;
+    }
     const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
       trimmedPlain,
     );
