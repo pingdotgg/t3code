@@ -494,6 +494,46 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
+  it.effect("gives the title model the title of a thread the first message names by id", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const sourceThreadId = yield* createThread({
+          command: "command:title:reference:source",
+          thread: "02882a58-6774-4857-afe8-f16a56d6bfbe",
+        });
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:title:reference:rename"),
+          threadId: sourceThreadId,
+          title: "Fix checkout timeouts",
+        });
+        const threadId = yield* createThread({
+          command: "command:title:reference:create",
+          thread: "thread:title:reference",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:reference:message",
+          threadId,
+          text: `${sourceThreadId} Continue this thread`,
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:reference", threadId });
+        const messageId = MessageId.make("command:title:reference:message:message");
+
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId,
+          kind: { type: "initial", messageId },
+        });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.include(JSON.stringify(call), "Fix checkout timeouts");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("keeps the name an agent gave its fork, and replaces a fork's stand-in title", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
