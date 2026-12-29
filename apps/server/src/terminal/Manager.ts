@@ -1802,9 +1802,7 @@ function snapshotHistory(
 // concatenated string makes V8 flatten it.
 class HeldString {
   private readonly chunks: string[];
-  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private readonly isOsc: boolean;
-  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private lastCodeUnit: string;
   length: number;
 
@@ -1815,22 +1813,28 @@ class HeldString {
     this.length = held.length;
   }
 
+  tryAppend(data: string): boolean {
+    if (
+      this.length + data.length > MAX_HELD_SEQUENCE_LENGTH ||
+      // Only the held text's final code unit can begin a sequence end across chunks.
+      findStringEnd(this.lastCodeUnit + data, 0, this.isOsc) !== null
+    ) {
+      return false;
+    }
+    if (data.length > 0) {
+      this.chunks.push(data);
+      this.lastCodeUnit = data.slice(-1);
+      this.length += data.length;
+    }
+    return true;
+  }
+
   /** Holds `data` in `held` when the string goes on past it, as the full scan would. */
   static append(held: PendingHistorySequence, data: string): HeldString | undefined {
     const string =
       typeof held !== "string" ? held : /^\u001b[\]P^_]/.test(held) ? new HeldString(held) : null;
-    if (
-      string === null ||
-      string.length + data.length > MAX_HELD_SEQUENCE_LENGTH ||
-      // Only the held text's final code unit, an ESC or a high surrogate, can begin an end.
-      findStringEnd(string.lastCodeUnit + data, 0, string.isOsc) !== null
-    ) {
+    if (string === null || !string.tryAppend(data)) {
       return undefined;
-    }
-    if (data.length > 0) {
-      string.chunks.push(data);
-      string.lastCodeUnit = data.slice(-1);
-      string.length += data.length;
     }
     return string;
   }
