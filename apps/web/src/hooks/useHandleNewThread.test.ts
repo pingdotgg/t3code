@@ -19,6 +19,7 @@ const testState = vi.hoisted(() => {
     defaultThreadEnvMode: "local" as "local" | "worktree" | null,
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
+    secondaryModelSelection: null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
   };
   let storedDraft: {
@@ -29,6 +30,7 @@ const testState = vi.hoisted(() => {
   } | null = null;
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
+  let openDraftIsSecondary = false;
   let draftHasExplicitModelPick = false;
   const router = {
     state: {
@@ -56,6 +58,7 @@ const testState = vi.hoisted(() => {
             runtimeMode: "full-access",
             interactionMode: "default",
             ...(openDraftGroup ? { group: openDraftGroup } : {}),
+            ...(openDraftIsSecondary ? { secondaryModel: true } : {}),
           },
     ),
     getDraftThread: vi.fn(() => null),
@@ -99,8 +102,9 @@ const testState = vi.hoisted(() => {
     get openDraftRoute() {
       return openDraftRoute;
     },
-    openEmptyDraft(draftId: string, group?: typeof openDraftGroup) {
+    openEmptyDraft(draftId: string, group?: typeof openDraftGroup, secondaryModel = false) {
       openDraftRoute = { kind: "draft", draftId };
+      openDraftIsSecondary = secondaryModel;
       openDraftGroup = group;
     },
     get targetSettings() {
@@ -116,6 +120,7 @@ const testState = vi.hoisted(() => {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
       openDraftGroup = undefined;
+      openDraftIsSecondary = false;
       draftHasExplicitModelPick = false;
       draftSession = {
         environmentId: "environment-ssh",
@@ -130,6 +135,7 @@ const testState = vi.hoisted(() => {
         defaultThreadEnvMode: workspaceDefaults.envMode,
         newWorktreesStartFromOrigin: workspaceDefaults.startFromOrigin,
         defaultModelSelection: null,
+        secondaryModelSelection: null,
         defaultRuntimeMode: "full-access",
       };
       router.state.location.href = "/";
@@ -385,6 +391,29 @@ describe("useNewThreadHandler", () => {
       "draft-open",
       "Read the playbook. ",
     );
+  });
+});
+
+describe("useNewThreadHandler with the secondary model", () => {
+  const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+
+  it("switches an open empty draft to it and back, past a model picked in the draft", async () => {
+    for (const secondaryModel of [true, false]) {
+      testState.reset(null);
+      testState.openEmptyDraft("draft-open", undefined, !secondaryModel);
+      testState.pickModelInDraft();
+
+      const opened = await useNewThreadHandler()(projectRef, { secondaryModel });
+
+      expect(opened?.draftId).toBe("draft-open");
+      expect(testState.draftStore.setModelSelection).toHaveBeenCalledOnce();
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+        "remote-project",
+        projectRef,
+        "draft-open",
+        expect.objectContaining({ secondaryModel }),
+      );
+    }
   });
 });
 

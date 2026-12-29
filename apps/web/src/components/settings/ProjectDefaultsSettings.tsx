@@ -4,10 +4,13 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages, Var } from "gt-react";
+import type { ReactNode } from "react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { shortcutLabelForCommand } from "../../keybindings";
 import {
   defaultModelSelectionsAreMixed,
   getCustomModelOptionsByInstance,
@@ -18,7 +21,7 @@ import {
   useEnvironments,
 } from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, primaryServerKeybindingsAtom } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
@@ -30,7 +33,11 @@ import { Switch } from "../ui/switch";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
-import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
+import {
+  keybindingSearchAnchorId,
+  useSearchableSetting,
+  useSettingsSubsection,
+} from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -46,9 +53,79 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
+const SECONDARY_THREAD_COMMAND = "chat.newWithoutProjectSecondary";
+const AUTOMATIC_MACHINE = "automatic";
+
 const WORKTREE_SUBMODULES_OPTIONS = ["recursive", "top-level", "none"] as const;
 function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules {
   return value !== null && (WORKTREE_SUBMODULES_OPTIONS as readonly string[]).includes(value);
+}
+
+function SecondaryShortcutDescription() {
+  const gt = useGT();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const shortcut = shortcutLabelForCommand(keybindings, SECONDARY_THREAD_COMMAND);
+  return (
+    <T>
+      Starts a new thread without a project.{" "}
+      <Link
+        to="/settings/keybindings"
+        hash={keybindingSearchAnchorId(SECONDARY_THREAD_COMMAND)}
+        aria-label={gt`Change the secondary model shortcut`}
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        <Var>{shortcut ?? gt`Set a shortcut`}</Var>
+      </Link>
+    </T>
+  );
+}
+
+function SecondaryMachineRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { environments } = useEnvironments();
+  const environmentId = useClientSettings((settings) => settings.secondaryThreadEnvironmentId);
+  if (environments.length < 2) return null;
+  const automatic = gt({ context: "secondary machine follows other threads" })`Automatic`;
+  const selected = environments.find((entry) => entry.environmentId === environmentId);
+  return (
+    <SettingsRow
+      devicePreference
+      {...searchableSetting("secondary-machine")}
+      description={gt`Where threads on the secondary model start.`}
+      resetAction={
+        environmentId !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset secondary machine to default`}
+            onClick={() => updateClientSettings({ secondaryThreadEnvironmentId: null })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={selected?.environmentId ?? AUTOMATIC_MACHINE}
+          onValueChange={(value) =>
+            updateClientSettings({
+              secondaryThreadEnvironmentId:
+                environments.find((entry) => entry.environmentId === value)?.environmentId ?? null,
+            })
+          }
+        >
+          <SelectTrigger size="sm" aria-label={gt`Secondary machine`}>
+            <SelectValue>{selected?.label ?? automatic}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem value={AUTOMATIC_MACHINE}>{automatic}</SelectItem>
+            {environments.map((entry) => (
+              <SelectItem key={entry.environmentId} value={entry.environmentId}>
+                {entry.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
 }
 
 export function ProjectDefaultsSettings({ category }: { category: ProjectSettingsCategory }) {
@@ -100,15 +177,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
   const mixedFallback = useScopedSettingsMixed(["fallbackModelSelection"]);
-  const fallbackSelection = settings.fallbackModelSelection ?? selection;
-  const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
-  const fallbackModelOptions = getCustomModelOptionsByInstance(
-    settings,
-    providers,
-    fallbackSelection?.instanceId,
-    fallbackSelection?.model,
-    { keepHiddenSelection: settings.fallbackModelSelection !== null && !mixedFallback },
-  );
+  const mixedSecondary = useScopedSettingsMixed(["secondaryModelSelection"]);
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -284,86 +353,117 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
-  const fallbackRow = !isProjectScope ? (
-    <SettingsRow
-      serverScoped
-      settingKeys={["fallbackModelSelection"]}
-      mixed={mixedFallback}
-      {...searchableSetting("fallback-model")}
-      description={gt`Used for new threads when the default model's provider is out of usage.`}
-      resetAction={
-        mixedFallback || settings.fallbackModelSelection !== null ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset fallback model to default`}
-            onClick={() => updateSettings({ fallbackModelSelection: null })}
-          />
-        ) : null
-      }
-      control={
-        fallbackSelection ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <ProviderModelPicker
-              environmentId={representative?.environmentId ?? null}
-              activeInstanceId={fallbackSelection.instanceId}
-              model={fallbackSelection.model}
-              lockedProvider={null}
-              instanceEntries={entries}
-              modelOptionsByInstance={fallbackModelOptions}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              settingLabel={gt`Fallback model`}
-              {...(mixedFallback
-                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
-                : settings.fallbackModelSelection === null
-                  ? { triggerLabel: gt({ context: "no fallback model" })`None` }
-                  : {})}
-              getModelDisabledReason={modelDisabledReason}
-              onInstanceModelChange={(instanceId, model) => {
-                const reason = modelDisabledReason(instanceId, model);
-                if (reason) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Fallback model not saved`,
-                    description: reason,
-                  });
-                  return;
-                }
-                updateSettings({
-                  fallbackModelSelection: pickModelSelection(
-                    mixedFallback ? null : settings.fallbackModelSelection,
-                    instanceId,
-                    model,
-                  ),
-                });
-              }}
-            />
-            {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
-              <TraitsPicker
-                provider={fallbackEntry.driverKind}
-                models={fallbackEntry.models}
-                model={fallbackSelection.model}
-                modelOptions={fallbackSelection.options ?? []}
-                allowPromptInjectedEffort={false}
+  const optionalModelRow = (row: {
+    readonly settingKey: "fallbackModelSelection" | "secondaryModelSelection";
+    readonly searchId: "fallback-model" | "secondary-model";
+    readonly mixed: boolean;
+    readonly description: ReactNode;
+    readonly unsetLabel: string;
+    readonly resetLabel: string;
+    readonly notSavedTitle: string;
+  }) => {
+    const saved = settings[row.settingKey];
+    const shown = saved ?? selection;
+    const entry = entries.find((candidate) => candidate.instanceId === shown?.instanceId);
+    const searchable = searchableSetting(row.searchId);
+    const save = (value: ModelSelection | null) => updateSettings({ [row.settingKey]: value });
+    return (
+      <SettingsRow
+        serverScoped
+        settingKeys={[row.settingKey]}
+        mixed={row.mixed}
+        {...searchable}
+        description={row.description}
+        resetAction={
+          row.mixed || saved !== null ? (
+            <SettingResetButton ariaLabel={row.resetLabel} onClick={() => save(null)} />
+          ) : null
+        }
+        control={
+          shown ? (
+            <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+              <ProviderModelPicker
+                environmentId={representative?.environmentId ?? null}
+                activeInstanceId={shown.instanceId}
+                model={shown.model}
+                lockedProvider={null}
+                instanceEntries={entries}
+                modelOptionsByInstance={getCustomModelOptionsByInstance(
+                  settings,
+                  providers,
+                  shown.instanceId,
+                  shown.model,
+                  { keepHiddenSelection: saved !== null && !row.mixed },
+                )}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onModelOptionsChange={(options) =>
-                  updateSettings({
-                    fallbackModelSelection: createModelSelection(
-                      fallbackSelection.instanceId,
-                      fallbackSelection.model,
-                      options,
-                    ),
-                  })
-                }
+                settingLabel={searchable.title}
+                {...(row.mixed
+                  ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
+                  : saved === null
+                    ? { triggerLabel: row.unsetLabel }
+                    : {})}
+                getModelDisabledReason={modelDisabledReason}
+                onInstanceModelChange={(instanceId, model) => {
+                  const reason = modelDisabledReason(instanceId, model);
+                  if (reason) {
+                    toastManager.add({
+                      type: "error",
+                      title: row.notSavedTitle,
+                      description: reason,
+                    });
+                    return;
+                  }
+                  save(pickModelSelection(row.mixed ? null : saved, instanceId, model));
+                }}
               />
-            ) : null}
-          </div>
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            <T>No providers available</T>
-          </span>
-        )
-      }
-    />
-  ) : null;
+              {saved !== null && entry && !row.mixed ? (
+                <TraitsPicker
+                  provider={entry.driverKind}
+                  models={entry.models}
+                  model={saved.model}
+                  modelOptions={saved.options ?? []}
+                  allowPromptInjectedEffort={false}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  onModelOptionsChange={(options) =>
+                    save(createModelSelection(saved.instanceId, saved.model, options))
+                  }
+                />
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-sm text-muted-foreground">
+              <T>No providers available</T>
+            </span>
+          )
+        }
+      />
+    );
+  };
+  const fallbackRow = isProjectScope
+    ? null
+    : optionalModelRow({
+        settingKey: "fallbackModelSelection",
+        searchId: "fallback-model",
+        mixed: mixedFallback,
+        description: gt`Used for new threads when the default model's provider is out of usage.`,
+        unsetLabel: gt({ context: "no fallback model" })`None`,
+        resetLabel: gt`Reset fallback model to default`,
+        notSavedTitle: gt`Fallback model not saved`,
+      });
+  const secondaryRows = isProjectScope ? null : (
+    <>
+      {optionalModelRow({
+        settingKey: "secondaryModelSelection",
+        searchId: "secondary-model",
+        mixed: mixedSecondary,
+        description: <SecondaryShortcutDescription />,
+        unsetLabel: gt`Default model`,
+        resetLabel: gt`Reset secondary model to default`,
+        notSavedTitle: gt`Secondary model not saved`,
+      })}
+      <SecondaryMachineRow />
+    </>
+  );
 
   return (
     <SettingsSection
@@ -374,12 +474,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       {category === "project" ? (
         <>
           {modelRow}
+          {secondaryRows}
           {fallbackRow}
           {workspaceRow}
         </>
       ) : category === "general" ? (
         <>
           {modelRow}
+          {secondaryRows}
           {fallbackRow}
           <SettingsRow
             serverScoped

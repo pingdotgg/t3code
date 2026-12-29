@@ -4,6 +4,8 @@ import {
   type SourceControlDiscoveryResult,
   SourceControlProviderKind,
 } from "@t3tools/contracts/sourceControl";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 
 import {
@@ -16,6 +18,8 @@ import {
   type KnownSourceControlHosts,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
+  resolveSecondaryThreadEnvironment,
+  savedNewThreadModel,
   resolveAddProjectPath,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -384,6 +388,53 @@ describe("add project shared logic", () => {
 
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
+    );
+  });
+});
+
+describe("secondary model threads", () => {
+  it("opens on the chosen machine, else where other threads would, naming the one it missed", () => {
+    const [laptop, server] = [EnvironmentId.make("laptop"), EnvironmentId.make("server")];
+    const resolve = (chosenEnvironmentId: EnvironmentId | null, ready: ReadonlyArray<string>) =>
+      resolveSecondaryThreadEnvironment({
+        environments: [{ environmentId: laptop }, { environmentId: server }],
+        chosenEnvironmentId,
+        usualEnvironmentId: laptop,
+        isReady: (environment) => ready.includes(environment.environmentId),
+      });
+
+    expect(resolve(server, [laptop, server])).toEqual({ environmentId: server, missed: null });
+    expect(resolve(server, [laptop])).toEqual({
+      environmentId: laptop,
+      missed: { environmentId: server },
+    });
+    expect(resolve(null, [laptop, server])).toEqual({ environmentId: laptop, missed: null });
+    expect(resolve(EnvironmentId.make("removed"), [laptop])).toEqual({
+      environmentId: laptop,
+      missed: null,
+    });
+  });
+
+  it("starts on the secondary model only when asked, and never on a provider that is off", () => {
+    const strong = { instanceId: ProviderInstanceId.make("codex"), model: "strong" };
+    const fast = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "fast" };
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: strong,
+      secondaryModelSelection: fast,
+    };
+    const claudeOff = {
+      ...settings,
+      providerInstances: {
+        [fast.instanceId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: false },
+      },
+    };
+
+    expect(savedNewThreadModel(settings, null, true)).toEqual(fast);
+    expect(savedNewThreadModel(settings, null, false)).toEqual(strong);
+    expect(savedNewThreadModel(claudeOff, null, true)).toEqual(strong);
+    expect(savedNewThreadModel({ ...settings, secondaryModelSelection: null }, null, true)).toEqual(
+      strong,
     );
   });
 });

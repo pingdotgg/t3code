@@ -20,6 +20,7 @@ import {
   readLastUsedProjectKey,
   resolveDefaultProjectRef,
 } from "../hooks/useHandleNewThread";
+import { resolveSecondaryThreadEnvironment } from "@t3tools/client-runtime/operations/projects";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -55,11 +56,12 @@ const CHAT_ROUTE_ID = "/_chat";
  */
 export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () => void {
   const handleNewThread = createNewThreadHandler(router);
+  const readEnvironments = () =>
+    [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, presentation]) => ({ ...presentation, environmentId }),
+    );
   const scratch = createScratchProjectActions({
-    environments: () =>
-      [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-        ([environmentId, presentation]) => ({ ...presentation, environmentId }),
-      ),
+    environments: readEnvironments,
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
     registry: appAtomRegistry,
     handleNewThread,
@@ -124,6 +126,13 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
 
+  const readScratchEnvironmentId = () => {
+    const { activeThread, activeDraftThread } = readThreadContext();
+    return scratch.scratchEnvironmentId(
+      activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
+    );
+  };
+
   const claim = (event: KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -150,13 +159,37 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
-        const { activeThread, activeDraftThread } = readThreadContext();
-        const environmentId = scratch.scratchEnvironmentId(
-          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-        );
+        const environmentId = readScratchEnvironmentId();
         if (environmentId === null) return;
         claim(event);
         void scratch.startScratchThread(environmentId);
+      },
+      "chat.newWithoutProjectSecondary": (event) => {
+        const environments = readEnvironments();
+        const { environmentId, missed } = resolveSecondaryThreadEnvironment({
+          environments,
+          chosenEnvironmentId: getClientSettings().secondaryThreadEnvironmentId,
+          usualEnvironmentId: readScratchEnvironmentId(),
+          isReady: (entry) => scratch.scratchWorkspaceRootFor(entry.environmentId) !== null,
+        });
+        if (environmentId === null) return;
+        claim(event);
+        const opened = environments.find((entry) => entry.environmentId === environmentId);
+        if (missed && opened) {
+          toastManager.add({
+            type: "info",
+            title: m(msg`${{ machine: missed.entry.target.label }} is not available`),
+            description: m(
+              msg`Your thread opened on ${{ machine: opened.entry.target.label }} instead.`,
+            ),
+          });
+        }
+        void scratch.startScratchThread(environmentId, {
+          secondaryModel: true,
+          ...(environmentId === getClientSettings().secondaryThreadEnvironmentId
+            ? { environmentSelection: "manual" }
+            : {}),
+        });
       },
       "chat.new": (event) => {
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
