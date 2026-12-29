@@ -1121,6 +1121,53 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves ODT text plain where Word turns its underline off by type alone", async () => {
+    // Word saves "no underline" as style:text-underline-type="none", without an underline style.
+    const style = (name: string, parent: string, properties: string) =>
+      `<style:style style:name="${name}" style:parent-style-name="${parent}" style:family="text"><style:text-properties ${properties}/></style:style>`;
+    const line = (kind: string) =>
+      `style:text-${kind}-type="single" style:text-${kind}-style="solid"`;
+    const span = (name: string) => `<text:span text:style-name="${name}">${name}</text:span>`;
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:styles>${[
+          style("Hyperlink", "", line("underline")),
+          style("Plain", "Hyperlink", 'style:text-underline-type="none"'),
+          style("Struck", "", line("line-through")),
+        ].join("")}</office:styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles>${[
+          style("Off", "Hyperlink", 'style:text-underline-type="none"'),
+          style("On", "Plain", line("underline")),
+          style("Single", "Plain", 'style:text-underline-type="single"'),
+          style(
+            "Kept",
+            "Hyperlink",
+            'style:text-underline-type="none" style:text-underline-style="solid"',
+          ),
+          style("Unstruck", "Struck", 'style:text-line-through-type="none"'),
+        ].join("")}</office:automatic-styles><office:body><office:text><text:p>${[
+          "Hyperlink",
+          "Off",
+          "On",
+          "Single",
+          "Kept",
+          "Struck",
+          "Unstruck",
+        ]
+          .map(span)
+          .join("")}</text:p></office:text></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><u>Hyperlink</u></span><span>Off</span><span><u>On</u></span><span><u>Single</u></span><span><u>Kept</u></span><span><s>Struck</s></span><span>Unstruck</span></p>",
+    );
+  });
+
   it("shows ODT characters in the Symbol font as the symbols, not private-use boxes", async () => {
     // Writer saves Symbol characters as U+F020 to U+F0FF; a style names the font directly or through
     // a font-face declaration, which can be called something other than the family.
