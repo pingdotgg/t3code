@@ -84,9 +84,9 @@ describe("authenticatorDataFromAttestation", () => {
     expect(authenticatorDataFromAttestation(attestation)).toEqual(new Uint8Array([]));
   });
 
-  it("skips non-text top-level map keys before authData", () => {
+  it("skips non-text and BOM-prefixed top-level map keys before authData", () => {
     const attestation = new Uint8Array([
-      0xa4,
+      0xa5,
       0x01,
       ...text("int-key"),
       ...bytes([0xde, 0xad]),
@@ -101,6 +101,8 @@ describe("authenticatorDataFromAttestation", () => {
       ...text("k"),
       0x03,
       0xff,
+      ...text("\uFEFFauthData"),
+      ...bytes([9, 9]),
       ...text("authData"),
       ...bytes([5, 6, 7, 8]),
     ]);
@@ -156,6 +158,13 @@ describe("authenticatorDataFromAttestation", () => {
         ...text("authData"),
         ...bytes([2]),
       ]),
+      // BOM-prefixed authData key must not match canonical authData
+      new Uint8Array([0xa1, ...text("\uFEFFauthData"), ...bytes([1, 2])]),
+      // Trailing bytes after definite and indefinite top-level maps
+      new Uint8Array([0xa1, ...text("authData"), ...bytes([1, 2]), 0x00]),
+      new Uint8Array([0xa1, ...text("authData"), ...bytes([1, 2]), 0xff]),
+      new Uint8Array([0xbf, ...text("authData"), ...bytes([1, 2]), 0xff, 0x00]),
+      new Uint8Array([0xbf, ...text("authData"), ...bytes([1, 2]), 0xff, 0xff]),
     ];
 
     for (const payload of malformedCases) {

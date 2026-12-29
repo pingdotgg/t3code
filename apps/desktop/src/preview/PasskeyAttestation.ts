@@ -1,6 +1,6 @@
 const BREAK = 0xff;
 const MAX_CBOR_DEPTH = 64;
-const utf8Decoder = new TextDecoder();
+const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export const authenticatorDataFromAttestation = (bytes: Uint8Array) => {
   let offset = 0;
@@ -71,7 +71,10 @@ export const authenticatorDataFromAttestation = (bytes: Uint8Array) => {
     return undefined;
   let authData: Uint8Array | undefined;
   for (let entry = 0; map.length < 0 || entry < map.length; entry++) {
-    if (map.length < 0 && bytes[offset] === BREAK) return authData;
+    if (map.length < 0 && bytes[offset] === BREAK) {
+      offset++;
+      return offset === bytes.length ? authData : undefined;
+    }
     const key = readHead();
     if (!key) return undefined;
     if (key.major !== 3) {
@@ -89,5 +92,5 @@ export const authenticatorDataFromAttestation = (bytes: Uint8Array) => {
     if (!valueBytes) return undefined;
     authData = valueBytes.slice();
   }
-  return map.length < 0 ? undefined : authData;
+  return map.length < 0 || offset !== bytes.length ? undefined : authData;
 };
