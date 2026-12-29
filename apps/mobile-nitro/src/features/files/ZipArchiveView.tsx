@@ -71,7 +71,12 @@ interface ZipArchive {
 }
 
 type ArchiveState =
-  | { readonly status: "loading"; readonly receivedBytes: number; readonly timeLeft: string | null }
+  | {
+      readonly status: "loading";
+      readonly receivedBytes: number;
+      readonly totalBytes?: number;
+      readonly timeLeft: string | null;
+    }
   | { readonly status: "locked"; readonly bytes: ArrayBuffer; readonly incorrect: boolean }
   | { readonly status: "ready"; readonly archive: ZipArchive }
   | {
@@ -213,6 +218,7 @@ function ZipArchiveSession(props: {
           response,
           new Error(`The ZIP download failed with ${response.status}.`),
         );
+      const totalBytes = knownSize ?? 0;
       let buffer: ArrayBuffer;
       if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();
@@ -228,10 +234,11 @@ function ZipArchiveSession(props: {
             setState({
               status: "loading",
               receivedBytes: received,
+              totalBytes,
               timeLeft: zipDownloadTimeLeft(
                 {
                   receivedBytes: received,
-                  totalBytes: sizeBytes,
+                  totalBytes,
                   elapsedMs: Date.now() - startedAt,
                 },
                 mNow,
@@ -291,6 +298,7 @@ function ZipArchiveSession(props: {
   }
 
   if (state.status === "loading") {
+    const sizeBytes = state.totalBytes ?? props.sizeBytes ?? 0;
     const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
     return (
       <View
