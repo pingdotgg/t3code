@@ -111,6 +111,28 @@ export function focusedThreadPopout(): ThreadPopout | undefined {
     .popouts.find((popout) => popout.window.document.hasFocus());
 }
 
+let inputWindow: Window | null = null;
+
+/** Records presses and keys in a window; a thread pop-out's must be tracked as well as this page's. */
+export function trackInputWindow(view: Window): void {
+  const record = () => {
+    inputWindow = view;
+  };
+  view.addEventListener("pointerdown", record, { capture: true });
+  view.addEventListener("keydown", record, { capture: true });
+}
+
+if (typeof window !== "undefined") trackInputWindow(window);
+
+/**
+ * The pop-out the user last pressed or typed in, if that was not the main window. On macOS a
+ * right-click in an inactive window leaves the keyboard in the active one, so focus can name a
+ * window the user did not click.
+ */
+export function lastInputThreadPopout(): ThreadPopout | undefined {
+  return useThreadPopoutStore.getState().popouts.find((popout) => popout.window === inputWindow);
+}
+
 /**
  * The clipboard of the window the user is working in. A document can write to the clipboard only
  * while it has focus, and a click in a pop-out leaves this page's document without it.
@@ -291,6 +313,7 @@ export async function openThreadPopout(
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
+    trackInputWindow(child);
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {

@@ -4,6 +4,7 @@ import {
   isContextMenuOpen,
   showContextMenuFallback,
 } from "./contextMenuFallback";
+import { type ThreadPopout, trackInputWindow, useThreadPopoutStore } from "./threadPopoutStore";
 
 const items = [
   { id: "heading", label: "Thread actions", header: true },
@@ -78,4 +79,34 @@ it("activates the focused action with Space or Enter", async () => {
     .dispatchEvent(new MouseEvent("mouseenter"));
   press("Enter");
   await expect(third).resolves.toBe("rename");
+});
+
+it("opens in the window that was right-clicked while another one has the keyboard", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => dismissContextMenu());
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  stack.defer(() => frame.remove());
+  const popout = frame.contentWindow!;
+  trackInputWindow(popout);
+  const { popouts } = useThreadPopoutStore.getState();
+  useThreadPopoutStore.setState({ popouts: [{ key: "popout", window: popout } as ThreadPopout] });
+  stack.defer(() => useThreadPopoutStore.setState({ popouts }));
+  const composer = popout.document.body.appendChild(popout.document.createElement("input"));
+  const rightClick = (target: Element) =>
+    target.dispatchEvent(new PointerEvent("pointerdown", { button: 2, bubbles: true }));
+  const menuIn = (doc: Document) => doc.querySelector("[data-context-menu]");
+
+  composer.focus();
+  expect(popout.document.hasFocus()).toBe(true);
+  rightClick(document.body);
+  void showContextMenuFallback(items);
+  expect(menuIn(document)).not.toBeNull();
+  expect(menuIn(popout.document)).toBeNull();
+  dismissContextMenu();
+
+  window.focus();
+  rightClick(composer);
+  void showContextMenuFallback(items);
+  expect(menuIn(popout.document)).not.toBeNull();
+  expect(menuIn(document)).toBeNull();
 });
