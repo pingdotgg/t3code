@@ -54,27 +54,23 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
-const INLINE_CODE_SPAN = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g;
+const HTML_TAG_OR_CODE_SPAN =
+  /(?<!`)(`+)(?!`)(?:[^\n]+?)(?<!`)\1(?!`)|<!--[\s\S]*?-->|<(?=[a-z!/])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
 
-function stripHtmlTags(input: string): string {
-  return input
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<li\b[^>]*>/gi, "\n- ")
-    .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
-    .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
-    .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-    .replace(/<(?=[a-z!/])[^>]*>/gi, "");
+function replaceHtmlTag(tag: string): string {
+  if (/^<br\s*\/?>$/i.test(tag)) return "\n";
+  if (/^<li\b/i.test(tag)) return "\n- ";
+  const heading = /^<h([1-6])\b/i.exec(tag);
+  if (heading) return `\n${"#".repeat(Number(heading[1]))} `;
+  if (/^<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>$/i.test(tag)) return "\n";
+  if (/^<\/?(?:strong|b)\b/i.test(tag)) return "**";
+  return "";
 }
 
 function stripHtmlOutsideCode(input: string): string {
-  if (!input.includes("`")) return stripHtmlTags(input);
-  let result = "";
-  let cursor = 0;
-  for (const match of input.matchAll(INLINE_CODE_SPAN)) {
-    result += stripHtmlTags(input.slice(cursor, match.index)) + match[0];
-    cursor = match.index + match[0].length;
-  }
-  return result + stripHtmlTags(input.slice(cursor));
+  return input.replace(HTML_TAG_OR_CODE_SPAN, (match, backticks: string | undefined) =>
+    backticks ? match : replaceHtmlTag(match),
+  );
 }
 
 function stripMarkup(input: string, keepBold = false): string {
