@@ -172,6 +172,26 @@ function webPortOf(identity: RepositoryIdentity): string | null {
 const isOnAnotherPort = (identity: RepositoryIdentity, port: string) =>
   (webPortOf(identity) ?? port) !== port;
 
+type LinkableProject = {
+  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  readonly archivedAt?: string | null | undefined;
+};
+
+/** The open checkouts under the link's repository key, on any port. */
+function checkoutsOf<P extends LinkableProject>(
+  projects: ReadonlyArray<P>,
+  repository: PromptLinkRepository,
+): Array<P & { readonly repositoryIdentity: RepositoryIdentity }> {
+  const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
+  const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
+  return projects.filter(
+    (project): project is P & { readonly repositoryIdentity: RepositoryIdentity } =>
+      project.archivedAt == null &&
+      project.repositoryIdentity != null &&
+      keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
+  );
+}
+
 /** The repository a link from one of its checkouts names, with the web port the checkout uses. */
 export function promptLinkRepositoryOf(identity: RepositoryIdentity): PromptLinkRepository | null {
   const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
@@ -187,21 +207,18 @@ export function promptLinkRepositoryOf(identity: RepositoryIdentity): PromptLink
  * first and open the first, so the user lands where they last worked. A checkout whose web port
  * is known and is not the link's belongs to another server on that hostname.
  */
-export function findPromptLinkProjects<
-  P extends {
-    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
-    readonly archivedAt?: string | null | undefined;
-  },
->(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
-  const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
-  const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
+export function findPromptLinkProjects<P extends LinkableProject>(
+  projects: ReadonlyArray<P>,
+  repository: PromptLinkRepository,
+): P[] {
   const port = parseUrl(repository.url)?.port ?? "";
-  return projects.filter((project) => {
-    const identity = project.repositoryIdentity;
-    if (project.archivedAt != null || identity == null) return false;
-    if (!keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return false;
-    return !isOnAnotherPort(identity, port);
-  });
+  const checkouts = checkoutsOf(projects, repository);
+  const matches = checkouts.filter((project) => !isOnAnotherPort(project.repositoryIdentity, port));
+  if (matches.length > 0 || port !== "") return matches;
+  // A link copied from a checkout whose web port was unknown, or by an older version, names no
+  // port. It is that server's while every checkout of the repository is on one port.
+  const ports = new Set(checkouts.map((project) => webPortOf(project.repositoryIdentity)));
+  return ports.size === 1 ? checkouts : [];
 }
 
 /**
@@ -215,10 +232,28 @@ export function promptLinkProjectMustStay<TProject extends EnvironmentProject>(
   repository: PromptLinkRepository,
   settings: ProjectGroupingSettings,
 ): boolean {
-  const port = parseUrl(repository.url)?.port ?? "";
+  // A link without a port may have opened a checkout on one.
+  const port =
+    (project.repositoryIdentity && webPortOf(project.repositoryIdentity)) ??
+    parseUrl(repository.url)?.port ??
+    "";
   return selectGroupProjectPerEnvironment(project, projects, settings, { sameFolder: true }).some(
     (member) =>
       member.repositoryIdentity != null && isOnAnotherPort(member.repositoryIdentity, port),
+  );
+}
+
+/**
+ * Whether a fresh clone of the link's repository must keep its thread: another server's checkout
+ * shares its key, and the clone joins that checkout's group once its identity is read.
+ */
+export function promptLinkCloneMustStay(
+  projects: ReadonlyArray<LinkableProject>,
+  repository: PromptLinkRepository,
+): boolean {
+  const port = parseUrl(repository.url)?.port ?? "";
+  return checkoutsOf(projects, repository).some((project) =>
+    isOnAnotherPort(project.repositoryIdentity, port),
   );
 }
 

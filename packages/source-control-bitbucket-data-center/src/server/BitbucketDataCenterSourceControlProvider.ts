@@ -282,13 +282,19 @@ export const make = Effect.gen(function* () {
     // HTTP and SSH remotes differ in host and path, so both are keyed by the web address.
     const keyOf = (address: RepositoryAddress) =>
       `${baseUrl.hostname.toLowerCase()}/${canonicalRepositoryName(address)}`;
-    const originUrl = identity.origin?.remoteUrl;
-    const originRepository = originUrl === undefined ? null : yield* addressOf(originUrl);
     const { origin, ...rest } = identity;
+    // An origin kept under the primary's key is the same path on another web port, so it reads as
+    // the same repository and needs no second lookup.
+    const samePath = origin?.canonicalKey === identity.canonicalKey;
+    const originRepository = samePath
+      ? repository
+      : origin?.remoteUrl === undefined
+        ? null
+        : yield* addressOf(origin.remoteUrl);
     const refinedOrigin =
       origin === undefined || originRepository === null
         ? origin
-        : keyOf(originRepository) === keyOf(repository)
+        : keyOf(originRepository) === keyOf(repository) && !samePath
           ? undefined
           : {
               ...origin,

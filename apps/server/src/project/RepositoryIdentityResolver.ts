@@ -9,6 +9,7 @@ import {
   normalizeGitRemoteUrl,
 } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { parseUrl } from "@t3tools/shared/url";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -257,14 +258,27 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
   },
 );
 
+// Spelled over https, so `http://host:443` and `https://host` are one server.
+function webHostOf(remoteUrl: string): string | null {
+  const url = /^https?:\/\//iu.test(remoteUrl) ? parseUrl(remoteUrl) : null;
+  return url === null ? null : (parseUrl(`https://${url.host}`)?.host ?? null);
+}
+
 function buildRepositoryOrigin(
   originUrl: string | undefined,
   originKeyUrl: string | undefined,
   canonicalKey: string,
+  remoteUrl: string,
 ): RepositoryIdentity["origin"] {
   if (!originUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
-  if (originKey === canonicalKey) return undefined;
+  if (originKey === canonicalKey) {
+    // Keys drop ports, and one hostname can serve a separate forge on each. Only the origin's
+    // URL then says which server a link to this checkout names.
+    const originHost = webHostOf(originUrl);
+    const host = webHostOf(remoteUrl);
+    if (originHost === null || host === null || originHost === host) return undefined;
+  }
   const displayName = repositoryPathOf(originKey, originUrl);
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
 }
@@ -283,7 +297,12 @@ function buildRepositoryIdentity(input: {
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
-  const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
+  const origin = buildRepositoryOrigin(
+    input.originUrl,
+    input.originKeyUrl,
+    canonicalKey,
+    input.remoteUrl,
+  );
 
   return {
     canonicalKey,

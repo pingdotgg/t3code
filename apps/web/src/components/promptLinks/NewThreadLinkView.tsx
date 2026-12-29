@@ -12,6 +12,7 @@ import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   pickPromptLinkPullRequestThread,
+  promptLinkCloneMustStay,
   promptLinkProjectMustStay,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
@@ -294,7 +295,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
-    await openDraft(project);
+    await openDraft(project, undefined, promptLinkCloneMustStay(projects, repository));
   };
 
   const deciding = ready && state.status === "opening" && !started;

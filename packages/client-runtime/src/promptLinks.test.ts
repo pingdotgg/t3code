@@ -10,6 +10,7 @@ import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
+  promptLinkCloneMustStay,
   promptLinkProjectMustStay,
   promptLinkRepositoryOf,
   resolvePromptLinkModelSelection,
@@ -316,10 +317,38 @@ describe("a repository on one of several web ports of a hostname", () => {
     expect(ids(all, "forgejo.example.com:8443")).toEqual(["ssh"]);
   });
 
-  it("never falls back to a checkout on another port", () => {
+  it("never opens another port's checkout for a link that names a port or could mean two", () => {
     expect(ids([on3001], "forgejo.example.com:3000")).toEqual([]);
     expect(ids([on3001, on3000], "forgejo.example.com:443")).toEqual([]);
     expect(ids([on3001, on3000], "forgejo.example.com")).toEqual([]);
+  });
+
+  it("opens a link without a port, as an SSH checkout copies it, on the one port there is", () => {
+    expect(promptLinkRepositoryOf(overSsh.repositoryIdentity)?.url).toBe(
+      link(key.split("/")[0]!).url,
+    );
+    expect(ids([on3001, sshOn3001], "forgejo.example.com")).toEqual(["3001", "ssh-3001"]);
+    expect(ids([on3001, onDefault], "forgejo.example.com")).toEqual(["default"]);
+  });
+
+  it("reads the port of the origin a checkout keeps beside an upstream on another port", () => {
+    const beside = checkout("origin-3000", "https://forgejo.example.com:3001/team/app.git", {
+      origin: { canonicalKey: key, remoteUrl: "https://forgejo.example.com:3000/team/app.git" },
+    });
+    expect(ids([beside], "forgejo.example.com:3000")).toEqual(["origin-3000"]);
+    expect(ids([beside], "forgejo.example.com:3001")).toEqual([]);
+    expect(promptLinkRepositoryOf(beside.repositoryIdentity)?.url).toBe(
+      "https://forgejo.example.com:3000/team/app",
+    );
+  });
+
+  it("keeps a clone's thread on its machine while another port's checkout shares its key", () => {
+    const linked = link("forgejo.example.com:3000");
+    expect(promptLinkCloneMustStay([on3001], linked)).toBe(true);
+    expect(promptLinkCloneMustStay([on3000, overSsh], linked)).toBe(false);
+    expect(
+      promptLinkCloneMustStay([{ ...on3001, archivedAt: "2026-12-01T00:00:00.000Z" }], linked),
+    ).toBe(false);
   });
 
   it("keeps the thread on its machine only when routing could reach another port's checkout", () => {
@@ -352,6 +381,14 @@ describe("a repository on one of several web ports of a hostname", () => {
     // Grouped by path, the other port's folder is another project, so the machines keep balancing.
     expect(mustStay([at("c", on3001, "/web")], "repository_path")).toBe(false);
     expect(mustStay([at("c", on3001)], "repository_path")).toBe(true);
+    // Opened by a link without a port, the thread's own port is the one to stay on.
+    const portless = { ...link("forgejo.example.com") };
+    const settings = {
+      sidebarProjectGroupingMode: "repository" as const,
+      sidebarProjectGroupingOverrides: {},
+    };
+    expect(promptLinkProjectMustStay(a, [a, b], portless, settings)).toBe(false);
+    expect(promptLinkProjectMustStay(a, [a, b, at("c", onDefault)], portless, settings)).toBe(true);
   });
 
   it("copies a link that names the checkout's own port", () => {

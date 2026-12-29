@@ -395,6 +395,38 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect("keeps an origin under the upstream's key only when it is on another web port", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const originOf = Effect.fnUntraced(function* (origin: string, upstream: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-port-test-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", origin]);
+        yield* git(cwd, ["remote", "add", "upstream", upstream]);
+        const identity = yield* resolver.resolve(cwd);
+        expect(identity?.locator.remoteUrl).toBe(upstream);
+        return identity?.origin;
+      });
+
+      const upstream = "https://forgejo.example.com:3001/team/app.git";
+      expect(yield* originOf("https://forgejo.example.com:3000/team/app.git", upstream)).toEqual({
+        canonicalKey: "forgejo.example.com/team/app",
+        remoteUrl: "https://forgejo.example.com:3000/team/app.git",
+        displayName: "team/app",
+      });
+      expect(
+        yield* originOf("https://forgejo.example.com:3001/team/app", upstream),
+      ).toBeUndefined();
+      // An SSH port is the SSH server's, so it says nothing about the web server.
+      expect(
+        yield* originOf("ssh://git@forgejo.example.com:2222/team/app.git", upstream),
+      ).toBeUndefined();
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
   it.effect("reports a fork's own remote as origin next to the upstream identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

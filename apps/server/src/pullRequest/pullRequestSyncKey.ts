@@ -74,6 +74,8 @@ export function ownPullRequestRepositories(
   const [host, ...path] = origin?.canonicalKey.split("/") ?? [];
   if (
     origin?.remoteUrl !== undefined &&
+    // The same key on another web port is another server, not a fork to read here.
+    origin.canonicalKey !== identity.canonicalKey &&
     path.length > 0 &&
     host === identity.canonicalKey.split("/")[0]
   ) {
