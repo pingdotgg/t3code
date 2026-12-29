@@ -1753,7 +1753,7 @@ function ScheduledTaskEditorForm({
   // Only a loaded list counts: while disconnected `liveTask` is the task as it was when opened.
   const updatedTask = tasksQuery.data?.tasks.find((entry) => entry.id === draft.editingId);
   if (updatedTask && updatedTask !== session.task) {
-    setSession({ task: updatedTask, ...rebaseTaskDraft(session, updatedTask) });
+    setSession({ ...rebaseTaskDraft(session, updatedTask), task: updatedTask });
   }
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
