@@ -11,6 +11,7 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
@@ -45,6 +46,7 @@ export function ThreadUndoNotice(props: {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const rootMetrics = useNativeLayoutMetrics();
   const workspace = useWorkspaceTabControls();
+  const usesSplitView = useAdaptiveWorkspaceLayout().layout.usesSplitView;
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
@@ -95,8 +97,9 @@ export function ThreadUndoNotice(props: {
               columnMetrics?.safeArea.bottom ?? 0,
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
-      : floatingTabsEnabled && keyboardHeight === 0
-        ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
+      : floatingTabsEnabled && (keyboardHeight === 0 || usesSplitView)
+        ? // A split keeps its tab pill above the keyboard; a phone hides it.
+          Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;

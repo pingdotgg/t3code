@@ -43,6 +43,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useKeyboardHandler } from "react-native-keyboard-controller";
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -881,6 +882,34 @@ function AdaptiveWorkspaceLayoutContent(
   // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
   // animated edge, so the header actions slide with it rather than jumping or being covered.
   const listPaneGap = layout.listPaneGap ?? 0;
+  // Android draws the window under the keyboard. The composer rides it by itself; the list and
+  // rail end above it, keeping the bottom inset they already pad. They take the keyboard's final
+  // height as it starts to move: following each frame would lay the thread list out every frame.
+  const keyboardHeight = useSharedValue(0);
+  useKeyboardHandler(
+    {
+      onStart: (event) => {
+        "worklet";
+        keyboardHeight.set(event.height);
+      },
+      onEnd: (event) => {
+        "worklet";
+        keyboardHeight.set(event.height);
+      },
+    },
+    [keyboardHeight],
+  );
+  const keyboardSafeBottom = safeAreaInsets.bottom;
+  const androidKeyboardOverlap = useDerivedValue(() =>
+    Platform.OS === "android" ? Math.max(0, keyboardHeight.value - keyboardSafeBottom) : 0,
+  );
+  const androidListKeyboardStyle = useAnimatedStyle(() => ({
+    // Margin, not padding: the floating tabs are absolute and padding would leave them behind.
+    marginBottom: androidKeyboardOverlap.value,
+  }));
+  const androidRailKeyboardStyle = useAnimatedStyle(() => ({
+    bottom: androidKeyboardOverlap.value,
+  }));
   const listPaneAnimatedStyle = useAnimatedStyle(() => ({
     width: Math.min(
       listPaneCeiling,
@@ -1058,7 +1087,10 @@ function AdaptiveWorkspaceLayoutContent(
             sidebarAnimatedStyle,
           ]}
         >
-          <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
+          <Animated.View
+            className="flex-1"
+            style={[listPaneAnimatedStyle, androidListKeyboardStyle]}
+          >
             <PaneContext value="sidebar">
               <RenderErrorBoundary
                 renderFallback={(fallback) => (
@@ -1079,6 +1111,7 @@ function AdaptiveWorkspaceLayoutContent(
                 paneWidth={layout.listPaneWidth}
                 onNewThread={handleStartNewTask}
                 onSelect={revealPrimarySidebar}
+                visibleWithKeyboard
               />
             ) : null}
           </Animated.View>
@@ -1182,13 +1215,14 @@ function AdaptiveWorkspaceLayoutContent(
       {inspectorSheet}
       {shouldRenderNavigationRail && navigationRailWidth > 0 ? (
         // Its trailing inset clips the old rail as soon as Android fits the workspace to a cover display.
-        <View
-          className="absolute inset-y-0 left-0 overflow-hidden"
+        <Animated.View
+          className="absolute top-0 left-0 overflow-hidden"
           style={[
             railOverlay
               ? { right: 0 }
               : { right: viewportWidth - navigationRailWidth, maxWidth: navigationRailWidth },
             sidebarFloats ? { zIndex: 3, elevation: 8 } : null,
+            androidRailKeyboardStyle,
           ]}
         >
           <AndroidWorkspaceNavigation
@@ -1197,7 +1231,7 @@ function AdaptiveWorkspaceLayoutContent(
             onSelect={revealPrimarySidebar}
             onOverlayChange={setRailOverlay}
           />
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
