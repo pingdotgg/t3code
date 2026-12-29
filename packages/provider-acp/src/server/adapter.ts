@@ -464,6 +464,34 @@ export interface AcpPromptBackgroundActivity {
   readonly progressTokens: ReadonlyArray<string>;
 }
 
+/** Observed state of a background command whose output streams outside ACP. */
+export type AcpCommandProgress =
+  | { readonly status: "active"; readonly token: string | null }
+  | { readonly status: "ended" }
+  | { readonly status: "unavailable" };
+
+const UNAVAILABLE_COMMAND_PROGRESS: AcpCommandProgress = { status: "unavailable" };
+
+/**
+ * Records a command progress sample against the previous baseline and returns `true` only when
+ * both samples proved the command active and its non-null token advanced. Recovering from an
+ * `"unavailable"` read records the new baseline without counting as output growth.
+ */
+function recordCommandProgressSample(
+  baselines: Map<string, AcpCommandProgress>,
+  toolCallId: string,
+  sample: AcpCommandProgress,
+): boolean {
+  const previous = baselines.get(toolCallId);
+  if (sample.status === "unavailable") {
+    if (previous === undefined) baselines.set(toolCallId, sample);
+    return false;
+  }
+  baselines.set(toolCallId, sample);
+  if (sample.status !== "active" || sample.token === null) return false;
+  return previous?.status === "active" && sample.token !== previous.token;
+}
+
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   /** The prompt ended cleanly on a blank answer, which some turns may do. */
@@ -825,13 +853,13 @@ export interface AcpAdapterFlavor {
     readonly timeout: Duration.Input;
     readonly isCommand: (toolCall: AcpToolCallState) => boolean;
     /**
-     * Opaque progress token for a still-running command whose output does not stream over ACP.
-     * Changing tokens extend the hold; `undefined` fails closed to the silence timeout.
+     * Progress state for a still-running command whose output does not stream over ACP.
+     * Changing tokens across active samples extend the hold; ended or unavailable reads fail closed.
      */
     readonly readCommandProgress?: (
       sessionId: string,
       toolCallId: string,
-    ) => Effect.Effect<string | undefined>;
+    ) => Effect.Effect<AcpCommandProgress>;
   };
   readonly deferFinalizeForBackgroundWork?: AcpNegotiatedFlag;
   /**
@@ -1073,6 +1101,8 @@ export interface AcpAdapterOptions {
       outcome: "done" | "rearm" | "retired",
     ) => Effect.Effect<void>;
     readonly onCommandHoldCheck?: (outcome: "extended" | "released") => Effect.Effect<void>;
+    /** A command-hold watcher entered (`true`) or left (`false`) its sleep between reads. */
+    readonly onCommandHoldSleep?: (asleep: boolean) => Effect.Effect<void>;
     /** `cancelAfterPromptStarts`: Stop is holding `session/cancel` until the prompt starts. */
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
@@ -11585,52 +11615,84 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           toolCallId: string,
         ) {
           const readProgress = flavor.postSettleCommandHold?.readCommandProgress;
-          if (readProgress === undefined) return undefined;
-          // A failed or hung read reports no progress, so a silent command still releases.
+          if (readProgress === undefined) return UNAVAILABLE_COMMAND_PROGRESS;
+          // A failed or hung read reports unavailable, so a silent command still releases.
           return yield* readProgress(sessionId, toolCallId).pipe(
             Effect.timeout(PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT),
             Effect.catchCause((cause) =>
               Effect.logWarning("failed to read ACP background command progress", {
                 driver,
                 reason: Cause.isTimeoutError(Cause.squash(cause)) ? "timeout" : "defect",
-              }).pipe(Effect.as(undefined)),
+              }).pipe(Effect.as(UNAVAILABLE_COMMAND_PROGRESS)),
             ),
           );
         });
+
+        const sleepCommandHold = (remainingMs: number) => {
+          const onSleep = options.testHooks?.onCommandHoldSleep;
+          return (onSleep?.(true) ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sleep(Duration.millis(remainingMs)).pipe(
+                Effect.ensuring(onSleep?.(false) ?? Effect.void),
+              ),
+            ),
+          );
+        };
 
         // agy keeps a detached command's stdin open, so one that reads stdin never exits. Stop
         // awaiting it once it has been silent for the post-settle hold; the command keeps running.
         const releaseSilentDetachedAwaitedCommands = Effect.fnUntraced(function* (
           sessionId: string,
           toolCallIds: ReadonlyArray<string>,
-          initialBaselines?: ReadonlyMap<
-            string,
-            { readonly progressAt: number; readonly token: string | undefined }
-          >,
         ) {
           const hold = flavor.postSettleCommandHold;
           if (hold === undefined) return;
           const timeoutMillis = Duration.toMillis(hold.timeout);
           const lastSeenProgressAt = new Map<string, number>();
-          const lastProgressTokens = new Map<string, string | undefined>();
-          if (initialBaselines !== undefined) {
-            for (const [toolCallId, entry] of initialBaselines) {
-              lastSeenProgressAt.set(toolCallId, entry.progressAt);
-              lastProgressTokens.set(toolCallId, entry.token);
+          const lastProgress = new Map<string, AcpCommandProgress>();
+          const refreshAwaitedDeadlines = Effect.fnUntraced(function* (
+            extended: ReadonlySet<string>,
+          ) {
+            const refreshedAt = yield* Clock.currentTimeMillis;
+            const updated = yield* Ref.updateAndGet(detachedAwaitedToolIds, (current) => {
+              const next = new Map(current);
+              for (const toolCallId of extended) {
+                const existing = next.get(toolCallId);
+                if (existing !== undefined && existing < refreshedAt) {
+                  next.set(toolCallId, refreshedAt);
+                }
+              }
+              return next;
+            });
+            for (const toolCallId of extended) {
+              const latest = updated.get(toolCallId);
+              if (latest !== undefined) lastSeenProgressAt.set(toolCallId, latest);
             }
-          }
+          });
           const syncProgressBaselines = Effect.fnUntraced(function* (
             watched: ReadonlyArray<{ readonly toolCallId: string; readonly progressAt: number }>,
           ) {
-            if (hold.readCommandProgress === undefined) return;
+            if (hold.readCommandProgress === undefined) return false;
+            const watchedIds = new Set(watched.map(({ toolCallId }) => toolCallId));
+            for (const toolCallId of lastSeenProgressAt.keys()) {
+              if (!watchedIds.has(toolCallId)) {
+                lastSeenProgressAt.delete(toolCallId);
+                lastProgress.delete(toolCallId);
+              }
+            }
+            const extended = new Set<string>();
             for (const { toolCallId, progressAt } of watched) {
               if (lastSeenProgressAt.get(toolCallId) === progressAt) continue;
-              lastSeenProgressAt.set(toolCallId, progressAt);
-              lastProgressTokens.set(
-                toolCallId,
-                yield* readHeldCommandProgress(sessionId, toolCallId),
-              );
+              const sample = yield* readHeldCommandProgress(sessionId, toolCallId);
+              if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
+                extended.add(toolCallId);
+              } else {
+                lastSeenProgressAt.set(toolCallId, progressAt);
+              }
             }
+            if (extended.size === 0) return false;
+            yield* refreshAwaitedDeadlines(extended);
+            return true;
           });
           while (true) {
             const awaited = yield* Ref.get(detachedAwaitedToolIds);
@@ -11639,12 +11701,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return progressAt === undefined ? [] : [{ toolCallId, progressAt }];
             });
             if (watched.length === 0) return;
-            yield* syncProgressBaselines(watched);
+            if (yield* syncProgressBaselines(watched)) {
+              yield* options.testHooks?.onCommandHoldCheck?.("extended") ?? Effect.void;
+              continue;
+            }
             const now = yield* Clock.currentTimeMillis;
             const remaining =
               Math.min(...watched.map(({ progressAt }) => progressAt)) + timeoutMillis - now;
             if (remaining > 0) {
-              yield* Effect.sleep(Duration.millis(remaining));
+              yield* sleepCommandHold(remaining);
               continue;
             }
             const overdue = watched
@@ -11654,10 +11719,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const candidates = new Set<string>();
             for (const toolCallId of overdue) {
               if (hold.readCommandProgress !== undefined) {
-                const token = yield* readHeldCommandProgress(sessionId, toolCallId);
-                const previous = lastProgressTokens.get(toolCallId);
-                lastProgressTokens.set(toolCallId, token);
-                if (token !== undefined && token !== previous) {
+                const sample = yield* readHeldCommandProgress(sessionId, toolCallId);
+                if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
                   extended.add(toolCallId);
                   continue;
                 }
@@ -11665,18 +11728,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               candidates.add(toolCallId);
             }
             if (extended.size > 0) {
-              const refreshedAt = yield* Clock.currentTimeMillis;
-              yield* Ref.update(detachedAwaitedToolIds, (current) => {
-                const next = new Map(current);
-                for (const toolCallId of extended) {
-                  const existing = next.get(toolCallId);
-                  if (existing !== undefined && existing < refreshedAt) {
-                    next.set(toolCallId, refreshedAt);
-                  }
-                }
-                return next;
-              });
-              for (const toolCallId of extended) lastSeenProgressAt.set(toolCallId, refreshedAt);
+              yield* refreshAwaitedDeadlines(extended);
             }
             if (candidates.size === 0) {
               yield* options.testHooks?.onCommandHoldCheck?.("extended") ?? Effect.void;
@@ -11750,25 +11802,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const baselineCommandProgress = Effect.fnUntraced(function* (
-          sessionId: string,
-          toolCallIds: ReadonlyArray<string>,
-          progressAt: number,
-        ) {
-          const baselines = new Map<
-            string,
-            { readonly progressAt: number; readonly token: string | undefined }
-          >();
-          if (flavor.postSettleCommandHold?.readCommandProgress === undefined) return baselines;
-          for (const toolCallId of toolCallIds) {
-            baselines.set(toolCallId, {
-              progressAt,
-              token: yield* readHeldCommandProgress(sessionId, toolCallId),
-            });
-          }
-          return baselines;
-        });
-
         /** Lists tools that outlive this turn as pending work until they end. */
         const keepAwaitingTools = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -11780,23 +11813,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : [],
           );
           if (toolCallIds.length === 0) return;
-          const awaitedAt = yield* Clock.currentTimeMillis;
-          for (const toolCallId of toolCallIds) context.unawaitedToolCallIds.add(toolCallId);
-          yield* Ref.update(
-            detachedAwaitedToolIds,
-            (current) =>
-              new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
+          // Register and fork without I/O so callers never hold runtime permits or orphan IDs.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const awaitedAt = yield* Clock.currentTimeMillis;
+              for (const toolCallId of toolCallIds) context.unawaitedToolCallIds.add(toolCallId);
+              yield* Ref.update(
+                detachedAwaitedToolIds,
+                (current) =>
+                  new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
+              );
+              yield* releaseSilentDetachedAwaitedCommands(context.nativeThreadId, toolCallIds).pipe(
+                Effect.interruptible,
+                Effect.forkIn(sessionScope),
+              );
+            }),
           );
-          const initialBaselines = yield* baselineCommandProgress(
-            context.nativeThreadId,
-            toolCallIds,
-            awaitedAt,
-          );
-          yield* releaseSilentDetachedAwaitedCommands(
-            context.nativeThreadId,
-            toolCallIds,
-            initialBaselines,
-          ).pipe(Effect.forkIn(sessionScope));
         });
 
         // agy can answer a steer in one reply, with no step boundary that releases it.
@@ -11973,46 +12005,51 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
-            let quietSince = yield* Clock.currentTimeMillis;
-            const lastProgressTokens = new Map<string, string | undefined>();
-            const sampleRunningCommands = Effect.fnUntraced(function* () {
-              if (hold.readCommandProgress === undefined) return false;
-              let advanced = false;
-              const runningIds = new Set<string>();
-              for (const tool of context.tools.values()) {
-                if (!isRunningCommand(tool)) continue;
-                runningIds.add(tool.toolCallId);
-              }
-              for (const toolCallId of runningIds) {
-                const token = yield* readHeldCommandProgress(context.nativeThreadId, toolCallId);
-                if (context.finalized) return false;
-                const previous = lastProgressTokens.get(toolCallId);
-                if (token !== undefined && token !== previous) {
-                  advanced = true;
-                }
-                lastProgressTokens.set(toolCallId, token);
-              }
-              for (const toolCallId of lastProgressTokens.keys()) {
-                if (!runningIds.has(toolCallId)) lastProgressTokens.delete(toolCallId);
-              }
-              return advanced;
-            });
-            yield* sampleRunningCommands();
-            if (context.finalized) return;
+            const initialQuietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
+            // Baseline reads run on the forked fiber so callers never hold runtime permits.
             yield* Effect.gen(function* () {
+              let quietSince = initialQuietSince;
               let baselinedAt = quietSince;
+              const lastProgress = new Map<string, AcpCommandProgress>();
+              const sampleRunningCommands = Effect.fnUntraced(function* () {
+                if (hold.readCommandProgress === undefined) return false;
+                let advanced = false;
+                const runningIds = new Set<string>();
+                for (const tool of context.tools.values()) {
+                  if (!isRunningCommand(tool)) continue;
+                  runningIds.add(tool.toolCallId);
+                }
+                for (const toolCallId of runningIds) {
+                  const sample = yield* readHeldCommandProgress(context.nativeThreadId, toolCallId);
+                  if (context.finalized) return false;
+                  if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
+                    advanced = true;
+                  }
+                }
+                for (const toolCallId of lastProgress.keys()) {
+                  if (!runningIds.has(toolCallId)) lastProgress.delete(toolCallId);
+                }
+                return advanced;
+              });
+              yield* sampleRunningCommands();
               while (!context.finalized) {
                 quietSince = Math.max(quietSince, context.lastProgressAt);
                 if (quietSince !== baselinedAt) {
-                  yield* sampleRunningCommands();
+                  const advanced = yield* sampleRunningCommands();
                   if (context.finalized) return;
-                  baselinedAt = quietSince;
+                  if (advanced) {
+                    quietSince = Math.max(yield* Clock.currentTimeMillis, context.lastProgressAt);
+                    baselinedAt = quietSince;
+                    yield* options.testHooks?.onCommandHoldCheck?.("extended") ?? Effect.void;
+                  } else {
+                    baselinedAt = quietSince;
+                  }
                 }
                 const now = yield* Clock.currentTimeMillis;
                 const remaining = quietSince + timeoutMillis - now;
                 if (remaining > 0) {
-                  yield* Effect.sleep(Duration.millis(remaining));
+                  yield* sleepCommandHold(remaining);
                   continue;
                 }
                 if (
@@ -14307,32 +14344,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   if (detachedByTaskId.size > 0) {
                     const toolCallIds = [...new Set(detachedByTaskId.values())];
-                    const awaitedAt = yield* Clock.currentTimeMillis;
-                    const previous = yield* Ref.getAndUpdate(detachedAwaitedToolIds, (current) => {
-                      const next = new Map(current);
-                      for (const toolCallId of toolCallIds) {
-                        if (awaited) next.set(toolCallId, awaitedAt);
-                        else next.delete(toolCallId);
-                      }
-                      return next;
-                    });
-                    if (awaited) {
-                      const newlyWatched = toolCallIds.filter(
-                        (toolCallId) => !previous.has(toolCallId),
-                      );
-                      if (newlyWatched.length > 0) {
-                        const initialBaselines = yield* baselineCommandProgress(
-                          context.nativeThreadId,
-                          newlyWatched,
-                          awaitedAt,
+                    // Register and fork atomically without I/O so an MCP timeout cannot orphan IDs.
+                    yield* Effect.uninterruptible(
+                      Effect.gen(function* () {
+                        const awaitedAt = yield* Clock.currentTimeMillis;
+                        const previous = yield* Ref.getAndUpdate(
+                          detachedAwaitedToolIds,
+                          (current) => {
+                            const next = new Map(current);
+                            for (const toolCallId of toolCallIds) {
+                              if (awaited) next.set(toolCallId, awaitedAt);
+                              else next.delete(toolCallId);
+                            }
+                            return next;
+                          },
                         );
-                        yield* releaseSilentDetachedAwaitedCommands(
-                          context.nativeThreadId,
-                          newlyWatched,
-                          initialBaselines,
-                        ).pipe(Effect.forkIn(sessionScope));
-                      }
-                    }
+                        if (awaited) {
+                          const newlyWatched = toolCallIds.filter(
+                            (toolCallId) => !previous.has(toolCallId),
+                          );
+                          if (newlyWatched.length > 0) {
+                            yield* releaseSilentDetachedAwaitedCommands(
+                              context.nativeThreadId,
+                              newlyWatched,
+                            ).pipe(Effect.interruptible, Effect.forkIn(sessionScope));
+                          }
+                        }
+                      }),
+                    );
                   }
                   const matchedDetached = [...detachedByTaskId.keys()];
                   if (matchedDetached.length === requested.length) {

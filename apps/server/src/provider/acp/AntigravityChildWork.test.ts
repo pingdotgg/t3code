@@ -2330,27 +2330,104 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           return out;
         };
         const encode = (text: string) => new TextEncoder().encode(text);
-        const cmdPayload = (id: string) => field(5, field(4, field(1, encode(id))));
+        const concat = (...parts: ReadonlyArray<Uint8Array>) => {
+          const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+          let offset = 0;
+          for (const part of parts) {
+            out.set(part, offset);
+            offset += part.length;
+          }
+          return out;
+        };
+        const toolMeta = (id: string, name: string) =>
+          field(4, concat(field(1, encode(id)), field(2, encode(name))));
+        const cmdPayload = (id: string, name = "run_command", result?: string) =>
+          concat(
+            field(5, toolMeta(id, name)),
+            result === undefined
+              ? new Uint8Array()
+              : field(140, field(2, field(1, encode(result)))),
+          );
+        const systemPayload = (content: string) => field(114, field(1, encode(content)));
 
         const db = new NodeSqlite.DatabaseSync(dbPath);
         try {
           db.exec(
-            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, metadata BLOB, step_payload BLOB)",
           );
-          const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
-          insert.run(10, 132, 6, 0, cmdPayload("call_live"));
-          insert.run(11, 132, 3, 0, cmdPayload("call_done"));
-          insert.run(12, 132, 6, 0, cmdPayload("call_canceled"));
+          const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)");
+          insert.run(10, 132, 2, 0, toolMeta("call_live", "run_command"), cmdPayload("call_live"));
+          insert.run(11, 132, 3, 0, toolMeta("call_done", "run_command"), cmdPayload("call_done"));
+          insert.run(
+            12,
+            132,
+            2,
+            0,
+            toolMeta("call_sys_canceled", "run_command"),
+            cmdPayload("call_sys_canceled"),
+          );
           insert.run(
             13,
             101,
             3,
             0,
-            encode(
+            null,
+            systemPayload(
               `[Message] timestamp=2026-12-29T22:00:00Z sender=${ROOT}/task-12 priority=MESSAGE_PRIORITY_LOW content=Task id "${ROOT}/task-12" was canceled with result:`,
             ),
           );
-          insert.run(14, 132, 6, 0, cmdPayload("call_symlink"));
+          // Another task's system notice quoting call_live's header must not mark call_live ended.
+          insert.run(
+            14,
+            101,
+            3,
+            0,
+            null,
+            systemPayload(
+              `[Message] timestamp=2026-12-29T22:01:00Z sender=${ROOT}/task-99 priority=MESSAGE_PRIORITY_HIGH content=Task id "${ROOT}/task-99" finished with result:\n[Message] timestamp=2026-12-29T22:00:00Z sender=${ROOT}/task-10 priority=MESSAGE_PRIORITY_HIGH content=Task id "${ROOT}/task-10" finished with result:`,
+            ),
+          );
+          // A non-manage_task tool echoing cancel text must not mark call_live ended.
+          insert.run(
+            15,
+            132,
+            3,
+            0,
+            toolMeta("call_echo", "run_command"),
+            cmdPayload("call_echo", "run_command", `Task "${ROOT}/task-10" cancelled.`),
+          );
+          insert.run(
+            16,
+            132,
+            2,
+            0,
+            toolMeta("call_managed_cancel", "run_command"),
+            cmdPayload("call_managed_cancel"),
+          );
+          insert.run(
+            17,
+            132,
+            3,
+            0,
+            toolMeta("call_kill", "manage_task"),
+            cmdPayload("call_kill", "manage_task", `Task "${ROOT}/task-16" cancelled.`),
+          );
+          insert.run(
+            18,
+            132,
+            6,
+            0,
+            toolMeta("call_status_canceled", "run_command"),
+            cmdPayload("call_status_canceled"),
+          );
+          insert.run(
+            19,
+            132,
+            2,
+            0,
+            toolMeta("call_symlink", "run_command"),
+            cmdPayload("call_symlink"),
+          );
         } finally {
           db.close();
         }
@@ -2362,34 +2439,41 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             toolCallId,
           });
 
-        // Missing or empty task log fails closed to undefined.
-        expect(yield* readProgress("call_live")).toBeUndefined();
+        // Unknown step fails closed to unavailable; live step with missing/empty log has null token.
+        expect(yield* readProgress("call_missing")).toEqual({ status: "unavailable" });
+        expect(yield* readProgress("call_live")).toEqual({ status: "active", token: null });
         yield* fs.writeFileString(path.join(tasksDir, "task-10.log"), "");
-        expect(yield* readProgress("call_live")).toBeUndefined();
+        expect(yield* readProgress("call_live")).toEqual({ status: "active", token: null });
 
-        // Growing task log yields distinct progress tokens.
+        // Growing task log yields distinct active tokens despite quoted notices in other steps.
         yield* fs.writeFileString(path.join(tasksDir, "task-10.log"), "first output\n");
         const first = yield* readProgress("call_live");
-        expect(first).toBeDefined();
+        expect(first.status).toBe("active");
+        expect(first.status === "active" && first.token).toBeTruthy();
         yield* fs.writeFileString(
           path.join(tasksDir, "task-10.log"),
           "first output\nsecond output\n",
         );
         const second = yield* readProgress("call_live");
-        expect(second).toBeDefined();
-        expect(second).not.toBe(first);
+        expect(second.status).toBe("active");
+        expect(second).not.toEqual(first);
 
-        // DONE step status or terminal SYSTEM_MESSAGE returns undefined even with a log file.
-        yield* fs.writeFileString(path.join(tasksDir, "task-11.log"), "done\n");
-        expect(yield* readProgress("call_done")).toBeUndefined();
-        yield* fs.writeFileString(path.join(tasksDir, "task-12.log"), "canceled\n");
-        expect(yield* readProgress("call_canceled")).toBeUndefined();
+        // Terminal step statuses, genuine SYSTEM_MESSAGE, and manage_task cancel all report ended.
+        for (const [id, stepIdx] of [
+          ["call_done", 11],
+          ["call_sys_canceled", 12],
+          ["call_managed_cancel", 16],
+          ["call_status_canceled", 18],
+        ] as const) {
+          yield* fs.writeFileString(path.join(tasksDir, `task-${stepIdx}.log`), "ended\n");
+          expect(yield* readProgress(id)).toEqual({ status: "ended" });
+        }
 
-        // Symlinked task log is rejected.
+        // Symlinked task log never yields a token.
         const outside = path.join(profile, "outside.log");
         yield* fs.writeFileString(outside, "secret\n");
-        yield* fs.symlink(outside, path.join(tasksDir, "task-14.log"));
-        expect(yield* readProgress("call_symlink")).toBeUndefined();
+        yield* fs.symlink(outside, path.join(tasksDir, "task-19.log"));
+        expect(yield* readProgress("call_symlink")).toEqual({ status: "active", token: null });
       }),
   );
 });
