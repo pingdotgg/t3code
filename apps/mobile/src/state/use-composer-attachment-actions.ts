@@ -30,7 +30,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
-  scheduleUnusedComposerAttachmentCleanup as release,
+  scheduleUnusedComposerAttachmentCleanup,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -39,10 +39,15 @@ import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 type ComposerDraftOperationHandle = ReturnType<typeof startComposerDraftOperation>;
-async function hashFile({ fileUri }: DraftComposerAttachment) {
-  if (!fileUri) return undefined;
-  const [{ File }, c] = await Promise.all([import("expo-file-system"), import("expo-crypto")]);
-  return c.digestStringAsync(c.CryptoDigestAlgorithm.SHA256, await new File(fileUri).base64());
+
+async function readAttachmentDigest(item: DraftComposerAttachment, cache: Map<string, string>) {
+  if (!item.fileUri) return undefined;
+  const cached = cache.get(item.fileUri);
+  if (cached) return cached;
+  const { File } = await import("expo-file-system");
+  const digest = await new File(item.fileUri).digest("SHA-256");
+  if (digest) cache.set(item.fileUri, digest);
+  return digest;
 }
 
 export function useComposerAttachmentActions(props: {
@@ -54,6 +59,7 @@ export function useComposerAttachmentActions(props: {
 }) {
   const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
+  const fileDigests = useRef(new Map<string, string>());
   const capabilities = props.serverConfig?.environment.capabilities;
   const readEdit = () =>
     props.queuedEditThreadKey ? getQueuedRunEdit(props.queuedEditThreadKey) : null;
@@ -69,10 +75,19 @@ export function useComposerAttachmentActions(props: {
     attachments: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ) => {
-    const d = operation.draftKey();
-    const b = (d === key ? getComposerDraftAfterSelection : getComposerDraftSnapshot)(d, insertion);
-    if (!operation.signal.aborted)
-      attachments = await dedupeComposerAttachments(b.attachments, attachments, hashFile, release);
+    if (!operation.signal.aborted) {
+      const currentKey = operation.draftKey();
+      const existing =
+        currentKey === key
+          ? getComposerDraftAfterSelection(currentKey, insertion).attachments
+          : getComposerDraftSnapshot(currentKey).attachments;
+      attachments = await dedupeComposerAttachments(
+        existing,
+        attachments,
+        (item) => readAttachmentDigest(item, fileDigests.current),
+        (item) => scheduleUnusedComposerAttachmentCleanup([item]),
+      );
+    }
     if (operation.signal.aborted) {
       await Promise.all(
         attachments.flatMap((item) =>

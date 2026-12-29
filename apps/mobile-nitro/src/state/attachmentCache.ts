@@ -14,7 +14,6 @@ export const SavedDraftAttachment = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
   thumbnailPath: Schema.String,
-  contentDigest: Schema.optionalKey(Schema.String),
   source: Schema.optionalKey(PastedTextAttachmentSource),
 });
 

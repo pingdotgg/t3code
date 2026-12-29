@@ -410,34 +410,43 @@ export function insertInAddedOrder<T extends { readonly id: string }>(
   return [...held.slice(0, at), ...added, ...held.slice(at)];
 }
 
-type Id = Readonly<Record<"name" | "mimeType", string> & { sizeBytes: number }> &
-  Readonly<Partial<Record<"contentDigest" | "dataUrl" | "fileUri", string | undefined>>>;
-const attachmentMetaKey = (a: Id) => `${a.mimeType}\0${a.sizeBytes}\0${a.name}`;
-export function isSameComposerAttachment(a: Id, b: Id, fallback = false) {
-  if (attachmentMetaKey(a) !== attachmentMetaKey(b)) return false;
-  if (a.contentDigest && b.contentDigest) return a.contentDigest === b.contentDigest;
-  if (fallback && !a.contentDigest && !b.contentDigest) return true;
-  return a.dataUrl === b.dataUrl && (!!a.dataUrl || (!!a.fileUri && a.fileUri === b.fileUri));
+export interface AttachmentIdentity {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly contentDigest?: string | undefined;
+  readonly dataUrl?: string | undefined;
+  readonly fileUri?: string | undefined;
 }
-export async function dedupeComposerAttachments<T extends Id>(
-  existing: readonly T[],
-  incoming: readonly T[],
-  readDigest: (a: T) => Promise<ArrayBuffer | string | undefined>,
-  onDuplicates?: (a: readonly T[]) => unknown,
-) {
+const sameMeta = (a: AttachmentIdentity, b: AttachmentIdentity) =>
+  a.sizeBytes === b.sizeBytes && a.mimeType === b.mimeType && a.name === b.name;
+export function isSameComposerAttachment(a: AttachmentIdentity, b: AttachmentIdentity): boolean {
+  if (!sameMeta(a, b)) return false;
+  if (a.contentDigest && b.contentDigest) return a.contentDigest === b.contentDigest;
+  return a.dataUrl === b.dataUrl && Boolean(a.dataUrl || (a.fileUri && a.fileUri === b.fileUri));
+}
+export async function dedupeComposerAttachments<T extends AttachmentIdentity>(
+  existing: ReadonlyArray<T>,
+  incoming: ReadonlyArray<T>,
+  readDigest: (item: T) => Promise<string | undefined>,
+  onDuplicate?: (item: T) => unknown,
+): Promise<Array<T>> {
   const seen = [...existing];
-  const stamp = async (a: T) => {
-    const r = a.contentDigest ? undefined : await readDigest(a).catch(() => undefined);
-    return r ? { ...a, contentDigest: typeof r === "string" ? r : `${new Uint8Array(r)}` } : a;
+  const stamp = async (item: T): Promise<T> => {
+    const contentDigest = item.contentDigest || (await readDigest(item).catch(() => undefined));
+    return contentDigest && !item.contentDigest ? { ...item, contentDigest } : item;
   };
   for (let next of incoming) {
-    let dup = false;
-    for (let i = 0; i < seen.length && !dup; i += 1) {
-      if (attachmentMetaKey(seen[i]!) !== attachmentMetaKey(next)) continue;
-      [next, seen[i]] = await Promise.all([stamp(next), stamp(seen[i]!)]);
-      dup = isSameComposerAttachment(seen[i]!, next);
+    let duplicate = false;
+    for (let i = 0; i < seen.length && !duplicate; i += 1) {
+      if (!sameMeta(seen[i]!, next)) continue;
+      if (!isSameComposerAttachment(seen[i]!, next)) {
+        seen[i] = await stamp(seen[i]!);
+        next = await stamp(next);
+      }
+      duplicate = isSameComposerAttachment(seen[i]!, next);
     }
-    if (dup) onDuplicates?.([next]);
+    if (duplicate) onDuplicate?.(next);
     else seen.push(next);
   }
   return seen.slice(existing.length);

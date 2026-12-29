@@ -874,16 +874,14 @@ export async function convertPastedImagesToAttachments(input: {
           ? originalName
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
-      const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-      const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
       const fileUri = await persistComposerAttachmentFile(
         sourceUri,
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
-      );
+      const contentDigest = await new File(fileUri).digest("SHA-256").catch(() => undefined);
+      const attachment = await ownedComposerImageAttachment({ fileUri, name, mimeType });
+      attachments.push(contentDigest ? { ...attachment, contentDigest } : attachment);
     } catch (cause) {
       console.warn("Failed to read pasted image", uri, cause);
       error = m(msg("Could not read a pasted image."));

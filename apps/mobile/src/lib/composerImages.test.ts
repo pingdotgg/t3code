@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ComposerAttachmentUploadState } from "./composerAttachmentUploadQueue";
 
@@ -78,6 +79,16 @@ vi.mock("expo-file-system", () => ({
       return entry.base64;
     }
 
+    async digest(algorithm: string): Promise<string> {
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) {
+        throw new Error("missing file");
+      }
+      return NodeCrypto.createHash(algorithm.toLowerCase().replace("-", ""))
+        .update(Buffer.from(entry.base64, "base64"))
+        .digest("hex");
+    }
+
     delete(): void {
       const entry = files.get(this.uri);
       if (entry) {
@@ -124,11 +135,6 @@ vi.mock("expo", () => ({
   }),
 }));
 
-vi.mock("expo-crypto", () => ({
-  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
-  digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
-}));
-
 vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
@@ -158,7 +164,7 @@ describe("native pasted image cleanup", () => {
         mimeType: "image/jpeg",
         fileUri: `${STORED}-pasted-image.jpeg`,
         previewUri: `${STORED}-pasted-image.jpeg`,
-        contentDigest: "sha256:aGVsbG8=",
+        contentDigest: NodeCrypto.createHash("sha256").update("hello").digest("hex"),
       }),
     ]);
     expect(attachments[0]).not.toHaveProperty("dataUrl");

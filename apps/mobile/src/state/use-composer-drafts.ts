@@ -1671,11 +1671,6 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
-// Pasted images all share one name, so an image's bytes decide whether it is a repeat.
-function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
-  return isSameComposerAttachment(a, b, a.type !== "image" && b.type !== "image");
-}
-
 /**
  * Restore puts back attachments after failed sends, so it skips the duplicate check and the caps.
  * Returns how many attachments the caps rejected.
@@ -1717,7 +1712,7 @@ export function appendComposerDraftAttachments(
       const unique = options?.restore
         ? incoming
         : incoming.filter((attachment) => {
-            if (seen.some((other) => isSameAttachment(other, attachment))) return false;
+            if (seen.some((other) => isSameComposerAttachment(other, attachment))) return false;
             seen.push(attachment);
             return true;
           });

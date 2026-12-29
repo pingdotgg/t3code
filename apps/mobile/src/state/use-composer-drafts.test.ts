@@ -919,13 +919,14 @@ describe("mobile composer drafts", () => {
     composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
       cleanup.resolve();
     });
-    const makeVideo = (id: string) => ({
+    const makeVideo = (id: string, contentDigest = "digest-clip") => ({
       id,
       type: "file" as const,
       name: "clip.mov",
       mimeType: "video/quicktime",
       sizeBytes: 42,
       fileUri: `file:///documents/t3-composer-attachments/${id}.mov`,
+      contentDigest,
     });
     const draftKey = "new-task:environment-1:project-duplicates";
     appAtomRegistry.set(composerDraftsAtom, {
