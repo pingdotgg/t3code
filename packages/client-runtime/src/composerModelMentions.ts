@@ -76,11 +76,13 @@ export interface ComposerModelMentionOccurrence {
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `opencode/anthropic/opus`.
 const INSTANCE_ID = "([a-zA-Z][a-zA-Z0-9_-]*)";
 // LRM and RLM can precede a mention that runs against the text direction. Bounded, as ICU and
-// java.util.regex need in a lookbehind, so the parser and the native link pattern agree.
+// java.util.regex need in a lookbehind; a longer run opens no mention, as it could hide a word before it.
 const DIRECTION_MARKS = "[\\u200E\\u200F]{0,8}";
+const opensAfter = (chars: string) =>
+  `(?<![^${chars}\\u200E\\u200F]${DIRECTION_MARKS}|[\\u200E\\u200F]{9})`;
 // A curly quote that opens a mention ends it too, as a straight one does. Elsewhere it may belong to a custom slug.
 const MODEL_MENTION_PATTERN = new RegExp(
-  `(?<![^\\s,(["'\\u200E\\u200F]${DIRECTION_MARKS})model:${INSTANCE_ID}\\/([^\\s,"']+)` +
+  `${opensAfter(`\\s,(["'`)}model:${INSTANCE_ID}\\/([^\\s,"']+)` +
     `|(?<=“${DIRECTION_MARKS})model:${INSTANCE_ID}\\/([^\\s,"'”]+)` +
     `|(?<=‘${DIRECTION_MARKS})model:${INSTANCE_ID}\\/([^\\s,"'’]+)`,
   "gu",
@@ -170,7 +172,7 @@ export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string 
     .join("|");
   const closed = (open: string, close: string) =>
     `${LINK_TAIL}*(?<=${open}${DIRECTION_MARKS}model:[^\\s,"'${open}${close}]{1,256})${close}`;
-  return `(?<![^\\s,(\\["'“‘\\u200E\\u200F]${DIRECTION_MARKS})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
+  return `${opensAfter(`\\s,(\\["'“‘`)}(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
 }
 
 /** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
