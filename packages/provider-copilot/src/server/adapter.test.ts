@@ -638,13 +638,18 @@ describe("CopilotAdapter", () => {
           const { copilot, harness, thread } = yield* open({});
           const { createSession } = copilot.client;
           const spy = vi.spyOn(copilot.client, "createSession");
+          const retrying = Promise.withResolvers<void>();
           spy.mockImplementationOnce(async (options) => {
             const request = { kind: "extension-launch" as const, extensionName: "user:watcher" };
-            await options.permissions?.onRequest?.(request, {
-              sessionId: options.sessionId,
-              requestId: "launch",
-              promptRequest: request,
-            });
+            const ask = (requestId: string) =>
+              options.permissions?.onRequest?.(request, {
+                sessionId: options.sessionId,
+                requestId,
+                promptRequest: request,
+              });
+            await ask("launch");
+            await retrying.promise;
+            await ask("late");
             return createSession(options);
           });
           const start = yield* thread.startTurn("Hello").pipe(Effect.forkScoped);
@@ -654,6 +659,10 @@ describe("CopilotAdapter", () => {
             "runtime_request.updated",
             ({ runtimeRequest: { id, status } }) => id === pending.id && status === "cancelled",
           );
+          vi.spyOn(copilot.client, "settings").mockImplementation(async () => {
+            retrying.resolve();
+            return {};
+          });
           spy.mockImplementation(async (options) => {
             assert.isTrue(copilot.session.disconnected);
             return createSession(options);

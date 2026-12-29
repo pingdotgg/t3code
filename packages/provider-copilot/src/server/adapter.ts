@@ -1999,8 +1999,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         withheldServers: ReadonlyArray<string>,
         models: ReadonlyArray<CopilotModel>,
       ): CopilotSessionOptions => {
-        const enqueue = (next: ThreadInput) =>
+        const enqueue = (next: ThreadInput) => {
+          // The next opening waits for this one to close, and holds the permit the queue needs.
+          if (next.type === "request" && state.sessionKey !== current.key) {
+            next.request.cancel();
+            return;
+          }
           Queue.offerUnsafe(inputs, { type: "thread", state, session: current.key, input: next });
+        };
         const push = (next: ThreadInput) => {
           if (
             opening !== current ||
