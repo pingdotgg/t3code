@@ -5,13 +5,15 @@ function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
   const editor = body.querySelector<HTMLElement>('[data-testid="composer-editor"]');
   if (!editor || editor.clientWidth === 0) return null;
 
-  const bodyStyle = getComputedStyle(body);
+  const ownerDocument = body.ownerDocument;
+  const view = ownerDocument.defaultView ?? window;
+  const bodyStyle = view.getComputedStyle(body);
   const expandedWidth =
     body.clientWidth -
     Number.parseFloat(bodyStyle.paddingLeft) -
     Number.parseFloat(bodyStyle.paddingRight);
-  const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight);
-  const range = document.createRange();
+  const lineHeight = Number.parseFloat(view.getComputedStyle(editor).lineHeight);
+  const range = ownerDocument.createRange();
   range.selectNodeContents(editor);
   const bounds = range.getBoundingClientRect();
 
@@ -28,12 +30,13 @@ export function useComposerMultilinePrompt(): readonly [
   const measuredMultiline = useRef(false);
   const observeBody = (body: HTMLElement | null) => {
     if (!body) return;
+    const view = body.ownerDocument.defaultView ?? window;
     // Measuring reads layout, so one measurement per frame runs after all of the frame's DOM
     // writes instead of forcing a layout after each mutation.
     let frame: number | null = null;
     const measure = () => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
         frame = null;
         const next = measureComposerMultilinePrompt(body);
         if (next === null || next === measuredMultiline.current) return;
@@ -47,7 +50,7 @@ export function useComposerMultilinePrompt(): readonly [
     const mutationObserver = new MutationObserver(measure);
     mutationObserver.observe(body, { childList: true, characterData: true, subtree: true });
     return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
       stopObserving();
       mutationObserver.disconnect();
     };
