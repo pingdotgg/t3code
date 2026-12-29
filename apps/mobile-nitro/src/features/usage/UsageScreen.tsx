@@ -243,7 +243,7 @@ export function UsageScreen() {
         title: environment.label,
         systemImage: symbolOf(environment.environmentId),
         group: m(msg("Environments")),
-        on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
+        on: selectedEnvironmentIds?.has(environment.environmentId) ?? true,
       })),
     ],
     select: (id: string) => {
