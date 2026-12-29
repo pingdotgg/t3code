@@ -915,10 +915,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     yield* reads.report(group.key, {
       checksReadAt: detail.observedAt ?? now,
       ...(reviewsRead && {
-        reviewsReadAt:
-          page?.remarksReadAt ??
-          page?.observedAt ??
-          (plan.activity ? now : (fingerprint?.observedAt ?? now)),
+        reviewsReadAt: page?.observedAt ?? (plan.activity ? now : (fingerprint?.observedAt ?? now)),
       }),
       failure: reviewsFailure,
     });

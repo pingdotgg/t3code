@@ -1865,13 +1865,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   Effect.suspend(() =>
                     broken === "activity"
                       ? Effect.fail(unreadable)
-                      : Effect.succeed({
+                      : Effect.map(DateTime.now, (time) => ({
+                          observedAt: DateTime.toEpochMillis(time),
+                          // The host clock can lag behind the server that reports read health.
+                          remarksReadAt: DateTime.toEpochMillis(time) - 20 * 60_000,
                           comments: [],
                           commentCount: 0,
                           commentsTruncated: false,
                           reviewThreads: [],
                           commits: [],
-                        }),
+                        })),
                   ),
               }),
             ),
