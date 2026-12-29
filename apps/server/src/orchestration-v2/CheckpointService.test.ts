@@ -712,9 +712,9 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       assert.isTrue(Option.isNone(yield* captureTurn(1)));
       assert.deepEqual(yield* Ref.get(calls), ["copy /0 to /1 without nested"]);
 
-      // Once a turn changes it, the repository is snapshotted as before.
+      // Without a usable starting snapshot, an empty file list cannot prove it stayed unchanged.
       yield* Ref.set(untouched, false);
-      yield* captureTurn(2);
+      assert.isTrue(Option.isSome(yield* captureTurn(2)));
       assert.deepEqual((yield* Ref.get(calls)).slice(1), [
         "copy /1 to /2 without nested",
         "snapshot",

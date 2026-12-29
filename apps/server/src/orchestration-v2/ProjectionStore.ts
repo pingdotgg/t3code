@@ -133,6 +133,7 @@ import {
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -9986,27 +9987,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
-              // Older snapshots lack a checkout marker. Metadata updates can also move a thread.
-              // Receipts survive pruning, so a missing update cannot be mistaken for a rename.
+              // A worktree can be assigned after creation. Project moves write metadata events
+              // without command receipts, so legacy snapshots need the unpruned path history.
               target.verifyLegacyWorktree && thread.worktreePath !== null
-                ? sql`SELECT 1 FROM orchestration_events
-            WHERE stream_id = ${threadId} AND application_event_version = 2
-              AND aggregate_kind = 'thread' AND event_type = 'thread.created'
-              AND json_valid(payload_json)
-              AND json_extract(payload_json, '$.worktreePath') = ${thread.worktreePath}
+                ? sql`WITH history AS (
+              SELECT sequence, event_type, json_extract(payload_json, '$.worktreePath') AS path
+              FROM orchestration_events
+              WHERE stream_id = ${threadId} AND application_event_version = 2
+                AND aggregate_kind = 'thread'
+                AND event_type IN ('thread.created', 'thread.metadata-updated', 'checkpoint-scope.created')
+                AND sequence > COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
+                  WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}), 0)
+            ), first_worktree AS (
+              SELECT MIN(sequence) AS bound FROM history WHERE path IS NOT NULL
+            )
+            SELECT 1 FROM history, first_worktree
+            WHERE event_type = 'thread.created'
+              AND bound < (SELECT MIN(sequence) FROM history WHERE event_type = 'checkpoint-scope.created')
               AND NOT EXISTS (
-                SELECT 1 FROM orchestration_command_receipts receipt
-                WHERE receipt.aggregate_kind = 'thread' AND receipt.aggregate_id = ${threadId}
-                  AND receipt.status = 'accepted' AND (receipt.command_type = 'thread.workspace.move'
-                    OR (receipt.command_type = 'thread.metadata.update' AND NOT EXISTS (
-                      SELECT 1 FROM orchestration_events update_event
-                      WHERE update_event.command_id = receipt.command_id
-                        AND update_event.stream_id = ${threadId}
-                        AND update_event.event_type = 'thread.metadata-updated'
-                        AND json_valid(update_event.payload_json)
-                        AND json_extract(update_event.payload_json, '$.worktreePath') = ${thread.worktreePath}
-                    )))
-              ) LIMIT 1`
+                SELECT 1 FROM history WHERE sequence >= bound
+                  AND event_type <> 'checkpoint-scope.created' AND path IS NOT ${thread.worktreePath}
+              )`
                 : Effect.succeed([]),
             ]);
             const providerThread =

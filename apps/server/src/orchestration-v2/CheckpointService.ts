@@ -1071,7 +1071,7 @@ export const layer: Layer.Layer<
               files: files ?? [],
               capturedAt: input.capturedAt,
             }),
-            summaryFailed: files === null,
+            summaryFailed: !previousExists || files === null,
           };
         }),
       ).pipe(
