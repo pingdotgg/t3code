@@ -209,6 +209,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       Atom.make(Effect.sleep(USAGE_PATIENCE)),
     );
     return Atom.make((get): WrappedView => {
+      const presentations = get(options.presentationsAtom);
       const sources: WrappedMachineSource[] = [];
       const connectedSourceIds: EnvironmentId[] = [];
       const read = (
@@ -223,18 +224,25 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         const result = get(options.server.wrappedHistory({ environmentId, input: {} }));
         // Reading it again can fail, and the saved year is still good then.
         const history = Option.getOrNull(AsyncResult.value(result));
+        if (
+          session?._tag === "Success" &&
+          (history !== null || result._tag !== "Failure" || result.waiting)
+        ) {
+          connectedSourceIds.push(environmentId);
+        }
         if (history !== null) {
-          if (isConnected) connectedSourceIds.push(environmentId);
           sources.push({
             environmentId,
             label,
             kind: resolveEnvironmentMachineKind(serverConfig),
             history,
             usage: null,
-            hasUnreadAgents: false,
+            hasIncompleteUsage:
+              history.yearComplete === undefined || (!isConnected && history.yearComplete !== 1),
           });
           if (isConnected && result.waiting) return "loading";
-          if (history.yearComplete === undefined) return isConnected ? "outdated" : "offline";
+          if (!isConnected && history.yearComplete !== 1) return "offline";
+          if (history.yearComplete === undefined) return "outdated";
           return "ready";
         }
         if (session === null) {
@@ -249,7 +257,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         return isUnknownRequestTag(result.cause) ? "outdated" : "failed";
       };
       const environments = Array.from(
-        get(options.presentationsAtom),
+        presentations,
         ([environmentId, presentation]): EnvironmentWrappedStatus => ({
           environmentId,
           label: presentation.entry.target.label,
@@ -276,14 +284,29 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (source.history.fromThreads === 1) return null;
         const session = get(options.sessionStateAtom(environmentId));
         if (session._tag === "Success" && !canReadWrapped(session)) return null;
-        // Match the saved history's range so an offline upgrade can still load its usage key.
+        const sinceDay = utcDay(sinceAt);
+        const summary = (untilDay: UsageDay) =>
+          get(
+            options.server.usageSummary({
+              environmentId,
+              input: { sinceDay, untilDay, timeZone: "UTC" },
+            }),
+          );
         const untilDay = source.history.yearComplete === undefined ? legacyLastDay : lastDay;
-        const result = get(
-          options.server.usageSummary({
-            environmentId,
-            input: { sinceDay: utcDay(sinceAt), untilDay, timeZone: "UTC" },
-          }),
-        );
+        const result = summary(untilDay);
+        if (presentations.get(environmentId)?.connection.phase !== "connected") {
+          const saved = (entry: typeof result) =>
+            entry._tag === "Success" && !entry.value.sources.some(({ refreshing }) => refreshing)
+              ? entry.value
+              : null;
+          // History and usage persist independently. An upgrade can go offline between those writes.
+          return (
+            saved(result) ??
+            (untilDay === lastDay && sinceDay <= legacyLastDay
+              ? saved(summary(legacyLastDay))
+              : null)
+          );
+        }
         if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {
           counting.add(environmentId);
         }
@@ -312,7 +335,9 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
               return {
                 ...source,
                 usage,
-                hasUnreadAgents:
+                hasIncompleteUsage:
+                  source.hasIncompleteUsage ||
+                  usage?.untilDay !== lastDay ||
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>

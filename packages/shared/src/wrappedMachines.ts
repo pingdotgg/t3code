@@ -40,8 +40,7 @@ export interface WrappedMachineSource {
   readonly history: WrappedHistory;
   /** Null when its usage was not read. */
   readonly usage: UsageSummary | null;
-  /** At least one agent there may not be read, by an answer or for want of one. */
-  readonly hasUnreadAgents: boolean;
+  readonly hasIncompleteUsage: boolean;
 }
 
 /** What T3 Code ran as the history shows it, or all of it for a provider whose sessions have no known id. */
@@ -131,9 +130,8 @@ export function wrappedMachines(
         isComplete:
           spend.size > 0 &&
           !sources.some(
-            ({ environmentId, hasUnreadAgents, history }) =>
-              (hasUnreadAgents || history.yearComplete === undefined) &&
-              environmentIds.includes(environmentId),
+            ({ environmentId, hasIncompleteUsage }) =>
+              hasIncompleteUsage && environmentIds.includes(environmentId),
           ) &&
           // History that lacks what T3 Code itself ran was deleted or not read, and so may be the rest.
           Array.from(inT3).every(
