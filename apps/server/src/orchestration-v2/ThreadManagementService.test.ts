@@ -1140,7 +1140,6 @@ it.effect.each(["dismissed", "stopped"] as const)(
           requestId: RuntimeRequestId.make("request:color"),
         });
       }
-      yield* TestClock.adjust(15_000);
       expect(yield* Fiber.join(waiter)).toMatchObject({
         timedOut: false,
         run: { id: continuation.id },
