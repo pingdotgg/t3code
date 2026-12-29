@@ -2658,7 +2658,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
-        let createdObjectDirectory = false;
         // Git writers have exited; bound publication by fanout directory.
         const publishObjects = (
           flushAtPublish ? packSmallObjects : Effect.succeed(new Set<string>())
@@ -2678,8 +2677,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   if (names.length === 0) return;
                   // Most fanouts already exist; avoid constructing an EEXIST error
                   // for each of them on every capture. mkdir still handles the race.
-                  if (!(yield* fileSystem.exists(destination))) {
-                    createdObjectDirectory = true;
+                  if (!(yield* fileSystem.exists(destination)))
                     yield* fileSystem.makeDirectory(destination).pipe(
                       Effect.andThen(
                         Effect.gen(function* () {
@@ -2695,7 +2693,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       ),
                       Effect.uninterruptible,
                     );
-                  }
                   const flushObject = (name: string) =>
                     flushAtPublish ? syncPath(path.join(source, name)) : Effect.void;
                   // Per-object spans would swamp the capture span for large workspaces.
@@ -2750,10 +2747,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               { concurrency: 16, discard: true },
             ),
           ),
-          // File fsync does not persist the links or a new directory's entry in objects/.
-          Effect.andThen(() =>
-            createdObjectDirectory ? syncDirectory(sharedObjects) : Effect.void,
-          ),
+          // A failed or concurrent publish may have created a fanout without syncing objects/.
+          Effect.andThen(syncDirectory(sharedObjects)),
           Effect.mapError(
             (cause) =>
               new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
