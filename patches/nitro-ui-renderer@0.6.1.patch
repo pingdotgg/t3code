@@ -2517,22 +2517,16 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -1,7 +1,9 @@
- package com.margelo.nitro.renderer
- 
+@@ -3,4 +3,6 @@
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
- import com.margelo.nitro.core.Callback
-@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
-   }
- 
+@@ -32,3 +34,15 @@
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2548,7 +2542,6 @@ index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -3841,10 +3834,10 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..de214f58516fa4d32e743229e074a789c0494a01 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d82a8d18bc3526b5b34948db468170549175ef47 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-@@ -1,22 +1,44 @@
+@@ -1,24 +1,49 @@
  package com.margelo.nitro.renderer
  
  import android.content.Context
@@ -3888,8 +3881,13 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..de214f58516fa4d32e743229e074a789
 +  private var appliedColors: Any? = null
  
    init {
++    // Material's underline; the row or the box around the field already shows where it is.
++    background = null
++    setPadding(0, paddingTop, 0, paddingBottom)
      val factory =
-@@ -34,6 +56,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+       object : Editable.Factory() {
+         override fun newEditable(source: CharSequence): Editable =
+@@ -34,6 +59,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
          override fun afterTextChanged(s: Editable?) = changed()
        }
      )
@@ -3944,7 +3942,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..de214f58516fa4d32e743229e074a789
    }
  
    val markedRange: TextRange?
-@@ -104,6 +174,14 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+@@ -104,6 +177,14 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
      }
    }
  
