@@ -101,7 +101,7 @@ const PreviewOpenTool = browserTool(
 const PreviewDialogTool = browserTool(
   Tool.make("preview_dialog", {
     description:
-      "Answer `preview_status` dialogs. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
+      "Answer a preview_status dialog. Firefox and Safari dialogs do not wait: call this before the action that opens one. Only users sign in to HTTP prompts. Dismiss via authChallengeId.",
     parameters: PreviewAutomationDialogInput,
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,
