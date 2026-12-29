@@ -4818,6 +4818,16 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           ),
           `${prefix}\n${atBoundary ? "" : " "}${tail}`,
         );
+        // A restarted server asks the same record through the adapter, with no session open.
+        const providerTurnId = h.lastProviderTurn().id;
+        assert.deepEqual(
+          yield* h.adapter.readSteers!({
+            cwd: null,
+            providerThread: h.providerThread,
+            steers: [recorded, queued].map((messageId) => ({ providerTurnId, messageId })),
+          }),
+          atBoundary ? [recorded] : [],
+        );
         yield* h.runtime.interruptTurn({
           providerThread: h.providerThread,
           providerTurnId: h.lastProviderTurn().id,
@@ -8207,12 +8217,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       name: "default unset",
       autoCompactWindow: "",
       model: "claude-sonnet-4-6",
+      maxTokens: 200_000,
       threshold: undefined,
     },
     {
       name: "explicit window",
       autoCompactWindow: "150000",
       model: "claude-sonnet-4-6",
+      maxTokens: 150_000,
       threshold: 117_000,
     },
     {
@@ -8221,6 +8233,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":500000}',
       projectSettings: '{"autoCompactWindow":400000}',
+      maxTokens: 400_000,
       threshold: 367_000,
     },
     {
@@ -8228,6 +8241,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       autoCompactWindow: "400000",
       model: "claude-opus-5-5",
       environment: { DISABLE_AUTO_COMPACT: "1" },
+      maxTokens: 1_000_000,
       threshold: undefined,
     },
   ])("ignores stale snapshots after compaction and reports autoCompactThreshold ($name)", (row) =>
@@ -8287,8 +8301,58 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         [1_075, 400, 460],
       );
       assert.deepEqual(
+        tokenUsages.map((u) => u.maxTokens),
+        [row.maxTokens, row.maxTokens, row.maxTokens],
+      );
+      assert.deepEqual(
         tokenUsages.map((u) => u.autoCompactThreshold),
         [row.threshold, row.threshold, row.threshold],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("measures a subagent's context against its own model's auto-compact window", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-compact-" });
+      yield* fileSystem.writeFileString(
+        path.join(home, "settings.json"),
+        encodeJsonString({
+          autoCompactWindow: 400_000,
+          modelSettings: { "claude-haiku-5-5": { autoCompactWindow: 150_000 } },
+        }),
+      );
+      const model = "claude-opus-5-5";
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+        modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model },
+      });
+      yield* h.startTurn("Use two subagents.");
+      yield* h.claude.emitAll(
+        [model, "claude-haiku-5-5"].flatMap((subagentModel) => [
+          F.taskStarted({
+            taskId: subagentModel,
+            toolUseId: `toolu_${subagentModel}`,
+            subagentType: "general-purpose",
+            taskType: "local_agent",
+          }),
+          F.assistantText("Working.", {
+            model: subagentModel,
+            parentToolUseId: `toolu_${subagentModel}`,
+          }),
+        ]),
+      );
+      yield* h.finishTurn();
+      assert.deepEqual(
+        h.harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) =>
+            e.providerThread.ownerNodeId !== null && e.providerThread.contextUsage != null
+              ? [e.providerThread.contextUsage.maxTokens]
+              : [],
+          ),
+        [400_000, 150_000],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
