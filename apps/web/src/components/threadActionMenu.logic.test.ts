@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 import {
+  buildGroupMenuItems,
   buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
   type ThreadActionMenuState,
@@ -112,6 +113,37 @@ describe("buildSidebarThreadMenuItems", () => {
       "continue-elsewhere",
       "archive",
       "delete",
+    ]);
+  });
+});
+
+describe("buildGroupMenuItems", () => {
+  it("formats flat groups by name and nested groups by full breadcrumb", () => {
+    const items = buildGroupMenuItems({
+      grouped: false,
+      groups: [
+        { id: "flat", name: "Inbox" },
+        {
+          id: "funneling",
+          name: "Funneling",
+          parents: [{ id: "fem", name: "Fatih Emergency Money" }],
+        },
+        {
+          id: "payments",
+          name: "Payments",
+          parents: [
+            { id: "work", name: "Work" },
+            { id: "q4", name: "Q4" },
+          ],
+        },
+      ],
+    });
+    const submenu = items.find((item) => item.id === "groups");
+    expect(submenu?.children?.map((child) => [child.id, child.label])).toEqual([
+      ["group:flat", "Inbox"],
+      ["group:funneling", "Fatih Emergency Money / Funneling"],
+      ["group:payments", "Work / Q4 / Payments"],
+      ["group", "New group…"],
     ]);
   });
 });

@@ -1,6 +1,7 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { threadGroupBreadcrumb } from "@t3tools/client-runtime/state/thread-groups";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -234,7 +235,7 @@ export function buildGroupMenuItems(
           children: [
             ...groups.map((group) => ({
               id: `group:${group.id}` as const,
-              label: group.name,
+              label: threadGroupBreadcrumb(group),
               ...lock,
             })),
             { id: "group", label: resolve(msg("New group…")), separatorBefore: true, ...lock },
