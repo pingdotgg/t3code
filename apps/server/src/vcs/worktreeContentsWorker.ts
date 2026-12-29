@@ -36,21 +36,20 @@ function refuseProtected(fs: typeof NodeFS, path: string, dev: number) {
 }
 
 /**
- * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object of a repository
- * cloned into the worktree. Node 26's does not. Such files are unlinked, not made writable: that
- * would reach their other hard links, which a local clone shares with the original.
+ * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object, and at a hard
+ * link to a library another program has loaded, such as one from uv's cache. unlinkSync deletes
+ * both. Read-only files are not made writable: that would reach their other hard links.
  */
 function deleteTree(target: string) {
   const fs = unpatchedFs();
   const remove = () => fs.rmSync(target, { recursive: true, force: true, maxRetries: 3 });
-  const clearReadOnly = (path: string) => {
+  const unlinkFiles = (path: string) => {
     try {
       const stat = fs.lstatSync(path);
-      const readOnly = !(stat.mode & 0o200);
       if (stat.isDirectory()) {
-        if (readOnly) fs.chmodSync(path, stat.mode | 0o200);
-        for (const name of fs.readdirSync(path)) clearReadOnly(NodePath.join(path, name));
-      } else if (readOnly) fs.unlinkSync(path);
+        if (!(stat.mode & 0o200)) fs.chmodSync(path, stat.mode | 0o200);
+        for (const name of fs.readdirSync(path)) unlinkFiles(NodePath.join(path, name));
+      } else fs.unlinkSync(path);
     } catch (cause) {
       // Another program deleted it first.
       if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
@@ -60,7 +59,7 @@ function deleteTree(target: string) {
     remove();
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== "EPERM") throw cause;
-    clearReadOnly(target);
+    unlinkFiles(target);
     remove();
   }
   if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);

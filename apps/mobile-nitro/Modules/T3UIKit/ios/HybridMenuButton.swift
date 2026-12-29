@@ -51,6 +51,15 @@ final class MenuButtonView: UIButton {
     fatalError("init(coder:) has not been implemented")
   }
 
+  /// A menu over a whole row belongs to the value at the row's end.
+  override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+    guard showsMenuAsPrimaryAction, let window, bounds.width > window.bounds.width / 2 else {
+      return super.menuAttachmentPoint(for: configuration)
+    }
+    let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+    return CGPoint(x: leftToRight ? bounds.maxX - 18 : 18, y: bounds.maxY)
+  }
+
   private func makeMenuSections() -> [UIMenuElement] {
     var groups: [String] = []
     for item in items where !groups.contains(item.group) { groups.append(item.group) }

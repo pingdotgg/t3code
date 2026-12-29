@@ -1358,6 +1358,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         yield* o.push(
           ev.user(o.promptIds[0]!),
           ev.status("busy"),
+          // OpenCode reports a skipped skill without a session.
+          {
+            type: "session.error",
+            properties: { error: { name: "UnknownError", data: { message: "Bad SKILL.md" } } },
+          },
           ev.error("ContextOverflowError", { message: "maximum context length exceeded" }),
           ev.compacted(),
           ev.status("busy"),
