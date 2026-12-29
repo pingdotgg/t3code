@@ -2630,6 +2630,9 @@ function shellFromState(input: {
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
     ...(input.state.thread.handoff === undefined ? {} : { handoff: input.state.thread.handoff }),
+    ...(input.state.thread.movedFrom === undefined
+      ? {}
+      : { movedFrom: input.state.thread.movedFrom }),
     latestRunId: input.state.latestRunId,
     latestRunRequestedAt: input.state.latestRunRequestedAt,
     latestRunStartedAt: input.state.latestRunStartedAt,
@@ -6403,6 +6406,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               OR (thread_id = ${threadId}
                 AND provider_thread_id = ${latestTodoList?.provider_thread_id ?? null})
+              -- No item of an imported history names the provider thread that holds its context size.
+              OR (thread_id = ${threadId}
+                AND provider_thread_id = (
+                  SELECT active_provider_thread_id FROM orchestration_v2_projection_threads
+                  WHERE thread_id = ${threadId}
+                ))
             ORDER BY COALESCE(first_run_ordinal, 0), provider_thread_id ASC
           `,
           (fields !== undefined && !fields.includes("providerTurns")) ||

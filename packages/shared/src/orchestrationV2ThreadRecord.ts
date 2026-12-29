@@ -211,6 +211,7 @@ export const forkedThreadRecord = (input: {
     launchedFrom: _launchedFrom,
     workflowRun: _workflowRun,
     handoff: _handoff,
+    movedFrom: _movedFrom,
     movedSubagentBranches: _movedSubagentBranches,
     // The source's rewind is not the fork's to wait on.
     rollbackRequestId: _rollbackRequestId,
@@ -230,10 +231,11 @@ export const forkedThreadRecord = (input: {
     creationSource: input.creationSource,
     id: input.targetThreadId,
     title: input.title ?? `${input.source.title} fork`,
-    // The source's title job and rename stay with the source thread.
+    // The source's title job and rename stay with the source thread. An agent's title is a
+    // chosen name; the one a client sends is a stand-in ("X fork") the first message replaces.
     titleRegeneration: null,
     lastTitleRegeneration: null,
-    titleRenamed: false,
+    titleRenamed: input.createdBy === "agent" && input.title !== undefined,
     activeProviderThreadId: null,
     lineage: {
       parentThreadId: input.source.id,

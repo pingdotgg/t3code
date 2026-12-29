@@ -74,6 +74,7 @@ export const WRAPPED_HISTORY_QUERY_LABEL = "environment-data:server:wrapped-hist
 export const isFinalWrappedHistory = (saved: WrappedHistory): boolean =>
   saved.fromThreads !== 1 &&
   saved.namesRetired === 1 &&
+  saved.countsPaths === 1 &&
   saved.spend?.byDay !== undefined &&
   saved.spend.items.every(({ d }) => d !== undefined);
 

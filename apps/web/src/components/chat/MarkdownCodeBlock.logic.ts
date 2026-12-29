@@ -13,8 +13,9 @@ export function extractFenceLanguage(className: string | undefined): string {
 }
 
 export function highlighterLanguageOf(language: string): string {
+  const normalized = language.toLowerCase();
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
-  return language === "gitignore" ? "ini" : language;
+  return normalized === "gitignore" ? "ini" : normalized;
 }
 
 export function extractPreCodeMeta(node: unknown, text: string): string | undefined {

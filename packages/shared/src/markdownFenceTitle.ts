@@ -1,3 +1,5 @@
+import { INLINE_CODE_POSITION_PATTERN, inlineCodeFilePathCandidate } from "./markdownLinks.ts";
+
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
 const FENCE_FILENAME_CHAR = String.raw`[\p{L}\p{M}\p{N}_@./+$\-]`;
@@ -39,6 +41,12 @@ export function extractFenceTitle(meta: string | null | undefined): string | nul
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
+    // Last, so a plain name wins. Without a folder, `example.com:8080` may be a host and port.
+    tokens.find((token) => {
+      const name = fencePathToken(token.replace(INLINE_CODE_POSITION_PATTERN, ""));
+      const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
+      return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
+    }) ??
     null
   );
 }

@@ -31,7 +31,7 @@ import {
   hasTrailingPathSeparator,
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
-  isUnrepresentablePickedProjectPath,
+  hasUnrepresentableProjectPathWhitespace,
   isUnsupportedWindowsProjectPath,
   isWindowsPlatform,
   resolveProjectPathForDispatch,
@@ -3487,7 +3487,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       if ($.model.inputMode !== "clone-destination") {
         // A picked folder named `demo ` can't be kept: the trimmed path names its sibling `demo`.
         const platform = environmentId === input.environmentId ? input.platform : "Linux";
-        if (isUnrepresentablePickedProjectPath(path, platform)) {
+        if (hasUnrepresentableProjectPathWhitespace(path, platform)) {
           return $.send(
             Toast.Owner,
             errorToast(

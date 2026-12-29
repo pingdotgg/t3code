@@ -1,5 +1,5 @@
 import {
-  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  scheduledTaskEffectiveIntervalMs,
   type ScheduledTask,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
@@ -19,10 +19,6 @@ export function parseTimeOfDay(value: string): { hour: number; minute: number } 
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
 
-function effectiveIntervalMs(everyMs: number): number {
-  return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
-}
-
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
@@ -38,7 +34,7 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    const interval = effectiveIntervalMs(schedule.everyMs);
+    const interval = scheduledTaskEffectiveIntervalMs(schedule.everyMs);
     if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
     // Count from the slot that was due, so a late poll or a slow dispatch does not push
     // every later occurrence back; slots that already passed are skipped.
@@ -106,7 +102,8 @@ function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
     return (
-      b.type === "interval" && effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs)
+      b.type === "interval" &&
+      scheduledTaskEffectiveIntervalMs(a.everyMs) === scheduledTaskEffectiveIntervalMs(b.everyMs)
     );
   }
   if (a.type === "webhook") return b.type === "webhook";

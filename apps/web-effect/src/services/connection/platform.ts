@@ -71,7 +71,7 @@ export const layerStorage = Layer.effectContext(
   Effect.gen(function* () {
     const catalog = yield* makeCatalog(platformCatalogBackend());
     const targets = Persistence.ConnectionTargetStore.of({
-      list: catalog.read.pipe(
+      list: catalog.readStored.pipe(
         Effect.map((document) => document.targets),
         Effect.mapError(persistenceError("list-targets")),
       ),
@@ -81,6 +81,10 @@ export const layerStorage = Layer.effectContext(
       ),
       listRemoved: catalog.readStored.pipe(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
+        Effect.mapError(persistenceError("list-targets")),
+      ),
+      listUnlisted: catalog.readStored.pipe(
+        Effect.map((document) => document.unlistedEnvironmentIds ?? []),
         Effect.mapError(persistenceError("list-targets")),
       ),
       listPinned: catalog.read.pipe(
