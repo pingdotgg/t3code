@@ -48,6 +48,8 @@ function fakeStudioWindow(initial: StudioWindowOwnership = UNOWNED) {
   ]);
   const base: StudioAutomationBase = {
     environmentId: ENV,
+    hidden: () => false,
+    keepAwake: () => () => {},
     entries: () => entries,
     subscribe: () => () => {},
     focused: () => true,

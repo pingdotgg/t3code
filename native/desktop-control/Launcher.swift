@@ -733,6 +733,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let divider = NSView()
   private let meter = LevelMeter(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
   private let streamBadge = ScreenStreamBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 14))
+  /// Says where the audio goes for as long as it goes there.
+  private let liveBadge = NSTextField(labelWithString: "To Google")
   private let editorScroll = NSScrollView()
   private let editor = ComposerTextView()
   private let mic = PillButton(symbol: "mic.fill")
@@ -780,6 +782,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
   var carefulVoice = false
   /// The server's "Real-time voice (experimental)" setting; applies from the next time listening starts.
   var realtimeVoice = false
+  /// The server's voice setting: `apple`, or a live voice provider such as `gemini_live`.
+  var voiceProvider = "apple"
+  private let live = LiveVoiceController()
+  /// Listening through the live provider rather than on this Mac.
+  private var liveListening = false
   private var heardText = ""
   private var previousApp: NSRunningApplication?
   private var lastBackgroundCursor: NSCursor?
@@ -812,6 +819,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     editorScroll.autohidesScrollers = true
     editorScroll.scrollerStyle = .overlay
 
+    liveBadge.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+    liveBadge.textColor = truhubBlue
+    liveBadge.toolTip = "Your voice is sent to Google while the mic is on"
+
     divider.wantsLayer = true
     divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
 
@@ -825,7 +836,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     close.action = { [weak self] in self?.dismiss() }
     close.toolTip = "Hide Tandem (⌥Space)"
 
-    for view in [blossom, badge, label, divider, meter, streamBadge, editorScroll, mic, send, stop, close] as [NSView] {
+    for view in [blossom, badge, label, divider, meter, streamBadge, liveBadge, editorScroll, mic, send, stop, close] as [NSView] {
       background.addContentSubview(view)
     }
     let handleDragState: (Bool) -> Void = { [weak self] dragging in
@@ -1203,11 +1214,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let meterWidth: CGFloat = listening ? 14 + 8 : 0
     let streamWidth: CGFloat = streamingFrames ? 16 + 6 : 0
 
+    let liveWidth: CGFloat = liveListening ? ceil(liveBadge.intrinsicContentSize.width) + 6 : 0
+
     let targetWidth: CGFloat =
       big
       ? Self.composerWidth
       : listening
-        ? min(Self.listeningMaxWidth, max(Self.listeningMinWidth, textLeft + meterWidth + streamWidth + badgeWidth
+        ? min(Self.listeningMaxWidth + liveWidth, max(Self.listeningMinWidth, textLeft + meterWidth + streamWidth + liveWidth + badgeWidth
           + width(shownStatus) + (shownStatus.isEmpty ? 0 : 10) + buttonsWidth + inset))
         : min(320, max(120, textLeft + meterWidth + streamWidth + badgeWidth + width(shownStatus)
           + (right.isEmpty ? 12 : 10 + buttonsWidth + inset)))
@@ -1215,7 +1228,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     // Compute multiline height when composing
     let prefixWidth: CGFloat = big && !(typed || listening || shownStatus.isEmpty) ? min(width(shownStatus), 130) : 0
     var textRight = right.isEmpty ? targetWidth - 12 : (targetWidth - inset - buttonsWidth - 8)
-    let editorLeft = textLeft + meterWidth + streamWidth + (badgeName != nil && !typed ? badgeWidth : 0)
+    let editorLeft = textLeft + meterWidth + streamWidth + liveWidth + (badgeName != nil && !typed ? badgeWidth : 0)
       + (prefixWidth > 0 ? prefixWidth + 17 : 0)
     let editorW = max(80, textRight - editorLeft)
     let editorH = big ? measureEditorHeight(width: editorW) : 0
@@ -1254,6 +1267,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if streamingFrames {
       streamBadge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 16, height: 14)
       cursor += 16 + 6
+    }
+    liveBadge.isHidden = !liveListening
+    if liveListening {
+      liveBadge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: liveWidth - 6, height: 14)
+      cursor += liveWidth
     }
     badge.isHidden = badgeName == nil || (big && typed)
     if let badgeName, !badge.isHidden {
@@ -1518,6 +1536,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Reads a reply aloud, cutting off the one before. Empty only cuts it off.
   func speak(_ text: String) {
     speaker.stopSpeaking(at: .immediate)
+    if liveListening, live.isActive { return live.speak(text) }
     if !text.isEmpty { speaker.speak(AVSpeechUtterance(string: text)) }
   }
 
@@ -1526,49 +1545,150 @@ final class Launcher: NSObject, NSTextViewDelegate {
   func toggleListening() {
     if listening {
       stopListening()
+    } else if voiceProvider != "apple" {
+      startLiveListening()
     } else {
-      // The microphone would hear a reply being read aloud.
-      speaker.stopSpeaking(at: .immediate)
-      listening = true
-      realtimeActive = realtimeVoice
-      endpointer = VoiceEndpointer(careful: carefulVoice)
-      realtimeEndpointer = RealtimeVoiceEndpointer()
-      heardText = ""
-      VoiceSounds.shared.playStart()
-      blossom.setState(voice: true, thinking: working, speech: 0)
-      present(anchorAgain: !panel.isVisible)
-      if composing && !typed { collapse() }
-      endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-        self?.endpoint()
-      }
-      listener.start(
-        fast: realtimeActive || endpointer.careful,
-        onLevel: { [weak self] level in
-          DispatchQueue.main.async {
-            guard let self else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            if self.realtimeActive {
-              self.realtimeEndpointer.level(Double(level), at: now)
-            } else {
-              self.endpointer.level(Double(level), at: now)
-              if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
-            }
-            self.meter.level(level)
-            self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
-          }
-        },
-        onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
-        onFailure: { [weak self] message in
-          DispatchQueue.main.async {
-            self?.listening = false
-            self?.endpointTimer?.invalidate()
-            self?.endpointTimer = nil
-            self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
-            self?.restoreComposer()
-            self?.problem(message)
-          }
-        })
+      startListening()
     }
+  }
+
+  private func startListening() {
+    // The microphone would hear a reply being read aloud.
+    speaker.stopSpeaking(at: .immediate)
+    listening = true
+    realtimeActive = realtimeVoice
+    endpointer = VoiceEndpointer(careful: carefulVoice)
+    realtimeEndpointer = RealtimeVoiceEndpointer()
+    heardText = ""
+    VoiceSounds.shared.playStart()
+    blossom.setState(voice: true, thinking: working, speech: 0)
+    present(anchorAgain: !panel.isVisible)
+    if composing && !typed { collapse() }
+    endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+      self?.endpoint()
+    }
+    listener.start(
+      fast: realtimeActive || endpointer.careful,
+      onLevel: { [weak self] level in
+        DispatchQueue.main.async {
+          guard let self else { return }
+          let now = ProcessInfo.processInfo.systemUptime
+          if self.realtimeActive {
+            self.realtimeEndpointer.level(Double(level), at: now)
+          } else {
+            self.endpointer.level(Double(level), at: now)
+            if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
+          }
+          self.meter.level(level)
+          self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
+        }
+      },
+      onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
+      onFailure: { [weak self] message in
+        DispatchQueue.main.async {
+          self?.listening = false
+          self?.endpointTimer?.invalidate()
+          self?.endpointTimer = nil
+          self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
+          self?.restoreComposer()
+          self?.problem(message)
+        }
+      })
+  }
+
+  // MARK: Listening through a live voice provider
+
+  private func startLiveListening() {
+    speaker.stopSpeaking(at: .immediate)
+    listening = true
+    liveListening = true
+    realtimeActive = false
+    endpointer = VoiceEndpointer(careful: false)
+    heardText = ""
+    status = "Connecting"
+    failed = false
+    VoiceSounds.shared.playStart()
+    blossom.setState(voice: true, thinking: working, speech: 0)
+    present(anchorAgain: !panel.isVisible)
+    if composing && !typed { collapse() }
+
+    live.onLevel = { [weak self] level in
+      guard let self, self.liveListening else { return }
+      self.meter.level(CGFloat(level))
+      self.blossom.setState(voice: true, thinking: self.working, speech: level)
+    }
+    live.onConnected = { [weak self] in
+      guard let self, self.status == "Connecting" else { return }
+      self.status = ""
+      self.layout()
+    }
+    live.onUserTranscript = { [weak self] text, final in
+      guard let self, self.liveListening else { return }
+      self.heardText = final ? "" : String(text.suffix(48))
+      self.layout()
+    }
+    live.onHandoff = { [weak self] in self?.sendHandoff(callId: $0, request: $1, verbatim: $2) }
+    live.onReconnectRequested = { handle in
+      var event: [String: Any] = ["event": "live-start"]
+      if let handle { event["resumptionHandle"] = handle }
+      reply(event)
+    }
+    live.onUsage = { reply($0.toEventDict()) }
+    live.onEnded = { [weak self] error in
+      guard let self, self.liveListening else { return }
+      self.stopListening()
+      if let error { self.problem("Voice stopped: \(error)") }
+    }
+    AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
+      DispatchQueue.main.async {
+        guard let self, self.liveListening else { return }
+        if allowed { return reply(["event": "live-start"]) }
+        self.stopListening()
+        self.problem("Allow the microphone for TruHub")
+      }
+    }
+  }
+
+  func liveSession(_ config: LiveVoiceSessionConfig) {
+    // The mic went off while TruSphere was answering.
+    guard liveListening else {
+      return reply(LiveVoiceUsageSnapshot.unused(sessionId: config.sessionId, closeReason: "user_stopped").toEventDict())
+    }
+    live.use(config)
+  }
+
+  /// No session: listen on this Mac instead. A failed reconnect leaves the running one to end itself.
+  func liveUnavailable(_ message: String) {
+    guard liveListening, !live.isActive else { return }
+    liveListening = false
+    status = message
+    startListening()
+  }
+
+  func liveResult(callId: String, summary: String) {
+    live.deliverHandoffResult(callId: callId, summary: summary)
+  }
+
+  private func sendHandoff(callId: String, request: String, verbatim: String) {
+    guard liveListening else { return }
+    let interrupt = VoiceIntent.interrupts(verbatim, revises: false)
+    history.record(verbatim)
+    failed = false
+    clearAnswer()
+    reply([
+      "event": "live-handoff",
+      "callId": callId,
+      "request": request,
+      "verbatim": verbatim,
+      "interrupt": interrupt,
+      "generation": stopSignal.request(interrupt: interrupt),
+      "sentAt": ProcessInfo.processInfo.systemUptime,
+    ])
+    heardText = ""
+    working = true
+    status = "Sending"
+    blossom.setState(voice: true, thinking: true, speech: 0)
+    present(anchorAgain: false)
   }
 
   /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
@@ -1593,6 +1713,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func stopListening() {
+    if liveListening {
+      liveListening = false
+      live.stop(reason: "user_stopped")
+      if status == "Connecting" { status = "" }
+    }
     listening = false
     endpointTimer?.invalidate()
     endpointTimer = nil

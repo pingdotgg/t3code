@@ -314,6 +314,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`desktop control`,
     msg({ context: "settings search keyword" })`cursor style`,
     msg({ context: "settings search keyword" })`cursor color`,
+    msg({ context: "settings search keyword" })`Gemini Live voice`,
     msg({ context: "settings search keyword" })`wait for finished sentences`,
     msg({ context: "settings search keyword" })`real-time voice`,
     msg({ context: "settings search keyword" })`answers on screen`,

@@ -35,7 +35,11 @@ import {
   studioFileWriter,
   subscribeStudioConnections,
 } from "./studioConnections";
-import { startStudioTab, useStudioKeepAliveStore } from "./studioKeepAliveState";
+import {
+  holdStudioAgentWork,
+  startStudioTab,
+  useStudioKeepAliveStore,
+} from "./studioKeepAliveState";
 import {
   studioTabScope,
   studioTabScopeForKey,
@@ -123,6 +127,8 @@ function createStudioAutomationBase(environmentId: EnvironmentId): StudioAutomat
     entries: studioConnections,
     subscribe: subscribeStudioConnections,
     focused: windowFocused,
+    hidden: () => document.visibilityState === "hidden",
+    keepAwake: holdStudioAgentWork,
     workspaceRoot: readWorkspaceRoot,
     selectApp: (scope, appId) => useStudioStore.getState().selectApp(scope, appId),
     openDocument: (scope, appId, document) =>

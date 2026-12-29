@@ -35,7 +35,14 @@ const refused = (message: string) => new StudioToolError({ reason: "invalid-inpu
 const toToolError = (error: StudioPackError) =>
   error.reason === "unknown-pack"
     ? refused(`${error.message} Find pack ids with studio_list_packs.`)
-    : new StudioToolError({ reason: "unavailable", message: error.message });
+    : new StudioToolError({
+        reason: "unavailable",
+        // The mirror's copy itself is wrong, so the same pack fails again.
+        message:
+          error.reason === "verify" || error.reason === "too-large"
+            ? `${error.message} Retrying won't help: choose another pack with studio_list_packs, or tell the user this one is broken.`
+            : error.message,
+      });
 
 const summary = (listing: {
   readonly entry: StudioPackEntry;

@@ -33,6 +33,15 @@ const FRAME_Z_INDEX = 30;
 /** A tab started before any panel showed it still needs a box to lay out in. */
 const UNSHOWN_SIZE = { width: 1280, height: 800 };
 
+const VISIBLE = { visibility: "visible" } as const;
+const HIDDEN = { visibility: "hidden" } as const;
+/**
+ * Unseen but still drawing, for an agent call to a tab no panel shows. Chromium stops a frame's
+ * `requestAnimationFrame` under `visibility: hidden`, outside the viewport or clipped away, and
+ * throttles it under `opacity: 0`; 0.001 changes no 8-bit pixel and keeps full speed.
+ */
+const DRAWN_UNSEEN = { visibility: "visible", opacity: 0.001, pointerEvents: "none" } as const;
+
 /** Every tab a thread owns, as scopes joined into one string so the selector stays stable. */
 const ownedStudioScopes = (state: ReturnType<typeof useRightPanelStore.getState>): string =>
   Object.entries(state.byThreadKey)
@@ -85,6 +94,7 @@ function StudioKeepAliveTab(props: { readonly scope: string; readonly owner: Sco
     element.style.zIndex = String(FRAME_Z_INDEX);
     return registerStudioKeepAliveFrame(scope, element);
   };
+  const working = useStudioKeepAliveStore((state) => (state.working[scope] ?? 0) > 0);
   const shown = slot !== null;
   return (
     <div
@@ -93,7 +103,7 @@ function StudioKeepAliveTab(props: { readonly scope: string; readonly owner: Sco
       data-studio-keep-alive={scope}
       inert={!shown}
       className="fixed top-0 left-0 flex flex-col overflow-hidden bg-background"
-      style={{ visibility: shown ? "visible" : "hidden" }}
+      style={shown ? VISIBLE : working ? DRAWN_UNSEEN : HIDDEN}
     >
       {/* The layer sits outside the router, so a failing app must not take the window down. */}
       <RenderErrorBoundary fallback={null} resetKeys={[scope]}>

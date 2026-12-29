@@ -1270,6 +1270,11 @@ export interface DesktopBridge {
    * an agent captures a browser tab.
    */
   onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => () => void;
+  /**
+   * Keeps the calling window drawing while it is covered or minimized, for as long as an agent's
+   * Studio call is in progress there: most Studio apps answer only from a drawn frame.
+   */
+  setStudioAgentWorking: (working: boolean) => Promise<void>;
   getUpdateState: () => Promise<DesktopUpdateState>;
   /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
   setUpdateChannel: (

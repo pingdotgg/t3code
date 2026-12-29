@@ -9,7 +9,10 @@ import {
   tandemActorModelOptions,
   tandemPlannerModelOptions,
   TANDEM_STREAM_FPS_OPTIONS,
+  effectiveTandemVoiceProvider,
   tandemVoiceModePatch,
+  tandemVoiceProviderDescription,
+  tandemVoiceProviderOptions,
   type TandemModelChoice,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -34,6 +37,7 @@ import { cn } from "../../lib/cn";
 import { clickFinderStatus } from "../../state/clickFinderStatus";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { tandemVoiceAvailability } from "../../state/tandemVoice";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -123,6 +127,11 @@ function TandemMacSettings({
     disabled: locked("desktopControlCarefulVoice", "desktopControlRealtimeVoice"),
     onValueChange: (value: boolean) => void save(tandemVoiceModePatch(setting, value)),
   });
+  const availability = useEnvironmentQuery(
+    tandemVoiceAvailability({ environmentId: mac.environmentId, input: {} }),
+  ).data;
+  const voices = tandemVoiceProviderOptions(availability, m);
+  const voice = effectiveTandemVoiceProvider(settings.desktopControlVoiceProvider, availability);
   const finder = useEnvironmentQuery(
     clickFinderStatus({ environmentId: mac.environmentId, input: {} }),
   ).data;
@@ -186,8 +195,30 @@ function TandemMacSettings({
       </SettingsSection>
       <SettingsSection
         title={title(gt`Voice`)}
-        footer={footer(null, "desktopControlCarefulVoice", "desktopControlRealtimeVoice")}
+        footer={footer(
+          tandemVoiceProviderDescription(voices, m),
+          "desktopControlVoiceProvider",
+          "desktopControlCarefulVoice",
+          "desktopControlRealtimeVoice",
+        )}
       >
+        <SettingsSelectRow
+          label={gt`Tandem voice`}
+          value={voices.find((option) => option.id === voice)?.label ?? ""}
+          actions={
+            locked("desktopControlVoiceProvider")
+              ? []
+              : voices.map((option) => ({
+                  id: option.id,
+                  title: option.label,
+                  state: option.id === voice ? "on" : "off",
+                }))
+          }
+          onSelect={(id) => {
+            const option = voices.find((candidate) => candidate.id === id);
+            if (option !== undefined) void save({ desktopControlVoiceProvider: option.id });
+          }}
+        />
         <SettingsSwitchRow
           icon="mic"
           label={gt`Wait for finished sentences`}

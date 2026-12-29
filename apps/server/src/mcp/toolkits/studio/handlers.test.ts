@@ -222,6 +222,12 @@ describe("studio tool handlers", () => {
         Effect.flip,
       );
       expect(art.message).toContain("VectorCraft can't import .svg");
+      const still = yield* openApp(broker, "thread-1", { path: "logo.png", import: true }).pipe(
+        Effect.flip,
+      );
+      expect(still.message).toBe(
+        "PhotoCraft can't import .png files into an open document. FilmCraft can: pass appId filmcraft. Leave import off to open it in place of the document.",
+      );
       const bare = yield* openApp(broker, "thread-1", { appId: "soundcraft", import: true }).pipe(
         Effect.flip,
       );

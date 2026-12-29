@@ -164,6 +164,24 @@ describe("Studio refusals", () => {
       expect(error.message).toContain("may still have run");
       expect(error.message).not.toContain("params");
       expect(calls).toHaveLength(1);
+      expect(error.message).toBe(
+        "Studio did not answer in time. The command may still have run: call studio_inspect_app before you retry.",
+      );
+    }),
+  );
+
+  it.effect("keeps why a window's timer fired, such as a hidden window", () =>
+    Effect.gen(function* () {
+      const why =
+        "This Hub window is hidden (minimized, or in a background browser tab), and SoundCraft answers only while the window can draw. Ask the user to bring The Hub to the front; anything already sent runs then.";
+      const { broker } = soundcraft(() =>
+        refusal(`The app did not answer engine.execute within 60 s. ${why}`),
+      );
+      const error = yield* refused(broker, { command: "track.new" });
+      expect(error.reason).toBe("timeout");
+      expect(error.message).toBe(
+        `Studio did not answer in time. ${why} The command may still have run: call studio_inspect_app before you retry.`,
+      );
     }),
   );
 
