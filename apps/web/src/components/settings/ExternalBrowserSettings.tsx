@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
+import {
+  type BrowserEntry,
+  type BrowserEnvironmentHosts,
+  groupBrowsers,
+  isConnectedHost,
+  remoteInstallCommand,
+} from "@t3tools/client-runtime/preview/external-browsers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -45,13 +52,6 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
-import {
-  type BrowserEntry,
-  type BrowserEnvironmentHosts,
-  groupBrowsers,
-  isConnectedHost,
-  remoteInstallCommand,
-} from "./externalBrowsers.logic";
 import {
   BrowserEnvironmentsDialog,
   isSafariBrowser,

@@ -1,3 +1,10 @@
+import {
+  type BrowserConnection,
+  type BrowserEntry,
+  isConnectedHost,
+  type PairedHost,
+  productOf,
+} from "@t3tools/client-runtime/preview/external-browsers";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import { part, plural, T, useGT } from "gt-react";
@@ -21,13 +28,6 @@ import {
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { toastManager } from "../ui/toast";
-import {
-  type BrowserConnection,
-  type BrowserEntry,
-  isConnectedHost,
-  type PairedHost,
-  productOf,
-} from "./externalBrowsers.logic";
 import { addBrowserExtensionExtraLinks, resolveBrowserExtensionPairingUrl } from "./pairingUrls";
 
 export const isSafariBrowser = (name: string) => /^safari\b/i.test(name);

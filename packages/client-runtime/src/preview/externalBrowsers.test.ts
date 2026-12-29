@@ -3,7 +3,7 @@ import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import type { ExternalBrowserHostSummary } from "@t3tools/contracts/externalBrowser";
 import { expect, it } from "vite-plus/test";
 
-import { groupBrowsers, remoteInstallCommand } from "./externalBrowsers.logic";
+import { groupBrowsers, remoteInstallCommand } from "./externalBrowsers.ts";
 
 const local = EnvironmentId.make("env-local");
 const nucbox = EnvironmentId.make("env-nucbox");

@@ -1,4 +1,3 @@
-import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
 import {
@@ -7,6 +6,8 @@ import {
   type ExternalBrowserTarget,
   externalBrowserInstallScriptPath,
 } from "@t3tools/contracts/externalBrowser";
+
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 
 /** Whether a paired browser is this installed one: "Chrome" is "Google Chrome", "Brave" is "Brave Browser". */
 function isSameBrowser(installedName: string, pairedBrowserName: string): boolean {
