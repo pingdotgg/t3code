@@ -16,6 +16,15 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 - **External server**: Set **Server URL** and password in provider settings (does not forward local `OPENCODE_SERVER_PASSWORD`).
 - **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
+## Import existing sessions
+
+The [Welcome page](./welcome-page.md#projects-and-conversation-import) can import sessions you started in OpenCode 2.
+
+- Leave **Server URL** empty. If you keep OpenCode's database elsewhere, set `XDG_DATA_HOME` or `OPENCODE_DB` in the provider's environment.
+- Archived sessions and undone messages are left out. Undoing a message in OpenCode after the import does not remove it from the thread.
+- Claude Code sessions that only OpenCode ran are left out while the project has OpenCode sessions to import.
+- If a session's worktree is gone, T3 Code asks you to [choose a folder](./thread-sidebar.md#move-a-thread-on-the-same-machine) when you send a message.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.

@@ -33,22 +33,12 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Con
 
 ## Projects and conversation import
 
-T3 Code scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions). It also reads local sessions from [OpenCode **2.0.18+**](./providers-opencode.md) once you turn on OpenCode there.
+T3 Code scans directories used by Claude Code, Codex, Pi, and OpenCode (turn on Pi or [OpenCode](./providers-opencode.md#import-existing-sessions) under **Add more agents** to include their sessions).
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects). Use **Review all** to customize the selection.
 - Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `t3 project add ~`, and it appears in **Review all** with its conversations.
 - Codex chats kept in its scratch folder count toward their Codex project.
 - Conversations active in the last 30 days are imported so you can continue them in T3 Code.
-
-For OpenCode:
-
-- Leave the provider's **Server URL** empty.
-- T3 Code reads `~/.local/share/opencode/opencode.db`, or the database your `XDG_DATA_HOME` and `OPENCODE_DB` environment variables name. Set them in the provider's environment if you use them only for OpenCode. Custom builds that use another database name need `OPENCODE_DB`.
-- Archived sessions are left out, and so are messages you had undone when a conversation is first imported. Undoing messages in OpenCode after that does not remove them from the thread.
-- OpenCode 1 sessions appear after OpenCode 2 has converted them.
-- Claude Code sessions that only OpenCode ran are left out while the project has OpenCode sessions to import. The number shown before you import can still include them.
-
-If an OpenCode conversation's worktree is gone, the thread is still imported into its project. T3 Code cannot bring back the files. When you send a message, it asks you to [choose a folder](thread-sidebar.md#move-a-thread-on-the-same-machine), and OpenCode moves the conversation there too.
 
 ### Import limits
 

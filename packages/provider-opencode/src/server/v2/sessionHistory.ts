@@ -3,11 +3,14 @@ import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-export interface OpenCodeSession {
-  readonly id: string;
+export interface OpenCodeSessionFolder {
   readonly directory: string;
   /** The Git project's main checkout, when the session ran somewhere else. */
   readonly mainCheckout: string | null;
+}
+
+interface OpenCodeSession extends OpenCodeSessionFolder {
+  readonly id: string;
   readonly updatedAtMs: number;
   /** A new message can leave `updatedAtMs` alone, but always raises this. */
   readonly lastSeq: number;
@@ -20,6 +23,9 @@ interface OpenCodeSessionMessage {
 }
 
 const MESSAGE_PAGE_SIZE = 64;
+
+const SESSIONS_WITH_PROJECT = `session_v2 AS s LEFT JOIN project AS p
+  ON p.id = s.project_id AND p.vcs = 'git' AND p.worktree <> s.directory`;
 
 // Large databases and long sessions take long enough to read to stall the server's own thread.
 const readOnlyWorkerLayer = (filename: string) =>
@@ -61,9 +67,7 @@ export const listOpenCodeSessions = Effect.fn("listOpenCodeSessions")(function* 
     return yield* sql.unsafe<OpenCodeSession>(
       `SELECT s.id, s.directory, p.worktree AS mainCheckout, s.time_updated AS updatedAtMs,
          COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id = s.id), 0) AS lastSeq
-       FROM session_v2 AS s
-       LEFT JOIN project AS p
-         ON p.id = s.project_id AND p.vcs = 'git' AND p.worktree <> s.directory
+       FROM ${SESSIONS_WITH_PROJECT}
        WHERE s.parent_id IS NULL AND s.time_archived IS NULL
        ORDER BY s.time_updated DESC LIMIT ?`,
       [limit],
@@ -85,13 +89,15 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_part'",
       );
       // An undo names the first message it hides. The hidden ones stay stored until the next prompt.
-      const [session] = yield* sql.unsafe<{
-        readonly title: string | null;
-        readonly model: string | null;
-        readonly endSeq: number | null;
-      }>(
+      const [session] = yield* sql.unsafe<
+        OpenCodeSessionFolder & {
+          readonly title: string | null;
+          readonly model: string | null;
+          readonly endSeq: number | null;
+        }
+      >(
         // Without a model of its own, OpenCode continues a session on the one that last answered.
-        `SELECT title, COALESCE(
+        `SELECT s.directory, p.worktree AS mainCheckout, title, COALESCE(
              CASE WHEN json_valid(model)
                THEN (model ->> '$.providerID') || '/' || (model ->> '$.id') END,
              (SELECT (data ->> '$.model.providerID') || '/' || (data ->> '$.model.id')
@@ -101,9 +107,10 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
            (SELECT seq FROM session_message
             WHERE session_id = s.id
               AND id = CASE WHEN json_valid(s.revert) THEN s.revert ->> '$.messageID' END) AS endSeq
-         FROM session_v2 AS s WHERE id = ?`,
+         FROM ${SESSIONS_WITH_PROJECT} WHERE s.id = ?`,
         [sessionId],
       );
+      if (session === undefined) return null;
       // Project the text in SQLite: tool output in the same rows can be hundreds of MB.
       // Reading damaged JSON fails the whole query, so check it first and skip only that piece.
       const contentText = `(SELECT group_concat(value ->> '$.text', char(10))
@@ -132,7 +139,7 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
            WHERE session_id = ? AND type IN ('user', 'assistant') AND json_valid(data)
              AND seq > ? AND seq < COALESCE(?, 9223372036854775807)
            ORDER BY seq LIMIT ${MESSAGE_PAGE_SIZE}`,
-          [sessionId, afterSeq, session?.endSeq ?? null],
+          [sessionId, afterSeq, session.endSeq],
         );
         for (const { role, text, createdAtMs } of page) {
           if (typeof text !== "string" || text === "") continue;
@@ -144,8 +151,10 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
         afterSeq = page.at(-1)!.seq;
       }
       return {
-        title: session?.title?.trim() || undefined,
-        model: session?.model ?? undefined,
+        directory: session.directory,
+        mainCheckout: session.mainCheckout,
+        title: session.title?.trim() || undefined,
+        model: session.model ?? undefined,
         messages,
       };
     });
