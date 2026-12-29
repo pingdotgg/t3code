@@ -14,6 +14,7 @@ import {
 import {
   readHostCredentialSettings,
   type SourceControlDefinition,
+  sourceControlTokenKey,
 } from "./sourceControlClients.ts";
 
 type Settings = Pick<ServerSettings, "sourceControlHosts">;
@@ -43,6 +44,26 @@ const savedParts = (value: unknown, secret: boolean) => ({
   stored: secret && typeof value === "string" && value !== "",
 });
 
+/** Where a new token is saved, or why what was typed names no place for one. */
+export function newTokenTarget(
+  { credentials, publicHost }: Pick<SourceControlDefinition, "credentials" | "publicHost">,
+  typed: string,
+  resolve: M = mSource,
+): { readonly target: string; readonly problem?: string } {
+  const target =
+    typed.trim() === "" || credentials === undefined
+      ? (publicHost ?? "")
+      : sourceControlTokenKey(credentials, typed);
+  if (target !== "") return { target };
+  return {
+    target,
+    problem:
+      credentials?.tokenKey === undefined
+        ? resolve(msg("Enter a host."))
+        : resolve(msg`Not recognized. Try ${{ example: credentials.tokenKey.placeholder }}.`),
+  };
+}
+
 export function hostTokenCredential(
   settings: Settings,
   definition: SourceControlDefinition,
@@ -52,7 +73,7 @@ export function hostTokenCredential(
   const { tokens } = readHostCredentialSettings(settings, definition.kind);
   return {
     id: host,
-    label: resolve(msg`${{ host }} token`),
+    label: resolve(msg`${{ host: host || definition.label }} token`),
     description: undefined,
     placeholder: undefined,
     secret: true,

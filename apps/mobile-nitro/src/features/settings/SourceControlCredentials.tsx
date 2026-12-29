@@ -5,12 +5,14 @@ import {
 import {
   type SourceControlDefinition,
   sourceControlClients,
+  sourceControlTokenFormText,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
   credentialDraft,
   credentialSummary,
   hostTokenCredential,
   isCredentialSet,
+  newTokenTarget,
   settleCredential,
   type SourceControlCredential,
   sourceControlCredentials,
@@ -56,6 +58,12 @@ export function SourceControlCredentialsSection(props: {
   const { environmentId, serverConfig } = props.environment;
   const { settings } = serverConfig;
   const { credentials } = definition;
+  const footer = credentials && [
+    m(
+      msg`Used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login.`,
+    ),
+    sourceControlTokenFormText(definition, credentials, m).savedTokenUse,
+  ];
   const open = (credentialId: string | null) =>
     navigation.push("SourceControlCredential", {
       environmentId,
@@ -66,13 +74,7 @@ export function SourceControlCredentialsSection(props: {
     <GroupedSection
       title={props.title}
       separated
-      {...(credentials
-        ? {
-            footer: m(
-              msg`Used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login.`,
-            ),
-          }
-        : {})}
+      {...(footer ? { footer: footer.filter(Boolean).join(" ") } : {})}
     >
       {sourceControlCredentials(settings, definition, m).map((credential) => (
         <MatrixListRow
@@ -149,7 +151,8 @@ function CredentialForm(props: {
       host !== "" || value.text !== opened.text || value.sourceId !== opened.sourceId,
     reopen: () => navigation.push("SourceControlCredential", { environmentId, kind, credentialId }),
   });
-  const target = form.host.trim().toLowerCase() || (definition.publicHost ?? "");
+  const added = newTokenTarget(definition, form.host, m);
+  const target = credentialId ?? added.target;
   const credential = credentialFor(target);
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -183,8 +186,8 @@ function CredentialForm(props: {
   const save = () => {
     dismissKeyboard();
     if (busy) return;
-    if (adding && target === "") {
-      setProblem(m(msg("Enter a host.")));
+    if (adding && added.problem !== undefined) {
+      setProblem(added.problem);
       return;
     }
     const settled = settleCredential(credential, form.value, sources, adding, m);
@@ -203,11 +206,7 @@ function CredentialForm(props: {
     });
     if (confirmed) void send(credential.patch(""));
   };
-  // GitHub's access text is translated; other forges write their own.
-  const access =
-    kind === "github"
-      ? m(msg("read and write access to pull requests and contents"))
-      : credentials?.tokenAccess;
+  const text = credentials && sourceControlTokenFormText(definition, credentials, m);
   const removable = !adding && isCredentialSet(credential);
   return (
     <View layout={{ flex: 1 }}>
@@ -224,9 +223,11 @@ function CredentialForm(props: {
         {adding ? (
           <GroupedSection key="host">
             <FieldRow
-              label={m(msg({ context: "source control host name field" })`Host`)}
+              label={text?.keyLabel ?? m(msg({ context: "source control host name field" })`Host`)}
               defaultValue={form.host}
-              placeholder={definition.publicHost ?? "git.example.com"}
+              placeholder={
+                credentials?.tokenKey?.placeholder ?? definition.publicHost ?? "git.example.com"
+              }
               verbatim
               disabled={busy}
               onChange={(host) => setForm((now) => ({ ...now, host }))}
@@ -236,8 +237,9 @@ function CredentialForm(props: {
         {secretValueSections(m, {
           setting: {
             ...credential,
-            description:
-              access === undefined ? credential.description : m(msg`Give it ${{ access }}.`),
+            description: text
+              ? m(msg`Give it ${{ access: text.tokenAccess }}.`)
+              : credential.description,
           },
           draft: form.value,
           sources,
@@ -254,7 +256,7 @@ function CredentialForm(props: {
               <ActionRow
                 icon="arrow.up.right"
                 title={m(msg("Create a token"))}
-                onPress={() => openUrl(credentials.newTokenUrl(credentialId ?? target))}
+                onPress={() => openUrl(credentials.newTokenUrl(target))}
               />
             ) : null}
             {removable ? (
