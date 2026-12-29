@@ -154,7 +154,8 @@ export class DesktopWindow extends Context.Service<
     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
     readonly handleBackendNotReady: Effect.Effect<void>;
     readonly flushMainWindowBounds: Effect.Effect<void>;
-    readonly prepareCaptureReveal: Effect.Effect<void>;
+    /** Readies the pop-out open under `popoutName`, or else the main window, for a capture's reveal. */
+    readonly prepareCaptureReveal: (popoutName?: string) => Effect.Effect<void>;
     readonly dispatchMenuAction: (
       action: string,
       options?: { readonly reveal?: boolean },
@@ -1588,7 +1589,12 @@ export const make = Effect.gen(function* () {
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
-    prepareCaptureReveal: Effect.gen(function* () {
+    prepareCaptureReveal: Effect.fn("desktop.window.prepareCaptureReveal")(function* (popoutName) {
+      const popout = popoutName === undefined ? undefined : threadPopouts.get(popoutName);
+      if (popout && !popout.isDestroyed()) {
+        yield* electronWindow.prepareReveal(popout);
+        return;
+      }
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow) && !pendingMainReveals.has(existingWindow.value)) {
         yield* electronWindow.prepareReveal(existingWindow.value);

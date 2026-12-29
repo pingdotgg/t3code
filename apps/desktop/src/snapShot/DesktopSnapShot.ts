@@ -965,7 +965,7 @@ export const make = Effect.gen(function* () {
               runPromise(
                 Effect.suspend(() => desktopWindow.threadWindow(receivingPopoutName())),
               ).then(Option.getOrUndefined),
-            prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
+            prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal()),
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };
             },
@@ -980,19 +980,16 @@ export const make = Effect.gen(function* () {
           snapshot.linuxActivationFailure.cause,
         );
       }
-      // Revealing the main window would take focus back from the pop-out the compositor activated.
-      const popoutName = environment.platform === "linux" ? receivingPopoutName() : undefined;
+      const popoutName = receivingPopoutName();
       const revealPopout =
         popoutName !== undefined && Option.isSome(yield* desktopWindow.threadPopout(popoutName));
-      if (snapshot.animationStarted) {
-        yield* emit(
-          { type: "started", id: id as DesktopSnapShotId },
-          revealPopout ? { reveal: false } : undefined,
-        );
-      }
+      // Before "started": the main window's blur dismisses every landing that has begun.
       if (revealPopout) {
         yield* desktopWindow.revealThreadPopout(popoutName).pipe(Effect.ignoreCause);
-      } else if (!snapshot.animationStarted) {
+      }
+      if (snapshot.animationStarted) {
+        yield* emit({ type: "started", id: id as DesktopSnapShotId }, { reveal: !revealPopout });
+      } else if (!revealPopout) {
         yield* desktopWindow.activate.pipe(Effect.ignoreCause);
       }
       return { id, capturedAt, ...snapshot };
@@ -1801,8 +1798,9 @@ export const make = Effect.gen(function* () {
         ),
     ),
     setReceivingPopout: Effect.fn("DesktopSnapShot.setReceivingPopout")(function (id, name) {
-      return Effect.sync(() => {
+      return Effect.suspend(() => {
         receivingPopout = { id, name };
+        return desktopWindow.prepareCaptureReveal(name);
       });
     }),
     setAnimationDestination: Effect.fn("DesktopSnapShot.setAnimationDestination")(
