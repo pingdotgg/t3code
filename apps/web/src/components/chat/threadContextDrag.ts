@@ -134,16 +134,24 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
   if (dropOn(findDropTarget(window, release), threads)) return true;
-  // This window held the pointer until now. Next, the pop-out under it hears it move, even at rest.
-  // On Windows that can take 60 ms. The first pop-out to hear it takes the threads.
+  // This window held the pointer until now. Next, the window really under it hears it move, even at
+  // rest. On Windows that can take 60 ms. The first one to hear it decides, so a covered composer
+  // gets nothing.
   const { promise, resolve } = Promise.withResolvers<HTMLElement | null>();
   const signal = AbortSignal.timeout(250);
+  // This window only counts if you let go over it. A busy page can hear the pointer come back here
+  // before the pop-out hears it. Capturing leaves out the release itself, which can be a move, too.
+  if (document.elementFromPoint(release.x, release.y)) {
+    document.addEventListener("pointermove", () => resolve(null), { signal, capture: true });
+  }
   for (const { window: view } of useThreadPopoutStore.getState().popouts) {
     const place = placeIn(view, release);
     const target = place && findDropTarget(view, place);
     // On X11 the page can handle that move before the release. Then the composer is already hovered.
-    // A pop-out is in quirks mode, where a plain :hover only matches links.
-    if (target?.matches(`[${DROP_TARGET_ATTRIBUTE}]:hover`)) resolve(target);
+    // On Windows a covered one can stay hovered, so this is for Linux only. A pop-out is in quirks
+    // mode, where a plain :hover only matches links.
+    const hovered = target?.matches(`[${DROP_TARGET_ATTRIBUTE}]:hover`);
+    if (hovered && navigator.platform.startsWith("Linux")) resolve(target);
     const hear = (move: PointerEvent) => resolve(findDropTarget(view, place ?? move));
     view.document.addEventListener("pointermove", hear, { signal });
   }
