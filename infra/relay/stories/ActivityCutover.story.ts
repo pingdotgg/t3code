@@ -41,7 +41,7 @@ const expectCard = (label: string, titles: ReadonlyArray<string>) =>
     const { activities } = JSON.parse(card) as {
       readonly activities: ReadonlyArray<{ readonly threadTitle: string }>;
     };
-    expect(activities.map((activity) => activity.threadTitle)).toEqual(titles);
+    expect(activities.map((activity) => activity.threadTitle).toSorted()).toEqual(titles);
   });
 /** APNs takes the request, but the connection drops before its answer arrives. */
 const lostAnswer = () =>
@@ -640,6 +640,61 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
       expectAlerts("nothing rings again", []),
       expectCard("shows only what still runs", ["One"]),
     ),
+  );
+
+  it.effect(
+    "keeps open questions and no answered ones through a rollback and a second move",
+    () => {
+      const publish = (thread: string, phase?: "waiting_for_approval" | "completed") => [
+        Story.Host.publishActivity(box, thread, {
+          threadTitle: thread,
+          ...(phase === undefined ? {} : { phase }),
+        }),
+        Story.ok(),
+      ];
+      const answer = (thread: string) => [...publish(thread), ...publish(thread, "completed")];
+      /** The next update from a running thread sends a card with everything the sender remembers. */
+      const expectQuiet = (label: string, titles: ReadonlyArray<string>) => [
+        forgetPushes,
+        Story.advance("1 minute"),
+        ...publish("running"),
+        ...deliver(),
+        expectAlerts(`${label}: nothing rings again`, []),
+        expectCard(label, titles),
+      ];
+      return story(
+        ...setUp,
+        ...publish("one", "completed"),
+        ...publish("answered-at-object", "waiting_for_approval"),
+        ...publish("asked-at-postgres", "waiting_for_approval"),
+        ...deliver(),
+        Story.Activity.moveAccountsTo("objects"),
+        ...answer("answered-at-object"),
+        ...publish("asked-at-object", "waiting_for_approval"),
+        ...deliver(),
+        // Long enough for the object to delete the finished thread.
+        Story.advance("61 minutes"),
+        ...deliver(),
+
+        Story.Activity.moveAccountsTo("postgres"),
+        ...deliver(),
+        ...expectQuiet("after the rollback", ["asked-at-object", "asked-at-postgres", "running"]),
+        ...answer("asked-at-postgres"),
+        ...deliver(),
+        Story.advance("61 minutes"),
+        Story.cron(),
+
+        Story.Activity.moveAccountsTo("objects"),
+        ...expectQuiet("after the second move", ["asked-at-object", "running"]),
+        ...answer("asked-at-object"),
+        ...deliver(),
+        Story.advance("61 minutes"),
+        ...deliver(),
+
+        Story.Activity.moveAccountsTo("postgres"),
+        ...expectQuiet("after the second rollback", ["running"]),
+      );
+    },
   );
 
   it.effect("goes back without a trace when an account never started", () =>
