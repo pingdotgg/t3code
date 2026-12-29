@@ -136,7 +136,9 @@ export function foldLatinLowercase(text: string): string {
 
 /** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
 export function foldSearchText(text: string): string {
-  return foldLatinLowercase(text).replace(/ς/g, "σ");
+  return foldLatinLowercase(text)
+    .replace(/ς/g, "σ")
+    .replace(/[\u2018\u2019]/g, "'");
 }
 
 export function newProjectFolderName(name: string): string {
