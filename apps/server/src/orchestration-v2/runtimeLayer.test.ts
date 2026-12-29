@@ -4482,6 +4482,40 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         yield* Fiber.join(replyQueued);
 
+        // Queue a follow-up run so its promotion proves handleRunUpdate passed retitling.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-queued`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-queued`),
+          text: "Follow up.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id !== run.id,
+        );
+        if (queuedRun === undefined) return yield* Effect.die(new Error("Queued run missing."));
+        const completionPassed = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === queuedRun.id &&
+                stored.event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+
         // The run completes while the early title request is still pending.
         yield* eventSink.write({
           commandId: CommandId.make(`${threadId}-completed`),
@@ -4494,6 +4528,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ),
           ],
         });
+        yield* Fiber.join(completionPassed);
         const beforeSettle = yield* effectOutbox.get(
           `effect:${completionId}:thread-title.generate`,
         );

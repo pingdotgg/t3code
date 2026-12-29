@@ -4473,18 +4473,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const onlyRecordings = (files: ReadonlyArray<ChatAttachment>) =>
     files.length > 0 && files.every((file) => voiceMessageDuration(file) !== null);
 
-  // The title model cannot hear the recording, but a progress message can already name the task.
-  const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
-    threadId: ThreadId,
+  const planVoiceThreadTitle = Effect.fn("Orchestrator.planVoiceThreadTitle")(function* (
+    thread: OrchestrationV2AppThread,
     run: OrchestrationV2Run,
-    trigger: "reply" | "completion" = "completion",
+    trigger: "reply" | "completion",
   ) {
-    if (run.ordinal !== 1 || (trigger === "completion" && run.status !== "completed")) return;
-    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+    if (run.ordinal !== 1 || (trigger === "completion" && run.status !== "completed")) {
+      return undefined;
+    }
+    const { messages } = yield* projectionStore.getThreadRecords(thread.id, ["messages"], {
       messageIds: [run.userMessageId],
     });
     const message = messages[0];
-    if (message === undefined || !onlyRecordings(message.attachments)) return;
+    if (message === undefined || !onlyRecordings(message.attachments)) return undefined;
     // The composer puts an inline chip for each recording in the text; only those count as empty.
     const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
     const voiceChips = new Set(
@@ -4503,34 +4504,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
-      return;
+      return undefined;
     const completionId = CommandId.make(`${VOICE_THREAD_TITLE_PREFIX}${run.id}`);
     const replyId = CommandId.make(`${completionId}${VOICE_THREAD_TITLE_REPLY_SUFFIX}`);
     const last = thread.lastTitleRegeneration;
-    // Outbox rows are pruned after 7 days, so check the recorded rename outcome first.
-    if (
-      (last?.requestId === replyId || last?.requestId === completionId) &&
-      last.status === "renamed"
-    )
-      return;
-    const completionEffect = pendingThreadTitleGenerationEffect(completionId, threadId, {
+    // Outbox rows are pruned after 7 days; any regeneration other than an unsuccessful early
+    // reply already handled this thread's title.
+    if (last != null && !(last.requestId === replyId && last.status !== "renamed")) {
+      return undefined;
+    }
+    const completionEffect = pendingThreadTitleGenerationEffect(completionId, thread.id, {
       type: "regenerate",
     });
-    const replyEffect = pendingThreadTitleGenerationEffect(replyId, threadId, {
+    const replyEffect = pendingThreadTitleGenerationEffect(replyId, thread.id, {
       type: "regenerate",
     });
     // Wait for an in-flight early attempt, and never rerun a completion attempt.
-    if (Option.isSome(yield* effectOutbox.get(completionEffect.id))) return;
+    if (Option.isSome(yield* effectOutbox.get(completionEffect.id))) return undefined;
     const hasReplyAttempt = Option.isSome(yield* effectOutbox.get(replyEffect.id));
-    if (trigger === "reply" && hasReplyAttempt) return;
+    if (trigger === "reply" && hasReplyAttempt) return undefined;
     if (
       trigger === "completion" &&
       hasReplyAttempt &&
       !(last?.requestId === replyId && last.status !== "renamed")
     )
-      return;
+      return undefined;
     const commandId = trigger === "reply" ? replyId : completionId;
     const effect = trigger === "reply" ? replyEffect : completionEffect;
+    return { commandId, effect };
+  });
+
+  // The title model cannot hear the recording, but a progress message can already name the task.
+  const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+    trigger: "reply" | "completion" = "completion",
+  ) {
+    if (run.ordinal !== 1 || (trigger === "completion" && run.status !== "completed")) return;
+    const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
+    const planned = yield* planVoiceThreadTitle(thread, run, trigger);
+    if (planned === undefined) return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -4541,12 +4554,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...thread,
-            titleRegeneration: { requestId: commandId, startedAt: now },
+            titleRegeneration: { requestId: planned.commandId, startedAt: now },
             updatedAt: now,
           },
         },
       ],
-      [effect],
+      [planned.effect],
     );
   });
 
@@ -7386,16 +7399,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
+    let retryVoiceTitle: Effect.Success<ReturnType<typeof planVoiceThreadTitle>>;
+    if (
+      command.type === "thread.title.regeneration.complete" &&
+      updatedThread !== thread &&
+      command.outcome !== undefined &&
+      command.outcome.status !== "renamed" &&
+      command.requestId.startsWith(VOICE_THREAD_TITLE_PREFIX) &&
+      command.requestId.endsWith(VOICE_THREAD_TITLE_REPLY_SUFFIX)
+    ) {
+      const runId = RunId.make(
+        command.requestId.slice(
+          VOICE_THREAD_TITLE_PREFIX.length,
+          -VOICE_THREAD_TITLE_REPLY_SUFFIX.length,
+        ),
+      );
+      const run = yield* projectionStore
+        .getRun(command.threadId, runId)
+        .pipe(mapDispatchError(command));
+      if (run !== undefined && run.status === "completed") {
+        retryVoiceTitle = yield* planVoiceThreadTitle(updatedThread, run, "completion").pipe(
+          mapDispatchError(command),
+        );
+      }
+    }
+    const emittedThread =
+      retryVoiceTitle === undefined
+        ? updatedThread
+        : {
+            ...updatedThread,
+            titleRegeneration: { requestId: retryVoiceTitle.commandId, startedAt: now },
+          };
     yield* emit(
       events,
       command,
     )({
       type: eventType,
       threadId: command.threadId,
-      providerInstanceId: updatedThread.providerInstanceId,
+      providerInstanceId: emittedThread.providerInstanceId,
       occurredAt: now,
-      payload: updatedThread,
+      payload: emittedThread,
     });
+    if (retryVoiceTitle !== undefined) {
+      const retryEffect = retryVoiceTitle.effect;
+      yield* Ref.update(effects, (existing) => [...existing, retryEffect]);
+    }
     if (command.type === "thread.pull-request.watch" && command.watching) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
     }
@@ -21027,38 +21075,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* titleOnFirstReply(event.payload, sequence);
         }
       }
-    }
-    if (
-      command.type === "thread.title.regeneration.complete" &&
-      committed.committed &&
-      committed.storedEvents.length > 0 &&
-      command.outcome !== undefined &&
-      command.outcome.status !== "renamed" &&
-      command.requestId.startsWith(VOICE_THREAD_TITLE_PREFIX) &&
-      command.requestId.endsWith(VOICE_THREAD_TITLE_REPLY_SUFFIX)
-    ) {
-      const runId = RunId.make(
-        command.requestId.slice(
-          VOICE_THREAD_TITLE_PREFIX.length,
-          -VOICE_THREAD_TITLE_REPLY_SUFFIX.length,
-        ),
-      );
-      yield* projectionStore.getRun(command.threadId, runId).pipe(
-        Effect.flatMap((run) =>
-          run !== undefined && run.status === "completed"
-            ? retitleVoiceThread(command.threadId, run, "completion")
-            : Effect.void,
-        ),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("Failed to retry a voice thread title after completion", {
-                threadId: command.threadId,
-                requestId: command.requestId,
-                cause,
-              }),
-        ),
-      );
     }
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
