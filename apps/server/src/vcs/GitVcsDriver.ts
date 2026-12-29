@@ -3700,6 +3700,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     }),
 
+    measureUnsavedFiles: Effect.fn("GitVcsDriver.checkpoints.measureUnsavedFiles")(
+      function* (input) {
+        const listed = yield* execute({
+          operation: "GitVcsDriver.checkpoints.measureUnsavedFiles",
+          cwd: input.cwd,
+          args: [
+            ...longPaths,
+            "-c",
+            "core.fsmonitor=false",
+            "ls-files",
+            "--others",
+            "--modified",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+            ...excludedPathspecs(input.excludePaths),
+          ],
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+          outputMode: "truncate",
+        });
+        if (listed.stdoutTruncated) return null;
+        const files = splitNullSeparatedGitStdoutPaths(listed);
+        const sizes = yield* Effect.forEach(
+          files,
+          (file) =>
+            fileSystem.stat(path.join(input.cwd, file)).pipe(
+              Effect.map((info) => Number(info.size)),
+              Effect.orElseSucceed(() => 0),
+            ),
+          { concurrency: 32 },
+        );
+        return { files: files.length, bytes: sizes.reduce((sum, size) => sum + size, 0) };
+      },
+    ),
+
     copyCheckpointRefIfUnchanged: Effect.fn(
       "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
     )(function* (input) {

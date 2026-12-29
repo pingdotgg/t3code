@@ -37,7 +37,7 @@ import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Dif
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import { CHECKPOINT_REFS_PREFIX, type VcsUnsavedFiles } from "../vcs/VcsDriver.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -46,6 +46,7 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
+const MAX_SKIPPED_CAPTURES = 32;
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
 
@@ -377,6 +378,15 @@ const makeRootRunScope = Effect.fn("CheckpointService.makeRootRunScope")(functio
   } satisfies OrchestrationV2CheckpointScope;
 });
 
+/** A folder's captures that ran out of time since one last finished. */
+interface CaptureTimeouts {
+  readonly count: number;
+  /** What the last one had to read: null when that could not be told, absent when not measured. */
+  readonly unsaved?: VcsUnsavedFiles | null | undefined;
+  /** Captures left out since. */
+  readonly skipped: number;
+}
+
 function makeCheckpoint(input: {
   readonly id: CheckpointId;
   readonly scope: OrchestrationV2CheckpointScope;
@@ -432,9 +442,9 @@ export const layer: Layer.Layer<
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
 
-    const captureTimeouts = yield* Cache.make<string, number>({
+    const captureTimeouts = yield* Cache.make<string, CaptureTimeouts>({
       capacity: 128,
-      lookup: () => Effect.succeed(0),
+      lookup: () => Effect.succeed({ count: 0, skipped: 0 }),
     });
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
@@ -532,7 +542,10 @@ export const layer: Layer.Layer<
             error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
               ? Effect.gen(function* () {
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
-                  yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
+                  yield* Cache.set(captureTimeouts, input.cwd, {
+                    ...previous,
+                    count: previous.count + 1,
+                  });
                   yield* noteCapture(input.cwd, !baseline);
                   if (prepare)
                     yield* prepareObjects(input.cwd, refScope(input.checkpointRef), prepare);
@@ -613,13 +626,40 @@ export const layer: Layer.Layer<
       }
       if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
       const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      if (Option.isNone(timeouts) || timeouts.value.count < 2) return false;
       yield* Effect.logWarning(
         "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
         { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
       );
       return true;
     });
+
+    // A repository that keeps timing out is left alone until it holds less to read than when it
+    // last did. Only one that has timed out is measured.
+    const checkRepeatedTimeouts = Effect.fn("CheckpointService.checkRepeatedTimeouts")(
+      function* (input: {
+        readonly cwd: string;
+        readonly excludePaths?: ReadonlyArray<string> | undefined;
+      }) {
+        const timeouts = Option.getOrUndefined(yield* Cache.getOption(captureTimeouts, input.cwd));
+        if (timeouts === undefined || timeouts.count === 0)
+          return { backOff: false, unsaved: undefined };
+        const unsaved = yield* checkpointStore
+          .measureUnsavedFiles({
+            cwd: input.cwd,
+            ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+          })
+          .pipe(
+            Effect.timeout(BASELINE_CAPTURE_BUDGET),
+            Effect.orElseSucceed(() => null),
+          );
+        const last = timeouts.unsaved;
+        const shrank =
+          unsaved !== null &&
+          (last == null || unsaved.files < last.files || unsaved.bytes < last.bytes);
+        return { backOff: timeouts.count >= 2 && last !== undefined && !shrank, unsaved };
+      },
+    );
 
     const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
@@ -724,6 +764,11 @@ export const layer: Layer.Layer<
             if (oversizedScopes.has(id)) return yield* markRefusedStart(input);
             if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
+              const { backOff } = yield* checkRepeatedTimeouts({
+                cwd,
+                excludePaths: input.excludePaths,
+              });
+              if (backOff) return;
               yield* checkpointStore
                 .captureCheckpoint({
                   cwd,
@@ -739,6 +784,7 @@ export const layer: Layer.Layer<
                   ),
                 );
               yield* Cache.invalidate(preparationAttempts, cwd);
+              yield* Cache.invalidate(captureTimeouts, cwd);
             }
           }
           yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
@@ -806,6 +852,8 @@ export const layer: Layer.Layer<
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
         readonly cleanHead?: string;
+        /** Leave a folder that keeps timing out alone, retrying it less and less often. */
+        readonly backOffAfterTimeouts?: true;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -863,6 +911,32 @@ export const layer: Layer.Layer<
               lastCapture.timedOut &&
               lastCapture.count > capturesBeforeLock) ||
               (yield* FiberMap.has(preparations, input.scope.cwd)));
+          const repeated =
+            input.backOffAfterTimeouts && input.cleanHead === undefined && !skipRepeatedCapture
+              ? yield* checkRepeatedTimeouts({
+                  cwd: input.scope.cwd,
+                  excludePaths: input.excludePaths,
+                })
+              : undefined;
+          let backOff = false;
+          if (repeated?.backOff) {
+            const timeouts = yield* Cache.get(captureTimeouts, input.scope.cwd);
+            // The machine may only have been busy, so a retry still comes, later each time.
+            backOff = timeouts.skipped < Math.min(2 ** timeouts.count, MAX_SKIPPED_CAPTURES);
+            if (backOff) {
+              yield* Cache.set(captureTimeouts, input.scope.cwd, {
+                ...timeouts,
+                skipped: timeouts.skipped + 1,
+              });
+            }
+          }
+          // A preparation refused for its size explains why the folder keeps timing out.
+          const noteOversized = Effect.gen(function* () {
+            const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
+            if (attempts.get(refScope(checkpointRef)) !== true) return;
+            oversizedScopes.add(input.scope.id);
+            sizeLimitHits.set(input.scope.id, checkpointId);
+          });
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
@@ -883,37 +957,45 @@ export const layer: Layer.Layer<
                     head: input.cleanHead,
                   })
                   .pipe(Effect.as({ status: "ready" as const }));
-          const captured: Captured = skipRepeatedCapture
-            ? yield* Effect.logWarning(
-                "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
-                { scopeId: input.scope.id, checkpointRef },
-              ).pipe(Effect.as({ status: "error" as const }))
-            : yield* snapshot.pipe(
-                Effect.tapError((error) =>
-                  Effect.gen(function* () {
-                    const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
-                    if (
-                      error._tag === "VcsCheckpointSizeLimitError" ||
-                      (error._tag === "VcsProcessTimeoutError" &&
-                        attempts.get(refScope(checkpointRef)) === true)
-                    ) {
-                      oversizedScopes.add(input.scope.id);
-                      sizeLimitHits.set(input.scope.id, checkpointId);
-                    }
+          const captured: Captured =
+            skipRepeatedCapture || backOff
+              ? yield* Effect.logWarning(
+                  "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
+                  { scopeId: input.scope.id, checkpointRef },
+                ).pipe(
+                  Effect.andThen(backOff ? noteOversized : Effect.void),
+                  Effect.as({ status: "error" as const }),
+                )
+              : yield* snapshot.pipe(
+                  Effect.tapError((error) =>
+                    Effect.gen(function* () {
+                      if (error._tag === "VcsCheckpointSizeLimitError") {
+                        oversizedScopes.add(input.scope.id);
+                        sizeLimitHits.set(input.scope.id, checkpointId);
+                      }
+                      if (error._tag !== "VcsProcessTimeoutError") return;
+                      yield* noteOversized;
+                      if (repeated === undefined) return;
+                      const timeouts = yield* Cache.get(captureTimeouts, input.scope.cwd);
+                      yield* Cache.set(captureTimeouts, input.scope.cwd, {
+                        ...timeouts,
+                        unsaved: repeated.unsaved,
+                        skipped: 0,
+                      });
+                    }),
+                  ),
+                  Effect.catchTags({
+                    VcsUnsupportedOperationError: () =>
+                      Effect.succeed({ status: "missing" as const }),
                   }),
-                ),
-                Effect.catchTags({
-                  VcsUnsupportedOperationError: () =>
-                    Effect.succeed({ status: "missing" as const }),
-                }),
-                Effect.catch((cause) =>
-                  Effect.logWarning("orchestration V2 checkpoint capture failed", {
-                    scopeId: input.scope.id,
-                    checkpointRef,
-                    cause: String(cause),
-                  }).pipe(Effect.as({ status: "error" as const })),
-                ),
-              );
+                  Effect.catch((cause) =>
+                    Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                      scopeId: input.scope.id,
+                      checkpointRef,
+                      cause: String(cause),
+                    }).pipe(Effect.as({ status: "error" as const })),
+                  ),
+                );
 
           const noteRefusedStart = refusedStartRefFor(
             input.scope.id,
@@ -1465,6 +1547,7 @@ export const layer: Layer.Layer<
         appRunOrdinal: null,
         capturedAt: input.capturedAt,
         capturesBeforeLock,
+        backOffAfterTimeouts: true,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
       });

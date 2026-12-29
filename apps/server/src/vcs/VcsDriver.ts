@@ -57,6 +57,11 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly seenAt?: number;
 }
 
+export interface VcsUnsavedFiles {
+  readonly files: number;
+  readonly bytes: number;
+}
+
 export interface VcsPrepareRestoreInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
@@ -159,6 +164,15 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * How much a capture has to read that Git's index does not hold: untracked and modified files.
+   * One listing, where a capture stages them all. Null when there are too many to list.
+   */
+  readonly measureUnsavedFiles: (input: {
+    readonly cwd: string;
+    /** Folders below `cwd` left out, as in a capture. */
+    readonly excludePaths?: ReadonlyArray<string>;
+  }) => Effect.Effect<VcsUnsavedFiles | null, VcsError>;
   readonly prepareRestore?: (
     input: VcsPrepareRestoreInput,
   ) => Effect.Effect<VcsPreparedRestore | undefined>;

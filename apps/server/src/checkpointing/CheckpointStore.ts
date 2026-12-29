@@ -110,6 +110,8 @@ export class CheckpointStore extends Context.Service<
 
     readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
 
+    readonly measureUnsavedFiles: VcsCheckpointOps["measureUnsavedFiles"];
+
     readonly prepareRestore: (
       input: VcsPrepareRestoreInput,
     ) => Effect.Effect<VcsPreparedRestore | undefined>;
@@ -225,6 +227,13 @@ export const make = Effect.gen(function* () {
       return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
     });
 
+  const measureUnsavedFiles: CheckpointStore["Service"]["measureUnsavedFiles"] = Effect.fn(
+    "CheckpointStore.measureUnsavedFiles",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    return yield* checkpoints.measureUnsavedFiles(input);
+  });
+
   const prepareRestore: CheckpointStore["Service"]["prepareRestore"] = Effect.fn(
     "CheckpointStore.prepareRestore",
   )(
@@ -295,6 +304,7 @@ export const make = Effect.gen(function* () {
     markCheckpointScope,
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,
+    measureUnsavedFiles,
     prepareRestore,
     isIndexLocked,
     restoreCheckpoint,

@@ -160,6 +160,7 @@ export function checkpointStoreTestLayer(
     markCheckpointScope: () => Effect.void,
     copyCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+    measureUnsavedFiles: () => Effect.succeed(null),
     prepareRestore: () => Effect.undefined,
     isIndexLocked: () => Effect.succeed(false),
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
