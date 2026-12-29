@@ -790,15 +790,36 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape in the empty composer dismisses usage limits before stopping the turn", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        usageLimits: {
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
+        },
+      },
+    ],
+  });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/usage-limits");
+  await userEvent.keyboard("{Enter}");
+  const dismissUsage = page.getByRole("button", { name: "Dismiss usage limits" });
+  await expect.element(dismissUsage).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dismissUsage).not.toBeInTheDocument();
+  expect(
+    dispatchedCommands().some(({ type }) => /^(thread\.stop|run\.interrupt)$/.test(type)),
+  ).toBe(false);
+
   await userEvent.keyboard("{Escape}");
 
   await vi.waitFor(() =>
