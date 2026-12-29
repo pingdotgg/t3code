@@ -21,6 +21,8 @@ const MAX_CANVAS_SIDE = 16_384;
 const ELLIPSIS = "…";
 /** Stands in for "no clip" on the axis an `overflow-x`/`overflow-y` box leaves visible. */
 const UNBOUNDED = 1e6;
+const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
 const SVG_PAINT_PROPS =
   "color color-scheme fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin".split(
@@ -140,10 +142,23 @@ function cornerRadius(value: string, box: Box): number {
   return value.endsWith("%") ? (Math.min(box.width, box.height) * radius) / 100 : radius;
 }
 
+const isElementNode = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE;
+const isTextNode = (node: Node): node is Text => node.nodeType === Node.TEXT_NODE;
+const isSvgElement = (node: Element): node is SVGElement => node.namespaceURI === SVG_NAMESPACE;
+const isSvgRoot = (node: Element): node is SVGSVGElement =>
+  node.namespaceURI === SVG_NAMESPACE && node.localName === "svg";
+const isHtmlImage = (node: Element): node is HTMLImageElement =>
+  node.namespaceURI === HTML_NAMESPACE && node.localName === "img";
+const isHtmlInput = (node: Element): node is HTMLInputElement =>
+  node.namespaceURI === HTML_NAMESPACE && node.localName === "input";
+const isHtmlBr = (node: Node): node is HTMLBRElement =>
+  isElementNode(node) && node.namespaceURI === HTML_NAMESPACE && node.localName === "br";
+
 function inlineSvgPaint(
   source: SVGElement,
   target: SVGElement,
   style: CSSStyleDeclaration,
+  view: Window,
   parent?: CSSStyleDeclaration,
 ): void {
   for (const prop of SVG_PAINT_PROPS) {
@@ -155,8 +170,8 @@ function inlineSvgPaint(
   for (let i = 0; i < source.children.length; i++) {
     const child = source.children[i];
     const copy = target.children[i];
-    if (child instanceof SVGElement && copy instanceof SVGElement)
-      inlineSvgPaint(child, copy, getComputedStyle(child), style);
+    if (child && copy && isSvgElement(child) && isSvgElement(copy))
+      inlineSvgPaint(child, copy, view.getComputedStyle(child), view, style);
   }
 }
 
@@ -276,6 +291,9 @@ function paintOps(
 export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   // A detached table measures 0 x 0 and would copy an empty image over the clipboard.
   if (!table.isConnected) throw new Error("The table left the page before it was drawn.");
+  const doc = table.ownerDocument;
+  const view = doc.defaultView ?? window;
+  const nodeFilter = view.NodeFilter ?? NodeFilter;
   const bounds = table.getBoundingClientRect();
   const width = bounds.width + MARGIN * 2;
   const height = bounds.height + MARGIN * 2;
@@ -308,7 +326,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   const blockOps: DrawOp[] = [];
   const contentOps: DrawOp[] = [];
   const objectUrls: string[] = [];
-  const range = document.createRange();
+  const range = doc.createRange();
   const fontMetrics = new Map<string, { ascent: number; descent: number }>();
   let graphemes: Intl.Segmenter | undefined;
 
@@ -545,11 +563,11 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const clone = svg.cloneNode(true) as SVGSVGElement;
-    inlineSvgPaint(svg, clone, style);
+    inlineSvgPaint(svg, clone, style, view);
     // Utility classes turn a disclosure arrow, and the copy has no stylesheet.
     clone.style.rotate = style.rotate;
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
-    const defs = document.createElementNS(svg.namespaceURI, "defs");
+    const defs = doc.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();
     const clonedUses = [...clone.querySelectorAll("use")];
     const pending = [...clonedUses];
@@ -557,7 +575,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       const href = use.getAttribute("href") ?? use.getAttributeNS(XLINK_NAMESPACE, "href");
       const id = href?.startsWith("#") ? href.slice(1) : null;
       if (!id || copied.has(id) || svg.querySelector(`#${CSS.escape(id)}`)) continue;
-      const target = document.getElementById(id);
+      const target = doc.getElementById(id);
       if (!target) continue;
       copied.add(id);
       const copy = target.cloneNode(true) as Element;
@@ -575,7 +593,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       clonedUses.forEach((clonedUse, i) => {
         const sourceUse = sourceUses[i];
         if (!sourceUse || !customProps.size) return;
-        const computed = getComputedStyle(sourceUse);
+        const computed = view.getComputedStyle(sourceUse);
         for (const prop of customProps) {
           const value = computed.getPropertyValue(prop).trim();
           if (value) clonedUse.style.setProperty(prop, value);
@@ -640,17 +658,17 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
 
   /** The first line of an item's own content, and the font that placed it. */
   const firstLineOf = (item: Element, style: CSSStyleDeclaration) => {
-    const walker = document.createTreeWalker(
+    const walker = doc.createTreeWalker(
       item,
-      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      nodeFilter.SHOW_ELEMENT | nodeFilter.SHOW_TEXT,
       (node) =>
-        /^[OU]L$/.test(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+        /^[OU]L$/.test(node.nodeName) ? nodeFilter.FILTER_REJECT : nodeFilter.FILTER_ACCEPT,
     );
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       let rect: DOMRect | undefined;
-      if (node instanceof HTMLBRElement) {
+      if (isHtmlBr(node)) {
         rect = node.getClientRects()[0];
-      } else if (node instanceof Text) {
+      } else if (isTextNode(node)) {
         const start = node.data.search(/\S/);
         if (start < 0) continue;
         range.setStart(node, start);
@@ -658,7 +676,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         rect = range.getClientRects()[0];
       }
       if (rect?.height && node.parentElement) {
-        return { rect, font: canvasFont(getComputedStyle(node.parentElement)) };
+        return { rect, font: canvasFont(view.getComputedStyle(node.parentElement)) };
       }
     }
     const { left, top, width: itemWidth } = item.getBoundingClientRect();
@@ -715,7 +733,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   };
 
   const visitElement = (element: Element, parent: Scope | null) => {
-    const style = getComputedStyle(element);
+    const style = view.getComputedStyle(element);
     // Clipping hides visually hidden labels; other clip shapes are skipped too.
     const clipRect = style.getPropertyValue("clip");
     if (
@@ -728,17 +746,17 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const alpha = (parent?.alpha ?? 1) * (Number.parseFloat(style.opacity) || 0);
     if (alpha <= 0) return;
     const visible = style.visibility === "visible";
-    if (element instanceof SVGSVGElement) {
+    if (isSvgRoot(element)) {
       if (visible) visitSvg(element, style, alpha);
       return;
     }
     // Shapes inside an SVG belong to its root; MathML still descends to its text.
-    if (element instanceof SVGElement) return;
-    if (element instanceof HTMLImageElement) {
+    if (isSvgElement(element)) return;
+    if (isHtmlImage(element)) {
       if (visible) visitImage(element, style, alpha);
       return;
     }
-    const isCheckbox = element instanceof HTMLInputElement && element.type === "checkbox";
+    const isCheckbox = isHtmlInput(element) && element.type === "checkbox";
     if (isCheckbox && style.appearance !== "none") {
       const box = toBox(element.getBoundingClientRect());
       const size = Math.min(box.width, box.height);
@@ -804,8 +822,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       pushListMarker(element, itemNumber, scope);
     }
     for (const child of element.childNodes) {
-      if (child instanceof Element) visitElement(child, scope);
-      else if (child instanceof Text) visitText(child, scope);
+      if (isElementNode(child)) visitElement(child, scope);
+      else if (isTextNode(child)) visitText(child, scope);
     }
     if (clip) {
       blockOps.push({ kind: "unclip" });
@@ -816,7 +834,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   // The backdrop: the nearest opaque background behind the table and every layer above it.
   const backdrops: string[] = [];
   for (let element = table.parentElement; element; element = element.parentElement) {
-    const color = getComputedStyle(element).backgroundColor;
+    const color = view.getComputedStyle(element).backgroundColor;
     if (isTransparent(color)) continue;
     backdrops.push(color);
     if (isOpaque(color)) break;
