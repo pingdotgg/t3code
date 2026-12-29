@@ -1128,12 +1128,23 @@ export const runUndo = SidebarDef.update(($) => {
     .run(...operationsRun(operations));
 });
 
+const SIDEBAR_SECTIONS = ["pinned", "active", "working", "snoozed", "settled"] as const;
+
 export const startRename = (ref: ScopedThreadRef) =>
   SidebarDef.update(($) => {
-    const thread = threadOf(ctxFor($).derived, ref);
+    const { derived } = ctxFor($);
+    const thread = threadOf(derived, ref);
     if (!thread) return $.model;
+    const section = SIDEBAR_SECTIONS.find((name) =>
+      derived.partition[name].some((row) => sameThreadRef(row.ref, ref)),
+    );
     return $.evolve({
-      renaming: { target: "thread", thread: ref, title: thread.title },
+      renaming: {
+        target: "thread",
+        thread: ref,
+        title: thread.title,
+        ...(section === undefined ? {} : { section }),
+      },
       menu: null,
     }).run(...focusRename());
   });

@@ -1606,6 +1606,7 @@ export const SidebarNoDeps = SidebarDef.make({
     const advance = props.advanceRequest ?? null;
     const groupRequest = props.groupRequest ?? null;
     const threadMenuRequest = props.threadMenuRequest ?? null;
+    const renamingRef = model.renaming?.thread ?? null;
     const shownVisitKey =
       props.selectedThread != null
         ? threadKey(props.selectedThread)
@@ -1647,6 +1648,13 @@ export const SidebarNoDeps = SidebarDef.make({
               SidebarMessage.SettledMessageOrder({ query }),
             ),
           ),
+        ),
+      // apps/web: an archived, deleted or filtered-out row takes its rename along, or its editor
+      // would take focus when the row returns.
+      renamingRef !== null &&
+        !props.threads.some((thread) => sameThreadRef(thread.ref, renamingRef)) &&
+        Subscription.make("renaming-row-left", threadKey(renamingRef), () =>
+          Stream.succeed(SidebarMessage.PressedRenameKey({ key: "Escape" })),
         ),
       // apps/web's recentThreadVisitsStore: each thread or draft this window shows counts as a visit.
       shownVisitKey !== null &&

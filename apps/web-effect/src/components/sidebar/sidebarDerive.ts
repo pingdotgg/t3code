@@ -225,6 +225,10 @@ export function deriveSidebar(
     workingShelf: props.workingShelf === true && props.projectFolders !== true,
     projectFolders: props.projectFolders === true,
     now,
+    held:
+      model.renaming?.section === undefined
+        ? null
+        : { key: threadKey(model.renaming.thread), section: model.renaming.section },
   });
   const selected = props.selectedThread;
   const folders =

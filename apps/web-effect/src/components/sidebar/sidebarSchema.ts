@@ -296,6 +296,10 @@ export const SidebarModel = Schema.Struct({
       target: Schema.Literal("thread"),
       thread: ScopedThreadRef,
       title: Schema.String,
+      /** The section the rename began in, which holds the row until it ends (apps/web). */
+      section: Schema.optional(
+        Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
+      ),
     }),
   ),
   selection: Schema.Array(ScopedThreadRef),
