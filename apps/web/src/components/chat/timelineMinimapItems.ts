@@ -10,6 +10,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
@@ -207,21 +208,34 @@ function markdownNodeText(node: Nodes): string {
     : text;
 }
 
+// Like the message: a mention in a paragraph or list item, outside code and links, reads as its model.
+function modelMentionsAsModels(node: Nodes, chipped = false): void {
+  if (node.type === "text") {
+    if (chipped)
+      node.value = composerModelMentionsToPlainText(node.value, (_source, { model }) => model);
+  } else if (node.type === "root") {
+    for (const child of node.children) modelMentionsAsModels(child);
+  } else if (node.type === "element" && node.tagName !== "code" && node.tagName !== "a") {
+    const inside = chipped || node.tagName === "p" || node.tagName === "li";
+    for (const child of node.children) modelMentionsAsModels(child, inside);
+  }
+}
+
+interface MarkdownPlainTextOptions {
+  readonly escapeHtml?: boolean;
+  readonly singleTilde?: boolean;
+  readonly modelMentions?: boolean;
+}
+
 /** Markdown as one line of the text it renders, without markup or link targets. */
-export function markdownPlainText(
-  markdown: string,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-): string {
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
-    .replace(/\s+/g, " ")
-    .trim();
+export function markdownPlainText(markdown: string, options?: MarkdownPlainTextOptions): string {
+  const tree = markdownTree(renderCodexDirectivesForCopy(markdown), options);
+  if (options?.modelMentions) modelMentionsAsModels(tree);
+  return markdownNodeText(tree).replace(/\s+/g, " ").trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
-function markdownMinimapPreview(
-  markdown: string | null,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-) {
+function markdownMinimapPreview(markdown: string | null, options?: MarkdownPlainTextOptions) {
   if (markdown === null) return null;
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
@@ -242,7 +256,11 @@ function userMessagePreview(text: string) {
   let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
-  const preview = markdownMinimapPreview(markdown, { escapeHtml: true, singleTilde: false });
+  const preview = markdownMinimapPreview(markdown, {
+    escapeHtml: true,
+    singleTilde: false,
+    modelMentions: true,
+  });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
   return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
 }
