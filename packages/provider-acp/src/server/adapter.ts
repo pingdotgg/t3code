@@ -137,6 +137,8 @@ import {
   acpMcpToolApprovalElicitationDisposition,
   acpChangedPathsOfToolCall,
   acpPermissionDisposition,
+  acpPolicyRequiresApproval,
+  isAcpMutationKind,
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
@@ -642,6 +644,13 @@ export interface AcpAdapterFlavor {
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => AcpPermissionDisposition;
+  /**
+   * Whether the agent asks before it edits, reported each time a session shows it. ACP leaves
+   * asking to the agent, so T3 only learns that one does not after an edit it never asked about.
+   * A session in a mode the user picked says nothing about the agent's own default, so an unasked
+   * edit there is not reported. `cwd` is the session's folder: agents keep approval rules per folder.
+   */
+  readonly onEditApprovalObserved?: (asks: boolean, cwd: string) => Effect.Effect<void>;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
@@ -3106,6 +3115,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
+        const permissionToolCallIds = new Set<string>();
+        let editApproval: "asked" | "skipped" | undefined;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
@@ -3271,6 +3282,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
+          if ((yield* Ref.get(activeSessionSetup))?.sessionId !== setup.sessionId) {
+            permissionToolCallIds.clear();
+            editApproval = undefined;
+          }
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -3278,6 +3293,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+        // Mode values the agent starts a session in or last switched to itself. Unknown when this adapter opened on a
+        // resumed session, whose modes can be an earlier pick.
+        let agentOwnModes: ReadonlyMap<string, string> = new Map();
         const readModes = Effect.gen(function* () {
           const modes = new Map<string, string>();
           let hasNativeSessionModeOption = false;
@@ -6925,6 +6943,57 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
           );
 
+        /** An agent that asked once may hold a session-wide grant, so only one that never did counts. */
+        const observeEditApproval = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          toolCall: AcpToolCallState,
+        ) {
+          const { runtimePolicy } = context.input;
+          const cwd = runtimePolicy.cwd ?? process.cwd();
+          if (
+            flavor.onEditApprovalObserved === undefined ||
+            editApproval === "asked" ||
+            toolCall.kind === undefined
+          ) {
+            return;
+          }
+          const requested = permissionToolCallIds.has(toolCall.toolCallId);
+          if (toolCall.status === "completed" || toolCall.status === "failed") {
+            permissionToolCallIds.delete(toolCall.toolCallId);
+          }
+          if (!isAcpMutationKind(toolCall.kind)) return;
+          // The request may have left the kind off, so the call is what shows it was for an edit.
+          if (requested) {
+            editApproval = "asked";
+            yield* flavor.onEditApprovalObserved(true, cwd);
+            return;
+          }
+          if (
+            toolCall.status !== "completed" ||
+            runtimePolicy.interactionMode === "plan" ||
+            !acpPolicyRequiresApproval(runtimePolicy)
+          ) {
+            return;
+          }
+          const modes = yield* readModes;
+          // Clients store every option once one is changed, so a stored default is not a pick.
+          const modePicked = (yield* Ref.get(activeSelection))?.options?.some(
+            (option) =>
+              modes.get(option.id) === option.value &&
+              agentOwnModes.get(option.id) !== option.value,
+          );
+          const warned = editApproval === "skipped";
+          editApproval = "skipped";
+          if (modePicked !== true) yield* flavor.onEditApprovalObserved(false, cwd);
+          if (warned) return;
+          yield* emitNotice(context, {
+            severity: "warning",
+            title: "This agent changed files without asking",
+            description:
+              "Supervised shows the approvals an agent asks for, and this one did not ask. T3 Code cannot stop such an edit. Turn on approvals in the agent's own settings or mode picker, or review its changes in the diff.",
+          });
+        });
+
         const emitTool = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           incoming: AcpToolCallState,
@@ -7011,6 +7080,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
+          yield* observeEditApproval(context, toolCall);
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -9711,6 +9781,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
+              const fromMainSession = params.sessionId === (yield* Ref.get(activeSessionId));
+              const asksForEdit =
+                params.toolCall.kind != null && isAcpMutationKind(params.toolCall.kind);
+              if (
+                fromMainSession &&
+                flavor.onEditApprovalObserved !== undefined &&
+                editApproval !== "asked"
+              ) {
+                permissionToolCallIds.add(params.toolCall.toolCallId);
+              }
+              if (asksForEdit) {
+                if (fromMainSession) editApproval = "asked";
+                yield* (
+                  flavor.onEditApprovalObserved?.(true, latestRuntimePolicy.cwd ?? process.cwd()) ??
+                  Effect.void
+                );
+              } else if (
+                fromMainSession &&
+                params.toolCall.kind === "other" &&
+                params.toolCall.toolCallId === transportRequestId
+              ) {
+                // ACP v2 may ask without naming a tool call, so this could have been for an edit.
+                editApproval = "asked";
+              }
               const answerableParams =
                 flavor.answerablePermissionOptions === undefined
                   ? params
@@ -9826,6 +9920,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
+              // A subagent's session-wide grant can cover the main session's edits too.
+              if (asksForEdit && decision === "acceptForSession") editApproval = "asked";
               if (decision === "accept" || decision === "acceptForSession") {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
@@ -10817,6 +10913,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* publishSessionConfiguration(runtime);
         });
 
+        if (started.sessionId !== input.initialNativeThreadId) agentOwnModes = yield* readModes;
         yield* configureSession(
           started,
           input.modelSelection,
@@ -11073,6 +11170,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : undefined;
           const configured = yield* Ref.get(configuredModes);
           const live = yield* readModes;
+          agentOwnModes = new Map([
+            ...agentOwnModes,
+            ...[...live].filter(([id, value]) => value !== configured.get(id)),
+          ]);
           const changes: Array<{ id: string; from: string; to: string }> = [];
           const options = selection.options?.map((option) => {
             const value = live.get(option.id);

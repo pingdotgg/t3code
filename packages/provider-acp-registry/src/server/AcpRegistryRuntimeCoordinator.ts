@@ -8,8 +8,10 @@ import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -91,6 +93,17 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       ) => Effect.Effect<void>,
       options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
+    /** Kept per project folder, which its Git worktrees share. */
+    readonly setEditsWithoutAsking: (
+      instanceId: ProviderInstanceId,
+      cwd: string,
+      value: boolean,
+    ) => Effect.Effect<void>;
+    readonly editsWithoutAsking: (
+      instanceId: ProviderInstanceId,
+      cwd: string,
+    ) => Effect.Effect<boolean>;
+    readonly clearEditsWithoutAsking: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -139,6 +152,11 @@ const make = Effect.gen(function* () {
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
   const sessionMutationPermit = yield* Semaphore.make(1);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unaskedEditFolders = new Map<ProviderInstanceId, Set<string>>();
+  // Finding the folder reads files, and a later report must not be overtaken by an earlier one.
+  const unaskedEditPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
     agentId,
@@ -258,6 +276,49 @@ const make = Effect.gen(function* () {
         Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
 
+  const readLine = (file: string) =>
+    fileSystem.readFileString(file).pipe(
+      Effect.map((text) => text.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+
+  /** The Git folder a checkout shares with its linked worktrees, or `cwd` outside a checkout. */
+  const projectFolder = Effect.fnUntraced(function* (cwd: string) {
+    const dotGit = path.join(cwd, ".git");
+    const pointer = /^gitdir: (.+)$/u.exec(yield* readLine(dotGit))?.[1];
+    const gitDir = pointer === undefined ? dotGit : path.resolve(cwd, pointer);
+    const commonDir = path.resolve(gitDir, yield* readLine(path.join(gitDir, "commondir")));
+    return yield* fileSystem.realPath(commonDir).pipe(
+      Effect.catch(() => fileSystem.realPath(cwd)),
+      Effect.orElseSucceed(() => cwd),
+    );
+  });
+
+  const setEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["setEditsWithoutAsking"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.setEditsWithoutAsking")(
+      function* (instanceId, cwd, value) {
+        if (!value && !unaskedEditFolders.has(instanceId)) return;
+        const folder = yield* projectFolder(cwd);
+        const folders = unaskedEditFolders.get(instanceId) ?? new Set();
+        if (value) folders.add(folder);
+        else folders.delete(folder);
+        if (folders.size > 0) unaskedEditFolders.set(instanceId, folders);
+        else unaskedEditFolders.delete(instanceId);
+      },
+      (effect) => unaskedEditPermit.withPermit(effect),
+    );
+
+  const editsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["editsWithoutAsking"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.editsWithoutAsking")(function* (instanceId, cwd) {
+      if (!unaskedEditFolders.has(instanceId)) return false;
+      const folder = yield* projectFolder(cwd);
+      return unaskedEditFolders.get(instanceId)?.has(folder) === true;
+    });
+
+  const clearEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["clearEditsWithoutAsking"] =
+    (instanceId) =>
+      unaskedEditPermit.withPermit(Effect.sync(() => void unaskedEditFolders.delete(instanceId)));
+
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(
       function* (instanceId, action) {
@@ -333,6 +394,9 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
+    setEditsWithoutAsking,
+    editsWithoutAsking,
+    clearEditsWithoutAsking,
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,

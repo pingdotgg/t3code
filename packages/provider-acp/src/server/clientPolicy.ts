@@ -187,7 +187,7 @@ interface AcpPolicyOperation {
   readonly changedPaths: AcpChangedPaths;
 }
 
-function acpPolicyRequiresApproval(runtimePolicy: AcpRuntimePolicy): boolean {
+export function acpPolicyRequiresApproval(runtimePolicy: AcpRuntimePolicy): boolean {
   return runtimePolicy.approvalPolicy === undefined
     ? runtimePolicy.runtimeMode === "approval-required"
     : runtimePolicy.approvalPolicy !== "never";
@@ -302,7 +302,7 @@ function acpOperationDisposition(
   }
 }
 
-function isAcpMutationKind(toolKind: string): boolean {
+export function isAcpMutationKind(toolKind: string): boolean {
   return toolKind === "edit" || toolKind === "delete" || toolKind === "move";
 }
 
