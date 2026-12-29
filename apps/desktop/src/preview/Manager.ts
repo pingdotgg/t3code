@@ -63,6 +63,7 @@ import {
   PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
+import { annotationLabels } from "./AnnotationLabels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
@@ -2650,6 +2651,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             if (!wc.isFocused()) wc.focus();
             wc.send(
               START_PICK_CHANNEL,
+              annotationLabels(),
               annotationTheme,
               annotationSendEnabled.get(tabId) === true,
               voice,

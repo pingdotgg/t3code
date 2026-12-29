@@ -18,6 +18,7 @@ import type {
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
+import type { AnnotationLabels } from "./AnnotationLabels.ts";
 import { createAnnotationDrawing } from "./AnnotationDrawing.ts";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
@@ -578,6 +579,7 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
 }
 
 function startAnnotation(
+  labels: AnnotationLabels,
   sendEnabled: boolean,
   voice: DesktopPreviewAnnotationVoiceConfig | undefined,
 ): void {
@@ -1379,6 +1381,7 @@ function startAnnotation(
   };
 
   const drawing = createAnnotationDrawing({
+    labels,
     root,
     toolbar,
     svg,
@@ -1993,12 +1996,13 @@ ipcRenderer.on(
   START_PICK_CHANNEL,
   (
     _event,
+    labels: AnnotationLabels,
     theme: DesktopPreviewAnnotationTheme | undefined,
     sendEnabled?: boolean,
     voice?: DesktopPreviewAnnotationVoiceConfig,
   ) => {
     if (theme) annotationTheme = theme;
-    startAnnotation(sendEnabled === true, voice);
+    startAnnotation(labels, sendEnabled === true, voice);
   },
 );
 ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {

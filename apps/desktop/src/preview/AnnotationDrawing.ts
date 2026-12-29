@@ -21,6 +21,7 @@ import {
   type DrawingTool,
   type LabelDraft,
 } from "@t3tools/shared/annotationDrawing";
+import type { AnnotationLabels } from "./AnnotationLabels.ts";
 import { createSvg } from "./SvgIcon.ts";
 
 export type AnnotationTool = DrawingTool | "select" | "marquee";
@@ -30,15 +31,6 @@ interface DrawingMark {
   readonly node: SVGElement;
 }
 
-const tools = {
-  select: ["Select", "Select elements (V)"],
-  marquee: ["Region", "Draw a region or marquee-select elements (M)"],
-  draw: ["Draw", "Draw freehand (D)"],
-  arrow: ["Arrow", "Draw an arrow (A)"],
-  rectangle: ["Rectangle", "Draw a rectangle (R)"],
-  text: ["Text", "Add a text label (T)"],
-  erase: ["Erase", "Erase a stroke or remove an annotation target (E)"],
-} as const;
 const icons = {
   ...DRAWING_ICONS,
   select: "m4 4 16 6-7 3-3 7Z M13 13l7 7",
@@ -47,6 +39,7 @@ const icons = {
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 export function createAnnotationDrawing(options: {
+  labels: AnnotationLabels;
   root: HTMLElement;
   toolbar: HTMLElement;
   svg: SVGSVGElement;
@@ -55,7 +48,7 @@ export function createAnnotationDrawing(options: {
   onChange: () => void;
   onTool: (tool: AnnotationTool) => void;
 }) {
-  const { toolbar, svg } = options;
+  const { toolbar, svg, labels } = options;
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
@@ -68,8 +61,8 @@ export function createAnnotationDrawing(options: {
   input.type = "text";
   input.dir = "auto";
   input.hidden = true;
-  input.placeholder = "Text label";
-  input.setAttribute("aria-label", "Text label");
+  input.placeholder = labels.textLabel;
+  input.setAttribute("aria-label", labels.textLabel);
   input.className =
     "pointer-events-auto fixed z-20 h-8 w-48 rounded-md border border-border bg-popover px-2 text-sm text-popover-foreground shadow-lg";
   options.root.appendChild(input);
@@ -103,8 +96,8 @@ export function createAnnotationDrawing(options: {
     );
     return control;
   };
-  const undo = button("undo", "Undo");
-  const redo = button("redo", "Redo");
+  const undo = button("undo", labels.undo);
+  const redo = button("redo", labels.redo);
   const refresh = () => {
     for (const [name, control] of buttons) {
       control.setAttribute("aria-pressed", String(tool === name));
@@ -184,10 +177,10 @@ export function createAnnotationDrawing(options: {
   const group = toolbar.appendChild(document.createElement("div"));
   group.className = "flex flex-wrap items-center justify-center gap-0.5";
   group.setAttribute("role", "group");
-  group.setAttribute("aria-label", "Drawing tool");
+  group.setAttribute("aria-label", labels.drawingTool);
   for (const name of ["select", "marquee", ...DRAWING_TOOLS] as const) {
     if (name === "select" && document.contentType === "application/pdf") continue;
-    const [label, title] = tools[name];
+    const [label, title] = labels.tools[name];
     const control = group.appendChild(button(name, title));
     const caption = control.appendChild(document.createElement("span"));
     caption.className = "max-lg:sr-only";
@@ -198,16 +191,15 @@ export function createAnnotationDrawing(options: {
   const palette = toolbar.appendChild(document.createElement("div"));
   palette.className = "flex items-center px-1";
   palette.setAttribute("role", "radiogroup");
-  palette.setAttribute("aria-label", "Stroke color");
-  const names = ["Theme color", "Red", "Orange", "Green", "White", "Black"];
+  palette.setAttribute("aria-label", labels.strokeColor);
   for (const [index, value] of STROKE_COLORS.entries()) {
     const control = palette.appendChild(document.createElement("button"));
     control.type = "button";
     control.className =
       "flex size-7 cursor-pointer items-center justify-center rounded-md hover:bg-accent";
     control.setAttribute("role", "radio");
-    control.setAttribute("aria-label", names[index]!);
-    control.title = names[index]!;
+    control.title = labels.colors[index]!;
+    control.setAttribute("aria-label", control.title);
     const dot = control.appendChild(document.createElement("span"));
     dot.className =
       "size-4 rounded-full ring-1 ring-foreground/20 ring-inset forced-color-adjust-none";
