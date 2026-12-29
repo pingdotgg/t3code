@@ -130,7 +130,10 @@ export async function startDesktopAppControlServer(input: {
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
-  readonly handle: (request: DesktopAppControlRequest) => Promise<DesktopAppControlResponse>;
+  readonly handle: (
+    request: DesktopAppControlRequest,
+    disconnected: AbortSignal,
+  ) => Promise<DesktopAppControlResponse>;
   readonly cancel: (requestId: string) => void;
   readonly onReclaimError: (error: unknown) => void;
 }): Promise<RunningControlServer> {
@@ -142,6 +145,7 @@ export async function startDesktopAppControlServer(input: {
     let handled = false;
     let responseSent = false;
     let activeRequestId: string | null = null;
+    const disconnected = new AbortController();
 
     socket.setTimeout(5_000, () => socket.destroy());
 
@@ -181,7 +185,7 @@ export async function startDesktopAppControlServer(input: {
         return;
       }
       activeRequestId = parsed.requestId;
-      void input.handle(parsed).then(finish, () => {
+      void input.handle(parsed, disconnected.signal).then(finish, () => {
         finish(
           invalidResponse(parsed.requestId, "T3 Code could not process the desktop app request."),
         );
@@ -190,6 +194,7 @@ export async function startDesktopAppControlServer(input: {
     socket.on("error", () => socket.destroy());
     socket.on("close", () => {
       sockets.delete(socket);
+      disconnected.abort();
       if (!responseSent && activeRequestId !== null) input.cancel(activeRequestId);
     });
   };
@@ -363,9 +368,6 @@ export const make = Effect.gen(function* () {
     },
   });
 
-  // A command that disconnects while waiting must not switch frontends later.
-  const frontendRequests = new Map<string, AbortController>();
-
   // Handled here, not in the renderer, so a broken custom page can still be replaced.
   const handleFrontend = Effect.fn("DesktopAppActivation.handleFrontend")(
     function* ({ action, requestId }: DesktopFrontendRequest) {
@@ -429,18 +431,12 @@ export const make = Effect.gen(function* () {
             ...address,
             platform: desktopEnvironment.platform,
             userId,
-            handle: (request) => {
-              if (request.type !== "frontend") return broker.request(request);
-              const controller = new AbortController();
-              frontendRequests.set(request.requestId, controller);
-              return runPromise(handleFrontend(request), { signal: controller.signal }).finally(
-                () => frontendRequests.delete(request.requestId),
-              );
-            },
-            cancel: (requestId) => {
-              frontendRequests.get(requestId)?.abort();
-              broker.cancel(requestId);
-            },
+            // A command that disconnects while waiting must not switch frontends later.
+            handle: (request, disconnected) =>
+              request.type === "frontend"
+                ? runPromise(handleFrontend(request), { signal: disconnected })
+                : broker.request(request),
+            cancel: (requestId) => broker.cancel(requestId),
             onReclaimError: (cause) =>
               void runPromise(
                 logWarning("failed to restore the desktop app control socket", { cause }),

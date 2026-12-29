@@ -176,10 +176,14 @@ export const make = ElectronDialog.of({
   showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
     return Effect.tryPromise({
       // Interrupting the effect closes the dialog.
-      try: (signal) =>
-        owner === undefined
+      try: (interrupted) => {
+        const signal = options.signal
+          ? AbortSignal.any([options.signal, interrupted])
+          : interrupted;
+        return owner === undefined
           ? Electron.dialog.showMessageBox({ ...options, signal })
-          : Electron.dialog.showMessageBox(owner, { ...options, signal }),
+          : Electron.dialog.showMessageBox(owner, { ...options, signal });
+      },
       catch: (cause) => showMessageBoxError(options, cause),
     });
   }),
