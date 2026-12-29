@@ -2,6 +2,8 @@ import {
   retainTerminalSnapshotHistory,
   skipTerminalSnapshotContinuation,
   TERMINAL_SEQUENCE_GROUND,
+  terminalModesAfter,
+  terminalModesReplay,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
   type TerminalSessionSnapshot,
@@ -22,6 +24,8 @@ export interface TerminalOutputState {
   // The terminal parser's state at the first retained code unit. Trimming can cut a control
   // sequence, and a replay has to skip the rest of it instead of printing it.
   readonly sequenceState: number;
+  /** Output that restores the modes the trimmed chunks set, for a replay to start with. */
+  readonly modes: string;
   /** Parser state of a prefix omitted after the snapshot history. */
   readonly pendingSnapshotSequenceState?: number | undefined;
   /** Chunks before this offset are replayed to emulators but are no longer displayed text. */
@@ -74,6 +78,7 @@ export const EMPTY_TERMINAL_OUTPUT_STATE = Object.freeze<TerminalOutputState>({
   resetVersion: 0,
   nextOffset: 0,
   sequenceState: TERMINAL_SEQUENCE_GROUND,
+  modes: "",
   textStartOffset: 0,
 });
 
@@ -304,6 +309,7 @@ function appendRetainedOutput(
       resetVersion: current.resetVersion + 1,
       nextOffset: current.nextOffset + data.length,
       sequenceState: TERMINAL_SEQUENCE_GROUND,
+      modes: current.modes,
       textStartOffset: current.textStartOffset,
     };
   }
@@ -315,14 +321,17 @@ function appendRetainedOutput(
   const totalLen = currentLen + appendedLen;
   let retainedBytes = current.retainedBytes + appended.byteLength;
   let sequenceState = current.sequenceState;
+  let modes = current.modes;
   let firstRetainedIndex = 0;
   let replacedFirst: TerminalOutputChunk | undefined;
-  while (retainedBytes > maxBufferBytes && firstRetainedIndex < totalLen) {
+  // Native views cap what they replay at the same budget, so the modes have to fit in it too.
+  while (retainedBytes + modes.length > maxBufferBytes && firstRetainedIndex < totalLen) {
     const first =
-      firstRetainedIndex < currentLen
+      replacedFirst ??
+      (firstRetainedIndex < currentLen
         ? current.chunks[firstRetainedIndex]!
-        : appended.chunks[firstRetainedIndex - currentLen]!;
-    const bytesToDrop = retainedBytes - maxBufferBytes;
+        : appended.chunks[firstRetainedIndex - currentLen]!);
+    const bytesToDrop = retainedBytes + modes.length - maxBufferBytes;
     if (bytesToDrop < first.byteLength) {
       const trimmed = trimOutputChunkStart(first, bytesToDrop);
       sequenceState = terminalSequenceStateAfter(
@@ -331,16 +340,19 @@ function appendRetainedOutput(
         0,
         first.data.length - trimmed.data.length,
       );
+      modes = terminalModesAfter(
+        modes,
+        first.data.slice(0, first.data.length - trimmed.data.length),
+      );
       retainedBytes -= first.byteLength - trimmed.byteLength;
-      if (trimmed.byteLength > 0) {
-        replacedFirst = trimmed;
-      } else {
-        firstRetainedIndex += 1;
-      }
-      break;
+      replacedFirst = trimmed.byteLength > 0 ? trimmed : undefined;
+      if (replacedFirst === undefined) firstRetainedIndex += 1;
+      continue;
     }
     sequenceState = terminalSequenceStateAfter(sequenceState, first.data);
+    modes = terminalModesAfter(modes, first.data);
     retainedBytes -= first.byteLength;
+    replacedFirst = undefined;
     firstRetainedIndex += 1;
   }
 
@@ -381,6 +393,7 @@ function appendRetainedOutput(
       for (let i = 0; i < excessChunks; i += 1) {
         const chunk = retainedChunks[i]!;
         sequenceState = terminalSequenceStateAfter(sequenceState, chunk.data);
+        modes = terminalModesAfter(modes, chunk.data);
         retainedBytes -= chunk.byteLength;
       }
       retainedChunks = retainedChunks.slice(excessChunks);
@@ -394,6 +407,7 @@ function appendRetainedOutput(
     resetVersion: current.resetVersion,
     nextOffset: appended.nextOffset,
     sequenceState,
+    modes,
     pendingSnapshotSequenceState: current.pendingSnapshotSequenceState,
     textStartOffset: current.textStartOffset,
   };
@@ -417,6 +431,7 @@ function resetOutput(
     resetVersion: current.resetVersion + 1,
     nextOffset: reset.nextOffset,
     sequenceState: TERMINAL_SEQUENCE_GROUND,
+    modes: "",
     pendingSnapshotSequenceState: snapshot.historySequenceState ?? retained.historySequenceState,
     textStartOffset: 0,
   };
@@ -433,11 +448,12 @@ function clearOutput(
   pendingControlSequence = "",
 ): TerminalOutputState {
   const data = CLEAR_TERMINAL_TEXT + pendingControlSequence;
-  // The erase rides over the budget: trimming here would evict the output that set those modes.
+  // The erase rides over the budget, so a view fed the whole replay can append it. Once a replay
+  // starts with `modes` it has to fit: native views would cut an oversized one inside them.
   const cleared = appendOutput(
     { ...current, pendingSnapshotSequenceState: undefined },
     data,
-    maxBufferBytes <= 0
+    maxBufferBytes <= 0 || current.modes !== ""
       ? maxBufferBytes
       : Math.max(maxBufferBytes, current.retainedBytes + textEncoder.encode(data).byteLength),
   );
@@ -465,10 +481,19 @@ export function withoutTerminalQueries(output: TerminalOutputState): TerminalOut
   return { ...output, chunks };
 }
 
+function replayFromStart(output: TerminalOutputState) {
+  const text = output.chunks.map((chunk) => chunk.data).join("");
+  const start = terminalSequenceEnd(output.sequenceState, text);
+  const skipped = text.slice(0, start);
+  return {
+    data: terminalModesReplay(terminalModesAfter(output.modes, skipped)) + text.slice(start),
+    sequenceState: terminalSequenceStateAfter(output.sequenceState, skipped),
+  };
+}
+
 /** Everything a fresh emulator replays: retained output from outside any control sequence. */
 export function terminalOutputReplay(output: TerminalOutputState): string {
-  const text = output.chunks.map((chunk) => chunk.data).join("");
-  return text.slice(terminalSequenceEnd(output.sequenceState, text));
+  return replayFromStart(output).data;
 }
 
 /** The output as plain text, for surfaces that do not interpret escape sequences. */
@@ -496,16 +521,8 @@ export function readTerminalOutputUpdate(
     cursor.resetVersion !== output.resetVersion ||
     cursor.offset < (firstChunk?.startOffset ?? output.nextOffset)
   ) {
-    const text = output.chunks.map((chunk) => chunk.data).join("");
-    const start = terminalSequenceEnd(output.sequenceState, text);
-    return {
-      type: "reset",
-      data: text.slice(start),
-      cursor: {
-        ...position,
-        sequenceState: terminalSequenceStateAfter(output.sequenceState, text, 0, start),
-      },
-    };
+    const { data, sequenceState } = replayFromStart(output);
+    return { type: "reset", data, cursor: { ...position, sequenceState } };
   }
 
   // Appends and compaction preserve offset order, so unread chunks form a suffix.

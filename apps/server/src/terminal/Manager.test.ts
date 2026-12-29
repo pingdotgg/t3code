@@ -1736,15 +1736,23 @@ it.layer(
         yield* Deferred.await(drained);
 
         const snapshots = yield* Ref.make<ReadonlyArray<string>>([]);
-        const detach = yield* manager.attachStream(openInput(), (event) =>
-          event.type === "snapshot"
-            ? Ref.update(snapshots, (histories) => [...histories, event.snapshot.history])
-            : Effect.void,
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(detach));
+        const attach = Effect.gen(function* () {
+          const detach = yield* manager.attachStream(openInput(), (event) =>
+            event.type === "snapshot"
+              ? Ref.update(snapshots, (histories) => [...histories, event.snapshot.history])
+              : Effect.void,
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(detach));
+        });
+        yield* attach;
         const [history] = yield* Ref.get(snapshots);
         expect(history).toContain("last");
         expect(history).toContain("\u001b[?2004h");
+
+        // Clearing drops the text of a program that is still running, not its modes.
+        yield* manager.clear({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+        yield* attach;
+        expect((yield* Ref.get(snapshots))[1]).toBe("\u001b[?2004h");
       }),
   );
 

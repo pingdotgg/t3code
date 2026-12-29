@@ -4,6 +4,13 @@ import java.util.ArrayDeque
 
 private const val REPLAY_LIMIT = 512 * 1024
 private const val REPLAY_CHUNK_SIZE = 16 * 1024
+private const val MAX_UNFINISHED_SEQUENCE = 256
+
+// The modes this view draws from: the cursor's visibility and the alternate screen. Input modes
+// have no effect here, because the view sends no mouse reports or application cursor keys.
+private val DRAWN_MODES = setOf("25", "47", "1047", "1049")
+private val MODE_SEQUENCE = Regex("\u001b(?:c|\\[\\?([0-9;]*)([hl]))")
+private val UNFINISHED_MODE_SEQUENCE = Regex("\u001b(?:\\[(?:\\?[0-9;]*)?)?")
 
 internal class TerminalOutputBuffer {
   private val chunks = ArrayDeque<ByteArray>()
@@ -11,10 +18,18 @@ internal class TerminalOutputBuffer {
   private var tailSize = 0
   private var size = 0
 
+  // Drawn modes set by discarded output, in the order they last changed, and its unfinished end.
+  private val modes = LinkedHashMap<String, String>()
+  private var unfinished = ""
+
   val data: ByteArray
     get() {
-      val result = ByteArray(size)
-      var destination = 0
+      // An unfinished sequence goes on in the retained bytes.
+      val prefix =
+        (modes.entries.joinToString("") { (mode, change) -> "\u001b[?$mode$change" } + unfinished)
+          .toByteArray(Charsets.ISO_8859_1)
+      val result = prefix.copyOf(prefix.size + size)
+      var destination = prefix.size
       var start = firstOffset
       for (chunk in chunks) {
         val end = if (chunk === chunks.last) tailSize else chunk.size
@@ -49,6 +64,7 @@ internal class TerminalOutputBuffer {
     while (remaining > 0) {
       val end = if (chunks.size == 1) tailSize else chunks.first.size
       val discarded = minOf(remaining, end - firstOffset)
+      recordModes(chunks.first, firstOffset, discarded)
       firstOffset += discarded
       remaining -= discarded
       size -= discarded
@@ -60,7 +76,24 @@ internal class TerminalOutputBuffer {
     }
   }
 
+  private fun recordModes(bytes: ByteArray, offset: Int, count: Int) {
+    val text = unfinished + String(bytes, offset, count, Charsets.ISO_8859_1)
+    for (match in MODE_SEQUENCE.findAll(text)) {
+      if (match.value == "\u001bc") modes.clear()
+      for (mode in match.groupValues[1].split(";")) {
+        if (mode !in DRAWN_MODES) continue
+        modes.remove(mode)
+        modes[mode] = match.groupValues[2]
+      }
+    }
+    val escape = text.lastIndexOf('\u001b')
+    unfinished = if (escape < 0 || text.length - escape > MAX_UNFINISHED_SEQUENCE) "" else text.substring(escape)
+    if (!UNFINISHED_MODE_SEQUENCE.matches(unfinished)) unfinished = ""
+  }
+
   private fun clear() {
+    modes.clear()
+    unfinished = ""
     chunks.clear()
     firstOffset = 0
     tailSize = 0

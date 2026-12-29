@@ -104,6 +104,105 @@ export function terminalSequenceEnd(state: number, text: string): number {
   return index;
 }
 
+// Modes that decide how a viewer encodes input, plus the cursor's visibility and the alternate screen.
+const RESTORED_MODES = new Set([
+  1, 9, 25, 47, 66, 67, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1016, 1035, 1036, 1047,
+  1049, 2004,
+]);
+const MODE_SEQUENCE = /\u001b(?:([=>c])|\[([?<>=])([\d;]*)([hlmu]))/g;
+const UNFINISHED_MODE_SEQUENCE = /^\u001b(?:\[(?:[?<>=][\d;]*)?)?$/;
+const MAX_UNFINISHED_MODE_SEQUENCE_LENGTH = 256;
+const MAX_KITTY_KEYBOARD_STACK = 8;
+
+function unfinishedModeSequence(text: string): string {
+  const escape = text.lastIndexOf("\u001b");
+  if (escape < 0 || text.length - escape > MAX_UNFINISHED_MODE_SEQUENCE_LENGTH) return "";
+  const tail = text.slice(escape);
+  return UNFINISHED_MODE_SEQUENCE.test(tail) ? tail : "";
+}
+
+function kittyKeyboardSequences([base = 0, ...pushed]: ReadonlyArray<number>): string {
+  return (
+    (base === 0 ? "" : `\u001b[=${base};1u`) + pushed.map((flags) => `\u001b[>${flags}u`).join("")
+  );
+}
+
+/**
+ * The shortest output that leaves a reset terminal in the modes `modes + text` would, for text that
+ * is dropped from a replay. It ends with a sequence `text` left unfinished, so results can be chained.
+ */
+export function terminalModesAfter(modes: string, text: string): string {
+  if (text.length === 0 || (!text.includes("\u001b") && unfinishedModeSequence(modes) === "")) {
+    return modes;
+  }
+  const output = modes + text;
+  // Kept in the order they were last changed: the last mouse mode a program touches wins.
+  const privateModes = new Map<number, string>();
+  // Each screen has its own Kitty keyboard stack.
+  let main = [0];
+  let alternate = [0];
+  let onAlternate = false;
+  let modifyOtherKeys = 0;
+  for (const [, escape, marker, body = "", final = ""] of output.matchAll(MODE_SEQUENCE)) {
+    if (escape === "c") {
+      privateModes.clear();
+      main = [0];
+      alternate = [0];
+      onAlternate = false;
+      modifyOtherKeys = 0;
+    } else if (escape !== undefined || (marker === "?" && (final === "h" || final === "l"))) {
+      const change = escape === undefined ? final : escape === "=" ? "h" : "l";
+      for (const mode of escape === undefined ? body.split(";").map(Number) : [66]) {
+        if (!RESTORED_MODES.has(mode)) continue;
+        privateModes.delete(mode);
+        privateModes.set(mode, change);
+        if (mode === 47 || mode === 1047 || mode === 1049) onAlternate = change === "h";
+      }
+    } else if (marker === ">" && final === "m") {
+      const [resource, value = 0] = body.split(";").map(Number);
+      if (resource === 4 || body === "") modifyOtherKeys = value;
+    } else if (final === "u" && marker !== "?") {
+      const stack = onAlternate ? alternate : main;
+      const [first = "", operation = "1"] = body.split(";");
+      if (marker === "<") {
+        stack.splice(Math.max(0, stack.length - Number(first || 1)));
+        if (stack.length === 0) stack.push(0);
+        continue;
+      }
+      const flags = Number(first);
+      if (flags > 31) continue;
+      if (marker === ">") {
+        stack.push(flags);
+        if (stack.length > MAX_KITTY_KEYBOARD_STACK) stack.shift();
+      } else {
+        const current = stack.pop() ?? 0;
+        stack.push(
+          operation === "2" ? current | flags : operation === "3" ? current & ~flags : flags,
+        );
+      }
+    }
+  }
+
+  const alternateKeyboard = kittyKeyboardSequences(alternate);
+  let replay =
+    (alternateKeyboard === "" ? "" : `\u001b[?1047h${alternateKeyboard}\u001b[?1047l`) +
+    kittyKeyboardSequences(main);
+  let pending = "";
+  for (const [mode, change] of privateModes) {
+    if (pending !== "" && pending !== change) replay += pending;
+    replay += pending === change ? `;${mode}` : `\u001b[?${mode}`;
+    pending = change;
+  }
+  replay += pending;
+  if (modifyOtherKeys !== 0) replay += `\u001b[>4;${modifyOtherKeys}m`;
+  return replay + unfinishedModeSequence(output);
+}
+
+/** `modes` without the unfinished sequence it may end with, whose rest a replay skips. */
+export function terminalModesReplay(modes: string): string {
+  return modes.slice(0, modes.length - unfinishedModeSequence(modes).length);
+}
+
 function scanSnapshotContinuation(state: number, data: string, limit = data.length) {
   let control = "";
   let replacementCount = 0;
@@ -213,19 +312,39 @@ export function retainedTerminalHistory(
   return control + "\ufffd".repeat(Math.min(replacementCount, Math.floor(available / 3))) + tail;
 }
 
-/** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
+/**
+ * Keep a whole unfinished prefix when possible, or skip its continuation during replay. The result
+ * starts with the modes set by the output it leaves out, including `initialModes` from before `history`.
+ */
 export function retainTerminalSnapshotHistory(
   history: string,
   maxBytes: number,
   initialState = TERMINAL_SEQUENCE_GROUND,
+  initialModes = "",
 ) {
-  const retained = retainedTerminalHistory(history, maxBytes, initialState);
+  let retained = retainedTerminalHistory(history, maxBytes, initialState);
+  let modes = terminalModesReplay(
+    terminalModesAfter(initialModes, history.slice(0, history.length - retained.length)),
+  );
+  // The modes share the budget: a client would trim them off again otherwise.
+  while (
+    modes !== "" &&
+    retained !== "" &&
+    modes.length + historyEncoder.encode(retained).byteLength > maxBytes
+  ) {
+    const rest = retainedTerminalHistory(retained, maxBytes - modes.length);
+    modes = terminalModesReplay(
+      terminalModesAfter(modes, retained.slice(0, retained.length - rest.length)),
+    );
+    retained = rest;
+  }
+  const replay = modes.length > maxBytes ? retained : modes + retained;
   // The last ESC starts a sequence independently of the discarded prefix. Without one in
   // the retained text, a history ending outside ground was cut inside its final sequence.
-  if (retained.includes("\u001b")) return { history: retained };
+  if (retained.includes("\u001b")) return { history: replay };
   const state = terminalSequenceStateAfter(initialState, history);
-  if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
-  return { history: retained, historySequenceState: state };
+  if (state === TERMINAL_SEQUENCE_GROUND) return { history: replay };
+  return { history: replay, historySequenceState: state };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
