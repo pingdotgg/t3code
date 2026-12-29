@@ -2109,6 +2109,7 @@ const EVAL_ENVIRONMENT_ID = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeee
 const unsavedSecretNote = (SecretRequest as Record<string, unknown>).SECRET_REQUEST_UNSAVED_NOTE as
   | Readonly<Record<string, string>>
   | undefined;
+const secretFileNote = (SecretRequest as Record<string, unknown>).SECRET_FILE_NOTE;
 
 const isCreationSource = Schema.is(OrchestrationV2CreationSource);
 const isRelationshipToParent = Schema.is(
@@ -2204,7 +2205,12 @@ const withProductFields = (
       : value;
   switch (name) {
     case "request_secret": {
-      const note = typeof value.status === "string" ? unsavedSecretNote?.[value.status] : undefined;
+      const note =
+        value.file !== undefined || value.files !== undefined
+          ? secretFileNote
+          : typeof value.status === "string"
+            ? unsavedSecretNote?.[value.status]
+            : undefined;
       return note === undefined || value.note !== undefined ? value : { ...value, note };
     }
     case "delegate_task":
