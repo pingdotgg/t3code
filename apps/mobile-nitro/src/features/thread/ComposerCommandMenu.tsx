@@ -212,6 +212,7 @@ export type ComposerMenuSettle = (from: ComposerTrigger, to: ComposerTrigger | n
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
 const NO_PROJECT = Atom.make(null);
+const NO_SHELL = Atom.make(null);
 const NO_WORKING_DIRECTORY = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
@@ -1137,8 +1138,6 @@ function MenuPopover(props: {
     </View>
   );
 }
-
-const NO_SHELL = Atom.make(null);
 
 const WORKSPACE_REFRESH_DEFER_MS = 500;
 

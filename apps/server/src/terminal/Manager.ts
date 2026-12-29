@@ -196,7 +196,7 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
 }
 
 export class TerminalCwdRecovery extends Context.Reference<
-  (error: TerminalCwdNotFoundError) => Effect.Effect<string | void, TerminalCwdNotFoundError>
+  (error: TerminalCwdNotFoundError) => Effect.Effect<string, TerminalCwdNotFoundError>
 >("t3/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
 
 export class TerminalManager extends Context.Service<
@@ -3362,10 +3362,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         TerminalCwdNotFoundError: (error) =>
           Effect.flatMap(TerminalCwdRecovery, (recover) =>
             recover(error).pipe(
-              Effect.flatMap((recoveredCwd) => {
-                const nextCwd = typeof recoveredCwd === "string" ? recoveredCwd : cwd;
-                return stat(nextCwd).pipe(Effect.map((info) => [nextCwd, info] as const));
-              }),
+              Effect.flatMap((nextCwd) =>
+                stat(nextCwd).pipe(Effect.map((info) => [nextCwd, info] as const)),
+              ),
             ),
           ),
       }),
@@ -4202,10 +4201,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const cwd = yield* assertValidCwd(requestedInput.cwd);
 
     const sessionKey = toSessionKey(requestedInput.threadId, terminalId);
-    const input = withSharedGrid(
-      sessionKey,
-      cwd === requestedInput.cwd ? requestedInput : { ...requestedInput, cwd },
-    );
+    const input = withSharedGrid(sessionKey, { ...requestedInput, cwd });
     // A reopen can await history writes while its session still appears inactive.
     const existing = yield* Effect.acquireRelease(
       modifyManagerState((state) => {

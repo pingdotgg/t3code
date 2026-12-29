@@ -666,18 +666,16 @@ export const makePrepareTerminalLaunch = Effect.fn(
     ) {
       return { input, recover: TerminalCwdRecovery.defaultValue() };
     }
-    const isSavedWorkingDirectory = (target: string | undefined) =>
-      target !== undefined &&
-      thread.workingDirectory !== undefined &&
-      path.resolve(target) === path.resolve(thread.workingDirectory);
     // Only a live checkout falls back now; a removed or leftover folder still needs recovery.
-    const resolveLiveCwd = (target: string | undefined) =>
-      isSavedWorkingDirectory(target)
+    const resolveLiveCwd = (target: string) =>
+      thread.workingDirectory !== undefined &&
+      path.resolve(target) === path.resolve(thread.workingDirectory)
         ? isRemovedWorktree(fileSystem, path, worktreePath).pipe(
             Effect.flatMap((removed) =>
               removed
                 ? Effect.succeed(target)
                 : threadWorktreeDirectory(thread).pipe(
+                    Effect.map((resolved) => resolved ?? target),
                     Effect.provideService(FileSystem.FileSystem, fileSystem),
                     Effect.provideService(Path.Path, path),
                   ),
@@ -686,9 +684,7 @@ export const makePrepareTerminalLaunch = Effect.fn(
         : Effect.succeed(target);
     const recover = (error: TerminalCwdNotFoundError) =>
       worktreeRestore.restoreLeased(thread).pipe(
-        Effect.andThen(
-          resolveLiveCwd(error.cwd).pipe(Effect.map((resolved) => resolved ?? error.cwd)),
-        ),
+        Effect.andThen(resolveLiveCwd(error.cwd)),
         Effect.catch((cause) =>
           Effect.logWarning("failed to recreate missing worktree", {
             threadId: thread.id,
@@ -697,8 +693,8 @@ export const makePrepareTerminalLaunch = Effect.fn(
           }).pipe(Effect.andThen(Effect.fail(error))),
         ),
       );
-    const cwd = yield* resolveLiveCwd(input.cwd);
+    const cwd = input.cwd === undefined ? undefined : yield* resolveLiveCwd(input.cwd);
     // The lease must cover the worktree root, even when the terminal opens in a subdirectory.
-    return { input: { ...input, ...(cwd == null ? {} : { cwd }), worktreePath }, recover };
+    return { input: { ...input, ...(cwd === undefined ? {} : { cwd }), worktreePath }, recover };
   });
 });

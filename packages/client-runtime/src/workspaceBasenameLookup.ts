@@ -5,7 +5,9 @@ import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
+  isSameOrInsideProjectPath,
   isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
 
@@ -208,6 +210,10 @@ export function pickCaseInsensitiveLinkMatch(
 
 const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
 
+const isParentDirectory = (parent: string, child: string) =>
+  isSameOrInsideProjectPath(parent, child) &&
+  normalizeProjectPathForComparison(parent) !== normalizeProjectPathForComparison(child);
+
 /**
  * The file a bare name cites in the latest folder the agent worked in that has one of that name.
  * Folders are searched one at a time: the latest usually has it, and each search walks a tree.
@@ -220,7 +226,18 @@ export async function findAgentDirectoryMatch(
     readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
   }>,
 ): Promise<string | null> {
-  for (const directory of directories.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
+  let searchedRoots = 0;
+  let lastRoot: string | null = null;
+  for (const directory of directories) {
+    // A checkout root right after its subfolder shares the same delegate's search slot.
+    const isParentFallback = lastRoot !== null && isParentDirectory(directory, lastRoot);
+    if (isParentFallback) {
+      lastRoot = null;
+    } else {
+      if (searchedRoots >= AGENT_DIRECTORY_SEARCH_LIMIT) break;
+      searchedRoots += 1;
+      lastRoot = directory;
+    }
     const { root, entries } = await searchRoot(directory);
     const match = pickWorkspaceLinkMatch(relativePath, root, entries);
     if (match !== null) return resolveWorkspaceFilePath(match, root);

@@ -99,16 +99,9 @@ export const isPlainProjectTaskFolder = Effect.fn("isPlainProjectTaskFolder")(fu
   if (taskFolder?.projectIsWorktree !== false) return false;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const requested = path.resolve(worktreePath);
-  const projectPath = path.resolve(taskFolder.projectPath);
-  if (
-    normalizeProjectPathForComparison(requested) === normalizeProjectPathForComparison(projectPath)
-  ) {
-    return true;
-  }
   const [realRequested, realProjectPath] = yield* Effect.all([
-    TaskFolderStore.realLocation(fileSystem, path, requested),
-    TaskFolderStore.realLocation(fileSystem, path, projectPath),
+    TaskFolderStore.realLocation(fileSystem, path, path.resolve(worktreePath)),
+    TaskFolderStore.realLocation(fileSystem, path, path.resolve(taskFolder.projectPath)),
   ]);
   return (
     normalizeProjectPathForComparison(realRequested) ===

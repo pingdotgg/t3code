@@ -324,4 +324,55 @@ describe("findAgentDirectoryMatch", () => {
       ),
     ).toBe("/work/repo-b/server/config.test.yaml");
   });
+
+  it("keeps searching through four subfolder delegates while prioritizing each delegate subfolder", async () => {
+    const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, day));
+    const delegate = (name: string, day: number) => ({
+      worktreePath: `/wt/${name}`,
+      workingDirectory: `/wt/${name}/apps/ios`,
+      createdAt: at(day),
+      lineage: {
+        parentThreadId: ThreadId.make("source"),
+        relationshipToParent: "subagent" as const,
+        rootThreadId: ThreadId.make("source"),
+      },
+    });
+    const directories = agentDelegateWorktrees(
+      [
+        {
+          sourceThreadId: "source",
+          sourceItemId: "reply",
+          item: { type: "assistant_message", completedAt: at(10) },
+        },
+      ],
+      { sourceThreadId: "source", sourceItemId: "reply" },
+      [],
+      [delegate("e", 1), delegate("d", 2), delegate("c", 3), delegate("b", 4), delegate("a", 5)],
+    );
+    const files: Record<string, ReadonlyArray<string>> = {
+      "/wt/a/apps/ios": ["Sources/Dup.swift"],
+      "/wt/a": ["packages/other/Dup.swift", "apps/ios/Sources/Dup.swift"],
+      "/wt/c/apps/ios": ["Sources/Third.swift"],
+      "/wt/d/apps/ios": ["Sources/Fourth.swift"],
+      "/wt/d": ["packages/shared/RootOnly.ts"],
+      "/wt/e/apps/ios": ["Sources/Fifth.swift"],
+    };
+    const searchSpy = vi.fn(search(files));
+
+    expect(await findAgentDirectoryMatch("Dup.swift", directories, searchSpy)).toBe(
+      "/wt/a/apps/ios/Sources/Dup.swift",
+    );
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+
+    expect(await findAgentDirectoryMatch("Third.swift", directories, search(files))).toBe(
+      "/wt/c/apps/ios/Sources/Third.swift",
+    );
+    expect(await findAgentDirectoryMatch("Fourth.swift", directories, search(files))).toBe(
+      "/wt/d/apps/ios/Sources/Fourth.swift",
+    );
+    expect(await findAgentDirectoryMatch("RootOnly.ts", directories, search(files))).toBe(
+      "/wt/d/packages/shared/RootOnly.ts",
+    );
+    expect(await findAgentDirectoryMatch("Fifth.swift", directories, search(files))).toBeNull();
+  });
 });

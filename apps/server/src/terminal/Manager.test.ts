@@ -534,6 +534,97 @@ it.layer(
   ),
   { excludeTestServices: true },
 )("TerminalManager", (it) => {
+  const makeWorktreeRestoreLayer = (
+    baseDir: string,
+    onCreateWorktree: (worktreePath: string) => Effect.Effect<void>,
+  ) => {
+    const layerGitOnly = Layer.effect(
+      GitWorkflowService.GitWorkflowService,
+      Effect.map(GitWorkflowService.GitWorkflowService, (gitWorkflow) =>
+        GitWorkflowService.GitWorkflowService.of({
+          ...gitWorkflow,
+          createWorktree: (input, options) =>
+            gitWorkflow
+              .createWorktree(input, options)
+              .pipe(Effect.tap(({ worktree }) => onCreateWorktree(worktree.path))),
+        }),
+      ),
+    ).pipe(
+      Layer.provide(GitWorkflowService.layerGitOnly),
+      Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+      Layer.provideMerge(GitVcsDriver.layer),
+      Layer.provideMerge(VcsProcess.layer),
+    );
+    return layerThreadWorktreeRestore.pipe(
+      Layer.provideMerge(
+        RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata)),
+      ),
+      Layer.provideMerge(
+        TaskFolders.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              TaskFolderStore.layer,
+              ProjectionStore.layer,
+              LayoutCommandApprovals.layer,
+            ),
+          ),
+          Layer.provide(ManagedPolicy.layerTest()),
+        ),
+      ),
+      Layer.provideMerge(ProjectStore.layer),
+      Layer.provideMerge(layerGitOnly),
+      Layer.provideMerge(ServerSettings.layerTest()),
+      Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+    );
+  };
+
+  const seedWorktreeProject = <E>(
+    workspaceRoot: string,
+    operation: string,
+    prepareRepo: () => Effect.Effect<void, E>,
+  ) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const git = (args: ReadonlyArray<string>) =>
+        driver.execute({ operation, cwd: workspaceRoot, args });
+      yield* fs.makeDirectory(workspaceRoot, { recursive: true });
+      yield* prepareRepo();
+      yield* git(["init", "-b", "main"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "user.email", "test@example.com"]);
+      yield* git(["add", "."]);
+      yield* git(["commit", "-m", "base"]);
+      yield* git(["branch", "feature"]);
+
+      const projectId = ProjectId.make("project-1");
+      const at = "2026-03-24T00:00:00.000Z";
+      yield* projects.apply({
+        aggregateKind: "project",
+        aggregateId: projectId,
+        sequence: 1,
+        occurredAt: at,
+        eventId: EventId.make(`project:${projectId}`),
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "Workspace",
+          workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+      return projectId;
+    });
+
   it.effect.each([
     { method: "open", location: "managed" },
     { method: "attach", location: "managed" },
@@ -550,61 +641,21 @@ it.layer(
         const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
         let creations = 0;
 
-        const layerGitOnly = Layer.effect(
-          GitWorkflowService.GitWorkflowService,
-          Effect.map(GitWorkflowService.GitWorkflowService, (gitWorkflow) =>
-            GitWorkflowService.GitWorkflowService.of({
-              ...gitWorkflow,
-              createWorktree: (input, options) =>
-                gitWorkflow.createWorktree(input, options).pipe(
-                  Effect.tap(({ worktree }) =>
-                    Effect.gen(function* () {
-                      creations++;
-                      const cleanup = yield* withWorkspaceLease(
-                        worktree.path,
-                        Effect.sync(() => {
-                          assert.equal(ptyAdapter.spawnInputs.length, 1);
-                        }),
-                      ).pipe(Effect.forkChild({ startImmediately: true }));
-                      yield* Deferred.succeed(cleanupQueued, cleanup);
-                    }),
-                  ),
-                ),
-            }),
-          ),
-        ).pipe(
-          Layer.provide(GitWorkflowService.layerGitOnly),
-          Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
-          Layer.provideMerge(GitVcsDriver.layer),
-          Layer.provideMerge(VcsProcess.layer),
-        );
-        const layerRestore = layerThreadWorktreeRestore.pipe(
-          Layer.provideMerge(
-            RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata)),
-          ),
-          Layer.provideMerge(
-            TaskFolders.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  TaskFolderStore.layer,
-                  ProjectionStore.layer,
-                  LayoutCommandApprovals.layer,
-                ),
-              ),
-              Layer.provide(ManagedPolicy.layerTest()),
-            ),
-          ),
-          Layer.provideMerge(ProjectStore.layer),
-          Layer.provideMerge(layerGitOnly),
-          Layer.provideMerge(ServerSettings.layerTest()),
-          Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
-          Layer.provideMerge(SqlitePersistence.layerMemory),
+        const layerRestore = makeWorktreeRestoreLayer(baseDir, (createdPath) =>
+          Effect.gen(function* () {
+            creations++;
+            const cleanup = yield* withWorkspaceLease(
+              createdPath,
+              Effect.sync(() => {
+                assert.equal(ptyAdapter.spawnInputs.length, 1);
+              }),
+            ).pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Deferred.succeed(cleanupQueued, cleanup);
+          }),
         );
 
         yield* Effect.gen(function* () {
           const { worktreesDir } = yield* ServerConfig.ServerConfig;
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-          const projects = yield* ProjectStore.ProjectStoreV2;
           const workspaceRoot = path.join(baseDir, "repo");
           const worktreePath =
             location === "unmanaged"
@@ -612,40 +663,18 @@ it.layer(
               : path.join(worktreesDir, "project", "feature");
           const cwd = location === "subdirectory" ? path.join(worktreePath, "src") : worktreePath;
 
-          const git = (gitCwd: string, args: ReadonlyArray<string>) =>
-            driver.execute({ operation: "test.terminalWorktreeRestore", cwd: gitCwd, args });
-          yield* fs.makeDirectory(path.join(workspaceRoot, "src"), { recursive: true });
-          yield* fs.writeFileString(path.join(workspaceRoot, "src", "keep.txt"), "keep\n");
-          yield* git(workspaceRoot, ["init", "-b", "main"]);
-          yield* git(workspaceRoot, ["config", "user.name", "Test"]);
-          yield* git(workspaceRoot, ["config", "user.email", "test@example.com"]);
-          yield* git(workspaceRoot, ["add", "."]);
-          yield* git(workspaceRoot, ["commit", "-m", "base"]);
-          yield* git(workspaceRoot, ["branch", "feature"]);
-
-          const projectId = ProjectId.make("project-1");
-          const at = "2026-03-24T00:00:00.000Z";
-          yield* projects.apply({
-            aggregateKind: "project",
-            aggregateId: projectId,
-            sequence: 1,
-            occurredAt: at,
-            eventId: EventId.make(`project:${projectId}`),
-            commandId: null,
-            causationEventId: null,
-            correlationId: null,
-            metadata: {},
-            type: "project.created",
-            payload: {
-              projectId,
-              title: "Workspace",
-              workspaceRoot,
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: at,
-              updatedAt: at,
-            },
-          });
+          const projectId = yield* seedWorktreeProject(
+            workspaceRoot,
+            "test.terminalWorktreeRestore",
+            () =>
+              fs
+                .makeDirectory(path.join(workspaceRoot, "src"), { recursive: true })
+                .pipe(
+                  Effect.andThen(
+                    fs.writeFileString(path.join(workspaceRoot, "src", "keep.txt"), "keep\n"),
+                  ),
+                ),
+          );
 
           const prepareLaunch = yield* makePrepareTerminalLaunch(() =>
             Effect.succeed({
@@ -699,99 +728,39 @@ it.layer(
         const { manager, ptyAdapter, baseDir } = yield* createManager();
         let creations = 0;
 
-        const layerGitOnly = Layer.effect(
-          GitWorkflowService.GitWorkflowService,
-          Effect.map(GitWorkflowService.GitWorkflowService, (gitWorkflow) =>
-            GitWorkflowService.GitWorkflowService.of({
-              ...gitWorkflow,
-              createWorktree: (input, options) =>
-                gitWorkflow.createWorktree(input, options).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      creations++;
-                    }),
-                  ),
-                ),
-            }),
-          ),
-        ).pipe(
-          Layer.provide(GitWorkflowService.layerGitOnly),
-          Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
-          Layer.provideMerge(GitVcsDriver.layer),
-          Layer.provideMerge(VcsProcess.layer),
-        );
-        const layerRestore = layerThreadWorktreeRestore.pipe(
-          Layer.provideMerge(
-            RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata)),
-          ),
-          Layer.provideMerge(
-            TaskFolders.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  TaskFolderStore.layer,
-                  ProjectionStore.layer,
-                  LayoutCommandApprovals.layer,
-                ),
-              ),
-              Layer.provide(ManagedPolicy.layerTest()),
-            ),
-          ),
-          Layer.provideMerge(ProjectStore.layer),
-          Layer.provideMerge(layerGitOnly),
-          Layer.provideMerge(ServerSettings.layerTest()),
-          Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
-          Layer.provideMerge(SqlitePersistence.layerMemory),
+        const layerRestore = makeWorktreeRestoreLayer(baseDir, () =>
+          Effect.sync(() => {
+            creations++;
+          }),
         );
 
         yield* Effect.gen(function* () {
           const { worktreesDir } = yield* ServerConfig.ServerConfig;
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-          const projects = yield* ProjectStore.ProjectStoreV2;
           const workspaceRoot = path.join(baseDir, "repo");
           const worktreePath = path.join(worktreesDir, "project", "feature");
           const workingDirectory = path.join(worktreePath, "apps", "ios");
 
-          const git = (gitCwd: string, args: ReadonlyArray<string>) =>
-            driver.execute({ operation: "test.terminalSubfolderRestore", cwd: gitCwd, args });
-          yield* fs.makeDirectory(workspaceRoot, { recursive: true });
-          if (scenario === "leftover-worktree") {
-            yield* fs.makeDirectory(path.join(workspaceRoot, "apps", "ios"), { recursive: true });
-            yield* fs.writeFileString(path.join(workspaceRoot, "apps", "ios", "keep.txt"), "ios\n");
-            // Leftover directories without `.git` must still trigger worktree recovery.
-            yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
-          } else {
-            yield* fs.writeFileString(path.join(workspaceRoot, "README.md"), "root\n");
-          }
-          yield* git(workspaceRoot, ["init", "-b", "main"]);
-          yield* git(workspaceRoot, ["config", "user.name", "Test"]);
-          yield* git(workspaceRoot, ["config", "user.email", "test@example.com"]);
-          yield* git(workspaceRoot, ["add", "."]);
-          yield* git(workspaceRoot, ["commit", "-m", "base"]);
-          yield* git(workspaceRoot, ["branch", "feature"]);
-
-          const projectId = ProjectId.make("project-1");
-          const at = "2026-03-24T00:00:00.000Z";
-          yield* projects.apply({
-            aggregateKind: "project",
-            aggregateId: projectId,
-            sequence: 1,
-            occurredAt: at,
-            eventId: EventId.make(`project:${projectId}`),
-            commandId: null,
-            causationEventId: null,
-            correlationId: null,
-            metadata: {},
-            type: "project.created",
-            payload: {
-              projectId,
-              title: "Workspace",
-              workspaceRoot,
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: at,
-              updatedAt: at,
-            },
-          });
+          const projectId = yield* seedWorktreeProject(
+            workspaceRoot,
+            "test.terminalSubfolderRestore",
+            () =>
+              scenario === "leftover-worktree"
+                ? Effect.all([
+                    fs
+                      .makeDirectory(path.join(workspaceRoot, "apps", "ios"), { recursive: true })
+                      .pipe(
+                        Effect.andThen(
+                          fs.writeFileString(
+                            path.join(workspaceRoot, "apps", "ios", "keep.txt"),
+                            "ios\n",
+                          ),
+                        ),
+                      ),
+                    // Leftover directories without `.git` must still trigger worktree recovery.
+                    fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true }),
+                  ]).pipe(Effect.asVoid)
+                : fs.writeFileString(path.join(workspaceRoot, "README.md"), "root\n"),
+          );
 
           const prepareLaunch = yield* makePrepareTerminalLaunch(() =>
             Effect.succeed({
