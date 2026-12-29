@@ -176,7 +176,7 @@ export function chooseSetupSpeechModel<
   return undefined;
 }
 
-export const vocabularyKey = (value: string) => value.trim().normalize("NFC").toLocaleLowerCase();
+const vocabularyKey = (value: string) => value.trim().normalize("NFC").toLocaleLowerCase();
 
 /**
  * Project spellings win over personal ones. Hint terms, such as the project name or the

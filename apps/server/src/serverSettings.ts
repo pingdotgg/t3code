@@ -63,7 +63,6 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
-import { vocabularyKey } from "@t3tools/shared/speech";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -566,10 +565,6 @@ const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Sche
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
 const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId);
 const isSpeechCustomWords = Schema.is(SpeechCustomWords);
-const retiredKeys = ["bitbucket", "github"];
-const notForProjects = [...retiredKeys, "providers", ...Object.keys(ServerSettings.fields)].filter(
-  (key) => !(key in ProjectSettingsOverrides.fields),
-);
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
@@ -613,7 +608,10 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
     if (reason === "NotFound") return Option.none<ServerSettingsFileReport>();
     return Option.some<ServerSettingsFileReport>({ _tag: "Unreadable", settingsPath, reason });
   }
-  const { failure, skippedProviderInstances, ...file } = decodeSettingsFile(raw.success, managed);
+  const { failure, skippedProviderInstances, skippedWords } = decodeSettingsFile(
+    raw.success,
+    managed,
+  );
   if (failure !== undefined) {
     const squashed = Cause.squash(failure);
     return Option.some<ServerSettingsFileReport>({
@@ -622,12 +620,12 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
       reason: squashed instanceof Error ? squashed.message : String(squashed),
     });
   }
-  if (skippedProviderInstances.ids.length > 0 || file.skippedWords.length > 0) {
+  if (skippedProviderInstances.ids.length > 0 || skippedWords.length > 0) {
     return Option.some<ServerSettingsFileReport>({
       _tag: "SkippedEntries",
       settingsPath,
       skippedProviderInstanceIds: skippedProviderInstances.ids,
-      skippedWords: file.skippedWords,
+      skippedWords,
     });
   }
   return Option.none<ServerSettingsFileReport>();
@@ -727,14 +725,15 @@ interface SkippedProviderInstances {
   readonly ids: ReadonlyArray<string>;
   readonly topLevel: ReadonlyArray<readonly [ProviderInstanceMapKey, SkippedRawEntries]>;
   readonly projectProviderInstances: ReadonlyArray<readonly [string, SkippedRawEntries]>;
-  /** Dictionaries the same read had to clean, by trimmed ID. They stay as written until edited. */
-  readonly dictionaries?: ReadonlyMap<string | undefined, ReturnType<typeof splitWords>>;
+  /** Dictionaries that held invalid words, by project ID; `undefined` is the shared one. */
+  readonly dictionaries: ReadonlyMap<string | undefined, CleanedDictionary>;
 }
 
 const EMPTY_SKIPPED_PROVIDER_INSTANCES: SkippedProviderInstances = {
   ids: [],
   topLevel: [],
   projectProviderInstances: [],
+  dictionaries: new Map(),
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
@@ -782,9 +781,8 @@ function skipInvalidProviderInstances(file: unknown): {
       Object.entries(file.projectSettingsOverrides).map(([projectId, overrides]) => {
         if (!isPlainRecord(overrides)) return [projectId, overrides];
         const filtered = filterValidProviderInstanceKeys(overrides.providerInstances, skippedIds);
-        // Listed even when empty: the decoder trims IDs and keeps the last of two equal ones.
-        projectProviderInstances.push([projectId.trim(), filtered.skipped]);
         if (filtered.skipped.length === 0) return [projectId, overrides];
+        projectProviderInstances.push([projectId, filtered.skipped]);
         return [projectId, { ...overrides, providerInstances: filtered.value }];
       }),
     );
@@ -793,7 +791,12 @@ function skipInvalidProviderInstances(file: unknown): {
   if (skippedIds.size === 0) return { file, skipped: EMPTY_SKIPPED_PROVIDER_INSTANCES };
   return {
     file: nextFile,
-    skipped: { ids: [...skippedIds], topLevel, projectProviderInstances },
+    skipped: {
+      ...EMPTY_SKIPPED_PROVIDER_INSTANCES,
+      ids: [...skippedIds],
+      topLevel,
+      projectProviderInstances,
+    },
   };
 }
 
@@ -814,10 +817,13 @@ function restoreSkippedProviderInstances(
   skipped: SkippedProviderInstances,
   settings: ServerSettings,
 ): unknown {
-  for (const { id, owner } of dictionaryOwners(encoded)) {
-    const read = skipped.dictionaries?.get(id);
+  for (const { id, owner } of skipped.dictionaries.size > 0 ? dictionaryOwners(encoded) : []) {
+    const dictionary = skipped.dictionaries.get(id);
+    // The encoded file leaves out an empty shared dictionary, so compare with the settings.
     const saved = (id === undefined ? settings : owner).speechProjectCustomWords;
-    if (read && Equal.equals(read.kept, saved)) owner.speechProjectCustomWords = read.raw;
+    if (dictionary && Equal.equals(dictionary.kept, saved)) {
+      owner.speechProjectCustomWords = dictionary.raw;
+    }
   }
   if (skipped.ids.length === 0 || !isPlainRecord(encoded)) return encoded;
   const next: Record<string, unknown> = { ...encoded };
@@ -830,8 +836,7 @@ function restoreSkippedProviderInstances(
         isPlainRecord(next.projectSettingsOverrides) ? next.projectSettingsOverrides : {},
       ),
     );
-    for (const [projectId, entries] of new Map(skipped.projectProviderInstances)) {
-      if (entries.length === 0) continue;
+    for (const [projectId, entries] of skipped.projectProviderInstances) {
       const existing = mergedProjects.get(projectId);
       const overrides = isPlainRecord(existing) ? existing : {};
       mergedProjects.set(projectId, {
@@ -844,38 +849,63 @@ function restoreSkippedProviderInstances(
   return next;
 }
 
-/** Keeps what the schema accepts and adds the rest to `skipped`. The first spelling wins. */
-function splitWords(raw: ReadonlyArray<unknown>, skipped: string[]) {
+interface CleanedDictionary {
+  readonly raw: ReadonlyArray<unknown>;
+  readonly kept: ReadonlyArray<SpeechCustomWords[number]>;
+}
+
+/** The records in a settings file that can hold a dictionary: the file itself and each project. */
+function dictionaryOwners(file: unknown) {
+  if (!isPlainRecord(file)) return [];
+  const projects = isPlainRecord(file.projectSettingsOverrides)
+    ? Object.entries(file.projectSettingsOverrides)
+    : [];
+  return [
+    { id: undefined, owner: file },
+    // The decoder trims project IDs, so a save writes them trimmed.
+    ...projects.flatMap(([id, owner]) => (isPlainRecord(owner) ? [{ id: id.trim(), owner }] : [])),
+  ];
+}
+
+/** Keeps the words the schema accepts after the ones before them, so the first spelling wins. */
+function cleanDictionary(raw: ReadonlyArray<unknown>, skippedWords: string[]): CleanedDictionary {
   const kept: Array<SpeechCustomWords[number]> = [];
-  const seen = new Set<string>();
-  const take = (value: unknown, candidate: unknown): value is string => {
-    const key = typeof value === "string" ? vocabularyKey(value) : "";
-    const taken = !seen.has(key) && isSpeechCustomWords(candidate);
-    if (taken) seen.add(key);
-    else skipped.push(typeof value === "string" ? JSON.stringify(value) : "(entry without a word)");
-    return taken;
+  const accept = (word: unknown) => {
+    const words: unknown = [...kept, word];
+    return isSpeechCustomWords(words) ? words.at(-1) : undefined;
   };
+  const skip = (word: unknown) =>
+    skippedWords.push(typeof word === "string" ? JSON.stringify(word) : "(entry without a word)");
   for (const entry of raw) {
-    const { term, aliases: given = [] }: Record<string, unknown> = Object(entry);
-    const aliases: string[] = [];
-    if (!take(term, [{ term, aliases }])) continue;
-    const isList = Array.isArray(given);
-    for (const alias of isList ? given : [given]) {
-      if (take(alias, isList && [{ term, aliases: [...aliases, alias] }])) aliases.push(alias);
+    const { term, aliases = [] } = isPlainRecord(entry) ? entry : {};
+    let word = accept({ term, aliases: [] });
+    if (word === undefined) {
+      skip(term);
+      continue;
     }
-    kept.push({ term, aliases });
+    if (!Array.isArray(aliases)) skip(aliases);
+    for (const alias of Array.isArray(aliases) ? aliases : []) {
+      const extended = accept({ term, aliases: [...word.aliases, alias] });
+      if (extended === undefined) skip(alias);
+      else word = extended;
+    }
+    kept.push(word);
   }
-  const limit = kept.findIndex((_, index) => !isSpeechCustomWords(kept.slice(0, index + 1)));
-  if (limit !== -1) kept.splice(limit).forEach(({ term }) => take(term, false));
   return { raw, kept };
 }
 
-/** The records in a settings file that can hold a dictionary: the file and, by ID, each project. */
-function dictionaryOwners(file: unknown) {
-  const projects = isPlainRecord(file) ? Object(file.projectSettingsOverrides) : {};
-  return [[undefined, file] as const, ...Object.entries<unknown>(projects)].flatMap(([id, owner]) =>
-    isPlainRecord(owner) ? [{ id: id?.trim(), owner }] : [],
-  );
+/** Drops invalid dictionary words from a parsed file, in place. */
+function cleanDictionaries(file: unknown) {
+  const skippedWords: string[] = [];
+  const dictionaries = new Map<string | undefined, CleanedDictionary>();
+  for (const { id, owner } of dictionaryOwners(file)) {
+    const words = owner.speechProjectCustomWords;
+    if (!Array.isArray(words) || isSpeechCustomWords(words)) continue;
+    const cleaned = cleanDictionary(words, skippedWords);
+    dictionaries.set(id, cleaned);
+    owner.speechProjectCustomWords = cleaned.kept;
+  }
+  return { dictionaries, skippedWords };
 }
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
@@ -924,31 +954,23 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
-  const file = Exit.isSuccess(parsed) && parsed.value;
-  // These keys need handling that recovery does not do.
-  const canRecover = dictionaryOwners(file).every(({ id, owner }) =>
-    (id === undefined ? retiredKeys : notForProjects).every((key) => !(key in owner)),
-  );
-  let recovered = false;
-  const skippedWords: string[] = [];
-  const dictionaries = new Map<string | undefined, ReturnType<typeof splitWords>>();
-  for (const { id, owner } of canRecover ? dictionaryOwners(file) : []) {
-    const words = owner.speechProjectCustomWords;
-    dictionaries.delete(id);
-    if (!Array.isArray(words) || isSpeechCustomWords(words)) continue;
-    recovered = true;
-    const split = splitWords(words, skippedWords);
-    dictionaries.set(id, split);
-    owner.speechProjectCustomWords = split.kept;
-  }
   const sanitized = Exit.isFailure(parsed)
     ? parsed
     : Exit.succeed(skipInvalidProviderInstances(parsed.value));
-  const decoded = Exit.isFailure(sanitized)
-    ? sanitized
-    : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file))),
-      );
+  const decode = () =>
+    Exit.isFailure(sanitized)
+      ? sanitized
+      : decodePersistedServerSettingsExit(
+          managed.withDefaults(
+            readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file)),
+          ),
+        );
+  let decoded = decode();
+  let cleaned: ReturnType<typeof cleanDictionaries> | undefined;
+  if (Exit.isFailure(decoded) && Exit.isSuccess(sanitized)) {
+    cleaned = cleanDictionaries(sanitized.value.file);
+    if (cleaned.dictionaries.size > 0) decoded = decode();
+  }
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -961,13 +983,11 @@ function decodeSettingsFile(
     settings,
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
     failure,
-    /** A dictionary was cleaned, so the settings differ from the file. */
-    recovered,
-    skippedWords,
     skippedProviderInstances:
       failure === undefined && Exit.isSuccess(sanitized)
-        ? { ...sanitized.value.skipped, dictionaries }
+        ? { ...sanitized.value.skipped, ...(cleaned && { dictionaries: cleaned.dictionaries }) }
         : EMPTY_SKIPPED_PROVIDER_INSTANCES,
+    skippedWords: cleaned?.skippedWords ?? [],
   };
 }
 
@@ -1150,8 +1170,7 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
   ) {
     const currentRecord = current as Record<string, unknown>;
     const defaultsRecord = defaults as Record<string, unknown>;
-    // No prototype, so an entry named `__proto__` is stored like any other.
-    const next: Record<string, unknown> = Object.create(null);
+    const next: Record<string, unknown> = {};
 
     for (const key of Object.keys(currentRecord)) {
       if (ATOMIC_SETTINGS_KEYS.has(key)) {
@@ -1321,7 +1340,8 @@ const make = Effect.gen(function* () {
               ATOMIC_SETTINGS_KEYS.has(key),
             );
       const sparseSettingsJson =
-        skippedProviderInstances.ids.length === 0 && !skippedProviderInstances.dictionaries?.size
+        skippedProviderInstances.ids.length === 0 &&
+        skippedProviderInstances.dictionaries.size === 0
           ? yield* encodeServerSettingsJson(sparseSettings)
           : yield* encodeUnknownJson(
               restoreSkippedProviderInstances(
@@ -1350,10 +1370,10 @@ const make = Effect.gen(function* () {
   );
 
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
-    function* (settings: ServerSettings, mayStore: boolean) {
+    function* (settings: ServerSettings) {
       const pending: SettingsSecret[] = [];
       mapSettingsSecrets(settings, (secret) => {
-        if (mayStore && secret.kind === "field" && !secret.redacted && secret.value.length > 0) {
+        if (secret.kind === "field" && !secret.redacted && secret.value.length > 0) {
           pending.push(secret);
         }
         return secret;
@@ -1402,11 +1422,9 @@ const make = Effect.gen(function* () {
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
     let skippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES;
-    let recovered = false;
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
-      recovered = file.recovered;
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
@@ -1433,7 +1451,9 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("skipped invalid dictionary words in settings.json", {
           path: settingsPath,
           skippedCount: file.skippedWords.length,
-          words: file.skippedWords.slice(0, 20).map((word) => word.slice(0, 128)),
+          words: file.skippedWords
+            .slice(0, 20)
+            .map((word) => (word.length > 128 ? `${word.slice(0, 125)}...` : word)),
         });
       }
     }
@@ -1531,10 +1551,8 @@ const make = Effect.gen(function* () {
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
     const migrated = settingsFileTrusted
-      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings, !recovered)
+      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
-    // Loads can run outside the write lock, so only a save writes a recovered file.
-    if (recovered) return { settings: migrated, parseFailure, skippedProviderInstances };
     if (
       migrated !== loaded ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
