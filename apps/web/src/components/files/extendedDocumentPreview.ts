@@ -814,13 +814,26 @@ function svgFits(svg: string) {
     return false;
   }
 }
+// Blank when the JSON is missing, oversized or nested too deeply to serialize. Not indented, because
+// indentation can multiply the size of nested JSON.
+function notebookJsonText(value: unknown): string {
+  try {
+    const json = JSON.stringify(value) ?? "";
+    return json.length > NOTEBOOK_TEXT_LIMIT ? "" : json;
+  } catch {
+    return "";
+  }
+}
 function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
   const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(trimmedPlain);
+    const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
+      trimmedPlain,
+    );
+    if (label?.[1] === "JSON") return notebookJsonText(data["application/json"]) || plain;
     if (label) {
       // This source is optional; when oversized, keep the label instead of failing the preview.
       const mime = label[1] === "Markdown" ? "text/markdown" : "text/latex";
@@ -840,7 +853,8 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return text;
+  if (text.trim()) return text;
+  if (output.output_type !== "error") return notebookJsonText(data["application/json"]);
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
     .map((part) => terminalOutputPlainText(notebookText(part)))
