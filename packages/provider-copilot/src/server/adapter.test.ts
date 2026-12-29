@@ -812,6 +812,10 @@ describe("CopilotAdapter", () => {
           assert.deepEqual(holdsBack(), { header: true, instructions: true });
 
           const { session } = copilot;
+          yield* thread.turn("Hello", {
+            modelSelection: { ...MODEL, model: "google/gemini-3-pro-preview" },
+          });
+          assert.strictEqual(copilot.session, session);
           yield* thread.rollback();
           assert.strictEqual(copilot.session, session);
         }),
