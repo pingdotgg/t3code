@@ -37,7 +37,7 @@ import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -68,31 +68,25 @@ const PAGE_ACTIVATION_MS = 5_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
-const pageInputs = new WeakMap<Window, { at: number; refs: number; stop: AbortController }>();
+const pageInputs = new WeakMap<Window, { at: number }>();
 
-function trackPageInput(view: Window): () => void {
+function trackPageInput(view: Window): { at: number } {
   const existing = pageInputs.get(view);
-  const entry = existing ?? {
+  if (existing !== undefined) return existing;
+  const entry = {
     at: view.navigator.userActivation?.isActive ? performance.now() : Number.NEGATIVE_INFINITY,
-    refs: 0,
-    stop: new AbortController(),
   };
-  if (!existing) {
-    const note = () => {
-      entry.at = performance.now();
-    };
-    for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-      view.addEventListener(type, note, { capture: true, signal: entry.stop.signal });
-    }
-    pageInputs.set(view, entry);
+  const note = () => {
+    entry.at = performance.now();
+  };
+  for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
+    view.addEventListener(type, note, true);
   }
-  entry.refs += 1;
-  return () => {
-    if (--entry.refs > 0) return;
-    entry.stop.abort();
-    pageInputs.delete(view);
-  };
+  pageInputs.set(view, entry);
+  return entry;
 }
+
+if (typeof window !== "undefined") trackPageInput(window);
 
 function saveBlob(blob: Blob, name: string, view: Window) {
   const url = URL.createObjectURL(blob);
@@ -100,7 +94,7 @@ function saveBlob(blob: Blob, name: string, view: Window) {
   link.href = url;
   link.download = name;
   // Pop-outs override `createElement` with the main document, so adopt into `view`.
-  view.document.body?.append(link);
+  view.document.body.append(link);
   link.click();
   link.remove();
   // Browsers may start downloading after the click's task; defer revocation.
@@ -242,12 +236,10 @@ export function McpAppFrame(props: {
     if (event.newState === "closed") setDisplayMode("inline");
   };
   const onBoxBlur = (event: FocusEvent<HTMLDivElement>) => {
-    const next: EventTarget | null = event.relatedTarget;
-    const ViewNode = (view as Window & { readonly Node?: typeof Node }).Node;
+    const next = event.relatedTarget;
     if (
       displayMode === "fullscreen" &&
-      next !== null &&
-      (next instanceof Node || (ViewNode !== undefined && next instanceof ViewNode)) &&
+      isElementOfAnyWindow(next) &&
       !event.currentTarget.contains(next)
     ) {
       setDisplayMode("inline");
@@ -257,10 +249,9 @@ export function McpAppFrame(props: {
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
-    const win = frame.ownerDocument.defaultView ?? window;
-    const stopPageInput = trackPageInput(win);
+    const pageInput = trackPageInput(view);
     const hasFrameActivation = () =>
-      win.document.activeElement === frameRef.current && win.navigator.userActivation?.isActive;
+      view.document.activeElement === frameRef.current && view.navigator.userActivation?.isActive;
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -271,17 +262,17 @@ export function McpAppFrame(props: {
         containerDimensions:
           current.displayMode === "fullscreen"
             ? {
-                width: frameRef.current?.clientWidth || win.innerWidth,
-                height: frameRef.current?.clientHeight || win.innerHeight,
+                width: frameRef.current?.clientWidth || view.innerWidth,
+                height: frameRef.current?.clientHeight || view.innerHeight,
               }
             : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
-        locale: win.navigator.language,
+        locale: view.navigator.language,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         userAgent: `t3-code/${APP_VERSION}`,
         deviceCapabilities: {
-          touch: win.matchMedia("(pointer: coarse)").matches,
-          hover: win.matchMedia("(hover: hover)").matches,
+          touch: view.matchMedia("(pointer: coarse)").matches,
+          hover: view.matchMedia("(hover: hover)").matches,
         },
         safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         ...(current.toolDefinition === undefined
@@ -292,7 +283,7 @@ export function McpAppFrame(props: {
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message, undefined, win);
+      const approved = await requestConfirmDialog(message, undefined, view);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -398,15 +389,14 @@ export function McpAppFrame(props: {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = win.document.querySelector("[data-mcp-app-fullscreen]");
-        const lastInput = pageInputs.get(win)?.at ?? Number.NEGATIVE_INFINITY;
+        const otherFullscreen = view.document.querySelector("[data-mcp-app-fullscreen]");
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
             !hasFrameActivation() ||
-            performance.now() - lastInput < PAGE_ACTIVATION_MS ||
+            performance.now() - pageInput.at < PAGE_ACTIVATION_MS ||
             readLive().props.awaitingUser === true ||
-            confirmDialogsFor(win).read().status !== "idle" ||
+            confirmDialogsFor(view).read().status !== "idle" ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
@@ -442,7 +432,7 @@ export function McpAppFrame(props: {
             throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
           }
           requireCurrentDocument();
-          saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name, win);
+          saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name, view);
         }
       },
       onRequestTeardown: () => {
@@ -468,7 +458,6 @@ export function McpAppFrame(props: {
       void host.teardown();
       host.dispose();
       documentLink.dispose();
-      stopPageInput();
     };
   });
 

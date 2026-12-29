@@ -9,7 +9,6 @@ export function attachMcpAppDocumentLink(
   onStop: (reason: "missing" | "navigated") => void,
 ) {
   const view = frame.ownerDocument.defaultView ?? window;
-  const origin = view.location.origin !== "null" ? view.location.origin : window.location.origin;
   let port: MessagePort | undefined;
   let disposed = false;
   let loaded = false;
@@ -82,7 +81,7 @@ export function attachMcpAppDocumentLink(
   return {
     dispose,
     post: (message: unknown) => {
-      port?.postMessage({ message, origin });
+      port?.postMessage({ message, origin: window.location.origin });
     },
   };
 }
