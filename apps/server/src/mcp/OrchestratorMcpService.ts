@@ -4247,8 +4247,10 @@ const make = Effect.gen(function* () {
                       text: request.prompt,
                       attachments: [],
                     };
-              const created = yield* threadManagement
-                .dispatch({
+              const created = yield* SpawnGroup.besideLinkedLaunches(
+                threadManagement,
+                scope.thread.threadId,
+                threadManagement.dispatch({
                   type: "thread.create",
                   createdBy: "agent",
                   creationSource: "mcp",
@@ -4270,15 +4272,19 @@ const make = Effect.gen(function* () {
                     : { linkOrigin: parent.thread.linkOrigin }),
                   launchedFrom: { threadId: scope.thread.threadId },
                   ...(initialMessage === undefined ? {} : { initialMessage }),
-                })
-                .pipe(
-                  Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                    ),
+                }),
+                (result) =>
+                  result.storedEvents
+                    .map(({ event }) => event)
+                    .find((event) => event.type === "thread.created")?.payload.group,
+              ).pipe(
+                Effect.mapError((error) =>
+                  failure(
+                    "orchestration_error",
+                    `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                   ),
-                );
+                ),
+              );
               // A replayed creation that carried no prompt has no run yet.
               if (
                 initialMessage !== undefined &&
@@ -4379,15 +4385,6 @@ const make = Effect.gen(function* () {
                       `Unable to record thread ${index + 1} in the parent timeline: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                     ),
                   ),
-                );
-              // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
-                yield* SpawnGroup.groupSpawnedThread(
-                  scope,
-                  threadManagement,
-                  scope.thread.threadId,
-                  (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
                 );
               return {
                 threadId,

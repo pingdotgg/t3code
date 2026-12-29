@@ -342,7 +342,7 @@ export interface ProviderSessionManagerV2Shape {
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
-   * its checkpoint baseline is not released as idle.
+   * its native fork or checkpoint baseline is not released as idle.
    */
   readonly holdForTurnStart: <A, E, R>(
     input: {
