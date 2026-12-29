@@ -30,6 +30,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as Actor from "../../../desktopControl/Actor.ts";
+import * as ClickFinder from "../../../desktopControl/ClickFinder.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../../../desktopControl/TandemMemory.ts";
 import * as TandemTaskLedger from "../../../desktopControl/TandemTaskLedger.ts";
@@ -141,7 +142,7 @@ const DesktopStepTool = Tool.make("desktop_step", {
   parameters: DesktopStepInput,
   success: DesktopStepResult,
   failure,
-  dependencies: [...dependencies, Actor.Actor],
+  dependencies: [...dependencies, Actor.Actor, ClickFinder.ClickFinder],
 })
   .annotate(Tool.Title, "Hand steps to Tandem's actor")
   .annotate(Tool.Readonly, false)

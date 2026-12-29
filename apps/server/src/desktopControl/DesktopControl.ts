@@ -2924,7 +2924,8 @@ export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(layerMacHelper),
-  Layer.provide(ClickFinder.layer),
+  // desktop_step reads the same click finder to decide how to send clicks.
+  Layer.provideMerge(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
   Layer.provide(TandemTaskLedger.layer),
 );

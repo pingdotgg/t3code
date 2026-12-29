@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as Actor from "./Actor.ts";
+import * as ClickFinder from "./ClickFinder.ts";
 import { parseCommands } from "./Commands.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import * as Steps from "./Steps.ts";
@@ -25,8 +26,10 @@ const setup = (options: {
   readonly locate?: (step: DesktopStep) => Actor.Located;
   readonly met?: boolean;
   readonly act?: (commands: string) => DesktopActResult | DesktopControlUnavailableError;
+  readonly clickFinder?: boolean;
 }) => {
   const acted: Array<string> = [];
+  const located: Array<string> = [];
   const desktop = Layer.succeed(DesktopControl.DesktopControl, {
     snapshot: () => Effect.die("unused"),
     observe: () =>
@@ -69,18 +72,57 @@ const setup = (options: {
   const actor = Layer.succeed(Actor.Actor, {
     configured: Effect.succeed(options.configured ?? true),
     locate: (_, step) =>
-      Effect.succeed(options.locate?.(step) ?? { kind: "found", x: 120, y: 340 }),
+      Effect.sync(() => {
+        located.push(step.target ?? "");
+        return options.locate?.(step) ?? { kind: "found", x: 120, y: 340 };
+      }),
     check: () => Effect.succeed({ met: options.met ?? true, observed: "The DM is open." }),
   });
-  return { acted, layer: Layer.merge(desktop, actor) };
+  const finder = Layer.succeed(
+    ClickFinder.ClickFinder,
+    ClickFinder.ClickFinder.of({
+      configured: Effect.succeed(options.clickFinder ?? false),
+      streams: Effect.succeed(false),
+      status: Effect.succeed({ state: "off" }),
+      // desktop_act, not desktop_step, asks the click finder about a described click.
+      locate: () => Effect.fail(new ClickFinder.ClickFinderError({ reason: "Not asked here." })),
+      locateCached: () => Effect.succeedNone,
+      prefetch: () => Effect.void,
+      upload: () => Effect.void,
+      endStream: Effect.void,
+      tiles: () => Effect.succeed([]),
+    }),
+  );
+  return { acted, located, layer: Layer.mergeAll(desktop, actor, finder) };
 };
 
 const run = (
   input: DesktopStepInput,
-  layer: Layer.Layer<DesktopControl.DesktopControl | Actor.Actor>,
+  layer: Layer.Layer<DesktopControl.DesktopControl | Actor.Actor | ClickFinder.ClickFinder>,
 ) => Steps.run(input, caller).pipe(Effect.provide(layer));
 
 describe("desktop_step", () => {
+  it.effect("sends clicks to the click finder as descriptions when one is configured", () =>
+    Effect.gen(function* () {
+      const steps: DesktopStepInput["steps"] = [
+        { action: "click", target: "Sam Rivera in the sidebar", expect: "the DM is open" },
+        { action: "double-click", target: "the report file" },
+      ];
+      const withFinder = setup({ clickFinder: true });
+      const result = yield* run({ steps }, withFinder.layer);
+      expect(withFinder.acted).toEqual([
+        'click "Sam Rivera in the sidebar"\nsleep 400',
+        'double-click "the report file"',
+      ]);
+      expect(withFinder.located).toEqual([]);
+      expect(result.steps.every((step) => step.status === "done")).toBe(true);
+
+      const withoutFinder = setup({ clickFinder: false });
+      yield* run({ steps }, withoutFinder.layer);
+      expect(withoutFinder.acted).toEqual(["click 120 340\nsleep 400", "double-click 120 340"]);
+    }),
+  );
+
   it.effect("runs routine steps as desktop_act lines with the actor's points", () =>
     Effect.gen(function* () {
       const { acted, layer } = setup({});
@@ -255,6 +297,24 @@ describe("Actor.parseLocateReply", () => {
         '{"found": true, "x": 1287, "y": 143}',
       );
       expect(rawPixels).toEqual({ kind: "found", x: 1287, y: 143 });
+    }),
+  );
+
+  it.effect("reads x and y ranges as their midpoints, including a one-item y", () =>
+    Effect.gen(function* () {
+      const oneItemY = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found":true,"x":[24,54],"y":[55]}',
+        { normalized: true },
+      );
+      expect(oneItemY).toEqual({ kind: "found", x: 61, y: 36 });
+
+      const bothRanges = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found":true,"x":[24,54],"y":[55,60]}',
+        { normalized: true },
+      );
+      expect(bothRanges).toEqual({ kind: "found", x: 61, y: 38 });
     }),
   );
 });

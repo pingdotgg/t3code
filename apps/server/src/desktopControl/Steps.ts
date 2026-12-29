@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as Actor from "./Actor.ts";
+import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 
 const CLICKS = new Set<DesktopStep["action"]>(["click", "double-click", "right-click"]);
@@ -20,9 +21,13 @@ const SETTLE_MS = 400;
 const linesOf = (
   step: DesktopStep,
   at: { readonly x: number; readonly y: number } | undefined,
+  describeClicks: boolean,
 ): ReadonlyArray<string> | string => {
   const point = at === undefined ? undefined : `${at.x} ${at.y}`;
   if (CLICKS.has(step.action)) {
+    if (describeClicks && step.target !== undefined) {
+      return [`${step.action} ${JSON.stringify(step.target)}`];
+    }
     return point === undefined ? `${step.action} needs a target.` : [`${step.action} ${point}`];
   }
   const text = step.text?.trim();
@@ -56,6 +61,8 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
         "Tandem has no actor model, so desktop_step is off. Use desktop_observe and desktop_act.",
     });
   }
+  // desktop_act asks the click finder for a described click, so the actor doesn't place clicks.
+  const describeClicks = yield* (yield* ClickFinder.ClickFinder).configured;
   const display = input.display;
   // The planner sees only this result, so what its hidden calls were due to tell it comes along.
   let tandemRules: string | undefined;
@@ -103,7 +110,8 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
     });
 
     let found: { x: number; y: number } | undefined;
-    if (step.target !== undefined && step.action !== "open") {
+    const described = describeClicks && CLICKS.has(step.action);
+    if (step.target !== undefined && step.action !== "open" && !described) {
       const located = yield* look.pipe(
         Effect.flatMap((frame) => actor.locate(frame, step)),
         Effect.result,
@@ -120,7 +128,7 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
       found = { x: answer.x, y: answer.y };
     }
 
-    const lines = linesOf(step, found);
+    const lines = linesOf(step, found, describeClicks);
     if (typeof lines === "string") {
       yield* fail(lines);
       break;
