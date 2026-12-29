@@ -385,10 +385,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
                 }
       : null;
 
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [selectedFileKey, setSelectedFileKey] = useState<string | null>(null);
+  const selectedFileId =
+    selectedFileKey === null
+      ? null
+      : (data.files.find((_, index) => fileKeys[index] === selectedFileKey)?.id ?? null);
   const scrollToChangedFile = (fileId: string) => {
-    setSelectedFileId(fileId);
     const key = fileKey(fileId);
+    setSelectedFileKey(key ?? null);
     setCollapsed((current) => {
       if (key === undefined || !current.has(key)) return current;
       const next = new Set(current);

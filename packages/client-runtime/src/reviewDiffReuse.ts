@@ -91,15 +91,8 @@ export function reviewFileKeys(files: ReadonlyArray<{ readonly path: string }>, 
 export function resolveReviewFileIds(
   files: ReadonlyArray<{ readonly id: string }>,
   keys: ReadonlyArray<string>,
-  storedKeys: ReadonlyArray<string> | ReadonlySet<string> | undefined,
+  storedKeys: Iterable<string> | undefined,
 ) {
-  if (!storedKeys) return [];
-  const stored = storedKeys instanceof Set ? storedKeys : new Set(storedKeys);
-  if (stored.size === 0) return [];
-  return files
-    .filter((_, index) => {
-      const key = keys[index];
-      return key !== undefined && stored.has(key);
-    })
-    .map((file) => file.id);
+  const stored = new Set(storedKeys);
+  return files.filter((_, index) => stored.has(keys[index]!)).map((file) => file.id);
 }
