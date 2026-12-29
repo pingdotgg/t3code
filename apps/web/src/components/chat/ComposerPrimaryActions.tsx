@@ -115,6 +115,9 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
 };
 
+// Pressing Enter or Space on a button also fires click, with a detail of 0.
+const isPointerClick = (event: { readonly detail: number }) => event.detail > 0;
+
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 
 /** Lets the stop shortcut go through the same pending Stop state as a click. */
@@ -157,17 +160,20 @@ function useStopPhase(input: {
   }, [stopPhase]);
   const requestStop = (clicked: boolean) => {
     if (!canOperateThread || stopPhase === "pending") return;
-    if (clicked && performance.now() - sendClickedAtRef.current < SEND_REPEAT_CLICK_GUARD_MS)
-      return;
     setStopPhase("pending");
     setStopClicked(clicked);
     onInterrupt();
   };
-  useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  const noteSendClick = () => {
-    sendClickedAtRef.current = performance.now();
+  const clickStop: MouseEventHandler = (event) => {
+    const sinceSend = performance.now() - sendClickedAtRef.current;
+    if (isPointerClick(event) && sinceSend < SEND_REPEAT_CLICK_GUARD_MS) return;
+    requestStop(true);
   };
-  return [stopPhase, requestStop, noteSendClick] as const;
+  useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
+  const noteSendClick: MouseEventHandler = (event) => {
+    if (isPointerClick(event)) sendClickedAtRef.current = performance.now();
+  };
+  return [stopPhase, clickStop, noteSendClick] as const;
 }
 
 function StopGenerationButton({
@@ -183,7 +189,7 @@ function StopGenerationButton({
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
-  onStop: () => void;
+  onStop: MouseEventHandler;
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
@@ -239,7 +245,7 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop, noteSendClick] = useStopPhase({
+  const [stopPhase, clickStop, noteSendClick] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -248,7 +254,7 @@ export function CollapsedComposerStopAction({
   });
   const guardRepeatClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
-    else noteSendClick();
+    else noteSendClick(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -273,7 +279,7 @@ export function CollapsedComposerStopAction({
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
-        onStop={() => requestStop(true)}
+        onStop={clickStop}
       />
     </span>
   );
@@ -314,7 +320,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop, noteSendClick] = useStopPhase({
+  const [stopPhase, clickStop, noteSendClick] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -375,7 +381,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-      onStop={() => requestStop(true)}
+      onStop={clickStop}
     />
   );
 
@@ -535,7 +541,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
-        noteSendClick();
+        noteSendClick(event);
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}

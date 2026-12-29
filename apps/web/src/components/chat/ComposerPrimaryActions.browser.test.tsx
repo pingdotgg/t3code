@@ -110,7 +110,11 @@ it.each(["resume", "draft", "question"] as const)(
   },
 );
 
-it("keeps the second click of a double-click on Send from reaching Stop", async () => {
+it.each([
+  { send: "pointer", stop: "pointer", interrupts: 0 },
+  { send: "keyboard", stop: "pointer", interrupts: 1 },
+  { send: "pointer", stop: "keyboard", interrupts: 1 },
+])("only drops a Stop that repeats a pointer click on Send ($send, $stop)", async (row) => {
   const props = setup();
   const view = (hasSendableContent: boolean) => (
     <form
@@ -129,12 +133,23 @@ it("keeps the second click of a double-click on Send from reaching Stop", async 
   const send = screen.getByRole("button", { name: "Queue message" }).element() as HTMLButtonElement;
   const { x, y, width, height } = send.getBoundingClientRect();
   const target = () => document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
-  await act(() => send.click());
+  // A browser reports a keyboard activation as a click with a detail of 0.
+  const click = (button: Element | null | undefined, input: string) =>
+    act(() =>
+      button?.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          detail: input === "pointer" ? 1 : 0,
+        }),
+      ),
+    );
+  await click(send, row.send);
   expect(props.onSubmitMessage).toHaveBeenCalledTimes(1);
   await screen.rerender(view(false));
   await act(() => vi.advanceTimersByTime(150));
-  await act(() => target()?.click());
-  expect(props.onInterrupt).not.toHaveBeenCalled();
+  await click(target(), row.stop);
+  expect(props.onInterrupt).toHaveBeenCalledTimes(row.interrupts);
 });
 
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
