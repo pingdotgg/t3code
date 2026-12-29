@@ -8,6 +8,8 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { textDirection } from "./textDirection.ts";
+
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
@@ -108,6 +110,16 @@ export function assistantCitationLabel(citation: AssistantCitation): string {
   const preview = (citation.comment?.trim() || citation.text).replace(/\s+/g, " ");
   if (preview.length <= 64) return preview;
   return `${preview.slice(0, splitsSurrogatePair(preview, 64) ? 63 : 64)}…`;
+}
+
+/**
+ * The direction of a quote shown in its context. An English term quoted from a Hebrew sentence reads
+ * in that sentence's direction; a quote longer than its context is not outvoted by the text around it.
+ */
+export function assistantCitationDirection({ prefix, text, suffix }: AssistantCitation) {
+  return textDirection(
+    text.length > prefix.length + suffix.length ? text : `${prefix}${text}${suffix}`,
+  );
 }
 
 export function serializeAssistantCitation(citation: AssistantCitation): string {

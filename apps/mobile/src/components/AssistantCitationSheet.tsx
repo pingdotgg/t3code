@@ -3,6 +3,8 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { assistantCitationDirection } from "@t3tools/shared/assistantCitations";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
@@ -45,6 +47,7 @@ export function AssistantCitationSheet(props: {
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
   const citation = props.citation;
+  const direction = assistantCitationDirection(citation);
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -74,10 +77,17 @@ export function AssistantCitationSheet(props: {
       >
         <View className="flex-row gap-3 rounded-2xl bg-grouped-card p-4">
           <View className="w-1 rounded-full bg-primary" />
-          <Text selectable textRole="body" className="min-w-0 flex-1 text-foreground-muted">
-            {contextBefore(citation.prefix)}
-            <Text className="font-t3-medium text-foreground">{citation.text}</Text>
-            {contextAfter(citation.suffix)}
+          <Text
+            selectable
+            textRole="body"
+            className="min-w-0 flex-1 text-foreground-muted"
+            style={{ writingDirection: direction }}
+          >
+            {withTextDirectionMark(contextBefore(citation.prefix), direction)}
+            <Text className="font-t3-medium text-foreground">
+              {withTextDirectionMark(citation.text, direction)}
+            </Text>
+            {withTextDirectionMark(contextAfter(citation.suffix), direction)}
           </Text>
         </View>
         {props.onCommentChange ? (
