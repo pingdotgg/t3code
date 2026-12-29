@@ -72,6 +72,7 @@ function presentation(
     SelectableMarkdownTextProps,
     "linkCustomization" | "skills" | "models" | "textStyle" | "localFileLinks"
   >,
+  inlineCode: boolean,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
   if (custom) return custom;
@@ -106,7 +107,8 @@ function presentation(
   const link = resolveMarkdownLinkPresentation(url);
   if (link.kind === "file" && props.localFileLinks !== false)
     return {
-      label: link.label,
+      // Inline code shows the path as written, as wrapping text rather than one unbreakable pill.
+      ...(inlineCode ? {} : { label: link.label }),
       icon: markdownFileIconSource(link.icon),
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };
@@ -124,6 +126,7 @@ export function useEnrichedLinkVariants(
   urls: ReadonlyArray<string>,
   props: SelectableMarkdownTextProps,
   fileHrefs: ReadonlySet<string>,
+  inlineCodeHrefs: ReadonlySet<string>,
 ) {
   const {
     linkCustomization,
@@ -149,7 +152,11 @@ export function useEnrichedLinkVariants(
               link?.kind === "file" ? link.icon : resolveMarkdownFileIcon(label),
             ),
           }
-        : presentation(url, { linkCustomization, skills, models, textStyle, localFileLinks });
+        : presentation(
+            url,
+            { linkCustomization, skills, models, textStyle, localFileLinks },
+            inlineCodeHrefs.has(url),
+          );
       if (value) byUrl.set(url, value);
     }
     return byUrl;
@@ -162,6 +169,7 @@ export function useEnrichedLinkVariants(
     fileHrefs,
     fileEmbedLabel,
     localFileLinks,
+    inlineCodeHrefs,
   ]);
   const chipForegrounds = useMemo(
     () =>

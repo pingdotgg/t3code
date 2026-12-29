@@ -74,7 +74,11 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
         text += String(node.properties.alt ?? "") || meta.basename;
         return;
       }
-      if (tag === "code" || tag === "img") {
+      if (tag === "code") {
+        text += hastPlainTextDeep(node);
+        return;
+      }
+      if (tag === "img") {
         text += chipLabel(meta);
         return;
       }

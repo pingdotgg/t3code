@@ -78,7 +78,22 @@ describe("nativeMarkdown", () => {
       const whole = wholeNativeMarkdown(reply.slice(0, end), options);
       expect(streamed.markdown).toBe(whole.markdown);
       expect([...streamed.fileHrefs]).toEqual([...whole.fileHrefs]);
+      expect(streamed.inlineFileHrefs).toEqual(whole.inlineFileHrefs);
+      expect(streamed.linkedHrefs).toEqual(whole.linkedHrefs);
+      expect(streamed.inlineCodeHrefs).toEqual(whole.inlineCodeHrefs);
     }
+  });
+
+  it("keeps a wrapped code path as written unless a link to it comes in a later block", () => {
+    const path = "/Users/me/Mobile Documents/spec.md";
+    const code = "> Open `/Users/me/Mobile\n> Documents/spec.md`.\n\n";
+    const options = { fileLink, math: false };
+    const asWritten = (markdown: string) => nativeMarkdown(markdown, options).inlineCodeHrefs;
+    expect([...asWritten(code)]).toEqual([path]);
+    // A bare path in prose is a link too, and an image is not one.
+    expect(asWritten("`/tmp/a.ts` and /tmp/a.ts").size).toBe(0);
+    expect(asWritten("`/tmp/a.png` ![a](/tmp/a.png)").has("/tmp/a.png")).toBe(true);
+    expect(asWritten(code + `[the spec](<${path}>)`).size).toBe(0);
   });
 
   it("prepares a finished block once while the reply grows", () => {

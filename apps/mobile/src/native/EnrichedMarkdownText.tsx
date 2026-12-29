@@ -268,7 +268,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { windowsDrivePaths, localFileLinks = true } = props;
-  const { markdown, fileHrefs } = useMemo(
+  const { markdown, fileHrefs, inlineCodeHrefs } = useMemo(
     () =>
       nativeMarkdown(props.markdown, {
         fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
@@ -302,7 +302,18 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
-  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
+  // A streaming reply makes a new set per update, so the variants follow its contents.
+  const inlineCodeKey = [...inlineCodeHrefs].join("\n");
+  const stableInlineCodeHrefs = useMemo(
+    () => new Set(inlineCodeKey ? inlineCodeKey.split("\n") : []),
+    [inlineCodeKey],
+  );
+  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(
+    linkUrls,
+    props,
+    fileHrefs,
+    stableInlineCodeHrefs,
+  );
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
   const [activeMenu, setActiveMenu] = useState<{
     url: string;

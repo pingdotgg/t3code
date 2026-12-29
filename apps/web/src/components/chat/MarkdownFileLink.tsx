@@ -45,6 +45,8 @@ interface MarkdownFileLinkProps {
   workspaceRelativePath: string | null;
   panelPath: string | null;
   label: string;
+  /** Whether the label is a path as written, which wraps instead of clipping its file name. */
+  wrapLabel?: boolean;
   /** Whether read aloud says this chip's file, rather than passing over it. */
   spoken: boolean;
   copyMarkdown: string;
@@ -78,6 +80,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   workspaceRelativePath,
   panelPath,
   label,
+  wrapLabel = false,
   spoken,
   copyMarkdown,
   theme,
@@ -400,6 +403,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
+      data-wrap-label={wrapLabel ? "" : undefined}
       onClick={handlePrimaryClick}
       onAuxClick={preventMiddleClick}
       onContextMenu={handleContextMenu}
@@ -426,6 +430,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
+      data-wrap-label={wrapLabel ? "" : undefined}
       onClick={handleContextMenu}
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
@@ -483,6 +488,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
     previous.label === next.label &&
+    previous.wrapLabel === next.wrapLabel &&
     previous.spoken === next.spoken &&
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&

@@ -141,10 +141,15 @@ export function markdownWithMultilineFileLinks(
 function multilineFileLinks(
   markdown: string,
   fileLink: RegExp,
-): { readonly markdown: string; readonly closed: boolean } {
-  if (!markdown.includes("`")) return { markdown, closed: true };
+): {
+  readonly markdown: string;
+  readonly closed: boolean;
+  readonly codeSpans: ReadonlyArray<string>;
+} {
+  if (!markdown.includes("`")) return { markdown, closed: true, codeSpans: [] };
   // One line has no span to rewrite, so it is not scanned for open ones either.
-  if (!markdown.includes("\n") && !markdown.includes("\r")) return { markdown, closed: false };
+  if (!markdown.includes("\n") && !markdown.includes("\r"))
+    return { markdown, closed: false, codeSpans: [] };
   let closed = true;
   // Track fenced code block byte ranges so multiline spans inside fenced code are never rewritten.
   const fencedRanges: Array<readonly [number, number]> = [];
@@ -186,6 +191,7 @@ function multilineFileLinks(
   let out = "";
   let cursor = 0;
   let pos = 0;
+  const codeSpans: string[] = [];
   while (pos < markdown.length) {
     const tickStart = markdown.indexOf("`", pos);
     if (tickStart < 0) break;
@@ -227,25 +233,58 @@ function multilineFileLinks(
         const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
         out += markdown.slice(cursor, tickStart);
         out += `[${escaped}](<${escaped}>)`;
+        codeSpans.push(escaped);
         cursor = spanEnd;
       }
     }
     pos = spanEnd;
   }
-  return { markdown: cursor === 0 ? markdown : out + markdown.slice(cursor), closed };
+  return { markdown: cursor === 0 ? markdown : out + markdown.slice(cursor), closed, codeSpans };
 }
 
-/** Destinations and inline code spans the renderer links, as it will see their URLs. */
-function linkTargets(prepared: string) {
+function linkTargets(
+  raw: string,
+  prepared: { readonly markdown: string; readonly codeSpans: ReadonlyArray<string> },
+) {
   // Bare file paths in prose become links, so their destinations are found the way they are made.
-  const linked = markdownWithProseFileLinks(prepared);
+  const linked = markdownWithProseFileLinks(raw);
+  const hrefs = linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [];
+  // Scan `prepared.markdown` so a multiline span's closing backtick cannot pair with a later span.
+  const singleLineCodeSpans = prepared.markdown.includes("`")
+    ? extractInlineCodeSpans(prepared.markdown).filter((span) =>
+        isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
+      )
+    : [];
   return {
-    hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
-    codeSpans: prepared.includes("`")
-      ? extractInlineCodeSpans(prepared).filter((span) =>
-          isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
-        )
-      : [],
+    hrefs,
+    // An image shows itself, not a link variant, so a code span with its path stays as written.
+    linkedHrefs: linked.includes("![")
+      ? extractMarkdownLinkHrefs(linked, { images: false })
+      : hrefs,
+    codeSpans:
+      prepared.codeSpans.length === 0
+        ? singleLineCodeSpans
+        : [...prepared.codeSpans, ...singleLineCodeSpans],
+  };
+}
+
+interface LinkTargets {
+  /** Destinations and inline code spans the renderer links, as it will see their URLs. */
+  readonly urls: ReadonlySet<string>;
+  /** The URLs a Markdown link points at. */
+  readonly linked: ReadonlySet<string>;
+}
+
+function linkTargetSets(
+  hrefs: ReadonlyArray<string>,
+  linkedHrefs: ReadonlyArray<string>,
+  codeSpans: ReadonlyArray<string>,
+): LinkTargets & { readonly hrefs: ReadonlySet<string> } {
+  const hrefSet = new Set(hrefs);
+  return {
+    hrefs: hrefSet,
+    urls: new Set([...hrefSet, ...codeSpans]),
+    linked: new Set(linkedHrefs),
   };
 }
 
@@ -253,38 +292,47 @@ function linkTargets(prepared: string) {
 const foldLinkTargets = createMarkdownBlockFold(
   (block) => {
     const prepared = multilineFileLinks(block, INLINE_CODE_FILE_LINK_REGEX);
-    return prepared.closed ? linkTargets(prepared.markdown) : null;
+    return prepared.closed ? linkTargets(block, prepared) : null;
   },
-  (blocks) => {
-    const hrefs = new Set(blocks.flatMap((block) => block.hrefs));
-    return { hrefs, urls: new Set([...hrefs, ...blocks.flatMap((block) => block.codeSpans)]) };
-  },
+  (blocks) =>
+    linkTargetSets(
+      blocks.flatMap((block) => block.hrefs),
+      blocks.flatMap((block) => block.linkedHrefs),
+      blocks.flatMap((block) => block.codeSpans),
+    ),
 );
 
 /**
  * A reply's finished blocks keep their URLs, so while it streams each update scans only the
- * block still being written, and the set stays the same object until that block adds a URL.
+ * block still being written, and the sets stay the same object until that block adds a URL.
  */
-function linkUrls(markdown: string): ReadonlySet<string> {
+const markdownLinkTargets = cached((markdown): LinkTargets => {
   const blocks = foldLinkTargets(markdown);
-  const tail = linkTargets(
-    multilineFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
+  const tailSource = blocks?.tail ?? markdown;
+  const tail = linkTargets(tailSource, multilineFileLinks(tailSource, INLINE_CODE_FILE_LINK_REGEX));
+  if (blocks === null) return linkTargetSets(tail.hrefs, tail.linkedHrefs, tail.codeSpans);
+  const { finished } = blocks;
+  if (
+    tail.hrefs.every((href) => finished.hrefs.has(href)) &&
+    tail.linkedHrefs.every((href) => finished.linked.has(href)) &&
+    tail.codeSpans.every((span) => finished.urls.has(span))
+  )
+    return finished;
+  return linkTargetSets(
+    [...finished.hrefs, ...tail.hrefs],
+    [...finished.linked, ...tail.linkedHrefs],
+    [...finished.urls, ...tail.codeSpans],
   );
-  if (blocks === null) return new Set([...tail.hrefs, ...tail.codeSpans]);
-  const { hrefs, urls } = blocks.finished;
-  if (tail.hrefs.every((href) => hrefs.has(href)) && tail.codeSpans.every((span) => urls.has(span)))
-    return urls;
-  return new Set([...hrefs, ...tail.hrefs, ...urls, ...tail.codeSpans]);
-}
+});
 
 /** The URLs of the document's markdown links, linked inline code spans and bare file paths. */
-export const markdownLinkUrls = cached(linkUrls);
+export const markdownLinkUrls = (markdown: string) => markdownLinkTargets(markdown).urls;
 
 const MAX_CACHED_LINK_ENTRIES = 2048;
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /** One `linksJson` entry, or "" when `url` is not a file link. */
-function fileLinkEntryJson(url: string, fileColor: string): string {
+function fileLinkEntryJson(url: string, fileColor: string, pill: boolean): string {
   const href = normalizeMarkdownLinkDestination(url);
   const target =
     SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href) ? null : parseMarkdownFileLink(href);
@@ -293,13 +341,13 @@ function fileLinkEntryJson(url: string, fileColor: string): string {
     url,
     color: fileColor,
     icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-    pill: markdownLinkPill(fileLinkLabel(target, new Map())),
+    ...(pill ? { pill: markdownLinkPill(fileLinkLabel(target, new Map())) } : {}),
   };
   return JSON.stringify(entry);
 }
 
 /**
- * The document's file links as pills of their file name and icon, like apps/mobile's
+ * The document's file links as their icon and a pill of the file name, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
@@ -307,24 +355,29 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
     const entryByUrl = new Map<string, string>();
-    const entryJson = (url: string) => {
-      let entry = entryByUrl.get(url);
+    const entryJson = (url: string, pill: boolean) => {
+      const key = `${pill ? "p" : "t"}${url}`;
+      let entry = entryByUrl.get(key);
       if (entry === undefined) {
         if (entryByUrl.size >= MAX_CACHED_LINK_ENTRIES) entryByUrl.clear();
-        entry = fileLinkEntryJson(url, fileColor);
-        entryByUrl.set(url, entry);
+        entry = fileLinkEntryJson(url, fileColor, pill);
+        entryByUrl.set(key, entry);
       }
       return entry;
     };
     // A streaming reply's URLs are one set until its open block adds one.
-    const jsonByUrls = new WeakMap<ReadonlySet<string>, string>();
+    const jsonByTargets = new WeakMap<LinkTargets, string>();
     compute = cached((text) => {
-      const urls = markdownLinkUrls(text);
-      let json = jsonByUrls.get(urls);
+      const targets = markdownLinkTargets(text);
+      let json = jsonByTargets.get(targets);
       if (json === undefined) {
-        const entries = Array.from(urls, entryJson).filter((entry) => entry !== "");
+        // A path in inline code stays as written. A link to the same file shares its URL, and
+        // with it the variant, so both then keep the file name.
+        const entries = Array.from(targets.urls, (url) =>
+          entryJson(url, targets.linked.has(url)),
+        ).filter((entry) => entry !== "");
         json = entries.length === 0 ? "" : `[${entries.join(",")}]`;
-        jsonByUrls.set(urls, json);
+        jsonByTargets.set(targets, json);
       }
       return json;
     });

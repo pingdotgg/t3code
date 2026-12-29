@@ -299,7 +299,37 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
-  it("turns file links and file path code spans into pills, leaving web links alone", () => {
+  // regression: #29421 a path in inline code lost its folders to a file-name pill
+  it("keeps a path in inline code as written unless a link shares its URL", () => {
+    const labels = (markdown: string) =>
+      JSON.parse(markdownLinksJson(markdown, "#0096af")).map(
+        (entry: { url: string; pill?: { label: string } }) => [entry.url, entry.pill?.label],
+      );
+    expect(labels("`avatars/{userId}.webp` gives `avatars/u1.webp`.")).toEqual([
+      ["avatars/u1.webp", undefined],
+    ]);
+    // One URL is one variant on the native side, so the link's pill wins for both.
+    expect(labels("Saved it to [`/tmp/report.md`](/tmp/report.md).")).toEqual([
+      ["/tmp/report.md", "report.md"],
+    ]);
+    expect(labels("In `src/view.ts:12`, below [the handler](src/view.ts:12):")).toEqual([
+      ["src/view.ts:12", "view.ts · L12"],
+    ]);
+    // A link with a blank label has no text of its own, so it needs the pill too.
+    expect(labels("See `src/view.ts:12` and [ ](src/view.ts:12).")).toEqual([
+      ["src/view.ts:12", "view.ts · L12"],
+    ]);
+    // Also when the link comes in a later block than the code, as a streaming reply adds it.
+    expect(labels("See `src/view.ts:12`.\n\nEdit [the handler](src/view.ts:12).")).toEqual([
+      ["src/view.ts:12", "view.ts · L12"],
+    ]);
+    // An image shows itself, so it leaves the code span as written.
+    expect(labels("Saved `/tmp/shot.png`: ![shot](/tmp/shot.png)")).toEqual([
+      ["/tmp/shot.png", undefined],
+    ]);
+  });
+
+  it("pills file links, keeps file path code spans as written, and leaves web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
         "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts`, [report](sandbox:C:/Users/test/report.md#L7) and [docs](https://example.com).",
@@ -307,19 +337,20 @@ describe("markdownLinksJson", () => {
       ),
     );
     expect(
-      entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "report.md · L7", "path.ts"]);
+      entries.map((entry: { url: string; pill?: { label: string } }) => entry.pill?.label),
+    ).toEqual(["View.tsx · L12", "report.md · L7", undefined]);
+    expect(entries[2].url).toBe("packages/shared/src/path.ts");
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
-  it("pills root file names with a line suffix, not URL schemes", () => {
+  it("links root file names with a line suffix, not URL schemes", () => {
     const entries = JSON.parse(
       markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
     );
-    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
-      "Makefile · L3",
-      "index.ts · L3",
+    expect(entries.map((entry: { url: string }) => entry.url)).toEqual([
+      "Makefile:3",
+      "index.ts:3",
     ]);
   });
 
@@ -362,10 +393,44 @@ describe("markdownLinksJson", () => {
       "[/Users/me/My Folder/notes.md:10](</Users/me/My Folder/notes.md:10>)",
     );
     expect(prepared).toContain("`/Users/me/Fenced\nCode/ignored.md`");
-    const entries = JSON.parse(markdownLinksJson(prepared, "#0096af"));
-    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
-      "spec.md",
-      "notes.md · L10",
+    const entries = JSON.parse(markdownLinksJson(markdown, "#0096af"));
+    expect(
+      entries.map((entry: { url: string; pill?: { label: string } }) => [
+        entry.url,
+        entry.pill?.label,
+      ]),
+    ).toEqual([
+      ["/Users/me/Mobile Documents/spec.md", undefined],
+      ["/Users/me/My Folder/notes.md:10", undefined],
+    ]);
+    // A single-line code span on the closing line of a multiline span stays linked as written.
+    const sameLine = JSON.parse(
+      markdownLinksJson("`/Users/me/Mobile\nDocuments/spec.md` and `src/a.ts`", "#0096af"),
+    );
+    expect(
+      sameLine.map((entry: { url: string; pill?: { label: string } }) => [
+        entry.url,
+        entry.pill?.label,
+      ]),
+    ).toEqual([
+      ["/Users/me/Mobile Documents/spec.md", undefined],
+      ["src/a.ts", undefined],
+    ]);
+    // A real link to the same wrapped path still gives both the file-name pill.
+    const withLink = JSON.parse(
+      markdownLinksJson(
+        `${markdown}\n\nSee [the spec](</Users/me/Mobile Documents/spec.md>).`,
+        "#0096af",
+      ),
+    );
+    expect(
+      withLink.map((entry: { url: string; pill?: { label: string } }) => [
+        entry.url,
+        entry.pill?.label,
+      ]),
+    ).toEqual([
+      ["/Users/me/Mobile Documents/spec.md", "spec.md"],
+      ["/Users/me/My Folder/notes.md:10", undefined],
     ]);
   });
 
@@ -401,7 +466,7 @@ describe("markdownLinksJson", () => {
     );
     const labels = (text: string) =>
       JSON.parse(markdownLinksJson(text, "#0096af")).map(
-        (entry: { pill: { label: string } }) => entry.pill.label,
+        (entry: { pill?: { label: string } }) => entry.pill?.label,
       );
     expect(labels(prepared)).toContain("a b.md");
     expect(labels(prepared)).toContain("c%20d.md");

@@ -458,10 +458,13 @@ type SpokenText = {
 function spokenParts(node: Text, block: HTMLElement) {
   const parent = node.parentElement;
   const chip = parent?.closest<HTMLElement>(FILE_CHIP_SELECTOR);
-  if (chip && block.contains(chip))
-    return "spokenFile" in chip.dataset && parent?.matches(FILE_LABEL_SELECTOR)
-      ? fileLinkLabelParts(node.data)
-      : [];
+  if (chip && block.contains(chip)) {
+    if (!parent?.matches(FILE_LABEL_SELECTOR) || !("spokenFile" in chip.dataset)) return [];
+    // A chip shows either its path as written, searched as a path, or a generated label.
+    return "wrapLabel" in chip.dataset
+      ? (readAloudFileParts(node.data) ?? [{ start: 0, end: node.length }])
+      : fileLinkLabelParts(node.data);
+  }
   const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
   if (unspoken && block.contains(unspoken)) return [];
   const anchor = parent?.closest("a");

@@ -540,13 +540,19 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
 }
 
+interface NativeFileLinks {
+  readonly inlineFileHrefs: Set<string>;
+  readonly linkedHrefs: Set<string>;
+}
+
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
 export function markdownWithInlineFileLinks(
   markdown: string,
   fileLink: RegExp,
   documentChecks?: FileLinkChecks,
+  links?: NativeFileLinks,
 ): string {
-  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks);
+  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks, links);
 }
 
 function transformNativeMarkdown(
@@ -555,6 +561,7 @@ function transformNativeMarkdown(
   tableBreaks: boolean,
   autolinks: boolean,
   documentChecks?: FileLinkChecks,
+  links?: NativeFileLinks,
 ): string {
   // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
@@ -596,6 +603,7 @@ function transformNativeMarkdown(
         };
         edits.push(edit);
         fileEdits.push(edit);
+        links?.inlineFileHrefs.add(code);
         if (code.includes("|")) rewritesPipe = true;
       }
     } else if (
@@ -617,6 +625,7 @@ function transformNativeMarkdown(
         };
         edits.push(edit);
         fileEdits.push(edit);
+        links?.linkedHrefs.add(href);
       }
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
       const inMath = math || (linkUrls && mayHoldNativeMath(node, source));
@@ -796,6 +805,7 @@ export function markdownForNativeRendering(
   markdown: string,
   fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
+  links?: NativeFileLinks,
 ): string {
   return transformNativeMarkdown(
     markdownForNativeParsing(markdown),
@@ -803,6 +813,7 @@ export function markdownForNativeRendering(
     true,
     true,
     documentChecks,
+    links,
   );
 }
 

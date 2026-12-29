@@ -94,7 +94,7 @@ function preparedForRenderer(
       : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
   return {
     preparedText,
-    fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
+    fileLinks: variant === "forge" ? "" : markdownLinksJson(text, fileLinkColor(theme)),
     mathJson:
       Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
   };

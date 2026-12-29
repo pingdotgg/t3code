@@ -381,7 +381,7 @@ it("reads from a clicked block or a selected point only while that reply is read
 
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
   const markdown =
-    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
+    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\n`/tmp/cafe\u0301.ts`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
   await using screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd="/tmp/project" text={markdown} speechOffsets />
@@ -401,6 +401,7 @@ it("highlights the words of a block whose last word renders as a chip or with a 
     );
   };
   expect(await painted("tests")).toEqual(["tests"]);
+  expect(await painted("cafe\u0301.ts")).toEqual(["cafe\u0301.ts"]);
   expect(await painted("This")).toEqual(["This"]);
   // The mark is not said, so the spoken "1" is the reply's own.
   expect(await painted("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
@@ -1916,11 +1917,10 @@ describe("ChatMarkdown inline code paths of another OS", () => {
   });
 
   it.each([
-    // Unlinked `C:\…` code does not make a chip with the same name show its folder.
-    { host: "host-linux", labels: ["app.ts"] },
-    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
-    { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
-  ])("names chips on $host: $labels", async ({ host, labels }) => {
+    { host: "host-linux", labels: ["src/app.ts"] },
+    { host: "host-windows", labels: ["C:\\ci\\src\\app.ts", "src/app.ts"] },
+    { host: "host-older", labels: ["C:\\ci\\src\\app.ts", "src/app.ts"] },
+  ])("preserves authored inline-code text on $host: $labels", async ({ host, labels }) => {
     setup();
     await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
       cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
@@ -1933,6 +1933,44 @@ describe("ChatMarkdown inline code paths of another OS", () => {
         ),
       ).toEqual(labels),
     );
+  });
+
+  it("shows authored paths in inline-code file chips", async () => {
+    setup();
+    const text =
+      "Compare `/assets/hero-a1b2c3d4.jpg`, `/hero.jpg`, `public/hero.jpg`, `dist/hero.jpg`, and [public/hero.jpg](public/hero.jpg).";
+    await using screen = await renderText(text, { cwd: "/tmp/project" });
+    await vi.waitFor(() => {
+      const chips = [...screen.container.querySelectorAll(".chat-markdown-file-link")];
+      expect(chips.map((chip) => chip.textContent)).toEqual([
+        "/assets/hero-a1b2c3d4.jpg",
+        "/hero.jpg",
+        "public/hero.jpg",
+        "dist/hero.jpg",
+        "hero.jpg · project/public",
+      ]);
+    });
+  });
+
+  it("wraps a long authored path so its file name stays in the column", async () => {
+    setup();
+    await using screen = await render(
+      <div style={{ width: "200px" }}>
+        <ChatMarkdown
+          cwd="/tmp/project"
+          text="See `apps/mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/MarkdownBlocks.kt`."
+        />
+      </div>,
+    );
+    await vi.waitFor(() => {
+      const label = screen.container.querySelector(
+        '.chat-markdown-file-link [data-slot="context-chip-label"]',
+      );
+      expect(label?.textContent).toMatch(/MarkdownBlocks\.kt$/);
+      // A clipped chip's content runs past its box, hiding the file name.
+      const chip = label!.closest<HTMLElement>(".chat-markdown-file-link")!;
+      expect(chip.scrollWidth).toBeLessThanOrEqual(Math.ceil(chip.getBoundingClientRect().width));
+    });
   });
 });
 

@@ -1,4 +1,5 @@
 import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
+import { extractMarkdownLinkHrefs } from "@t3tools/shared/markdownLinks";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
@@ -22,9 +23,23 @@ export interface NativeMarkdownOptions {
 export interface NativeMarkdown {
   readonly markdown: string;
   readonly fileHrefs: ReadonlySet<string>;
+  readonly inlineFileHrefs: ReadonlySet<string>;
+  readonly linkedHrefs: ReadonlySet<string>;
+  /** The inline code URLs that no link shares, which native draws as written. */
+  readonly inlineCodeHrefs: ReadonlySet<string>;
 }
 
 const NO_FILE_HREFS: ReadonlySet<string> = new Set();
+
+/** Native variants are keyed by URL, so a link to the same file gives a code span its pill. */
+function asWritten({
+  inlineFileHrefs,
+  linkedHrefs,
+}: Pick<NativeMarkdown, "inlineFileHrefs" | "linkedHrefs">): ReadonlySet<string> {
+  return linkedHrefs.size === 0
+    ? inlineFileHrefs
+    : new Set([...inlineFileHrefs].filter((url) => !linkedHrefs.has(url)));
+}
 
 /**
  * The Markdown the native renderer draws, from one pass over all of `markdown`. A block of a
@@ -36,30 +51,56 @@ export function wholeNativeMarkdown(
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
   const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
+  const links = {
+    inlineFileHrefs: new Set<string>(),
+    // An image shows itself, not a link variant, so it leaves a code span as written.
+    linkedHrefs: new Set(
+      fileLink && markdown.includes("](")
+        ? extractMarkdownLinkHrefs(markdown, { images: false })
+        : [],
+    ),
+  };
   if (!fileLink || !fileEmbedLabel) {
-    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
-    return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
+    const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks, links);
+    return {
+      markdown: markdownWithTextDirection(rendered, math),
+      fileHrefs: NO_FILE_HREFS,
+      ...links,
+      inlineCodeHrefs: asWritten(links),
+    };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
     fileLink,
     documentChecks,
+    links,
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
     markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
     fileHrefs: files.fileHrefs,
+    ...links,
+    inlineCodeHrefs: asWritten(links),
   };
 }
 
 function joined(parts: ReadonlyArray<NativeMarkdown>): NativeMarkdown {
-  const linked = parts.filter((part) => part.fileHrefs.size > 0);
+  const combine = (key: "fileHrefs" | "inlineFileHrefs" | "linkedHrefs") => {
+    const linked = parts.filter((part) => part[key].size > 0);
+    return linked.length > 1
+      ? new Set(linked.flatMap((part) => [...part[key]]))
+      : (linked[0]?.[key] ?? NO_FILE_HREFS);
+  };
+  // A link in a later block gives an earlier block's code span its pill.
+  const links = {
+    inlineFileHrefs: combine("inlineFileHrefs"),
+    linkedHrefs: combine("linkedHrefs"),
+  };
   return {
     markdown: parts.map((part) => part.markdown).join(""),
-    fileHrefs:
-      linked.length > 1
-        ? new Set(linked.flatMap((part) => [...part.fileHrefs]))
-        : (linked[0]?.fileHrefs ?? NO_FILE_HREFS),
+    fileHrefs: combine("fileHrefs"),
+    ...links,
+    inlineCodeHrefs: asWritten(links),
   };
 }
 
