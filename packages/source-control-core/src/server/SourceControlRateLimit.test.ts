@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -36,6 +37,15 @@ it.effect("lets an interactive request through without clearing an active pause"
     );
 
     yield* limits.recordRateLimit({ ...github, lease: interactiveLease, retryAt: 61_000 });
+    assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 121_000);
+
+    yield* limits.recordRateLimit({
+      ...github,
+      lease: interactiveLease,
+      retryAt: 61_000,
+      secondaryBackoff: Duration.minutes(1),
+    });
+    assert.equal((yield* Effect.flip(limits.check(github, { allowPaused: true }))).retryAt, 61_000);
     assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 121_000);
   }).pipe(Effect.provide(SourceControlRateLimit.layer)),
 );

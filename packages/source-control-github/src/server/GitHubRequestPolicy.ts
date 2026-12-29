@@ -209,8 +209,10 @@ function retryAtFrom(answer: GitHubAnswer<unknown>, now: number): number | undef
   const { headers } = answer;
   const fromRetryAfter = SourceControlRateLimit.retryAtFromHeader(headers["retry-after"], now);
   if (fromRetryAfter !== undefined) return fromRetryAfter;
-  if (answer._tag === "SecondaryRateLimited" && headers["x-ratelimit-remaining"] !== "0")
+  // The reset belongs to the primary quota; it says nothing about a secondary limit.
+  if (answer._tag === "SecondaryRateLimited" && headers["x-ratelimit-remaining"] !== "0") {
     return undefined;
+  }
   const reset = Number(headers["x-ratelimit-reset"]) * 1_000;
   return Number.isFinite(reset) && reset > now ? reset : undefined;
 }

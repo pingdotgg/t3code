@@ -22,7 +22,10 @@ export const CredentialScope = Context.Reference<string>(
   },
 );
 
-/** Interactive requests may use reserved quota and bypass pauses caused by background reads. */
+/**
+ * Interactive requests may use reserved quota and bypass pauses caused by background reads, but
+ * not a secondary limit's pause.
+ */
 export const Interactive = Context.Reference<boolean>(
   "@t3tools/source-control-core/server/SourceControlRateLimit/Interactive",
   { defaultValue: () => false },
@@ -38,10 +41,11 @@ interface RateLimitLease extends RateLimitKey {
 }
 
 interface RateLimitEntry {
-  readonly blockInteractive?: boolean;
   readonly attempt: number;
   readonly generation: number;
   readonly retryAt: number;
+  /** Set by a secondary limit; can end before a longer background-only pause does. */
+  readonly interactiveRetryAt?: number | undefined;
 }
 
 export function retryHint(retryAt: number): string {
@@ -77,6 +81,7 @@ export class SourceControlRateLimit extends Context.Service<
     readonly recordRateLimit: (
       input: RateLimitLease & {
         readonly retryAt?: number | undefined;
+        /** First backoff of a secondary limit, whose pause holds interactive requests too. */
         readonly secondaryBackoff?: Duration.Duration;
       },
     ) => Effect.Effect<number>;
@@ -117,15 +122,12 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
     const entry = (yield* Ref.get(entries)).get(key);
-    if (
-      entry !== undefined &&
-      entry.retryAt > now &&
-      (entry.blockInteractive || options?.allowPaused !== true)
-    ) {
+    const retryAt = options?.allowPaused === true ? entry?.interactiveRetryAt : entry?.retryAt;
+    if (retryAt !== undefined && retryAt > now) {
       return yield* new SourceControlRateLimitPausedError({
         provider: input.provider,
         host: input.host.trim().toLowerCase(),
-        retryAt: entry.retryAt,
+        retryAt,
       });
     }
     return entry?.generation ?? 0;
@@ -143,18 +145,20 @@ export const make = Effect.gen(function* () {
       if (
         previous !== undefined &&
         previous.generation > input.lease &&
-        (!secondary || previous.blockInteractive)
+        (!secondary || previous.interactiveRetryAt !== undefined)
       ) {
         if (previous.retryAt <= now && (input.retryAt === undefined || input.retryAt <= now)) {
           return current;
         }
-        const retryAt =
-          input.retryAt !== undefined && input.retryAt > previous.retryAt
-            ? input.retryAt
-            : previous.retryAt;
-        if (retryAt === previous.retryAt) return current;
+        const retryAt = Math.max(previous.retryAt, input.retryAt ?? 0);
+        const interactiveRetryAt = secondary
+          ? Math.max(previous.interactiveRetryAt ?? 0, input.retryAt ?? 0)
+          : previous.interactiveRetryAt;
+        if (retryAt === previous.retryAt && interactiveRetryAt === previous.interactiveRetryAt) {
+          return current;
+        }
         const next = new Map(current);
-        next.set(key, { ...previous, retryAt });
+        next.set(key, { ...previous, retryAt, interactiveRetryAt });
         return next;
       }
 
@@ -170,13 +174,14 @@ export const make = Effect.gen(function* () {
       const next = new Map(current);
       next.set(key, {
         attempt,
-        blockInteractive: secondary,
         generation: Math.max(previous?.generation ?? 0, input.lease) + 1,
         retryAt,
+        interactiveRetryAt: secondary ? proposedRetryAt : undefined,
       });
       return next;
     });
-    return updated.get(key)!.retryAt;
+    const entry = updated.get(key)!;
+    return (secondary ? entry.interactiveRetryAt : undefined) ?? entry.retryAt;
   });
 
   const recordSuccess: SourceControlRateLimit["Service"]["recordSuccess"] = Effect.fn(
