@@ -4314,7 +4314,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             httpMcpServers: mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+              : {
+                  processEnvironment: {
+                    ...mcpContext.processEnvironment,
+                    // Mark this launch only. Client-managed terminals can outlive its replacement.
+                    T3CODE_LISTENER_OWNER: encodeURIComponent(input.providerSessionId),
+                  },
+                }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
