@@ -142,16 +142,23 @@ function nextEntry(patch: string, from: number): number {
 /** The one file's section of a multi-file patch, or null when no section names `path`. */
 export function diffFileSection(patch: string, path: string): string | null {
   let start = patch.startsWith(ENTRY) ? 0 : nextEntry(patch, 0);
+  let deletion: string | null = null;
   while (start !== -1) {
     const end = nextEntry(patch, start);
     const section = end === -1 ? patch.slice(start) : patch.slice(start, end);
     // Only the header names the file; hunks can be megabytes.
     const hunk = section.indexOf("\n@@");
     const [entry] = parseEntries(hunk === -1 ? section : section.slice(0, hunk));
-    if (entry !== undefined && (entry.newPath ?? entry.oldPath) === path) return section;
+    const matches = entry !== undefined && (entry.newPath ?? entry.oldPath) === path;
+    // Git emits a type change as a deletion followed by a creation at the same path.
+    if (deletion !== null) return matches ? deletion + section : deletion;
+    if (matches) {
+      if (!entry.deleted) return section;
+      deletion = section;
+    }
     start = end;
   }
-  return null;
+  return deletion;
 }
 
 /** Cuts hunk lines past `maxLength` and says how much was cut; headers stay whole. */
