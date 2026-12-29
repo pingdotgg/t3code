@@ -101,6 +101,15 @@ describe("buildModelOptions", () => {
     const config = {
       providers: [
         {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          displayName: "Claude",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false }],
+        },
+        {
           instanceId: "codex",
           driver: "codex",
           displayName: "Codex",
@@ -114,14 +123,14 @@ describe("buildModelOptions", () => {
           ],
         },
         {
-          instanceId: "claudeAgent",
-          driver: "claudeAgent",
-          displayName: "Claude",
+          instanceId: "cursor",
+          driver: "cursor",
+          displayName: "Cursor",
           enabled: true,
           installed: false,
           auth: { status: "authenticated" },
           models: [],
-          updateRequiredModels: [{ slug: "claude-next", name: "Claude Next", minVersion: "2.0.0" }],
+          updateRequiredModels: [{ slug: "cursor-next", name: "Cursor Next", minVersion: "2.0.0" }],
         },
       ],
       settings: {
@@ -133,40 +142,26 @@ describe("buildModelOptions", () => {
 
     const options = buildModelOptions(config, null, null);
     const groups = groupByProvider(options, config, null);
-    expect(groups.map((g) => g.providerKey)).toEqual(["codex"]);
+    expect(groups.map((g) => g.providerKey)).toEqual(["claudeAgent", "codex"]);
 
-    // Saved favorite is gated (or from an excluded provider): default rail opens on codex, not empty Favorites.
+    // Favorited gated model on a later provider opens on Favorites and shows its update notice.
     const gatedFavoriteKeys = new Set(["codex:gpt-6"]);
-    const defaultRail = resolveModelPickerRail({
+    const favoritedGatedRail = resolveModelPickerRail({
       railChoice: null,
+      config,
+      projectId: null,
       groups,
       options,
       favoriteKeys: gatedFavoriteKeys,
       current: null,
       selection: null,
     });
-    expect(defaultRail).toBe("codex");
+    expect(favoritedGatedRail).toBe("favorites");
     expect(
       buildProviderUpdateNotices({
         config,
         projectId: null,
-        rail: defaultRail,
-        query: "",
-        favoriteKeys: gatedFavoriteKeys,
-      }),
-    ).toEqual([
-      {
-        instanceId: "codex",
-        text: "Update the Codex CLI to v1.2.0 or newer to use GPT-6 and GPT-6 Mini.",
-      },
-    ]);
-
-    // Explicitly viewing Favorites still explains favorited gated models without unrelated ones.
-    expect(
-      buildProviderUpdateNotices({
-        config,
-        projectId: null,
-        rail: "favorites",
+        rail: favoritedGatedRail,
         query: "",
         favoriteKeys: gatedFavoriteKeys,
       }),
@@ -176,14 +171,56 @@ describe("buildModelOptions", () => {
         text: "Update the Codex CLI to v1.2.0 or newer to use GPT-6.",
       },
     ]);
+
+    // Favorites that only match uninstalled providers fall back off the empty Favorites rail.
+    const excludedFavoriteKeys = new Set(["cursor:cursor-next"]);
+    expect(
+      resolveModelPickerRail({
+        railChoice: null,
+        config,
+        projectId: null,
+        groups,
+        options,
+        favoriteKeys: excludedFavoriteKeys,
+        current: null,
+        selection: null,
+      }),
+    ).toBe("claudeAgent");
     expect(
       buildProviderUpdateNotices({
         config,
         projectId: null,
         rail: "favorites",
         query: "",
-        favoriteKeys: new Set(["other:model"]),
+        favoriteKeys: excludedFavoriteKeys,
       }),
     ).toEqual([]);
+
+    // Opening with a gated selection (and no usable favorites) selects that provider's rail.
+    const selectedGatedRail = resolveModelPickerRail({
+      railChoice: null,
+      config,
+      projectId: null,
+      groups,
+      options,
+      favoriteKeys: excludedFavoriteKeys,
+      current: null,
+      selection: { instanceId: "codex", model: "gpt-6" } as ModelSelection,
+    });
+    expect(selectedGatedRail).toBe("codex");
+    expect(
+      buildProviderUpdateNotices({
+        config,
+        projectId: null,
+        rail: selectedGatedRail,
+        query: "",
+        favoriteKeys: excludedFavoriteKeys,
+      }),
+    ).toEqual([
+      {
+        instanceId: "codex",
+        text: "Update the Codex CLI to v1.2.0 or newer to use GPT-6 and GPT-6 Mini.",
+      },
+    ]);
   });
 });

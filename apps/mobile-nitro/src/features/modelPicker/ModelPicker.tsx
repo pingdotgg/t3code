@@ -850,6 +850,8 @@ function ModelPickerContent() {
   const groups = groupByProvider(options, pickerConfig, projectId);
   const rail = resolveModelPickerRail({
     railChoice,
+    config: pickerConfig,
+    projectId,
     groups,
     options,
     favoriteKeys,

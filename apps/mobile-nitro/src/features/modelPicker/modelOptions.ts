@@ -233,22 +233,39 @@ export function groupByProvider(
 
 export type ModelPickerRail = "favorites" | string;
 
+function favoritedUpdateRequiredModels(provider: Provider, favoriteKeys: ReadonlySet<string>) {
+  return (provider.updateRequiredModels ?? []).filter((model) =>
+    favoriteKeys.has(`${provider.instanceId}:${model.slug}`),
+  );
+}
+
 export function resolveModelPickerRail(params: {
   readonly railChoice: ModelPickerRail | null;
+  readonly config: ServerConfig | null;
+  readonly projectId: ProjectId | null;
   readonly groups: ReadonlyArray<ProviderGroup>;
   readonly options: ReadonlyArray<ModelOption>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly current: ModelOption | null;
   readonly selection: ModelSelection | null;
 }): ModelPickerRail {
-  const { railChoice, groups, options, favoriteKeys, current, selection } = params;
+  const { railChoice, config, projectId, groups, options, favoriteKeys, current, selection } =
+    params;
   if (
     railChoice !== null &&
     (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
   ) {
     return railChoice;
   }
-  if (options.some((option) => favoriteKeys.has(option.key))) {
+  if (
+    favoriteKeys.size > 0 &&
+    (options.some((option) => favoriteKeys.has(option.key)) ||
+      (config?.providers ?? []).some(
+        (provider) =>
+          isProviderUsable(config, provider, projectId) &&
+          favoritedUpdateRequiredModels(provider, favoriteKeys).length > 0,
+      ))
+  ) {
     return "favorites";
   }
   return (
@@ -279,9 +296,7 @@ export function buildProviderUpdateNotices(params: {
       !searching && rail === "favorites"
         ? {
             ...provider,
-            updateRequiredModels: provider.updateRequiredModels.filter((model) =>
-              favoriteKeys.has(`${provider.instanceId}:${model.slug}`),
-            ),
+            updateRequiredModels: favoritedUpdateRequiredModels(provider, favoriteKeys),
           }
         : provider;
     const text = formatProviderUpdateRequiredNotice(target, query, resolve, locale);
