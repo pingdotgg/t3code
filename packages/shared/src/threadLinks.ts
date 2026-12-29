@@ -25,11 +25,11 @@ const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
 // GFM autolinks drop these after a URL, so a `?` followed only by them ends a sentence.
-const TRAILING_PUNCTUATION = String.raw`?!.,:;*_~'")`;
+const TRAILING_PUNCTUATION = String.raw`[?!.,:;*_~'")]`;
 // A redirect target belongs to the surrounding URL. Do not shorten an unrecognized URL
 // to a thread ID just because its first characters match one.
 const BARE_START = /(?<![A-Za-z0-9%/?#=&@+<\\-])(?<![\]/?#=&\\]\()/y;
-const BARE_END = String.raw`(?!(?:[${TRAILING_PUNCTUATION}]|&[A-Za-z]+;)*(?:[\w%/#+=@$(\\-]|&(?![A-Za-z]+;)))`;
+const BARE_END = String.raw`(?!(?:\\?${TRAILING_PUNCTUATION}|&[A-Za-z]+;)*(?:[\w%/#+=@$(-]|\\(?!${TRAILING_PUNCTUATION})|&(?![A-Za-z]+;)))`;
 // Custom IDs can contain colons and thread IDs can span path segments. Keep sentence punctuation out.
 const CUSTOM_SEGMENT = "[A-Za-z0-9_%-]+(?:[.:]+[A-Za-z0-9_%-]+)*";
 const CUSTOM_LINK = String.raw`${THREAD_LINK_PROTOCOL}://(?:v1/|v2/${CUSTOM_SEGMENT}/)${CUSTOM_SEGMENT}(?:/${CUSTOM_SEGMENT})*`;
@@ -534,7 +534,9 @@ export function* parseThreadLinks(markdown: string): Generator<void, ParsedThrea
     if (node.autolink) {
       // GFM may include a closing quote or CJK punctuation in the URL.
       BARE_START.lastIndex = node.start;
-      const href = BARE_START.test(source) && HOSTED_AUTOLINK.exec(text)?.[0];
+      // GFM can leave the backslash in the URL while dropping the punctuation it escapes.
+      const candidate = text.endsWith("\\") ? source.slice(node.start, node.end + 1) : text;
+      const href = BARE_START.test(source) && HOSTED_AUTOLINK.exec(candidate)?.[0];
       if (href) add({ start: node.start, end: node.start + href.length, href });
       continue;
     }

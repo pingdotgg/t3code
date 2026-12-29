@@ -106,6 +106,9 @@ describe("thread links", () => {
       ref("local", "task:1"),
     ]);
     expect(replaceThreadLinks(`See(${uri})`, () => "linked")).toBe("See(linked)");
+    expect(replaceThreadLinks(String.raw`See t3-thread://v1/t1\!`, () => "linked")).toBe(
+      String.raw`See linked\!`,
+    );
     const examples = [
       "`" + uri + "`",
       `[${uri}](https://example.org)`,
@@ -118,6 +121,8 @@ describe("thread links", () => {
       `https://example.org/?next=(${uri})`,
       `https://example.org/redirect(${uri})`,
       `${uri}?next=other`,
+      String.raw`${uri}\?next=other`,
+      String.raw`https://example.org/?next=${uri}\!`,
       "t3-thread://v2/missing",
       "t3-thread://v2//invalid",
       "other-t3-thread://v2/env/id",
@@ -428,6 +433,7 @@ describe("hosted thread links", () => {
       relabelThreadLinks(
         [
           "See https://app.t3.codes/threads/there/t1.",
+          String.raw`See https://app.t3.codes/threads/there/t1\.`,
           "See https://app.t3.codes/threads/local/task.foo.",
           "Did you check https://app.t3.codes/threads/there/t1?",
           "(https://app.t3.codes/threads/there/t1?)",
@@ -451,6 +457,7 @@ describe("hosted thread links", () => {
     ).toBe(
       [
         "See [There](t3-thread://v2/there/t1).",
+        String.raw`See [There](t3-thread://v2/there/t1)\.`,
         "See [Dotted](t3-thread://v2/local/task.foo).",
         "Did you check [There](t3-thread://v2/there/t1)?",
         "([There](t3-thread://v2/there/t1)?)",
