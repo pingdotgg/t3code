@@ -74,10 +74,10 @@ const audioMp4Seconds = Effect.fn("CodexAudio.audioMp4Seconds")(function* (
       const wide = bytes[headerLength] === 1;
       const field = headerLength + (wide ? 20 : 12);
       if (bytes.length < field + (wide ? 12 : 8)) return undefined;
-      const duration = wide
-        ? Number(bytes.readBigUInt64BE(field + 4))
-        : bytes.readUInt32BE(field + 4);
-      seconds = duration / (bytes.readUInt32BE(field) || Infinity);
+      const duration = wide ? bytes.readBigUInt64BE(field + 4) : bytes.readUInt32BE(field + 4);
+      // All ones means the duration is unknown, as in a fragmented recording.
+      const unknown = duration === (wide ? 0xffff_ffff_ffff_ffffn : 0xffff_ffff);
+      seconds = unknown ? 0 : Number(duration) / (bytes.readUInt32BE(field) || Infinity);
     }
     if (movieEnd !== undefined && type === "hdlr") {
       if (length < headerLength + 12 || bytes.length < headerLength + 12) return undefined;

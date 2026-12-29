@@ -3444,12 +3444,19 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   const compressedRecording = Effect.fnUntraced(function* (
     attachmentsDir: string,
     id: string,
-    seconds: number,
+    // A fragmented recording states no duration: every bit of the field is set.
+    seconds: number | "unknown" | "unknown64",
   ) {
     const fs = yield* FileSystem.FileSystem;
-    const mvhd = Buffer.alloc(100);
-    mvhd.writeUInt32BE(1_000, 12);
-    mvhd.writeUInt32BE(seconds * 1_000, 16);
+    const mvhd = Buffer.alloc(112);
+    if (seconds === "unknown64") {
+      mvhd[0] = 1;
+      mvhd.writeUInt32BE(1_000, 20);
+      mvhd.fill(0xff, 24, 32);
+    } else {
+      mvhd.writeUInt32BE(1_000, 12);
+      mvhd.writeUInt32BE(seconds === "unknown" ? 0xffff_ffff : seconds * 1_000, 16);
+    }
     const movie = box("mvhd", mvhd.toString("latin1")) + track("soun");
     const bytes = Buffer.from(
       box("ftyp", "M4A \0\0\0\0") +
@@ -3471,6 +3478,24 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment: clip })!, bytes);
     return clip;
   });
+
+  it.effect.each(["unknown", "unknown64"] as const)(
+    "sends an M4A whose duration is %s as native audio",
+    (duration) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `codex-m4a-duration-${duration}`,
+          attachmentsDir,
+          models: audioModels,
+        });
+        yield* thread.turn("", {
+          attachments: [yield* compressedRecording(attachmentsDir, "voice", duration)],
+        });
+        assert.deepEqual(nativeAudioCounts(controller.requests(), "turn/start"), [1]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 
   // regression: #68019 Codex resends earlier clips with every turn, and only a provider named
   // "OpenAI" drops old ones to fit. 18 minutes decode to 49.4 MiB and 402 seconds to 18.4 MiB.
