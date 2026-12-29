@@ -8,7 +8,11 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import {
+  discardResponseBody,
+  readJsonRpcErrorResponse,
+  responsePayloads,
+} from "@t3tools/shared/mcpResponsePayloads";
 
 import {
   MCP_TOOL_EXPOSURE_HEADER,
@@ -64,7 +68,9 @@ export interface AcpMcpStdioBridgeOptions {
 }
 
 function asEnvelope(value: unknown): JsonRpcEnvelope | null {
-  return typeof value === "object" && value !== null ? (value as JsonRpcEnvelope) : null;
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as JsonRpcEnvelope)
+    : null;
 }
 
 function protocolVersionOf(entry: unknown): string | null {
@@ -171,10 +177,15 @@ export const mcpToolSession = (
     });
     sessionId = response.headers.get("mcp-session-id") ?? sessionId;
     if (!response.ok) {
-      yield* discardResponseBody(response);
-      return yield* new AcpMcpBridgeError({
-        message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
-      });
+      const errorEnvelope = yield* readJsonRpcErrorResponse(response);
+      return yield* new AcpMcpBridgeError(
+        errorEnvelope === null
+          ? { message: `T3 Code MCP endpoint responded with HTTP ${response.status}.` }
+          : {
+              message: `T3 Code MCP endpoint responded with HTTP ${response.status}: ${JSON.stringify(errorEnvelope.error)}`,
+              rpcError: { code: errorEnvelope.error.code, message: errorEnvelope.error.message },
+            },
+      );
     }
     const payloads: Array<unknown> = [];
     yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) => {
@@ -328,13 +339,14 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           sessionId = response.headers.get("mcp-session-id") ?? sessionId;
         }
         if (!response.ok) {
-          if (envelope.id !== undefined) {
-            yield* respondWithError(
-              envelope.id,
-              `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
-            );
-          }
-          return yield* discardResponseBody(response);
+          if (envelope.id === undefined) return yield* discardResponseBody(response);
+          const errorEnvelope = yield* readJsonRpcErrorResponse(response);
+          return yield* errorEnvelope !== null
+            ? writeMessage({ ...errorEnvelope, id: errorEnvelope.id ?? envelope.id })
+            : respondWithError(
+                envelope.id,
+                `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+              );
         }
         yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
           handleServerPayload(payload, requestGeneration),
@@ -378,14 +390,20 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
 
     const dispatch = Effect.fn("AcpMcpStdioBridge.dispatch")(function* (
       line: string,
+      batchEntry?: unknown,
     ): Effect.fn.Return<void> {
-      if (line.trim().length === 0) return;
-      const parsed = decodeJsonLine(line);
-      if (Option.isNone(parsed)) {
-        return yield* respondWithError(null, "Parse error", -32700);
+      if (batchEntry === undefined && line.trim().length === 0) return;
+      const parsed = batchEntry === undefined ? decodeJsonLine(line) : Option.some(batchEntry);
+      if (Option.isNone(parsed)) return yield* respondWithError(null, "Parse error", -32700);
+      if (batchEntry === undefined && Array.isArray(parsed.value)) {
+        if (parsed.value.length === 0) {
+          return yield* respondWithError(null, "Invalid Request", -32600);
+        }
+        for (const entry of parsed.value) yield* dispatch(JSON.stringify(entry), entry);
+        return;
       }
       const envelope = asEnvelope(parsed.value);
-      if (envelope === null) return;
+      if (envelope === null) return yield* respondWithError(null, "Invalid Request", -32600);
       const isResponse = envelope.id !== undefined && ("result" in envelope || "error" in envelope);
       const isSessionHandshake =
         envelope.method === "initialize" || envelope.method === "notifications/initialized";

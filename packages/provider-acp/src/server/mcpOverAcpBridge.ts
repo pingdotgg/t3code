@@ -6,7 +6,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
-import { responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import { readJsonRpcErrorResponse, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 import {
   MCP_TOOL_EXPOSURE_HEADER,
   type McpToolExposureMode,
@@ -169,11 +169,12 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             connection.sessionId = response.headers.get("mcp-session-id") ?? connection.sessionId;
           }
           if (!response.ok) {
-            yield* Effect.promise(
-              () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
-            );
+            const errorEnvelope = yield* readJsonRpcErrorResponse(response);
             return yield* new AcpMcpOverAcpError({
-              message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+              message:
+                errorEnvelope !== null
+                  ? errorMessage(errorEnvelope.error)
+                  : `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
             });
           }
           const payloads = [...(yield* Stream.runCollect(responsePayloads(response, bridgeError)))];

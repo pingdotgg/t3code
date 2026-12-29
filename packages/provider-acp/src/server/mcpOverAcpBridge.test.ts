@@ -183,4 +183,39 @@ describe("AcpMcpOverAcpBridge", () => {
       expect(yield* Fiber.join(wait)).toEqual({ content: [] });
     }),
   );
+
+  it.effect("preserves JSON-RPC error messages from non-2xx HTTP responses", () =>
+    Effect.gen(function* () {
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        allocateConnectionId: Effect.succeed("connection-1"),
+        fetchImplementation: async (_url, init) => {
+          const request = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
+          if (request.method === "unknown/method") {
+            return Response.json(
+              {
+                jsonrpc: "2.0",
+                id: request.id,
+                error: { code: -32601, message: "Method not found: unknown/method" },
+              },
+              { status: 404 },
+            );
+          }
+          return Response.json({ error: "invalid_mcp_credential" }, { status: 401 });
+        },
+      });
+      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+
+      const rpcFailure = yield* bridge
+        .message({ connectionId, method: "unknown/method" })
+        .pipe(Effect.flip);
+      expect(rpcFailure.message).toBe("Method not found: unknown/method");
+
+      const httpFailure = yield* bridge
+        .message({ connectionId, method: "tools/list" })
+        .pipe(Effect.flip);
+      expect(httpFailure.message).toContain("HTTP 401");
+    }),
+  );
 });

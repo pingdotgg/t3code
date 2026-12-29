@@ -556,4 +556,209 @@ describe("AcpMcpStdioBridge", () => {
       expect(error.rpcError).toEqual(rpcError);
     }),
   );
+
+  it("preserves JSON-RPC errors on non-2xx responses in acp-mcp-call and ignores non-JSON-RPC bodies", async () => {
+    const originalEnvironment = process.env;
+    const originalExitCode = process.exitCode;
+    using _environment = {
+      [Symbol.dispose]: () => {
+        process.env = originalEnvironment;
+        process.exitCode = originalExitCode;
+      },
+    };
+    process.env = {
+      ...originalEnvironment,
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+    };
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      if (message.method === "initialize") {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { protocolVersion: "2025-06-18" },
+        });
+      }
+      return Response.json(
+        {
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32602, message: "Tool 'memory_retain' not found" },
+        },
+        { status: 400 },
+      );
+    });
+    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await runAcpMcpCliFastPath("acp-mcp-call", ["memory_retain", "{}"]);
+
+    expect(process.exitCode).toBe(1);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("tools of other MCP servers are not served here"),
+    );
+  });
+
+  it.effect(
+    "falls back to HTTP status error in mcpToolSession on non-JSON-RPC JSON error bodies",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* mcpToolSession({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          clientName: "t3-thread-cli",
+          fetchImplementation: async () =>
+            Response.json(
+              {
+                error: "invalid_mcp_credential",
+                message: "A valid T3 Code MCP credential is required.",
+              },
+              { status: 401 },
+            ),
+        }).pipe(Effect.scoped, Effect.asVoid, Effect.flip);
+
+        expect(error.rpcError).toBeUndefined();
+        expect(error.message).toContain("HTTP 401");
+      }),
+  );
+
+  it.effect(
+    "preserves valid JSON-RPC errors on non-2xx responses in runAcpMcpStdioBridge and falls back otherwise",
+    () =>
+      Effect.gen(function* () {
+        const { input, written, bridge } = makeHarness(async (request) => {
+          const message = (await request.json()) as { id?: number; method?: string };
+          if (message.method === "unknown/method") {
+            return Response.json(
+              {
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32601, message: "Method not found: unknown/method" },
+              },
+              { status: 404 },
+            );
+          }
+          if (message.method === "expired/session") {
+            return Response.json(
+              {
+                jsonrpc: "2.0",
+                id: null,
+                error: {
+                  code: -32600,
+                  message: "Unknown or expired MCP-Session-Id",
+                  data: { expired: true },
+                },
+              },
+              { status: 404 },
+            );
+          }
+          return Response.json({ error: "invalid_mcp_credential" }, { status: 401 });
+        });
+        const fiber = yield* Effect.forkChild(bridge);
+
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "unknown/method" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "expired/session" })}\n`);
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+        input.end();
+        yield* Fiber.join(fiber);
+
+        const replies = written.map((line) => JSON.parse(line) as { id: unknown; error: unknown });
+        expect(replies).toEqual(
+          expect.arrayContaining([
+            {
+              jsonrpc: "2.0",
+              id: 1,
+              error: { code: -32601, message: "Method not found: unknown/method" },
+            },
+            {
+              jsonrpc: "2.0",
+              id: 0,
+              error: {
+                code: -32600,
+                message: "Unknown or expired MCP-Session-Id",
+                data: { expired: true },
+              },
+            },
+            {
+              jsonrpc: "2.0",
+              id: 2,
+              error: {
+                code: -32603,
+                message: "T3 Code MCP endpoint responded with HTTP 401.",
+              },
+            },
+          ]),
+        );
+      }),
+  );
+
+  it.effect(
+    "handles JSON-RPC batch arrays in runAcpMcpStdioBridge, preserving session order and error replies",
+    () =>
+      Effect.gen(function* () {
+        const { input, written, requests, bridge } = makeHarness(async (request) => {
+          const message = (await request.json()) as { id?: number; method?: string };
+          if (message.method === "initialize") {
+            return Response.json(
+              { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } },
+              { headers: { "mcp-session-id": "batch-session" } },
+            );
+          }
+          if (message.method === "notifications/initialized") {
+            return new Response(null, { status: 202 });
+          }
+          if (message.method === "tools/fail") {
+            return new Response("upstream broke", { status: 500 });
+          }
+          return Response.json({ jsonrpc: "2.0", id: message.id, result: { ok: true } });
+        });
+        const fiber = yield* Effect.forkChild(bridge);
+
+        input.write(
+          `${JSON.stringify([
+            { jsonrpc: "2.0", id: 1, method: "initialize" },
+            { jsonrpc: "2.0", method: "notifications/initialized" },
+            { jsonrpc: "2.0", id: 2, method: "tools/list" },
+            { jsonrpc: "2.0", id: 3, method: "tools/fail" },
+            42,
+            [{ jsonrpc: "2.0", id: 99, method: "nested" }],
+          ])}\n`,
+        );
+        input.write("[]\n");
+        input.write("123\n");
+        input.end();
+        yield* Fiber.join(fiber);
+
+        const replies = written.map(
+          (line) => JSON.parse(line) as { id: unknown; result?: unknown; error?: unknown },
+        );
+        expect(replies).toEqual(
+          expect.arrayContaining([
+            { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } },
+            { jsonrpc: "2.0", id: 2, result: { ok: true } },
+            {
+              jsonrpc: "2.0",
+              id: 3,
+              error: { code: -32603, message: "T3 Code MCP endpoint responded with HTTP 500." },
+            },
+          ]),
+        );
+        const invalidRequests = replies.filter(
+          (reply) =>
+            reply.id === null &&
+            typeof reply.error === "object" &&
+            reply.error !== null &&
+            (reply.error as { code?: unknown }).code === -32600,
+        );
+        expect(invalidRequests).toHaveLength(4);
+        const toolsListRequest = requests.find((entry) => entry.body.includes('"tools/list"'));
+        expect(toolsListRequest?.headers.get("mcp-session-id")).toBe("batch-session");
+        expect(toolsListRequest?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
+      }),
+  );
 });

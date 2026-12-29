@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 
-import { responsePayloads } from "./mcpResponsePayloads.ts";
+import { readJsonRpcErrorResponse, responsePayloads } from "./mcpResponsePayloads.ts";
 
 it.effect("reads SSE line endings across byte-chunk boundaries without splitting CRLF", () =>
   Effect.gen(function* () {
@@ -149,4 +149,51 @@ it.effect.each(["text/event-stream"])(
         if (body.locked) controller.close();
       }
     }),
+);
+
+it.effect("reads valid JSON-RPC error envelopes and rejects non-JSON-RPC error bodies", () =>
+  Effect.gen(function* () {
+    const valid = new Response(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        error: { code: -32602, message: "Tool 'x' not found", data: { detail: true } },
+      }),
+      { status: 400, headers: { "content-type": "Application/JSON; charset=utf-8" } },
+    );
+    expect(yield* readJsonRpcErrorResponse(valid)).toEqual({
+      jsonrpc: "2.0",
+      id: 7,
+      error: { code: -32602, message: "Tool 'x' not found", data: { detail: true } },
+    });
+
+    const nonJsonRpc = new Response(
+      JSON.stringify({ error: "invalid_mcp_credential", message: "auth required" }),
+      { status: 401, headers: { "content-type": "application/json" } },
+    );
+    expect(yield* readJsonRpcErrorResponse(nonJsonRpc)).toBeNull();
+
+    const plainText = new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32600, message: "bad" } }),
+      { status: 400, headers: { "content-type": "text/plain" } },
+    );
+    expect(yield* readJsonRpcErrorResponse(plainText)).toBeNull();
+
+    const malformed = new Response("{not-json", {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    });
+    expect(yield* readJsonRpcErrorResponse(malformed)).toBeNull();
+
+    const hasResult = new Response(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        result: {},
+        error: { code: -32600, message: "both" },
+      }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    );
+    expect(yield* readJsonRpcErrorResponse(hasResult)).toBeNull();
+  }),
 );

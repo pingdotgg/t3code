@@ -70,6 +70,38 @@ const scopedReader = (body: ReadableStream<Uint8Array>) =>
 export const discardResponseBody = (response: Response): Effect.Effect<void> =>
   Effect.promise(() => response.body?.cancel().catch(() => undefined) ?? Promise.resolve());
 
+export interface JsonRpcErrorEnvelope {
+  readonly jsonrpc: "2.0";
+  readonly id?: string | number | null;
+  readonly error: { readonly code: number; readonly message: string; readonly data?: unknown };
+}
+
+function isJsonRpcErrorEnvelope(value: unknown): value is JsonRpcErrorEnvelope {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { jsonrpc, id, error } = value as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || "result" in value) return false;
+  if (id !== undefined && id !== null && typeof id !== "string" && typeof id !== "number")
+    return false;
+  if (typeof error !== "object" || error === null || Array.isArray(error)) return false;
+  const { code, message } = error as Record<string, unknown>;
+  return typeof code === "number" && Number.isFinite(code) && typeof message === "string";
+}
+
+export function readJsonRpcErrorResponse(
+  response: Response,
+): Effect.Effect<JsonRpcErrorEnvelope | null> {
+  const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
+  if (response.body === null || mediaType.toLowerCase() !== "application/json") {
+    return discardResponseBody(response).pipe(Effect.as(null));
+  }
+  return Stream.runHead(responsePayloads(response, () => null)).pipe(
+    Effect.map((head) =>
+      head._tag === "Some" && isJsonRpcErrorEnvelope(head.value) ? head.value : null,
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+}
+
 export function responsePayloads<E>(
   response: Response,
   onError: (cause: unknown) => E,
