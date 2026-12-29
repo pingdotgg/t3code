@@ -32,7 +32,7 @@ function readPng(bytes: Uint8Array): ImageDimensions | null {
   for (let offset = 8; offset + 8 <= bytes.length;) {
     const end = offset + 12 + data.getUint32(offset);
     const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
-    if (end > bytes.length || type === "IDAT") break;
+    if (end > bytes.length || type === "IEND") break;
     if (type === "eXIf") {
       if (!tiffOrientationSwapsAxes(bytes, offset + 8, end - 4)) break;
       return { width: dimensions.height, height: dimensions.width };
