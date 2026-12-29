@@ -105,12 +105,35 @@ const withRetiredSettings = (document: ManagedPolicyDocument): ManagedPolicyDocu
   };
 };
 
+/**
+ * An empty click finder URL used to mean off. A policy that locked it empty before TruSphere could
+ * answer clicks still means that, unless it says otherwise.
+ */
+const withClickFinderOff = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
+  const { desktopControlClickFinderUrl: url, desktopControlClickFinderViaTruSphere: viaTruSphere } =
+    document.settings ?? {};
+  if (
+    url?.locked !== true ||
+    typeof url.value !== "string" ||
+    url.value.trim() !== "" ||
+    viaTruSphere !== undefined
+  )
+    return document;
+  return {
+    ...document,
+    settings: {
+      ...document.settings,
+      desktopControlClickFinderViaTruSphere: { value: false, locked: true },
+    },
+  };
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   input: ManagedPolicyDocument | undefined,
 ) {
-  const document = input === undefined ? undefined : withRetiredSettings(input);
+  const document = input === undefined ? undefined : withClickFinderOff(withRetiredSettings(input));
   if (document === undefined) {
     return ManagedPolicy.of({
       path,

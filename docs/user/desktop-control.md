@@ -28,11 +28,13 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 ## Click by description (optional)
 
-With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. If you're signed in to TruSphere, it's already on: when an agent clicks something by name, a screenshot of the display goes through TruSphere to Truly Free's click finder. To stop that, turn off **Use TruSphere click finder** in **Settings → Tandem**. To use your own, enter its **Click finder URL** and **Click finder key** there. Without a click finder, agents still click by looking at screenshots.
+
+Everyone on TruSphere shares one click finder, so when several people click at once, clicks take turns and are slower than usual. The pill says so while a click is waiting, and **Settings → Tandem** shows how many people are using it.
 
 ### Stream your screen while you talk
 
-When a click finder is set up, **Settings → Tandem → Listening screen stream** is on by default at **2 fps**, so the click finder already has your screen when the agent wants to click. You can switch it between **Off**, **1 fps**, and **2 fps** there at any time. Without a click finder URL configured, nothing is captured or sent.
+When a click finder is set up, **Settings → Tandem → Listening screen stream** is on by default at **2 fps**, so the click finder already has your screen when the agent wants to click. You can switch it between **Off**, **1 fps**, and **2 fps** there at any time. Without a click finder URL configured, this stream captures and sends nothing. It never goes through TruSphere.
 
 - Your Mac sends the active display only while the pill's mic is on, and only the parts that changed. While frames are being sent, the pill shows a small display indicator.
 - The click finder keeps the last 10 pieces for your Mac in memory only. It erases them when the mic goes off, or after 30 seconds without a new one.

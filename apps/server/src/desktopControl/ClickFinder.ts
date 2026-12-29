@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a per-process id for the click finder's frame buffer
 import * as NodeCrypto from "node:crypto";
 
+import type { DesktopClickFinderStatus } from "@t3tools/contracts/desktopControl";
 import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,7 +14,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 
 /** A JPEG frame of one display, as sent to the agent and to the click finder. */
 export interface Frame {
@@ -89,7 +92,8 @@ export class ClickFinderError extends Schema.TaggedError<ClickFinderError>()("Cl
 
 /**
  * Holo-3.1 turns "the Send button" into a point on a screenshot. It runs behind an OpenAI-style
- * chat API (docs/internals/19_desktop-control.md); its answer is 0–1000 on each axis.
+ * chat API (docs/internals/19_desktop-control.md), either directly at a configured URL or proxied
+ * through the signed-in TruSphere account; its answer is 0–1000 on each axis.
  */
 export class ClickFinder extends Context.Service<
   ClickFinder,
@@ -98,9 +102,23 @@ export class ClickFinder extends Context.Service<
     readonly locate: (
       frame: Frame,
       description: string,
+      /** Told, while the answer is taking long, that other people's clicks are the reason. */
+      onBusy?: (people: number) => Effect.Effect<void>,
+      /** Fails rather than send the frame to TruSphere, which gets screenshots for clicks only. */
+      directOnly?: boolean,
     ) => Effect.Effect<{ readonly x: number; readonly y: number }, ClickFinderError>;
-    /** Reads a frame ahead of a click so the click finds it cached. Never fails or waits long. */
+    /**
+     * Reads a frame ahead of a click so the click finds it cached. Never fails or waits long.
+     * Does nothing for TruSphere, which gets screenshots for clicks only.
+     */
     readonly prefetch: (source: Frame | CachedTile) => Effect.Effect<void>;
+    /** Never fails: a TruSphere that cannot be asked is `unreachable`. */
+    readonly status: Effect.Effect<DesktopClickFinderStatus>;
+    /**
+     * Whether it takes the listening stream. Only one at a configured URL does: the stream stays
+     * on our own network, so for TruSphere the four members below do nothing.
+     */
+    readonly streams: Effect.Effect<boolean>;
     /**
      * Puts a changed tile in the click finder's memory. Dropped, never queued, while the tile's
      * last upload is still going or the server says it is busy. Never fails.
@@ -117,6 +135,9 @@ export class ClickFinder extends Context.Service<
     ) => Effect.Effect<Option.Option<{ readonly x: number; readonly y: number }>, ClickFinderError>;
   }
 >()("t3/desktopControl/ClickFinder") {}
+
+export const TRUSPHERE_CLICK_FINDER_PATH = "/api/v1/trucode/click-finder/v1/chat/completions";
+const TRUSPHERE_CLICK_FINDER_STATUS_PATH = "/api/v1/trucode/click-finder/availability";
 
 // H Company's grounding prompt and schema for Holo-3.1; the full schema gives cleaner JSON than
 // a short one.
@@ -187,26 +208,83 @@ const Completion = Schema.Struct({
   ),
 });
 const decodeCompletion = Schema.decodeUnknownEffect(Completion);
+const decodeCompletionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Completion));
 
+const Availability = Schema.Struct({
+  data: Schema.Struct({
+    available: Schema.Boolean,
+    usage: Schema.optional(Schema.Struct({ people: Schema.Int, waiting: Schema.Int })),
+  }),
+});
+const decodeBusyRefusal = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ code: Schema.Literal("CLICK_FINDER_BUSY") })),
+);
+
+const STATUS_TIMEOUT_MS = 5_000;
+/** An unhurried click has its answer by now, so one that has not may be waiting in line. */
+const BUSY_CHECK_AFTER = Duration.seconds(1);
+const BUSY_CHECK_EVERY = Duration.seconds(2);
 const LOCATE_TIMEOUT = Duration.seconds(30);
 const PREFETCH_TIMEOUT = Duration.seconds(15);
 const UPLOAD_TIMEOUT = Duration.seconds(10);
+const LOCATE_TIMEOUT_MS = 30_000;
+const textDecoder = new TextDecoder();
+
+type ClickFinderTarget =
+  | { readonly kind: "direct"; readonly url: string; readonly frames: string; readonly key: string }
+  | { readonly kind: "trusphere"; readonly client: SignedHttpClient.SignedHttpClient["Service"] };
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const settings = yield* ServerSettingsService;
+  const signedHttp = yield* Effect.serviceOption(SignedHttpClient.SignedHttpClient);
+  const binding = yield* Effect.serviceOption(KevBinding.KevBinding);
 
-  const endpoint = Effect.gen(function* () {
-    const current = yield* settings.getSettings.pipe(Effect.option);
-    if (Option.isNone(current)) return undefined;
-    const url = current.value.desktopControlClickFinderUrl.trim().replace(/\/+$/, "");
-    if (url === "" || !URL.canParse(url)) return undefined;
-    const key = yield* requireSettingsSecretLiteral(
-      current.value.desktopControlClickFinderKey,
-      current.value.secretProviders,
-    ).pipe(Effect.orElseSucceed(() => ""));
-    return { url: `${url}/v1/chat/completions`, frames: `${url}/v1/frames`, key };
+  const signedIn = Option.match(binding, {
+    onNone: () => Effect.succeed(true),
+    onSome: ({ account }) => Effect.map(account, Option.isSome),
   });
+
+  /** Where clicks go: undefined when nowhere, "signed-out" when a sign-in would do. */
+  const route: Effect.Effect<ClickFinderTarget | "signed-out" | undefined> = Effect.gen(
+    function* () {
+      const current = yield* settings.getSettings.pipe(Effect.option);
+      if (Option.isNone(current)) return undefined;
+
+      // A configured direct URL always wins over the TruSphere proxy.
+      const address = current.value.desktopControlClickFinderUrl.trim();
+      if (address !== "") {
+        const url = address.replace(/\/+$/, "");
+        // A mistyped address must not send the screen to TruSphere instead.
+        if (!URL.canParse(url)) return undefined;
+        const key = yield* requireSettingsSecretLiteral(
+          current.value.desktopControlClickFinderKey,
+          current.value.secretProviders,
+        ).pipe(Effect.orElseSucceed(() => ""));
+        return {
+          kind: "direct",
+          url: `${url}/v1/chat/completions`,
+          frames: `${url}/v1/frames`,
+          key,
+        } as const;
+      }
+
+      if (current.value.desktopControlClickFinderViaTruSphere && Option.isSome(signedHttp)) {
+        const base = yield* signedHttp.value.baseUrl.pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isSome(base)) {
+          if (!(yield* signedIn)) return "signed-out";
+          return { kind: "trusphere", client: signedHttp.value } as const;
+        }
+      }
+
+      return undefined;
+    },
+  );
+  const endpoint = route.pipe(
+    Effect.map((target) => (target === "signed-out" ? undefined : target)),
+  );
 
   const send = (request: HttpClientRequest.HttpClientRequest, key: string) =>
     request.pipe(
@@ -217,13 +295,57 @@ const make = Effect.gen(function* () {
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     );
 
-  const post = (target: { url: string; key: string }, payload: unknown) =>
+  const postDirect = (target: { readonly url: string; readonly key: string }, payload: unknown) =>
     send(
       HttpClientRequest.post(target.url).pipe(HttpClientRequest.bodyJsonUnsafe(payload)),
       target.key,
     );
 
+  const postTruSphere = (
+    client: SignedHttpClient.SignedHttpClient["Service"],
+    payload: unknown,
+    timeoutMillis: number,
+  ) =>
+    client.execute({
+      method: "POST",
+      path: TRUSPHERE_CLICK_FINDER_PATH,
+      json: payload,
+      timeoutMillis,
+      label: "tandem-click-finder",
+    });
+
   const configured = endpoint.pipe(Effect.map((target) => target !== undefined));
+
+  const statusFrom = (client: SignedHttpClient.SignedHttpClient["Service"]) =>
+    client
+      .json(
+        {
+          method: "GET",
+          path: TRUSPHERE_CLICK_FINDER_STATUS_PATH,
+          timeoutMillis: STATUS_TIMEOUT_MS,
+          label: "tandem-click-finder",
+        },
+        Availability,
+      )
+      .pipe(
+        Effect.map(({ data }): DesktopClickFinderStatus => {
+          if (!data.available) return { state: "offline" };
+          return { state: "online", people: 0, waiting: 0, ...data.usage };
+        }),
+        Effect.orElseSucceed((): DesktopClickFinderStatus => ({ state: "unreachable" })),
+      );
+
+  const status = route.pipe(
+    Effect.flatMap((target): Effect.Effect<DesktopClickFinderStatus> => {
+      if (target === undefined) return Effect.succeed({ state: "off" });
+      if (target === "signed-out") return Effect.succeed({ state: "signed-out" });
+      return target.kind === "direct"
+        ? Effect.succeed({ state: "direct" })
+        : statusFrom(target.client);
+    }),
+  );
+
+  const streams = endpoint.pipe(Effect.map((target) => target?.kind === "direct"));
 
   // Names this server's buffer on the click finder; a restart starts an empty one.
   const machineId = NodeCrypto.randomUUID();
@@ -269,7 +391,7 @@ const make = Effect.gen(function* () {
     uploading.add(tile);
     yield* Effect.gen(function* () {
       const target = yield* endpoint;
-      if (target === undefined || stream !== started) return;
+      if (target?.kind !== "direct" || stream !== started) return;
       const { jpeg, ...meta } = frame;
       const { x, y, w, h } = meta.rect;
       sentTo = target;
@@ -300,7 +422,11 @@ const make = Effect.gen(function* () {
   });
 
   const tiles = (displayId: number) =>
-    Effect.sync(() => [...held.values()].filter((tile) => tile.displayId === displayId));
+    streams.pipe(
+      Effect.map((on) =>
+        on ? [...held.values()].filter((tile) => tile.displayId === displayId) : [],
+      ),
+    );
 
   const asking = (source: Frame | CachedTile) =>
     "data" in source ? source : { frameId: source.frameId, machineId };
@@ -309,69 +435,161 @@ const make = Effect.gen(function* () {
   const ask = Effect.fn("ClickFinder.ask")(function* (
     source: Frame | CachedTile,
     description: string,
+    onBusy: (people: number) => Effect.Effect<void> = () => Effect.void,
+    directOnly = false,
   ) {
-    const target = yield* endpoint;
+    const target = yield* route;
+    if (target === "signed-out") {
+      return yield* new ClickFinderError({
+        reason:
+          "Clicking by description needs the user to sign in to TruSphere in The Hub. Use X Y instead.",
+      });
+    }
     if (target === undefined) {
       return yield* new ClickFinderError({
         reason:
           "Clicking by description needs a click finder, which the user sets up in The Hub Settings → Tandem. Use X Y instead.",
       });
     }
+    if (directOnly && target.kind !== "direct") {
+      return yield* new ClickFinderError({
+        reason: "The click finder takes only clicks through TruSphere, not moves. Use X Y instead.",
+      });
+    }
     const failed = (why: string) =>
       new ClickFinderError({ reason: `The click finder ${why}. Use X Y instead.` });
-    const response = yield* post(target, body(asking(source), description, false)).pipe(
-      Effect.timeoutOrElse({
-        duration: LOCATE_TIMEOUT,
-        orElse: () => Effect.fail(failed("took too long")),
-      }),
-      Effect.mapError((error) =>
-        isClickFinderError(error) ? error : failed("could not be reached"),
-      ),
-    );
-    if (!("data" in source) && (response.status === 404 || response.status === 410)) {
-      held.delete(`${source.displayId}/${source.tileId}`);
-      return Option.none();
+    const payload = body(asking(source), description, false);
+
+    let completion: typeof Completion.Type;
+    if (target.kind === "direct") {
+      const response = yield* postDirect(target, payload).pipe(
+        Effect.timeoutOrElse({
+          duration: LOCATE_TIMEOUT,
+          orElse: () => Effect.fail(failed("took too long")),
+        }),
+        Effect.mapError((error) =>
+          isClickFinderError(error) ? error : failed("could not be reached"),
+        ),
+      );
+      if (!("data" in source) && (response.status === 404 || response.status === 410)) {
+        held.delete(`${source.displayId}/${source.tileId}`);
+        return Option.none();
+      }
+      if (response.status === 401 || response.status === 403) {
+        return yield* failed("refused The Hub's key");
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return yield* failed(`answered ${response.status}`);
+      }
+      completion = yield* response.json.pipe(
+        Effect.flatMap(decodeCompletion),
+        Effect.mapError(() => failed("answered in a form The Hub does not read")),
+      );
+    } else {
+      // TruSphere holds no tiles.
+      if (!("data" in source)) return Option.none();
+      // One person's own lookups can queue behind each other; that is not other people's doing.
+      const watchBusy = Effect.gen(function* () {
+        yield* Effect.sleep(BUSY_CHECK_AFTER);
+        while (true) {
+          const now = yield* statusFrom(target.client);
+          if (now.state === "online" && now.people > 1 && now.waiting > 0) {
+            yield* onBusy(now.people);
+          }
+          yield* Effect.sleep(BUSY_CHECK_EVERY);
+        }
+      });
+      const response = yield* postTruSphere(target.client, payload, LOCATE_TIMEOUT_MS).pipe(
+        Effect.raceFirst(watchBusy),
+        Effect.timeoutOrElse({
+          duration: LOCATE_TIMEOUT,
+          orElse: () => Effect.fail(failed("took too long")),
+        }),
+        Effect.mapError((error) => {
+          if (isClickFinderError(error)) return error;
+          if (error.reason === "sign-in-required") {
+            return failed("refused The Hub's TruSphere sign-in");
+          }
+          if (error.reason === "not-configured") {
+            return failed("needs a TruSphere sign-in");
+          }
+          return failed("could not be reached");
+        }),
+      );
+      if (response.status === 401 || response.status === 403) {
+        return yield* failed("refused The Hub's TruSphere sign-in");
+      }
+      if (
+        response.status === 429 &&
+        Option.isSome(decodeBusyRefusal(textDecoder.decode(response.body)))
+      ) {
+        return yield* new ClickFinderError({
+          reason:
+            "The click finder is busy with other people's clicks, and this one waited too long for its turn. It is not broken: tell the user it is busy, then try again or use X Y.",
+        });
+      }
+      if (response.status === 429) return yield* failed("is getting too many requests right now");
+      if (response.status === 503) return yield* failed("is offline right now");
+      if (response.status === 404) return yield* failed("is not turned on for this user yet");
+      if (response.status < 200 || response.status >= 300) {
+        return yield* failed(`answered ${response.status}`);
+      }
+      completion = yield* decodeCompletionJson(textDecoder.decode(response.body)).pipe(
+        Effect.mapError(() => failed("answered in a form The Hub does not read")),
+      );
     }
-    if (response.status === 401 || response.status === 403) {
-      return yield* failed("refused The Hub's key");
-    }
-    if (response.status < 200 || response.status >= 300) {
-      return yield* failed(`answered ${response.status}`);
-    }
-    const completion = yield* response.json.pipe(
-      Effect.flatMap(decodeCompletion),
-      Effect.mapError(() => failed("answered in a form The Hub does not read")),
-    );
+
     const text = completion.choices[0].message.content ?? "";
     const point = parsePoint(text);
     if (point === undefined) return yield* failed(`gave no point (it said "${text.slice(0, 80)}")`);
     return Option.some(point);
   });
 
-  const locate = Effect.fn("ClickFinder.locate")(function* (frame: Frame, description: string) {
-    const point = yield* ask(frame, description);
+  const locate = Effect.fn("ClickFinder.locate")(function* (
+    frame: Frame,
+    description: string,
+    onBusy?: (people: number) => Effect.Effect<void>,
+    directOnly?: boolean,
+  ) {
+    const point = yield* ask(frame, description, onBusy, directOnly);
     // Only a held frame can be gone.
     return Option.getOrThrow(point);
   });
 
-  const prefetch = (source: Frame | CachedTile) =>
-    endpoint.pipe(
-      Effect.flatMap((target) =>
-        target === undefined ? Effect.void : post(target, body(asking(source), "", true)),
-      ),
-      Effect.timeout(PREFETCH_TIMEOUT),
-      Effect.ignore,
-    );
+  const prefetch = Effect.fn("ClickFinder.prefetch")(
+    function* (source: Frame | CachedTile) {
+      const target = yield* endpoint;
+      if (target?.kind !== "direct") return;
+      yield* postDirect(target, body(asking(source), "", true));
+    },
+    Effect.timeout(PREFETCH_TIMEOUT),
+    (reading) => Effect.ignore(reading),
+  );
+
+  const locateCached = Effect.fn("ClickFinder.locateCached")(
+    (tile: CachedTile, description: string) => ask(tile, description),
+  );
 
   return ClickFinder.of({
     configured,
     locate,
     prefetch,
+    status,
+    streams,
     upload,
     endStream,
     tiles,
-    locateCached: ask,
+    locateCached,
   });
 });
 
 export const layer = Layer.effect(ClickFinder, make).pipe(Layer.provide(FetchHttpClient.layer));
+
+/** For Settings; a server built without the click finder (tests, the CLI) answers that it is off. */
+export const statusOf = (
+  finder: Option.Option<ClickFinder["Service"]>,
+): Effect.Effect<DesktopClickFinderStatus> =>
+  Option.match(finder, {
+    onNone: () => Effect.succeed({ state: "off" }),
+    onSome: (found) => found.status,
+  });

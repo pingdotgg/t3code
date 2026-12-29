@@ -50,10 +50,22 @@ later keeps its notice in the file that holds it.
   looks again on a fresh streamed sub-tile or a focused 800×600 crop around its first guess. Its
   server and runbook:
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
+- **Through TruSphere.** Without a URL, a signed-in server asks TruSphere, which holds the model's
+  key and passes the request to the Mac that runs it. The model answers one lookup at a time for
+  everyone, so clicks wait their turn there. It gets a screenshot only for a click: nothing is read
+  ahead, TruSphere refuses a `truhub_prefetch`, and a `move` to a description fails its line. A click
+  still unanswered after a second asks how many people are on it, and the pill says so while other
+  people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
+  A URL that doesn't parse turns the click finder off rather than sending the screen to TruSphere,
+  and so does being signed out.
+- **Late answers.** If something acted on the screen after the frame was taken, or is still acting,
+  `locate` looks once more, then fails the line. A stop while it looks means no click, no closer
+  look and no notice, even if a new run has started since.
 - **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
   pill opens (of the display the pointer is on), and while an agent works with a click finder set,
   the service takes a quiet frame every second and has the click finder read it ahead
-  (`truhub_prefetch`). A look within 1.2 s of a frame, with nothing done since, reuses it, and a
+  (`truhub_prefetch`), except through TruSphere, where the frame stays on the Mac until a click
+  asks about it. A look within 1.2 s of a frame, with nothing done since, reuses it, and a
   click usually finds its image cached (about 0.4 s instead of 1.1 s). Quiet frames don't touch
   the pill; they stop when it closes, or 20 s after the agent's last call.
 - **Listening screen stream.** `desktopControlStreamFps` (Settings → Tandem: Off / 1 fps / 2 fps;
@@ -61,7 +73,8 @@ later keeps its notice in the file that holds it.
   helper (`FrameStreamer` in `CaptureEngine.swift`) to send changed tiles of the active display
   only while the pill's mic is on, showing a static display indicator on the pill while active.
   When no click finder URL is configured, the server pushes `fps = 0` so the helper never starts
-  capturing or streaming. The click finder holds a rolling 10 tiles per machine in RAM only and
+  capturing or streaming. The same goes for the TruSphere proxy: stream tiles stay on our own network,
+  so `ClickFinder` drops them for a TruSphere target and holds none to ask about. The click finder holds a rolling 10 tiles per machine in RAM only and
   wipes them via `DELETE /v1/frames` when listening stops; `locate()` prefers a fresh cached tile
   id before capturing or uploading inline, so read-ahead warms that tile rather than the quiet
   frame: the model's prefix cache only hits on the same image.
