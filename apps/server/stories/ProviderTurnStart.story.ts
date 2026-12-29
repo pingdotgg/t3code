@@ -602,6 +602,17 @@ describe("Regressions: Provider turn startup", () => {
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
+      name: "[#57196] image count limit",
+      code: "image_count_exceeded",
+      message: "Too many images",
+    },
+    {
+      name: "[#57196] image count limit saved before the upgrade",
+      code: "other",
+      message:
+        '{"error":{"message":"Exceeded maximum number of images (50) allowed in the request.","type":"invalid_request_error","param":"input","code":null}}',
+    },
+    {
       name: "encrypted history",
       code: "invalid_encrypted_content",
       message: "Encrypted content could not be verified",
@@ -629,8 +640,8 @@ describe("Regressions: Provider turn startup", () => {
     return Story.make({ name: "rejected-native-input" })(
       Story.runningTurn(thread, "Baseline"),
       Story.emit(Provider.turnCompleted(thread)),
-      Story.when(Thread.send(thread, "Summarize the attached recordings")),
-      Story.turnStarts(thread, "Summarize the attached recordings"),
+      Story.when(Thread.send(thread, "Review the files")),
+      Story.turnStarts(thread, "Review the files"),
       Story.emit(Provider.turnFailed(thread, { code: row.code, message: row.message })),
       Story.runs(thread, ["completed", "failed"]),
 

@@ -393,6 +393,9 @@ const refusedBeforePrompt = (error: unknown): boolean =>
     error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));
 
+const isRejectedHistoryCode = (code: string | null | undefined) =>
+  code === "invalid_encrypted_content" || code === "image_count_exceeded";
+
 // The provider may have acted on a request it never answered, so a retry could duplicate it.
 const OUTCOME_UNKNOWN_TAGS = ["CodexAppServerUnresponsiveError"] as const;
 
@@ -3117,11 +3120,11 @@ export const layer: Layer.Layer<
             previous.id,
             previous.rootNodeId,
           )).some(
-            (item) =>
-              item.failure.code === "invalid_encrypted_content" ||
-              classifyCodexManagedError(item.failure.message)?.code ===
-                "invalid_encrypted_content" ||
-              isCodexRejectedAudioInput(item.failure),
+            ({ failure }) =>
+              isCodexRejectedAudioInput(failure) ||
+              isRejectedHistoryCode(failure.code) ||
+              // Older threads can hold the raw provider response.
+              isRejectedHistoryCode(classifyCodexManagedError(failure.message)?.code),
           );
         });
         const rejectedHistory = yield* readRejectedHistory;
