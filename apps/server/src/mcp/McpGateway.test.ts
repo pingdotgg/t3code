@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -1189,46 +1190,134 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
   }),
 );
 
+const listeningStdioRoute = Effect.gen(function* () {
+  let push: Parameters<Parameters<typeof makeStdioRoute>[1]>[0] = () => {};
+  const route = yield* makeStdioRoute(
+    {
+      name: "files",
+      transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+    },
+    (send) => {
+      push = send;
+      return {
+        closed: false,
+        close: () => {},
+        send: () => {},
+        initialize: async () => ({}),
+        ask: async () => ({ result: { capabilities: { tools: { listChanged: true } } } }),
+      };
+    },
+    undefined,
+    () => "session",
+    Effect.void,
+  );
+  yield* route.handle("POST", undefined, new TextEncoder().encode(rpc("initialize")));
+  const context = yield* Effect.context<never>();
+  return {
+    route,
+    notify: (list: string) => push({ method: `notifications/${list}/list_changed` }),
+    listen: route.handle("GET", "session", undefined).pipe(
+      Effect.map((response) => {
+        const reader = HttpServerResponse.toWeb(response, { context }).body!.getReader();
+        return {
+          read: Effect.promise(() => reader.read()).pipe(
+            Effect.map(({ value }) => new TextDecoder().decode(value)),
+          ),
+          cancel: Effect.promise(() => reader.cancel()),
+        };
+      }),
+    ),
+  };
+});
+
 it.effect("opens an idle stdio event stream at once and keeps it alive", () =>
   Effect.gen(function* () {
-    let notify = () => {};
-    const route = yield* makeStdioRoute(
-      {
-        name: "files",
-        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
-      },
-      (push) => {
-        notify = () => push({ method: "notifications/tools/list_changed" });
-        return {
-          closed: false,
-          close: () => {},
-          send: () => {},
-          initialize: async () => ({}),
-          ask: async () => ({ result: { capabilities: { tools: { listChanged: true } } } }),
-        };
-      },
-      undefined,
-      () => "session",
-      Effect.void,
-    );
-    yield* route.handle("POST", undefined, new TextEncoder().encode(rpc("initialize")));
-    const listener = HttpServerResponse.toWeb(yield* route.handle("GET", "session", undefined), {
-      context: yield* Effect.context<never>(),
-    });
-    const reader = listener.body!.getReader();
-    const read = Effect.promise(() => reader.read()).pipe(
-      Effect.map(({ value }) => new TextDecoder().decode(value)),
-    );
+    const { route, notify, listen } = yield* listeningStdioRoute;
+    const { read, cancel } = yield* listen;
     assert.strictEqual(yield* read, ": ping\n\n");
     for (let minute = 0; minute < 6; minute++) {
       yield* TestClock.adjust("1 minute");
       assert.strictEqual(yield* read, ": ping\n\n");
     }
-    notify();
+    notify("tools");
     assert.include(yield* read, "notifications/tools/list_changed");
     assert.isTrue(route.listening());
-    yield* Effect.promise(() => reader.cancel());
+    yield* cancel;
     assert.isFalse(route.listening());
+    route.close();
+  }),
+);
+
+it.effect("keeps a silent progress call alive until its result", () =>
+  Effect.gen(function* () {
+    const done = Promise.withResolvers<void>();
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+      },
+      () => ({
+        closed: false,
+        send: () => {},
+        close: () => {},
+        initialize: async () => ({}),
+        ask: async ({ method }) => {
+          if (method !== "tools/call") return { result: { capabilities: {} } };
+          await done.promise;
+          return { result: { content: [{ type: "text", text: "finished" }] } };
+        },
+      }),
+      { stateless: true, handshake: { capabilities: {} }, pages: {} },
+      () => "session",
+      Effect.void,
+    );
+    yield* route.handle("POST", undefined, new TextEncoder().encode(rpc("server/discover")));
+    const call = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "read", _meta: { progressToken: "slow" } },
+    };
+    const response = yield* route.handle(
+      "POST",
+      undefined,
+      new TextEncoder().encode(JSON.stringify(call)),
+    );
+    const reader = HttpServerResponse.toWeb(response, {
+      context: yield* Effect.context<never>(),
+    }).body!.getReader();
+    const read = Effect.promise(() => reader.read()).pipe(
+      Effect.map(({ value }) => new TextDecoder().decode(value)),
+    );
+    for (let minute = 0; minute < 3; minute++) {
+      yield* TestClock.adjust("1 minute");
+      assert.strictEqual(yield* read, ": ping\n\n");
+    }
+    done.resolve();
+    assert.include(yield* read, "finished");
+    yield* Effect.promise(() => reader.cancel());
+    route.close();
+  }),
+);
+
+it.effect("keeps a notification for the next listener when a stalled one disconnects", () =>
+  Effect.gen(function* () {
+    const { route, notify, listen } = yield* listeningStdioRoute;
+    const { body } = yield* route.handle("GET", "session", undefined);
+    assert(body._tag === "Stream");
+    const stalled = yield* body.stream.pipe(
+      Stream.runForEach(() => Effect.never),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("1 second");
+    notify("tools");
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.interrupt(stalled);
+    notify("prompts");
+    const { read, cancel } = yield* listen;
+    assert.strictEqual(yield* read, ": ping\n\n");
+    assert.include(yield* read, "notifications/tools/list_changed");
+    yield* cancel;
     route.close();
   }),
 );
