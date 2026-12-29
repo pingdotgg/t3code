@@ -4,7 +4,7 @@ import {
   peerLinkStatusText,
   renewLinkDraft,
 } from "@t3tools/client-runtime/link-form";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { linkedEnvironmentsUnavailable } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import {
   atomCommandFailureMessage,
@@ -17,7 +17,7 @@ import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useNavigation } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useEffect, useState } from "react";
 
@@ -26,7 +26,7 @@ import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { linkDraftAtom } from "../../state/linkDraft.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -35,6 +35,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm, showAlert } from "../../ui/uikit.ts";
 import { accessLabel } from "../thread/LinkRequestCard.tsx";
+import { Note, SettingsPage } from "./controls.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
 
 interface SectionProps {
@@ -42,11 +43,34 @@ interface SectionProps {
   readonly environmentLabel: string;
 }
 
-/** The machines `environmentId`'s agents can work on, with what each link needs. */
-export function LinkedEnvironmentsSection(props: SectionProps) {
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const canRead = useEnvironmentScope(props.environmentId, AuthAccessReadScope);
-  return canRead && offersLinkedEnvironments(config) ? <LinkedEnvironments {...props} /> : null;
+/** The machines an environment's agents can work on, with what each link needs. */
+export function LinkedEnvironmentsScreen() {
+  const m = useMessages();
+  const { environmentId } = useRoute().params as SettingsRoutes["LinkedEnvironments"];
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canRead = useEnvironmentScope(environmentId, AuthAccessReadScope);
+  const unavailable = linkedEnvironmentsUnavailable(
+    {
+      saved: presentation !== null,
+      connected: presentation?.connection.phase === "connected",
+      canRead,
+      config,
+    },
+    m,
+  );
+  return (
+    <SettingsPage>
+      {presentation !== null && unavailable === null ? (
+        <LinkedEnvironments
+          environmentId={environmentId}
+          environmentLabel={presentation.entry.target.label}
+        />
+      ) : (
+        <Note>{unavailable ?? ""}</Note>
+      )}
+    </SettingsPage>
+  );
 }
 
 const startOfMinute = (nowMs: number) => nowMs - (nowMs % 60_000);
@@ -135,7 +159,7 @@ function LinkedEnvironments({ environmentId, environmentLabel }: SectionProps) {
 
   return (
     <GroupedSection
-      title={m(msg("Linked environments"))}
+      separated
       footer={m(msg`Agents on ${{ environment: environmentLabel }} can work with threads there.`)}
     >
       {result._tag === "Failure" ? (

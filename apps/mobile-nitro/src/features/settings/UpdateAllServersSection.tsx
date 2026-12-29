@@ -7,23 +7,32 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  findServerUpdates,
+  type ServerUpdatePlanEntry,
+  serverUpdatesKey,
+  serverUpdatesText,
   updatableMachine,
   updateServers,
   type UpdateServersResult,
   updateServersResultText,
 } from "@t3tools/client-runtime/update-servers";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, part, plural } from "gt-i18n";
 import { useRef, useState } from "react";
 
-import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { m, useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert } from "../../ui/uikit.ts";
-import { ActionRow } from "./controls.tsx";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
 import { showReason } from "./ProblemRow.tsx";
 
@@ -34,51 +43,76 @@ const serverUpdatingAtom = Atom.make((get) =>
   ),
 ).pipe(Atom.withLabel("nitro:server-updating"));
 
-function readMachines() {
-  return [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-    ([environmentId, presentation]) =>
-      updatableMachine(presentation, {
-        canMaintain: readEnvironmentScope(environmentId, AuthEnvironmentMaintainScope),
-        updateState: appAtomRegistry.get(serverEnvironment.updateStateAtom(environmentId)),
-      }),
-  );
-}
+const machinesAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) =>
+    updatableMachine(presentation, {
+      canMaintain: sessionHasScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthEnvironmentMaintainScope,
+      ),
+      updateState: get(serverEnvironment.updateStateAtom(environmentId)),
+    }),
+  ),
+).pipe(Atom.withLabel("nitro:updatable-machines"));
+const updatesKeyAtom = Atom.map(machinesAtom, serverUpdatesKey);
+const readMachines = () => appAtomRegistry.get(machinesAtom);
 
-/** Finds and installs the newest T3 Code release on every connected server, after asking once. */
-export function UpdateAllServersSection(props: { readonly connected: boolean }) {
-  const m = useMessages();
+const errorText = (error: unknown) =>
+  errorDisplayMessage(error, m) ?? m(msg("The action could not be completed. Try again."));
+
+const findUpdate = async (version: string) => {
+  const found = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, version, {
+    reportFailure: false,
+  });
+  if (found._tag === "Success") return found.value;
+  throw squashAtomCommandFailure(found);
+};
+
+const NO_UPDATES: { readonly plan: ReadonlyArray<ServerUpdatePlanEntry> } = { plan: [] };
+
+/** Looks for updates while a page shows them, and again once a server could answer differently. */
+const serverUpdatesAtom = Atom.make((get) => {
+  get(updatesKeyAtom);
+  return Effect.promise(() => findServerUpdates(readMachines(), { findUpdate, errorText }));
+}).pipe(Atom.withLabel("nitro:server-updates"));
+
+/** Looks again, also after a look that failed. */
+export const refreshServerUpdates = () => {
+  appAtomRegistry.refresh(serverUpdatesAtom);
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, serverUpdatesAtom, { suspendOnWaiting: true }),
+  );
+};
+
+/** Says that servers are behind, and updates them all after asking once. Otherwise nothing. */
+export function UpdateAllServersSection() {
+  const messages = useMessages();
   const locale = useLocale();
+  const theme = useTheme();
   const updating = useAtomValue(serverUpdatingAtom);
-  const [checking, setChecking] = useState(false);
+  const { plan } = AsyncResult.getOrElse(useAtomValue(serverUpdatesAtom), () => NO_UPDATES);
+  const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
   const [result, setResult] = useState<UpdateServersResult | null>(null);
 
-  const errorText = (error: unknown) =>
-    errorDisplayMessage(error, m) ?? m(msg("The action could not be completed. Try again."));
   const run = async () => {
     if (runningRef.current) return;
     runningRef.current = true;
-    setChecking(true);
+    setRunning(true);
     setResult(null);
     const next = await updateServers(
       readMachines(),
       {
-        findUpdate: async (version) => {
-          const found = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, version, {
-            reportFailure: false,
-          });
-          if (found._tag === "Success") return found.value;
-          throw squashAtomCommandFailure(found);
-        },
+        findUpdate,
         confirm: (servers) => {
           const names = formatConjunctionList(
             servers.map(({ label }) => label),
             locale,
-            m,
+            messages,
           );
           const count = servers.length;
           return confirmAlert({
-            title: m(
+            title: messages(
               msg`${plural(
                 { count },
                 {
@@ -87,10 +121,10 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
                 },
               )}`,
             ),
-            message: m(
+            message: messages(
               msg`This restarts ${{ product: "T3 Code" }} on ${{ names }}. Running threads may be interrupted.`,
             ),
-            confirmTitle: m(msg({ context: "verb, install an update" })`Update`),
+            confirmTitle: messages(msg({ context: "verb, install an update" })`Update`),
           });
         },
         runningVersion: (environmentId) =>
@@ -106,37 +140,54 @@ export function UpdateAllServersSection(props: { readonly connected: boolean }) 
           return updated._tag === "Success"
             ? null
             : isAtomCommandInterrupted(updated)
-              ? m(msg("The update was interrupted."))
+              ? messages(msg("The update was interrupted."))
               : errorText(squashAtomCommandFailure(updated));
         },
         errorText,
       },
-      m,
+      messages,
     );
     runningRef.current = false;
-    setChecking(false);
+    setRunning(false);
     setResult(next);
   };
 
-  const text = result === null ? null : updateServersResultText(result, m);
+  const text = result === null ? null : updateServersResultText(result, messages);
   const problem = text?.problem ?? null;
   const summary = text?.summary ?? null;
+  const offer = serverUpdatesText(plan, messages);
+  const busy = running || updating;
+  if (offer === null && problem === null && summary === null && !busy) return null;
   return (
     <GroupedSection {...(summary === null ? {} : { footer: summary })}>
-      <ActionRow
-        icon="arrow.up.circle"
-        title={m(msg("Update all servers"))}
-        busyTitle={updating ? m(msg("Updating servers…")) : m(msg("Checking for updates…"))}
-        busy={checking || updating}
-        spinner
-        disabled={!props.connected && problem === null}
-        problem={problem ?? undefined}
-        onPress={() => {
-          if (text === null || problem === null) void run();
-          else
-            void showReason(problem, text.details, props.connected ? () => void run() : undefined);
-        }}
-      />
+      {offer === null && problem === null && !busy ? null : (
+        <GroupedRow
+          icon="arrow.up.circle"
+          title={busy ? messages(msg("Updating servers…")) : (problem ?? offer?.title ?? "")}
+          {...(problem !== null && !busy ? { tint: theme.danger } : {})}
+          {...(offer?.line == null || busy || problem !== null
+            ? {}
+            : { subtitle: offer.line, subtitleLines: 1 })}
+          accessory={
+            busy ? (
+              <ActivityIndicator />
+            ) : problem === null ? (
+              <Button
+                label={messages(msg("Update all"))}
+                tone="text"
+                compact
+                onPress={() => void run()}
+              />
+            ) : undefined
+          }
+          {...(problem === null || busy || text === null
+            ? {}
+            : {
+                chevron: true,
+                onPress: () => void showReason(problem, text.details, () => void run()),
+              })}
+        />
+      )}
     </GroupedSection>
   );
 }

@@ -132,6 +132,12 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { SettingsConnectionRouteScreen } from "./features/settings/SettingsConnectionRouteScreen";
+import {
+  SettingsEnvironmentDiagnosisRouteScreen,
+  SettingsLinkedEnvironmentsRouteScreen,
+  SettingsPullRequestRoutingRouteScreen,
+} from "./features/settings/SettingsEnvironmentSubpages";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLinkEnvironmentRouteScreen } from "./features/settings/SettingsLinkEnvironmentRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
@@ -208,6 +214,10 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAccessPermissions: msg("Your permissions"),
   SettingsPairingLink: msg("New pairing link"),
   SettingsLinkEnvironment: msg("Link an environment"),
+  SettingsLinkedEnvironments: msg("Linked environments"),
+  SettingsEnvironmentRoute: msg({ context: "a way to reach a machine" })`Route`,
+  SettingsEnvironmentDiagnosis: msg("What went wrong"),
+  SettingsPullRequestRouting: msg("Pull request routing"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlHost: msg({
@@ -327,6 +337,22 @@ const SETTINGS_SCREENS = {
   }),
   SettingsLinkEnvironment: createNativeStackScreen({
     screen: SettingsLinkEnvironmentRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsLinkedEnvironments: createNativeStackScreen({
+    screen: SettingsLinkedEnvironmentsRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentRoute: createNativeStackScreen({
+    screen: SettingsConnectionRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentDiagnosis: createNativeStackScreen({
+    screen: SettingsEnvironmentDiagnosisRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsPullRequestRouting: createNativeStackScreen({
+    screen: SettingsPullRequestRoutingRouteScreen,
     options: settingsPage(),
   }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.

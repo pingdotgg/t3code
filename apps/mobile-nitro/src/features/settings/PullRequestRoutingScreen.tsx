@@ -20,19 +20,18 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
+import { SettingsPage } from "./controls.tsx";
 
 /** Which machines this device lets share pull request data and source control access. */
-export function PullRequestRoutingSection() {
+export function PullRequestRoutingScreen() {
   const theme = useTheme();
   const m = useMessages();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const [saving, setSaving] = useState(false);
-  if (catalog.entries.size < 2) return null;
   return (
-    <View layout={{ paddingTop: 24 }}>
+    <SettingsPage>
       <GroupedSection
-        title={m(msg("Pull request routing"))}
         footer={m(
           msg("Only turn on environments you trust: they share PRs and source control access."),
         )}
@@ -85,6 +84,6 @@ export function PullRequestRoutingSection() {
           );
         })}
       </GroupedSection>
-    </View>
+    </SettingsPage>
   );
 }

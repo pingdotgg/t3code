@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf, shortReleaseVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
@@ -111,6 +112,14 @@ export function serverUpdateSkipReason(
     : null;
 }
 
+/** Whether the server can install an update itself, or have its desktop app do it. */
+export const supportsServerUpdate = ({
+  serverSelfUpdate,
+  desktopAppUpdate,
+}: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">): boolean =>
+  serverSelfUpdate !== undefined &&
+  (serverSelfUpdate !== "desktop-managed" || desktopAppUpdate === true);
+
 export interface ServerUpdatePlanEntry {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -127,24 +136,24 @@ export interface UpdateServersResult {
   readonly issues: ReadonlyArray<ServerUpdateIssue>;
 }
 
+interface FindUpdateSteps {
+  /** The newest release on `version`'s channel, or null when it is current. */
+  readonly findUpdate: (version: string) => Promise<string | null>;
+  readonly errorText: (error: unknown) => string;
+}
+
 /**
- * Updates every connected server that has a newer release on its own channel. Machines that are off
- * or offline are left out: whether they have an update is unknown. Resolves null when declined.
+ * The connected servers with a newer release on their own channel, and those that can't take it.
+ * Machines that are off or offline are left out: whether they have an update is unknown.
  */
-export async function updateServers(
+export async function findServerUpdates(
   machines: ReadonlyArray<UpdatableMachine>,
-  steps: {
-    /** The newest release on `version`'s channel, or null when it is current. */
-    readonly findUpdate: (version: string) => Promise<string | null>;
-    readonly confirm: (servers: ReadonlyArray<ServerUpdatePlanEntry>) => Promise<boolean>;
-    /** The version it runs by now: another client may have updated it since the plan was made. */
-    readonly runningVersion: (environmentId: EnvironmentId) => string | undefined;
-    /** Resolves the failure to show, or null once updated. */
-    readonly update: (server: ServerUpdatePlanEntry) => Promise<string | null>;
-    readonly errorText: (error: unknown) => string;
-  },
+  steps: FindUpdateSteps,
   resolve: M = mSource,
-): Promise<UpdateServersResult | null> {
+): Promise<{
+  readonly plan: ReadonlyArray<ServerUpdatePlanEntry>;
+  readonly issues: ReadonlyArray<ServerUpdateIssue>;
+}> {
   const issues: ServerUpdateIssue[] = [];
   const plan: ServerUpdatePlanEntry[] = [];
   const lookups = new Map<string, Promise<string | null>>();
@@ -168,6 +177,67 @@ export async function updateServers(
       }
     }),
   );
+  return { plan, issues };
+}
+
+/** Changes when `findServerUpdates` may answer differently, so a list knows when to look again. */
+export const serverUpdatesKey = (machines: ReadonlyArray<UpdatableMachine>): string =>
+  JSON.stringify(
+    machines.flatMap(({ environmentId, connected, canMaintain, serverConfig, updateState }) =>
+      connected && serverConfig !== null
+        ? [
+            [
+              environmentId,
+              serverConfig.environment.serverVersion,
+              canMaintain,
+              updateState.status === "running",
+              serverConfig.refusedUpdates ?? null,
+              serverConfig.managedPolicy ?? null,
+            ],
+          ]
+        : [],
+    ),
+  );
+
+/** The line over the list when servers are behind, or null. */
+export function serverUpdatesText(
+  plan: ReadonlyArray<ServerUpdatePlanEntry>,
+  resolve: M = mSource,
+): { readonly title: string; readonly line: string | null } | null {
+  const [first] = plan;
+  if (first === undefined) return null;
+  const count = plan.length;
+  return {
+    title: resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} machine can update`,
+          other: part`${{ count }} machines can update`,
+        },
+      )}`,
+    ),
+    line: plan.every(({ targetVersion }) => targetVersion === first.targetVersion)
+      ? resolve(msg`To ${{ version: shortReleaseVersion(first.targetVersion) }}`)
+      : null,
+  };
+}
+
+/** Updates every server `findServerUpdates` finds. Resolves null when declined. */
+export async function updateServers(
+  machines: ReadonlyArray<UpdatableMachine>,
+  steps: FindUpdateSteps & {
+    readonly confirm: (servers: ReadonlyArray<ServerUpdatePlanEntry>) => Promise<boolean>;
+    /** The version it runs by now: another client may have updated it since the plan was made. */
+    readonly runningVersion: (environmentId: EnvironmentId) => string | undefined;
+    /** Resolves the failure to show, or null once updated. */
+    readonly update: (server: ServerUpdatePlanEntry) => Promise<string | null>;
+  },
+  resolve: M = mSource,
+): Promise<UpdateServersResult | null> {
+  const found = await findServerUpdates(machines, steps, resolve);
+  const { plan } = found;
+  const issues = [...found.issues];
   if (plan.length === 0) return { updated: 0, issues };
   if (!(await steps.confirm(plan))) return null;
   const due = plan.filter(({ environmentId, targetVersion }) => {
