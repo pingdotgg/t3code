@@ -1,6 +1,6 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 /** One mouse-wheel notch (about 100px in Chromium, 3 lines in Firefox) steps once; trackpad pans accumulate. */
-export const EFFORT_WHEEL_STEP_PX = 40;
+const EFFORT_WHEEL_STEP_PX = 40;
 const WHEEL_LINE_PX = 16;
 const WHEEL_PAGE_PX = 400;
 const WHEEL_GESTURE_GAP_MS = 250;

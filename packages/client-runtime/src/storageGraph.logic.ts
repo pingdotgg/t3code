@@ -75,7 +75,7 @@ export interface StorageGraphInput extends StorageGraphCanvas {
 
 export const STORAGE_GRAPH_MIN_WIDTH = 800;
 export const STORAGE_GRAPH_HEIGHT = 540;
-export const STORAGE_GRAPH_HUB_HEIGHT = 32;
+const STORAGE_GRAPH_HUB_HEIGHT = 32;
 
 const HUB_LIMITS = [5, 4, 3, 2];
 const MAX_BUBBLES = 22;
@@ -94,7 +94,7 @@ const HUB_MAX_WIDTH = 200;
 const NODE_GAP = 12;
 const EDGE_GAP = 14;
 const ACTION_BAR = { width: 360, height: 72 };
-export const STORAGE_GRAPH_PATH_BAR = { width: 380, height: 48 };
+const STORAGE_GRAPH_PATH_BAR = { width: 380, height: 48 };
 
 export function storageTone(
   worktree: StorageWorktree,

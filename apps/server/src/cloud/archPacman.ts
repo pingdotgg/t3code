@@ -7,9 +7,9 @@ import * as Path from "effect/Path";
 import * as ProcessRunner from "../processRunner.ts";
 import { isExactServiceVersion } from "./serviceProtocol.ts";
 
-export const AKCODE_ACTIVE_VERSION_FILE = "akcode-active-version";
+const AKCODE_ACTIVE_VERSION_FILE = "akcode-active-version";
 
-export const activeVersionPath = (path: Path.Path, baseDir: string) =>
+const activeVersionPath = (path: Path.Path, baseDir: string) =>
   path.join(baseDir, "runtime", AKCODE_ACTIVE_VERSION_FILE);
 
 export const readActiveAkcodeVersion = Effect.fn("ArchPacman.readActiveAkcodeVersion")(function* (

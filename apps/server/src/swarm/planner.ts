@@ -94,7 +94,7 @@ export function proposePlan(
 
 export const active = (task: SwarmTask) =>
   task.state === "starting" || task.state === "working" || task.state === "verifying";
-export const pending = (task: SwarmTask) =>
+const pending = (task: SwarmTask) =>
   task.state === "queued" || task.state === "awaitingVerification";
 
 export function transition(swarm: Swarm, action: SwarmAction): Swarm | SwarmError {

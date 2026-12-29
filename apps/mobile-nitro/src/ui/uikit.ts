@@ -13,6 +13,12 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
+/** See T3UIKit.reducesMotion. */
+export function reducesMotion(): boolean {
+  native ??= new T3UIKit();
+  return native.reducesMotion();
+}
+
 /** See T3UIKit.bottomBarLine. */
 export function bottomBarLine(): number | undefined {
   native ??= new T3UIKit();
@@ -36,6 +42,17 @@ export function chooseOption(
 ): Promise<number> {
   native ??= new T3UIKit();
   return native.chooseOption(title, [...options]);
+}
+
+/** See T3UIKit.pickColor (iOS only). */
+export function pickSystemColor(
+  title: string,
+  color: string | undefined,
+  onChange: (color: string) => void,
+  onClose: () => void,
+): void {
+  native ??= new T3UIKit();
+  native.pickColor(title, color ?? "", onChange, onClose);
 }
 
 /** See T3UIKit.setAlertButtonTitles. */

@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-export const DATA_DIR_POINTER_FILE = "data-dir.json";
+const DATA_DIR_POINTER_FILE = "data-dir.json";
 
 export type DataDirSource = "flag" | "env" | "pointer" | "default";
 
@@ -11,7 +11,7 @@ export interface SavedDataDirPointer {
   readonly updatedAt: string;
 }
 
-export function dataDirPointerPath(homeDirectory: string): string {
+function dataDirPointerPath(homeDirectory: string): string {
   return NodePath.join(homeDirectory, ".t3", DATA_DIR_POINTER_FILE);
 }
 

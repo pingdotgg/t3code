@@ -1,3 +1,4 @@
+import { parseUrl } from "@t3tools/shared/url";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
@@ -61,12 +62,18 @@ export function MediaVideoPlayer({
     revision: string | null;
   } | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [noCorsSrc, setNoCorsSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
   const src = playbackSource?.src ?? latestSrc;
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
+  const requestCors =
+    src !== noCorsSrc &&
+    src !== null &&
+    /^https?:/i.test(src) &&
+    parseUrl(src)?.origin !== window.location.origin;
   const failed = src !== null ? failedSrc === src : sourceFailed;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
 
@@ -190,9 +197,9 @@ export function MediaVideoPlayer({
         </span>
       ) : src !== null && !failed ? (
         <video
-          key={loadAttempt}
+          key={`${loadAttempt}:${requestCors}`}
           ref={attachVideo}
-          crossOrigin={crossOrigin}
+          crossOrigin={requestCors ? "anonymous" : crossOrigin}
           src={src}
           aria-label={label || gt`Video preview`}
           aria-hidden={onOpen ? true : undefined}
@@ -222,6 +229,11 @@ export function MediaVideoPlayer({
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
           onError={() => {
+            // External hosts can allow playback without allowing canvas access.
+            if (requestCors && !actionsSource?.asset) {
+              setNoCorsSrc(src);
+              return;
+            }
             setPlaying(false);
             setPlaybackSource(null);
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);

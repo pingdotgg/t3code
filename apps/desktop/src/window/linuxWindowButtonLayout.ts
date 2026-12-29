@@ -3,7 +3,7 @@
 import type { DesktopWindowButton, DesktopWindowButtonLayout } from "@t3tools/contracts/ipc";
 import { runDesktopCommand } from "./linuxDesktopCommand.ts";
 
-export function parseGnomeButtonLayout(raw: string): DesktopWindowButtonLayout | null {
+function parseGnomeButtonLayout(raw: string): DesktopWindowButtonLayout | null {
   const sides = raw
     .trim()
     .replace(/^'(.*)'$/, "$1")

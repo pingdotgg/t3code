@@ -130,7 +130,7 @@ export function ListeningPortsPanel({
   );
 }
 
-export function ListeningPortsView(props: {
+function ListeningPortsView(props: {
   readonly hostLabel: string;
   readonly entries: readonly ListeningPortEntry[];
   readonly context: PortContext | null;

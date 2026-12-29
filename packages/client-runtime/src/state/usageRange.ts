@@ -33,7 +33,7 @@ export function daysBetween(since: Date, until: Date) {
  * The usage window for a custom range. A single day reads hour by hour, like Past 24h; longer
  * ranges read day by day.
  */
-export function makeRangeWindow(range: UsageDayRange, now = new Date()): UsageSummaryInput {
+function makeRangeWindow(range: UsageDayRange, now = new Date()): UsageSummaryInput {
   const { timeZone } = makeWindow(1, now);
   const sinceDay = UsageDay.make(range.sinceDay);
   const untilDay = UsageDay.make(range.untilDay);

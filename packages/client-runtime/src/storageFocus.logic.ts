@@ -59,14 +59,6 @@ export function worktreesInFocus(
   }
 }
 
-export function reachableSteps(
-  steps: ReadonlyArray<StorageZoomStep>,
-  worktrees: ReadonlyArray<StorageWorktree>,
-): ReadonlyArray<StorageZoomStep> {
-  const empty = steps.findIndex(({ focus }) => worktreesInFocus(worktrees, focus).length === 0);
-  return empty === -1 ? steps : steps.slice(0, empty);
-}
-
 const STAR_LIMIT = 18;
 
 export function layoutFocusedStorage(

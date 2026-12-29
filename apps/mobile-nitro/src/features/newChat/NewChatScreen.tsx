@@ -50,7 +50,11 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  shownConnectionPhaseAtom,
+} from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -69,6 +73,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+const NO_CONNECTION_PHASE = Atom.make(undefined);
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
@@ -185,6 +190,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
+  const shownPhase = useAtomValue(
+    environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
+  );
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation, context.status);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
@@ -385,7 +393,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         return result.failure;
       }
       if (result.queued || environmentId === null) {
-        navigation.goBack();
+        if (navigation.isFocused()) navigation.goBack();
+        else setSubmitting(false);
       } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         dismissKeyboard();
@@ -423,7 +432,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
-    target?.connected === false ? (
+    target !== null && shownPhase !== "connected" ? (
       <View
         layout={{ width: 6, height: 6 }}
         style={{ background: theme.danger, cornerRadius: 3 }}
@@ -549,11 +558,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   );
   const accessory =
     project === null ? null : (
-      // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
-      <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
-        {editing ? contextControls : null}
-        {isScratchDraft ? null : workspaceControls}
-      </View>
+      <>
+        {cloning ? <ProjectCloneBanner clone={clone} project={project} /> : null}
+        {/* The composer stacks this 6pt above the bar; apps/mobile leaves 4. */}
+        <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
+          {editing ? contextControls : null}
+          {isScratchDraft ? null : workspaceControls}
+        </View>
+      </>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
   return (
@@ -675,17 +687,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         )}
         <View layout={{ flexGrow: 2 }} />
       </View>
-      {cloning && project !== null ? (
-        <View
-          layout={{
-            paddingLeft: insets.left + 12,
-            paddingRight: insets.right + 12,
-            paddingBottom: 8,
-          }}
-        >
-          <ProjectCloneBanner clone={clone} project={project} />
-        </View>
-      ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}

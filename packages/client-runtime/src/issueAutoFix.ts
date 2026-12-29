@@ -1,7 +1,7 @@
 import { ISSUE_AUTO_FIX_DEFAULTS } from "@t3tools/contracts/issueAutoFix";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentProject } from "./state/models.ts";
-import type { IssueAutoFixRun, IssueAutoFixRule } from "@t3tools/contracts/issueAutoFix";
+import type { IssueAutoFixRule } from "@t3tools/contracts/issueAutoFix";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentRegistry } from "./connection/registry.ts";
@@ -61,17 +61,6 @@ export function issueAutoFixRuleSummary(rule: IssueAutoFixRule) {
     ...rule.matcher.requiredLabels.map((label) => "#" + label),
     rule.workflow.baseBranch,
   ].join(" · ");
-}
-
-export function issueAutoFixRunSummary(run: IssueAutoFixRun) {
-  return [
-    run.issue.scope + "#" + run.issue.key,
-    run.title,
-    run.pullRequest ? "PR #" + run.pullRequest.number : null,
-    run.error,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 }
 
 export type AutoFixLaunchOptions = Pick<

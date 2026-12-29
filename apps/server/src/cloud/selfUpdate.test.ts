@@ -233,10 +233,13 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           ChildProcessSpawner.make(() => Effect.die("Unexpected process spawn")),
         ),
       );
-      const result = yield* selfUpdate.update({ targetVersion: "1.1.0-fork.1", stageOnly: true });
+      const result = yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly: true });
       expect(result.method).toBe("boot-service");
-      expect(order).toEqual([]);
-      expect(urls).toEqual([]);
+      expect(order).toEqual(["download", "extract", "preflight"]);
+      expect(urls).toEqual([
+        "https://github.com/akshaynexus/akcode/releases/download/personal-1.1.0/SHA256SUMS",
+        "https://github.com/akshaynexus/akcode/releases/download/personal-1.1.0/t3-1.1.0-linux-x64.tar.gz",
+      ]);
     }),
   );
   it.effect.each([{ asset: "checksums", status: 504 }])(
@@ -356,7 +359,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       // The release comes from the policy's mirror, not GitHub.
       expect(urls.length).toBeGreaterThan(0);
       for (const url of urls)
-        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\/v1\.[12]\.0\//);
+        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\/personal-1\.[12]\.0\//);
     }),
   );
 

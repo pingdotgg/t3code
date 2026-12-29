@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
-export const SWARM_MAX_TASKS = 100;
+const SWARM_MAX_TASKS = 100;
 export const SWARM_MAX_CONCURRENT_WORKERS = 8;
 export const SWARM_DEFAULT_CONCURRENT_WORKERS = 4;
 export const SWARM_DEFAULT_USAGE_STOP_PERCENT = 80;

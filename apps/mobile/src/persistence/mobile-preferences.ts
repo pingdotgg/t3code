@@ -8,6 +8,7 @@ import {
   type ClientSettings,
   ClientSettingsSchema,
   TaskPercentageOverrides,
+  type DiffColorScheme,
   type SidebarProjectGroupingMode,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
@@ -165,6 +166,9 @@ export interface Preferences {
   readonly markdownOpenMode?: ClientSettings["markdownOpenMode"];
   readonly showTaskPercentage?: boolean;
   readonly taskPercentageOverrides?: ClientSettings["taskPercentageOverrides"];
+  readonly diffIgnoreWhitespace?: boolean;
+  readonly diffFilesCollapsed?: boolean;
+  readonly diffColorScheme?: DiffColorScheme;
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
@@ -307,6 +311,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     markdownOpenMode?: ClientSettings["markdownOpenMode"];
     showTaskPercentage?: boolean;
     taskPercentageOverrides?: ClientSettings["taskPercentageOverrides"];
+    diffIgnoreWhitespace?: boolean;
+    diffFilesCollapsed?: boolean;
+    diffColorScheme?: DiffColorScheme;
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
@@ -452,6 +459,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.showTaskPercentage = parsed.showTaskPercentage;
   if (isTaskPercentageOverrides(parsed.taskPercentageOverrides))
     preferences.taskPercentageOverrides = parsed.taskPercentageOverrides;
+  if (typeof parsed.diffIgnoreWhitespace === "boolean")
+    preferences.diffIgnoreWhitespace = parsed.diffIgnoreWhitespace;
+  if (typeof parsed.diffFilesCollapsed === "boolean")
+    preferences.diffFilesCollapsed = parsed.diffFilesCollapsed;
+  if (parsed.diffColorScheme === "red-green" || parsed.diffColorScheme === "blue-orange")
+    preferences.diffColorScheme = parsed.diffColorScheme;
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")

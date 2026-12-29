@@ -377,7 +377,7 @@ async function copyUserdataDirectory(
   return copied;
 }
 
-export const makeMigrationService = Effect.fn("MigrationService.make")(function* () {
+const makeMigrationService = Effect.fn("MigrationService.make")(function* () {
   const config = yield* ServerConfig;
   const homeDir = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;

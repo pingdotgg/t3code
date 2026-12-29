@@ -151,7 +151,8 @@ function PairingForm({
     };
   }, []);
   const [scannerLocked, setScannerLocked] = useState(false);
-  const showSignIn = account === "signed-out" || account === "loading";
+  const addsRoute = routeFor !== undefined && linked === null;
+  const showSignIn = !addsRoute && (account === "signed-out" || account === "loading");
   const signInFirst = showSignIn && !routeFor && !routePairingUrl && !tailscale;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
@@ -226,20 +227,25 @@ function PairingForm({
     );
   };
 
+  // A pasted pairing link fills both fields, whichever one it lands in.
+  const fillFromPairingLink = (value: string): boolean => {
+    const pairing = parsePairingUrl(value);
+    if (!pairing.code) return false;
+    setHostInput(pairing.host);
+    setCodeInput(pairing.code);
+    setTailscaleChoice((choice) => (choice === true ? true : null));
+    setScannerPaused(true);
+    return true;
+  };
+
   const handleHostChange = (value: string) => {
     setConfirmedOrigin(null);
     const bundle = parseMobileMigrationQrPayload(value);
-    if (bundle) {
+    if (bundle && routeFor === undefined) {
       void runMigrationBatch(bundle.entries);
       return;
     }
-    const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-      setTailscaleChoice((choice) => (choice === true ? true : null));
-      setScannerPaused(true);
-    } else {
+    if (!fillFromPairingLink(value)) {
       setHostInput(value);
       if (tailscalePairingOrigin(value)) setScannerPaused(true);
     }
@@ -248,7 +254,7 @@ function PairingForm({
 
   const handleCodeChange = (value: string) => {
     setConfirmedOrigin(null);
-    setCodeInput(value);
+    if (!fillFromPairingLink(value)) setCodeInput(value);
     clearError();
   };
 
@@ -277,10 +283,12 @@ function PairingForm({
     setScannerLocked(true);
 
     try {
-      const bundle = parseMobileMigrationQrPayload(data);
-      if (bundle) {
-        void runMigrationBatch(bundle.entries);
-        return;
+      if (routeFor === undefined) {
+        const bundle = parseMobileMigrationQrPayload(data);
+        if (bundle) {
+          void runMigrationBatch(bundle.entries);
+          return;
+        }
       }
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
@@ -352,12 +360,20 @@ function PairingForm({
 
   return (
     <SettingsScreen
-      title={linked ? gt`Connect to ${{ environment: linked.label }}` : gt`Add environment`}
+      title={
+        linked
+          ? gt`Connect to ${{ environment: linked.label }}`
+          : addsRoute
+            ? gt`Add route`
+            : gt`Add environment`
+      }
       actions={[
         {
           accessibilityLabel: connecting
             ? gt({ context: "connection status" })`Connecting`
-            : gt`Add environment`,
+            : addsRoute
+              ? gt`Add route`
+              : gt`Add environment`,
           loading: connecting,
           icon: "checkmark",
           tintColor: headerIconColor,
@@ -541,7 +557,7 @@ function PairingForm({
             ) : null}
           </View>
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
+          {account === "signed-in" && !addsRoute ? <T3ConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>
       </ScrollView>

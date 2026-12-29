@@ -89,7 +89,7 @@ export interface AgentNode {
 }
 
 /** Overview rows are parent-first. A workflow member's descendants start at depth one. */
-export function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNode[] {
+function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNode[] {
   const roots: AgentNode[] = [];
   const path: AgentNode[] = [];
   for (const row of rows) {

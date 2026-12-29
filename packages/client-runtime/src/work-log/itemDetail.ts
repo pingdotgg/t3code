@@ -590,6 +590,7 @@ export function fileReadExcerpt(
   if (item.type !== "dynamic_tool" || item.status !== "completed" || item.outputOmitted) {
     return null;
   }
+  if (toolOutputImageBlocks(item.output).length > 0) return null;
   const input = isRecord(item.input) ? item.input : undefined;
   const paths = collectToolFilePaths({ input: item.input });
   const path = paths.length === 1 ? paths[0] : undefined;

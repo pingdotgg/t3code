@@ -157,7 +157,7 @@ export function formatBytesPerSecond(bytesPerSec: number): string {
   return `${(value / 1024 ** 3).toFixed(2)} GB/s`;
 }
 
-export function formatFrequencyGhz(mhz: number | null | undefined): string | null {
+function formatFrequencyGhz(mhz: number | null | undefined): string | null {
   if (mhz === null || mhz === undefined || !Number.isFinite(mhz) || mhz <= 0) return null;
   return mhz >= 1000 ? `${(mhz / 1000).toFixed(2)} GHz` : `${Math.round(mhz)} MHz`;
 }
