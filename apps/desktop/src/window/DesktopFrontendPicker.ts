@@ -135,9 +135,9 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
             };
         runSubmit(
           choose(input, approve).pipe(
-            Effect.map((error) => {
-              if (error) render(value, error);
-              else resume(Effect.void);
+            Effect.map((result) => {
+              if (result === undefined) resume(Effect.void);
+              else render(value, result || undefined);
             }),
           ),
           { onlyIfMissing: true },

@@ -239,7 +239,11 @@ describe("ElectronProtocol", () => {
         yield* settings.setCustomFrontend({ server, publicKey: pin });
         yield* frontend.start;
         assert.isDefined(frontend.current());
-        yield* frontend.choose({ server: "http://192.168.1.2:5733" }, () => Effect.succeed(false));
+        assert.isFalse(
+          yield* frontend.choose({ server: "http://192.168.1.2:5733" }, () =>
+            Effect.succeed(false),
+          ),
+        );
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         assert.lengthOf(openRequests(), 1);
         for (const path of ["/@vite/client", "/bundledDevClient.mjs"]) {

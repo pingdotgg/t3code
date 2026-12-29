@@ -25,10 +25,11 @@ export class DesktopCustomFrontend extends Context.Service<
   {
     readonly current: () => CustomFrontendSource | undefined;
     readonly start: Effect.Effect<void>;
+    /** Succeeds with an error message, `false` when approval is declined, or `undefined` once applied. */
     readonly choose: (
       input: FrontendInput,
       approve: (candidate: Selection) => Effect.Effect<boolean>,
-    ) => Effect.Effect<string | undefined>;
+    ) => Effect.Effect<string | false | undefined>;
     readonly restore: Effect.Effect<void>;
     readonly onChange: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -175,7 +176,7 @@ const make = Effect.gen(function* () {
             )
           : m(msg("Enter the full path to a build folder containing index.html."));
       }
-      if (!(yield* approve(next.selection))) return;
+      if (!(yield* approve(next.selection))) return false;
       return yield* Effect.gen(function* () {
         const saved = yield* settings.setCustomFrontend(next.selection).pipe(Effect.isSuccess);
         if (!saved) return m(msg("Could not save the frontend preference"));
