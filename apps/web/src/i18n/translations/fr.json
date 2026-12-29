@@ -10993,9 +10993,6 @@
   "3c0300c97b7abfeb": [{ "i": 1, "v": "v" }, " : rien à nettoyer."],
   "9e2be427e443b069": "Hériter",
   "d292627e33bc2cc2": "Personnalisé",
-  "a899361f5deb3476": "Tous les fichiers locaux",
-  "8c92f29a2b29adb5": "Modifications non commitées",
-  "deb572d6e83f3818": "Fichiers suivis modifiés",
   "d359c0e820b71a1f": "Point de terminaison des traces",
   "e3c9ceb7fbf1f7e7": "Point de terminaison des métriques",
   "92331a279d905231": "Point de terminaison des journaux",
@@ -13233,5 +13230,16 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "679d363a6d7ea46a": "Dossier de base",
+  "eff7084a512aa140": ["Ajouter un projet s’ouvre dans ce dossier. Laissez vide pour utiliser ", ["path"], "."],
+  "f40146e8bbf3761e": "Aucune",
+  "3eb70b43b74b6b09": "Personnalisées",
+  "20a81e67862a0c7b": "Instructions de titre",
+  "3a8efe91af5691da": "Inclut les fichiers ignorés, sauf node_modules.",
+  "1076a32182269155": "Conserve les modifications et les fichiers non suivis. Supprime les fichiers ignorés, y compris .env.",
+  "57b6da999c6ba69d": "Supprime les fichiers non suivis et ignorés, y compris .env.",
+  "9a3b1725b04145eb": "Désactivé",
+  "5558452323257b22": "Immédiatement",
+  "69753ecd20aba656": [["count", "plural", { "one": ["Après ", ["count"], " jour"], "other": ["Après ", ["count"], " jours"] }]]
 }

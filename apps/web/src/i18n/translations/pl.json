@@ -4286,10 +4286,54 @@
       }
     ]
   ],
-  "6b76175b7c5c7080": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie otwarty"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie otwarty"] }]],
-  "0e697d50e6e5b9ae": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie roboczy"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie roboczy"] }]],
-  "4cbc54dbe086dd0b": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie zamknięty"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie zamknięty"] }]],
-  "72d4dd9bec240b93": [["others", "plural", { "one": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie scalony"], "other": [["tooltip"], " i ", ["others"], " więcej powiązanych; ogólnie scalony"] }]],
+  "6b76175b7c5c7080": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie otwarty"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie otwarty"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie otwarty"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie otwarty"]
+      }
+    ]
+  ],
+  "0e697d50e6e5b9ae": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie roboczy"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie roboczy"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie roboczy"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie roboczy"]
+      }
+    ]
+  ],
+  "4cbc54dbe086dd0b": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie zamknięty"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie zamknięty"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie zamknięty"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie zamknięty"]
+      }
+    ]
+  ],
+  "72d4dd9bec240b93": [
+    [
+      "others",
+      "plural",
+      {
+        "one": [["tooltip"], " i jeszcze ", ["others"], " powiązany; ogólnie scalony"],
+        "few": [["tooltip"], " i jeszcze ", ["others"], " powiązane; ogólnie scalony"],
+        "many": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie scalony"],
+        "other": [["tooltip"], " i jeszcze ", ["others"], " powiązanych; ogólnie scalony"]
+      }
+    ]
+  ],
   "7c626c1b827282e6": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " otwarty"],
   "67f48ea219837606": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " #", ["number"], " - Otwarty"],
   "439345325a9ae520": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " roboczy"],
@@ -11612,9 +11656,6 @@
   "3c0300c97b7abfeb": [{ "i": 1, "v": "v" }, ": nic nie wymagało czyszczenia."],
   "9e2be427e443b069": "Dziedzicz",
   "d292627e33bc2cc2": "Niestandardowe",
-  "a899361f5deb3476": "Dowolne lokalne pliki",
-  "8c92f29a2b29adb5": "Niezacommitowane zmiany",
-  "deb572d6e83f3818": "Edytowane pliki śledzone",
   "d359c0e820b71a1f": "Punkt końcowy trace'ów",
   "e3c9ceb7fbf1f7e7": "Punkt końcowy metryk",
   "92331a279d905231": "Punkt końcowy logów",
@@ -14003,5 +14044,16 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "679d363a6d7ea46a": "Folder bazowy",
+  "eff7084a512aa140": ["Dodawanie projektu zaczyna się w tym folderze. Zostaw puste, aby użyć ", ["path"], "."],
+  "f40146e8bbf3761e": "Brak",
+  "3eb70b43b74b6b09": "Własne",
+  "20a81e67862a0c7b": "Instrukcje tytułów",
+  "3a8efe91af5691da": "Uwzględnia pliki ignorowane, poza node_modules.",
+  "1076a32182269155": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env.",
+  "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
+  "9a3b1725b04145eb": "Wył.",
+  "5558452323257b22": "Od razu",
+  "69753ecd20aba656": [["count", "plural", { "one": ["Po ", ["count"], " dniu"], "few": ["Po ", ["count"], " dniach"], "many": ["Po ", ["count"], " dniach"], "other": ["Po ", ["count"], " dnia"] }]]
 }
