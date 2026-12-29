@@ -7,6 +7,7 @@ import {
   type NodeId,
   type ProviderSessionId,
   type ProviderThreadId,
+  type ProviderTurnId,
   CommandId,
   MessageId,
   RunId,
@@ -4621,6 +4622,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const recordedAsRead = Effect.fnUntraced(
+    function* (
+      threadId: ThreadId,
+      run: OrchestrationV2Run,
+      steer: { readonly providerTurnId: ProviderTurnId; readonly messageId: MessageId },
+    ) {
+      const adapter = yield* providerAdapters.get(run.providerInstanceId);
+      if (adapter.readSteers === undefined) return false;
+      const { thread, providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+        "providerThreads",
+      ]);
+      const providerThread = providerThreads.find(({ id }) => id === run.providerThreadId);
+      if (providerThread === undefined) return false;
+      const read = yield* adapter.readSteers({
+        cwd: thread.worktreePath,
+        providerThread,
+        steers: [steer],
+      });
+      return read.includes(steer.messageId);
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -4668,6 +4692,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       const firstSteer = firstSteers.get(message.id);
+      // A restart can lose the acknowledgement of a steer the provider read.
+      if (
+        run.status === "cancelled" &&
+        firstSteer?.request.type === "provider-turn.steer" &&
+        (yield* recordedAsRead(threadId, run, firstSteer.request))
+      ) {
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents([
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
+          },
+        ]);
+        continue;
+      }
       // Stop drops user steers. An unread launch result joins the held queue instead.
       if (
         item.type === "user_message" &&

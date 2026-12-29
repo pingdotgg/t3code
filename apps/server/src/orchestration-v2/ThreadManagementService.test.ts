@@ -57,6 +57,7 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -828,6 +829,67 @@ it.effect(
       expect(waited.run?.id).toBe(retry.id);
       expect(waited.resultRun?.id).toBe(retry.id);
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([{ read: true }, { read: false }])(
+  "a restart holds a steer for resending only when its provider has no record of it ($read)",
+  ({ read }) =>
+    Effect.gen(function* () {
+      const { sink, now, active, steer } = yield* promotedMessage;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const providerThread = makeProviderThread(
+        active.threadId,
+        ProviderThreadId.make("provider-thread:cut"),
+        now,
+      );
+      yield* outbox.enqueue([
+        {
+          id: "effect:cut-steer",
+          commandId: CommandId.make("command:cut-steer"),
+          threadId: active.threadId,
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: ProviderSessionId.make("session:cut"),
+            providerThreadId: providerThread.id,
+            providerTurnId: ProviderTurnId.make("turn:cut"),
+            messageId: steer.messageId,
+          },
+        },
+      ]);
+      yield* sink.write({
+        commandId: CommandId.make("command:runtime-reconcile:cut"),
+        events: [
+          providerThreadUpdatedEvent("cut-provider-thread", providerThread),
+          runEvent("cut", "run.updated", {
+            ...active,
+            providerThreadId: providerThread.id,
+            status: "cancelled",
+            completedAt: now,
+          }),
+        ],
+      });
+
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const { runs, turnItems } = yield* orchestrator.getThreadProjection(active.threadId);
+      expect(runs.filter((run) => run.queueHeld === true)).toHaveLength(read ? 0 : 1);
+      expect(turnItems.find((item) => item.id === steer.id)).toMatchObject(
+        read ? { runId: active.id, status: "completed" } : { inputIntent: "queued_turn" },
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          adapters: [
+            {
+              ...makeStubAdapter(codexInstanceId),
+              readSteers: ({ steers }) =>
+                Effect.succeed(read ? steers.map((steer) => steer.messageId) : []),
+            },
+          ],
+        }),
+      ),
+    ),
 );
 
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
