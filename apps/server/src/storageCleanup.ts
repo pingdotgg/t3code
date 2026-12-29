@@ -4493,15 +4493,22 @@ const make = Effect.gen(function* () {
       );
     }
   });
+  const projectRoots = Effect.suspend(() => projectStore.listShells()).pipe(
+    Effect.map(
+      (projects) =>
+        new Set(
+          projects.map((project) => project.workspaceRoot).filter((root) => !isWslSharePath(root)),
+        ),
+    ),
+  );
+  // Agents' Git runs without auto maintenance too, and no single server fetch is sure to run.
+  const packProjects = Effect.fn("StorageCleanup.packProjects")(function* () {
+    for (const cwd of yield* projectRoots) yield* git.repackAfterFetch(cwd);
+  });
   // Git keeps a branch's config section when it cannot lock the config to delete it, and other
   // tools delete refs alone, so sections of deleted branches pile up in the shared config.
   const cleanStaleBranchConfig = Effect.fn("StorageCleanup.cleanStaleBranchConfig")(function* () {
-    const roots = new Set(
-      (yield* projectStore.listShells())
-        .map((project) => project.workspaceRoot)
-        .filter((root) => !isWslSharePath(root)),
-    );
-    for (const cwd of roots) {
+    for (const cwd of yield* projectRoots) {
       yield* Effect.gen(function* () {
         if (!(yield* fs.exists(cwd))) return;
         const run = (args: ReadonlyArray<string>) =>
@@ -4722,6 +4729,9 @@ const make = Effect.gen(function* () {
     }
     yield* cleanStaleBranchConfig().pipe(
       Effect.catch((cause) => Effect.logWarning("stale branch config cleanup failed", { cause })),
+    );
+    yield* packProjects().pipe(
+      Effect.catch((cause) => Effect.logWarning("project repack scheduling failed", { cause })),
     );
     for (const category of [
       {

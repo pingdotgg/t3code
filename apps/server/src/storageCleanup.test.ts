@@ -41,6 +41,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -2912,6 +2913,47 @@ it.live("removes config sections of deleted branches and keeps live and unborn o
     }),
   ),
 );
+
+it.live("packs a project's checkout with every worktree rule off", () => {
+  const packed = Deferred.makeUnsafe<void>();
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options);
+      if (options.name === "GitVcsDriver.repackFetchedObjects" && options.kind === "internal") {
+        const end = span.end.bind(span);
+        span.end = (time, exit) => {
+          end(time, exit);
+          Deferred.doneUnsafe(packed, Effect.void);
+        };
+      }
+      return span;
+    },
+  });
+  return runCleanupTest(
+    Effect.gen(function* () {
+      const { service, repo, command } = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: false,
+        worktreeOnMerge: false,
+        worktreeUnchanged: false,
+        orphanWorktreeAfterDays: null,
+      });
+      const packs = command(repo, ["count-objects", "-v"]).pipe(
+        Effect.map(({ stdout }) => Number(/^packs: (\d+)$/m.exec(stdout)?.[1])),
+      );
+      for (let index = 0; index < 51; index++) {
+        yield* command(repo, ["commit", "-q", "--allow-empty", "-m", `pack ${index}`]);
+        yield* command(repo, ["repack", "-d", "-q"]);
+      }
+      expect(yield* packs).toBeGreaterThan(50);
+      yield* service.runNow;
+      yield* Deferred.await(packed).pipe(Effect.timeout("20 seconds"));
+      expect(yield* packs).toBeLessThan(5);
+      yield* command(repo, ["fsck", "--strict"]);
+    }),
+  ).pipe(Effect.withTracer(tracer));
+});
 
 it.live.each(["created", "checked out unborn", "reconfigured"] as const)(
   "keeps the config of a branch %s after the sweep listed it as stale",
