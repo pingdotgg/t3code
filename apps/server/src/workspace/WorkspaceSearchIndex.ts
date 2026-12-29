@@ -598,6 +598,8 @@ interface WholeWordPrefilter {
   readonly word: RegExp;
   // The JS check's boundaries, for truncated lines and files.
   readonly exact: string;
+  // Phrases keep overlapping hits, as plain search reports them: `a a` is in `a a a` twice.
+  readonly overlapping: boolean;
 }
 
 // The ends of "user.id" and "WHERE thread" need word boundaries just like a bare word. Leave fff's
@@ -624,16 +626,20 @@ function buildWholeWordPrefilter(
 ): WholeWordPrefilter {
   // fff splits a regex at spaces and could read the pieces, or a pattern holding a/b, as filters.
   const asText = (pattern: string) => `\\x00{0}${pattern.replaceAll(" ", "\\x20")}`;
+  const isPhrase = input.query.includes(" ");
   if (/^\p{ASCII}+$/u.test(input.query)) {
     const escaped = escapeRegExp(input.query);
     const flags = `${input.caseSensitive ? "" : "i"}-u`;
+    const exact = asText(`${WORD_START}(?${flags}:${escaped})${WORD_END}`);
     return {
       // `-u` keeps `\b` and `i` to ASCII: plain search does not fold `ſ` or `K`, and any non-ASCII
-      // neighbour stays a candidate.
-      pattern: asText(`(?${flags})\\b${escaped}\\b`),
+      // neighbour stays a candidate. A phrase searches for the exact edges right away, which is
+      // as fast as plain search and needs no second scan.
+      pattern: isPhrase ? exact : asText(`(?${flags})\\b${escaped}\\b`),
       // No `u` flag: with it, `i` would fold `ſ` and `K` onto ASCII letters.
       word: new RegExp(escaped, input.caseSensitive ? "g" : "gi"),
-      exact: asText(`${WORD_START}(?${flags}:${escaped})${WORD_END}`),
+      exact,
+      overlapping: isPhrase,
     };
   }
   const { searchQuery, regexMode } = buildContentSearchQuery(input);
@@ -645,7 +651,12 @@ function buildWholeWordPrefilter(
       ? literal
       : literal.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
   const pattern = asText(`${WORD_START}${word}${WORD_END}`);
-  return { pattern, word: new RegExp(word, "gu"), exact: pattern };
+  return {
+    pattern,
+    word: new RegExp(word, "gu"),
+    exact: pattern,
+    overlapping: isPhrase && !regexMode,
+  };
 }
 
 // Patterns that only match word characters need the exact outer boundaries. Other patterns can
@@ -697,14 +708,17 @@ function findWordRanges(
   word: RegExp,
   wholeWord: boolean,
   previewLength = line.length,
+  overlapping = false,
 ): Array<{ readonly start: number; readonly end: number }> {
   const ranges: Array<{ readonly start: number; readonly end: number }> = [];
   word.lastIndex = 0;
   for (let match = word.exec(line); match !== null; match = word.exec(line)) {
     const range = { start: match.index, end: match.index + match[0].length };
-    if (!wholeWord) ranges.push(range);
-    else if (isWholeWordRange(line, range)) ranges.push(range);
-    else word.lastIndex = range.start + (codePointAt(line, range.start)?.length ?? 1);
+    const accepted = !wholeWord || isWholeWordRange(line, range);
+    if (accepted) ranges.push(range);
+    if (!accepted || overlapping) {
+      word.lastIndex = range.start + (codePointAt(line, range.start)?.length ?? 1);
+    }
     // Past the preview we only need the first valid hit to keep the line.
     if (word.lastIndex >= previewLength && ranges.length > 0) break;
   }
@@ -2206,10 +2220,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             .filter((range) => !input.wholeWord || isWholeWordRange(line, range));
       const fileMatches = matchesPerFile.get(relativePath) ?? 0;
       // Git's -w treats non-ASCII letters as separators. If rejected rows used up -m,
-      // the index must check for whole words later in the file.
+      // the index must check for whole words later in the file. A phrase does not wait for it.
       fileCandidates += 1;
       if (
         prefilterWholeWord &&
+        !input.query.includes(" ") &&
         fileCandidates === options.maxMatchesPerFile &&
         (ranges.length === 0 || fileMatches < CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
       ) {
@@ -2904,7 +2919,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
       const itemRanges = visibleItems.map((match) =>
         wholeWordPrefilter
-          ? findWordRanges(match.lineContent, wholeWordPrefilter.word, true)
+          ? findWordRanges(
+              match.lineContent,
+              wholeWordPrefilter.word,
+              true,
+              match.lineContent.length,
+              wholeWordPrefilter.overlapping,
+            )
           : mapContentMatchRanges(
               match.lineContent,
               match.matchRanges,
