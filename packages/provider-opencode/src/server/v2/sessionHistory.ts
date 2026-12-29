@@ -28,6 +28,9 @@ const MESSAGE_PAGE_SIZE = 64;
 const SESSIONS_WITH_PROJECT = `session_v2 AS s LEFT JOIN project AS p
   ON p.id = s.project_id AND p.vcs = 'git' AND p.worktree <> s.directory`;
 
+// SQLite does not enforce column types. A value outside this range cannot become a date.
+const isDate = (column: string) => `${column} BETWEEN 0 AND 8640000000000000`;
+
 // Large databases and long sessions take long enough to read to stall the server's own thread.
 const readOnlyWorkerLayer = (filename: string) =>
   NodeSqliteClient.layer({ filename, readonly: true, writerWorker: true }).pipe(
@@ -72,6 +75,7 @@ export const listOpenCodeSessions = Effect.fn("listOpenCodeSessions")(function* 
          COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id = s.id), 0) AS lastSeq
        FROM ${SESSIONS_WITH_PROJECT}
        WHERE s.parent_id IS NULL AND s.time_archived IS NULL
+         AND typeof(s.directory) = 'text' AND ${isDate("s.time_updated")}
        ORDER BY s.time_updated DESC LIMIT ?`,
       [limit],
     );
@@ -140,7 +144,7 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
              CASE type WHEN 'user' THEN data ->> '$.text' ELSE ${assistantText} END AS text
            FROM session_message AS m
            WHERE session_id = ? AND type IN ('user', 'assistant') AND json_valid(data)
-             AND seq > ? AND seq < COALESCE(?, 9223372036854775807)
+             AND ${isDate("time_created")} AND seq > ? AND seq < COALESCE(?, 9223372036854775807)
            ORDER BY seq LIMIT ${MESSAGE_PAGE_SIZE}`,
           [sessionId, afterSeq, session.endSeq],
         );

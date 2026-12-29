@@ -1752,7 +1752,9 @@ export const make = Effect.gen(function* () {
   });
 
   /** A session's folder or, once that is gone, its project's checkout and the worktree it lost. */
-  const openCodeLocation = Effect.fnUntraced(function* (session: OpenCodeSessionFolder) {
+  const openCodeLocation = Effect.fn("AgentSessionScanner.openCodeLocation")(function* (
+    session: OpenCodeSessionFolder,
+  ) {
     const directory = path.resolve(session.directory);
     // T3's own worktrees stay excluded after they are deleted.
     const lost =
@@ -2318,7 +2320,7 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
-  // For OpenCode a home is one database. One query lists it, so it spends no budget per session.
+  // For OpenCode a home is one database, which one query lists.
   const discoverOpenCodeTranscripts = Effect.fn("AgentSessionScanner.discoverOpenCodeTranscripts")(
     function* (databasePath: string, providerInstanceId: ProviderInstanceId) {
       const transcripts: Array<TranscriptCandidate> = [];

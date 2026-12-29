@@ -2163,15 +2163,21 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { id, directory: workspace },
           { id: "ses_subagent", directory: workspace, parentId: id },
           { id: "ses_archived", directory: workspace, archivedAt: 1 },
+          { id: "ses_no_time", directory: workspace },
+          { id: "ses_bad_time", directory: workspace },
+          { id: "ses_no_folder", directory: workspace },
         ]);
         yield* runOpenCodeSql(
           dataHome,
-          openCodeMessageSql(id, 2, "assistant", {
-            content: [
-              { type: "reasoning", text: "Hidden" },
-              { type: "text", text: "First answer" },
-            ],
-          }) +
+          `UPDATE session_v2 SET time_updated = NULL WHERE id = 'ses_no_time';
+           UPDATE session_v2 SET time_updated = 9e15 WHERE id = 'ses_bad_time';
+           UPDATE session_v2 SET directory = NULL WHERE id = 'ses_no_folder';` +
+            openCodeMessageSql(id, 2, "assistant", {
+              content: [
+                { type: "reasoning", text: "Hidden" },
+                { type: "text", text: "First answer" },
+              ],
+            }) +
             openCodeMessageSql(id, 3, "assistant", {
               content: [{ type: "text", text: "and inline" }],
               model: { id: "glm-5.2", providerID: "zai" },
@@ -2225,6 +2231,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               .map((text, index) => openCodeMessageSql(id, 5 + index, "user", { text }))
               .join("") +
               openCodeMessageSql(id, 75, "user", { text: 123 }) +
+              openCodeMessageSql(id, 76, "user", { text: "Undated" }) +
+              `UPDATE session_message SET time_created = NULL WHERE seq = 76;` +
               `UPDATE session_v2 SET model = NULL WHERE id = '${id}';`,
           );
           const second = yield* readThread(first.source);
