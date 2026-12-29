@@ -31,8 +31,9 @@ const toBase64Url = (value: BufferSource) =>
       : new Uint8Array(value),
   ).toString("base64url");
 
+// WebAuthn defaults an omitted RP ID to the caller's host; the native layer requires it.
 const resolveRpId = (rpId: string | undefined, origin: string) =>
-  rpId === undefined || rpId === "" ? new URL(origin).hostname : rpId;
+  rpId === undefined ? new URL(origin).hostname : rpId;
 
 /** Requires Apple's managed browser entitlement in the signed build. */
 export const macPasskeyBackend: PasskeyBackend = {
@@ -78,7 +79,6 @@ export const macPasskeyBackend: PasskeyBackend = {
   },
   get: async (publicKey, context): Promise<PasskeyCeremonyResult> => {
     const { webauthn, options } = await nativeOptions(context);
-    // WebAuthn defaults the RP ID to the caller's host; the native layer requires it.
     const result = await webauthn.getCredential(
       { ...publicKey, rpId: resolveRpId(publicKey.rpId, context.origin) },
       options,

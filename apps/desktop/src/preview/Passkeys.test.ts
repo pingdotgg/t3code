@@ -124,7 +124,7 @@ describe("PreviewPasskeys", () => {
       assert.strictEqual(webauthn.getCredential.mock.calls[1]?.[0].rpId, "accounts.example.com");
 
       yield* call(PASSKEY_GET_CHANNEL, { challenge: new Uint8Array([1]), rpId: "" });
-      assert.strictEqual(webauthn.getCredential.mock.calls[2]?.[0].rpId, "accounts.example.com");
+      assert.strictEqual(webauthn.getCredential.mock.calls[2]?.[0].rpId, "");
 
       const forged = yield* call(PASSKEY_CREATE_CHANNEL, publicKey, {
         origin: "https://evil.example",
@@ -182,7 +182,7 @@ describe("PreviewPasskeys", () => {
       yield* call(PASSKEY_CREATE_CHANNEL, { ...publicKey, rp: { name: "Example", id: "" } });
       assert.deepStrictEqual(webauthn.createCredential.mock.calls[1]?.[0].rp, {
         name: "Example",
-        id: "accounts.example.com",
+        id: "",
       });
 
       yield* call(PASSKEY_CREATE_CHANNEL, {

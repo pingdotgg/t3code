@@ -39,7 +39,7 @@ describe("authenticatorDataFromAttestation", () => {
       0xff,
     ]);
 
-    expect([...(authenticatorDataFromAttestation(indefinite) ?? [])]).toEqual([1, 2, 3, 4]);
+    expect(authenticatorDataFromAttestation(indefinite)).toEqual(new Uint8Array([1, 2, 3, 4]));
   });
 
   it("extracts empty chunked authData and skips 8-byte floats and integers in other entries", () => {
@@ -81,7 +81,7 @@ describe("authenticatorDataFromAttestation", () => {
       0xff,
     ]);
 
-    expect([...(authenticatorDataFromAttestation(attestation) ?? [])]).toEqual([]);
+    expect(authenticatorDataFromAttestation(attestation)).toEqual(new Uint8Array([]));
   });
 
   it("skips non-text top-level map keys before authData", () => {
@@ -105,7 +105,7 @@ describe("authenticatorDataFromAttestation", () => {
       ...bytes([5, 6, 7, 8]),
     ]);
 
-    expect([...(authenticatorDataFromAttestation(attestation) ?? [])]).toEqual([5, 6, 7, 8]);
+    expect(authenticatorDataFromAttestation(attestation)).toEqual(new Uint8Array([5, 6, 7, 8]));
   });
 
   it("rejects malformed indefinite-length CBOR items and stray break stop codes", () => {
@@ -226,7 +226,7 @@ describe("authenticatorDataFromAttestation", () => {
       8,
       7,
     ]);
-    expect([...(authenticatorDataFromAttestation(safe8Byte) ?? [])]).toEqual([9, 8, 7]);
+    expect(authenticatorDataFromAttestation(safe8Byte)).toEqual(new Uint8Array([9, 8, 7]));
   });
 
   it("returns undefined instead of throwing RangeError on deeply nested CBOR", () => {
