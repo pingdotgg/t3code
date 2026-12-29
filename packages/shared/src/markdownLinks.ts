@@ -856,6 +856,7 @@ export function visitMarkdownLines(
     containerLine?: number,
   ) => void,
   blankHtmlComments = false,
+  onTableRow?: (start: number, end: number) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
@@ -1065,6 +1066,12 @@ export function visitMarkdownLines(
         !closedContainer &&
         (previousTable.header === undefined || isTableDelimiter(previousTable.header, content))
       ) {
+        if (onTableRow) {
+          // The delimiter confirms the preceding header. Later rows are table cells too.
+          if (previousTable.header !== undefined)
+            onTableRow(start - lines[index - 1]!.length - 1, start - 1);
+          else onTableRow(start, start + line.length);
+        }
         table = { depth: containers.length };
         paragraph = false;
       } else {

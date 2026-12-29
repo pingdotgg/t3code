@@ -8,7 +8,7 @@ import { decodeHTMLStrict } from "entities";
 
 /** Decode prose only. Code displays entities literally and hidden comments
  * must not compete with visible text for a line number. */
-function markdownMatchSource(text: string, notes: number[]) {
+function markdownMatchSource(text: string, notes: number[], hiddenBreaks: number[]) {
   const markdown = text.replace(/\r\n?/g, "\n");
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
@@ -17,6 +17,7 @@ function markdownMatchSource(text: string, notes: number[]) {
   let match = tokens.exec(markdown);
   if (!match) return markdown;
   const blocks: MarkdownRange[] = [];
+  const rows: MarkdownRange[] = [];
   visitMarkdownLines(
     markdown,
     (line, start, code, boundary) => {
@@ -25,13 +26,17 @@ function markdownMatchSource(text: string, notes: number[]) {
       if (code && boundary !== "start") blocks.push([start, start + line.length]);
     },
     true,
+    (start, end) => rows.push([start, end]),
   );
+  const inTable = ascendingRangeLookup(rows);
   const inBlock = ascendingRangeLookup(blocks);
   const inSpan = ascendingRangeLookup([...inlineCodeRanges(markdown)]);
   let result = "";
   let cursor = 0;
   for (; match; match = tokens.exec(markdown)) {
-    if (inBlock(match.index) || inSpan(match.index)) continue;
+    if (inBlock(match.index)) continue;
+    // GFM unescapes a table separator even inside inline code.
+    if (inSpan(match.index) && !(match[1] === "|" && inTable(match.index))) continue;
     result += markdown.slice(cursor, match.index);
     if (match[1] !== undefined) {
       result += match[1];
@@ -52,7 +57,11 @@ function markdownMatchSource(text: string, notes: number[]) {
     } else if (match[0] === "<!--") {
       const end = markdown.indexOf("-->", match.index + 2);
       tokens.lastIndex = end < 0 ? markdown.length : end + 3;
-      result += markdown.slice(match.index, tokens.lastIndex).replace(/[^\n]/g, " ");
+      // Adjacent text nodes merge without a separator. Keep the omitted line
+      // breaks at their join so a selection still maps to the original lines.
+      for (let i = match.index; i < tokens.lastIndex; i++) {
+        if (markdown[i] === "\n") hiddenBreaks.push(result.length);
+      }
     } else {
       result += decodeHTMLStrict(match[0]).replace(/[\r\n]/g, " ");
     }
@@ -63,10 +72,11 @@ function markdownMatchSource(text: string, notes: number[]) {
 
 function prepareMarkdown(text: string) {
   const notes: number[] = [];
-  const source = markdownMatchSource(text, notes);
+  const hiddenBreaks: number[] = [];
+  const source = markdownMatchSource(text, notes, hiddenBreaks);
   // Preserve offsets for line numbers even when inline code folds a soft break.
   const shown = source.includes("`") ? source.replaceAll("\n", " ") : source;
-  if (!notes.length) return { source, body: shown, footer: "" };
+  if (!notes.length) return { source, hiddenBreaks, body: shown, footer: "" };
 
   // Footnotes render after the body, in reference order. Never let a definition
   // satisfy a body run (or vice versa), even when their text is identical.
@@ -82,7 +92,7 @@ function prepareMarkdown(text: string) {
     footer += " ".repeat(start - cursor) + shown.slice(start, end);
     cursor = end;
   }
-  return { source, body: body + shown.slice(cursor), footer };
+  return { source, hiddenBreaks, body: body + shown.slice(cursor), footer };
 }
 
 /** One lazy cache per preview. Selection, scrolling and submission reuse the same source. */
@@ -96,7 +106,7 @@ export function createMarkdownSelectionMatcher() {
     footnote: boolean,
   ) => {
     if (cached?.text !== text) cached = { text, prepared: prepareMarkdown(text) };
-    const { source, body, footer } = cached.prepared;
+    const { source, hiddenBreaks, body, footer } = cached.prepared;
     const shown = footnote ? footer : body;
     // Both directions must agree, including the context around repeated passages.
     let left = 0;
@@ -118,6 +128,18 @@ export function createMarkdownSelectionMatcher() {
       if (right < 0 || (i === first && right !== start) || (i === last && right !== end))
         return null;
     }
-    return { source, start, end: end + runs[last]!.length };
+    end += runs[last]!.length;
+    let startLine = 1;
+    let endLine = 1;
+    for (const offset of hiddenBreaks) {
+      if (offset >= end) break;
+      if (offset <= start) startLine++;
+      endLine++;
+    }
+    for (let i = source.indexOf("\n"); i >= 0 && i < end; i = source.indexOf("\n", i + 1)) {
+      if (i < start) startLine++;
+      endLine++;
+    }
+    return { startLine, endLine };
   };
 }

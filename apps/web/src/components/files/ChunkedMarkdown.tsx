@@ -292,11 +292,7 @@ function markdownSelection(
   }
   if (first < 0) return null;
   const match = matchSelection(text, runs, first, last, !!note);
-  if (!match) return null;
-  const { source, start, end } = match;
-  const startLine = countLineBreaks(source.slice(0, start)) + 1;
-  const endLine = startLine + countLineBreaks(source.slice(start, end));
-  return { range: { startLine, endLine }, placement };
+  return match ? { range: match, placement } : null;
 }
 
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
