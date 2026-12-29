@@ -2,6 +2,7 @@ import {
   availableScratchWorkspaceRoot,
   resolveSecondaryThreadEnvironment,
 } from "@t3tools/client-runtime/operations/projects";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 
@@ -14,7 +15,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { beginNewChatWithoutProject, newChatDraftAtom, newChatSeed } from "../../state/newChat.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { alert } from "../../ui/uikit.ts";
 import { openScratchProject, reportScratchFailure } from "./scratchProject.ts";
@@ -42,7 +43,7 @@ export async function startNewChatWithoutProject(options: {
     availableScratchWorkspaceRoot(
       environments.find((entry) => entry.environmentId === environmentId)?.connectionState,
       appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
-    ) !== null;
+    ) !== null && readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { environmentId, missed } = resolveSecondaryThreadEnvironment({
     environments,
     chosenEnvironmentId: options.secondaryModel

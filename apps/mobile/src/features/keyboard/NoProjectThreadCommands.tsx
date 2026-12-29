@@ -3,6 +3,7 @@ import {
   availableScratchWorkspaceRoot,
   resolveSecondaryThreadEnvironment,
 } from "@t3tools/client-runtime/operations/projects";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, useMessages } from "gt-react-native";
@@ -15,6 +16,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentProjects } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
 import { workspaceConnections } from "../../state/workspace";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { workspaceRoutesOf } from "../layout/workspace-overlay-routes";
@@ -76,7 +78,8 @@ export function NoProjectThreadCommands(props: {
         availableScratchWorkspaceRoot(
           environment.connectionState,
           serverConfigs.get(environment.environmentId),
-        ) !== null,
+        ) !== null &&
+        readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope),
     });
     return {
       environmentId,
