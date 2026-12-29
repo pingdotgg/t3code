@@ -26,13 +26,21 @@ export function canSuggestPrompt(turn: {
   readonly message: Omit<ProviderAdapterTurnInput["message"], "messageId">;
   readonly resume?: boolean;
   readonly restartContinuationOfRunId?: ProviderAdapterTurnInput["restartContinuationOfRunId"];
+  readonly delegatedCompletionFromUserTurn?: boolean;
 }): boolean {
   const { message } = turn;
+  const isUserPrompt =
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile");
+  const isUserDelegatedCompletion =
+    turn.delegatedCompletionFromUserTurn === true &&
+    message.delegatedCompletion !== undefined &&
+    message.createdBy === "agent" &&
+    message.creationSource === "server";
   return (
     !turn.resume &&
     turn.restartContinuationOfRunId === undefined &&
-    message.createdBy === "user" &&
-    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    (isUserPrompt || isUserDelegatedCompletion) &&
     message.scheduledTaskId === undefined &&
     !isDelegatedAppThread(turn.appThread) &&
     !isCompactionCommandMessage({

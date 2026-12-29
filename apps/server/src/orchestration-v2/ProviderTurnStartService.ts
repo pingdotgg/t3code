@@ -1914,6 +1914,49 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const resolveDelegatedCompletionFromUserTurn = Effect.fnUntraced(
+        function* () {
+          if (
+            message.delegatedCompletion === undefined ||
+            isDelegatedAppThread(projection.thread)
+          ) {
+            return false;
+          }
+          const visited = new Set<RunId>([run.id]);
+          let nextRunId: RunId | undefined = message.delegatedCompletion.parentRunId;
+          while (nextRunId !== undefined && !visited.has(nextRunId)) {
+            visited.add(nextRunId);
+            const parentRun: OrchestrationV2Run | undefined =
+              projection.runs.find((candidate) => candidate.id === nextRunId) ??
+              (projection.omittedCompletedRuns
+                ? (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                    runIds: [nextRunId],
+                  })).runs[0]
+                : undefined);
+            if (parentRun === undefined) return false;
+            if (parentRun.restartContinuationOfRunId !== undefined) {
+              nextRunId = parentRun.restartContinuationOfRunId;
+              continue;
+            }
+            const parentMessage: typeof message | undefined =
+              (yield* projectionStore.getMessagesById(threadId, [parentRun.userMessageId])).get(
+                parentRun.userMessageId,
+              );
+            if (parentMessage === undefined) return false;
+            if (parentMessage.delegatedCompletion !== undefined) {
+              nextRunId = parentMessage.delegatedCompletion.parentRunId;
+              continue;
+            }
+            return canSuggestPrompt({
+              appThread: projection.thread,
+              message: parentMessage,
+            });
+          }
+          return false;
+        },
+        Effect.orElseSucceed(() => false),
+      );
+      const delegatedCompletionFromUserTurn = yield* resolveDelegatedCompletionFromUserTurn();
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -1922,6 +1965,7 @@ export const layer: Layer.Layer<
             message,
             resume: manualResume,
             restartContinuationOfRunId: run.restartContinuationOfRunId,
+            delegatedCompletionFromUserTurn,
           }),
           providerSessionId,
           modelSelection: run.modelSelection,
@@ -4165,6 +4209,7 @@ export const layer: Layer.Layer<
         ...(prompt.steers.length === 0
           ? {}
           : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
+        ...(delegatedCompletionFromUserTurn ? { delegatedCompletionFromUserTurn: true } : {}),
         message: {
           messageId: message.id,
           text: prompt.promptText,
@@ -4172,6 +4217,9 @@ export const layer: Layer.Layer<
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
+          ...(message.delegatedCompletion === undefined
+            ? {}
+            : { delegatedCompletion: message.delegatedCompletion }),
           ...(message.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: message.scheduledTaskId }),

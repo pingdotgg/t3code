@@ -280,6 +280,7 @@ export const make = (input: {
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
             ),
+            delegatedCompletionFromUserTurn: turn.delegatedCompletionFromUserTurn === true,
             raw: turn,
           });
           yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;

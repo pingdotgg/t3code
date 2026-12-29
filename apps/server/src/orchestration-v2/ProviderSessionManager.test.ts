@@ -6,7 +6,10 @@ import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/co
 import {
   EnvironmentId,
   EventId,
+  MessageId,
+  NodeId,
   ProjectId,
+  RunId,
   ThreadId,
   ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
@@ -4314,5 +4317,307 @@ it.effect(
           { kind: "shell", label: "node verify.mjs", id: itemId, awaited: true, runId },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 suppresses prompt suggestions only while another waking delegated task is pending",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-delegated-suggestion");
+        const childThreadId = ThreadId.make("thread-provider-session-manager-delegated-child");
+        const runId = RunId.make("run-delegated-suggestion-1");
+        const nextRunId = RunId.make("run-delegated-suggestion-2");
+        const stoppedRunId = RunId.make("run-delegated-suggestion-3");
+        const humanRunId = RunId.make("run-delegated-suggestion-4");
+        const wakeMessageId = MessageId.make("message-delegated-suggestion-wake");
+        const subagentId = NodeId.make("node:delegated-task:suggestion-1");
+        const stoppedSubagentId = NodeId.make("node:delegated-task:suggestion-2");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const subagentPayload = {
+          id: subagentId,
+          threadId,
+          runId,
+          parentNodeId: subagentId,
+          origin: "app_owned" as const,
+          createdBy: "agent" as const,
+          driver: CODEX_DRIVER,
+          providerInstanceId: modelSelection.instanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Investigate",
+          title: "Investigate",
+          model: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        };
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: makeRun(threadId, runId, now, { status: "completed", ordinal: 1 }),
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...subagentPayload,
+                status: "running",
+                result: null,
+              },
+            },
+          ],
+        });
+
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+
+        const offered = yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.filter((value) => value !== null),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+
+        const flushEventStream = (status: "starting" | "ready") =>
+          Effect.gen(function* () {
+            const flushed = yield* eventSink
+              .stream({ threadId, eventType: "provider-session.updated" })
+              .pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "provider-session.updated" && event.payload.status === status,
+                ),
+                Stream.runHead,
+                Effect.forkScoped,
+              );
+            yield* Queue.offer(adapterQueue!, {
+              type: "provider_session.updated",
+              driver: CODEX_DRIVER,
+              providerSession: {
+                ...makeProviderSession({ providerSessionId, cwd: runtimePolicy.cwd, now }),
+                status,
+              },
+            });
+            yield* Fiber.join(flushed);
+          });
+
+        // 1. Suppressed while the delegated task is still running.
+        yield* Queue.offer(adapterQueue!, {
+          type: "prompt_suggestion.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId,
+          text: "Premature while running",
+        });
+        yield* flushEventStream("starting");
+
+        // 2. Still suppressed once the child completes while its completion delivery is pending.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...subagentPayload,
+                status: "completed",
+                result: "Done",
+                completedAt: now,
+                completionDelivery: { state: "pending", observedByRunId: null },
+              },
+            },
+          ],
+        });
+        yield* Queue.offer(adapterQueue!, {
+          type: "prompt_suggestion.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId,
+          text: "Premature while delivery pending",
+        });
+        yield* flushEventStream("ready");
+
+        // 3. Offered for the wake run even while its own delivered task is still `claimed`
+        //    before post-turn finalization marks it `delivered`.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: nextRunId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: wakeMessageId,
+                threadId,
+                runId: nextRunId,
+                nodeId: subagentId,
+                role: "user",
+                text: "Delegated task finished.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "server",
+                delegatedCompletion: {
+                  parentRunId: runId,
+                  generation: 1,
+                  taskIds: [subagentId],
+                },
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: nextRunId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: makeRun(threadId, nextRunId, now, {
+                status: "running",
+                ordinal: 2,
+                userMessageId: wakeMessageId,
+              }),
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...subagentPayload,
+                status: "completed",
+                result: "Done",
+                completedAt: now,
+                completionDelivery: { state: "claimed", observedByRunId: nextRunId },
+              },
+            },
+          ],
+        });
+
+        yield* Queue.offer(adapterQueue!, {
+          type: "prompt_suggestion.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId: nextRunId,
+          text: "Accept all",
+        });
+        yield* flushEventStream("starting");
+
+        // 4. A running child from a stopped parent cohort (`disposition: "stopped"`) will not
+        //    wake the parent, so a later human turn still keeps its suggestion.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId,
+              nodeId: subagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...subagentPayload,
+                status: "completed",
+                result: "Done",
+                completedAt: now,
+                completionDelivery: { state: "delivered", observedByRunId: nextRunId },
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: stoppedRunId,
+              nodeId: stoppedSubagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...makeRun(threadId, stoppedRunId, now, { status: "interrupted", ordinal: 3 }),
+                delegatedCompletion: {
+                  disposition: "stopped",
+                  nextGeneration: 1,
+                  delivery: null,
+                },
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              runId: stoppedRunId,
+              nodeId: stoppedSubagentId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                ...subagentPayload,
+                id: stoppedSubagentId,
+                runId: stoppedRunId,
+                parentNodeId: stoppedSubagentId,
+                status: "running",
+                result: null,
+              },
+            },
+          ],
+        });
+
+        yield* Queue.offer(adapterQueue!, {
+          type: "prompt_suggestion.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId: humanRunId,
+          text: "Next step",
+        });
+
+        const received = yield* Fiber.join(offered);
+        assert.deepEqual(received, [
+          { runId: nextRunId, text: "Accept all" },
+          { runId: humanRunId, text: "Next step" },
+        ]);
+      }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
     }),
 );

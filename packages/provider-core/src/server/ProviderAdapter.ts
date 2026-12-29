@@ -689,6 +689,8 @@ export interface ProviderAdapterTurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
+  /** True when a delegated-task completion wakes a human-initiated parent turn. */
+  readonly delegatedCompletionFromUserTurn?: boolean;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;

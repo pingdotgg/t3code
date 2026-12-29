@@ -2,6 +2,7 @@ import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import {
   CommandId,
   ProviderSessionId,
@@ -3897,20 +3898,95 @@ export const layerWithOptions = (
               entry.backgroundTaskRuns.remember(nativeEvent.providerThread);
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                if (nativeEvent.text === "") return next;
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              // Suppress suggestions while another delegated task will still wake this parent thread.
+              const waitingForDelegatedWork =
+                nativeEvent.text === ""
+                  ? Effect.succeed(false)
+                  : Effect.gen(function* () {
+                      const { thread, subagents } = yield* projectionStore.getThreadRecords(
+                        nativeEvent.threadId,
+                        ["subagents"],
+                      );
+                      if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+                      const candidates = subagents.filter(
+                        (task) => task.origin === "app_owned" && subagentHoldsCompletion(task),
+                      );
+                      if (candidates.length === 0) return false;
+
+                      const runIds = [
+                        ...new Set([
+                          nativeEvent.runId,
+                          ...candidates.flatMap((task) =>
+                            task.runId === null ? [] : [task.runId],
+                          ),
+                        ]),
+                      ];
+                      const { runs } = yield* projectionStore.getThreadRecords(
+                        nativeEvent.threadId,
+                        ["runs"],
+                        { runIds },
+                      );
+                      const completedRun = runs.find(
+                        (candidate) => candidate.id === nativeEvent.runId,
+                      );
+                      const deliveredByCompletedRun =
+                        completedRun === undefined
+                          ? new Set<string>()
+                          : yield* projectionStore
+                              .getMessagesById(nativeEvent.threadId, [completedRun.userMessageId])
+                              .pipe(
+                                Effect.map(
+                                  (messages) =>
+                                    new Set(
+                                      messages.get(completedRun.userMessageId)?.delegatedCompletion
+                                        ?.taskIds ?? [],
+                                    ),
+                                ),
+                                Effect.orElseSucceed(() => new Set<string>()),
+                              );
+
+                      return candidates.some((task) => {
+                        const delivery = task.completionDelivery?.state;
+                        // A wake run's own tasks stay `claimed` until post-turn finalization commits.
+                        if (
+                          !isOrchestrationV2WorkActive(task.status) &&
+                          delivery === "claimed" &&
+                          deliveredByCompletedRun.has(task.id)
+                        ) {
+                          return false;
+                        }
+                        if (
+                          delivery === "acknowledged" ||
+                          delivery === "delivered" ||
+                          delivery === "disposed"
+                        ) {
+                          return false;
+                        }
+                        const run = runs.find((candidate) => candidate.id === task.runId);
+                        return (
+                          run !== undefined &&
+                          (run.delegatedCompletion?.disposition ?? "open") === "open"
+                        );
+                      });
+                    }).pipe(Effect.orElseSucceed(() => false));
+              return waitingForDelegatedWork.pipe(
+                Effect.flatMap((suppressed) =>
+                  SubscriptionRef.update(promptSuggestionStore, (current) => {
+                    const next = new Map(current);
+                    next.delete(nativeEvent.threadId);
+                    if (nativeEvent.text === "" || suppressed) return next;
+                    next.set(nativeEvent.threadId, {
+                      runId: nativeEvent.runId,
+                      text: nativeEvent.text,
+                    });
+                    for (const threadId of next.keys()) {
+                      if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                      next.delete(threadId);
+                    }
+                    return next;
+                  }),
+                ),
+              );
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
