@@ -650,6 +650,28 @@ describe("CloudManagedEndpointRuntime", () => {
       }),
     ),
   );
+  it.effect("stops forcing post-quantum mode when its bootstrap request keeps timing out", () =>
+    withObservedOutput((observed) =>
+      Effect.gen(function* () {
+        const bootstrapTimeout =
+          '2026-12-29T16:29:56Z WRN Bootstrap request failed; retrying error="fetch /v1/root-ca: Get \\"https://api.cftunnel.com/v1/root-ca\\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        // Thirty minutes of the retries cloudflared logs while api.cftunnel.com is unreachable.
+        for (let attempt = 0; attempt < 180; attempt++) {
+          const index = fixture.spawned.length - 1;
+          if (fixture.spawned[index]!.options.env?.TUNNEL_POST_QUANTUM !== "true") break;
+          yield* fixture.emit(index, bootstrapTimeout);
+          yield* awaitObserved(observed, bootstrapTimeout);
+          yield* TestClock.adjust(Duration.seconds(10));
+        }
+        expect(fixture.spawned.at(-1)!.options.env?.TUNNEL_POST_QUANTUM).not.toBe("true");
+      }),
+    ),
+  );
+
   // One UDP stall: each connection logs two idle timeouts, then registers again.
   const quicStall = (indexes: ReadonlyArray<number>) =>
     indexes
