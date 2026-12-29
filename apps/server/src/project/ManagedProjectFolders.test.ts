@@ -719,8 +719,7 @@ it.effect("finds a folder's owner however the owner's path reaches it", () =>
 
         const createIn = {
           default: (name: string) => folders.createNamedProject({ name }),
-          picked: (name: string) =>
-            folders.createNamedProject({ name, parentDirectory: folders.namedProjectsRoot }),
+          picked: (name: string) => folders.createNamedProject({ name, parentDirectory: code }),
           byHand: (name: string) =>
             projects.create({
               commandId: CommandId.make(`command:${name}`),
@@ -741,7 +740,8 @@ it.effect("finds a folder's owner however the owner's path reaches it", () =>
           const owner = yield* createIn[first](name);
           yield* fileSystem.remove(owner.workspaceRoot, { recursive: true });
           const created = yield* createIn[second](name);
-          assert.equal(path.basename(created.workspaceRoot), `${name}-2`);
+          const root = second === "picked" ? code : folders.namedProjectsRoot;
+          assert.equal(created.workspaceRoot, path.join(root, `${name}-2`));
         }
       }),
     ),
