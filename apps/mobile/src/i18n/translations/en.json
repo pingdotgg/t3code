@@ -5799,6 +5799,7 @@
   "0f599478d23d645d": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
   "0ef08693f1224444": "Session history and sign-in",
   "bb9866823586b67a": "Usage database and Go key",
+  "e35accc6b423474a": "Usage database",
   "8380d6f1828fe191": "Conversation history",
   "1f2036cf25caaf16": "Account usage from Cursor",
   "51aa7700c1f967d2": "Session history",

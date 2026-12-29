@@ -404,6 +404,11 @@ export const make = Effect.gen(function* () {
         };
         return instanceConfig;
       }),
+    ).pipe(
+      Effect.map((instances) => {
+        const appliesTo = driver.usage?.appliesTo;
+        return appliesTo === undefined ? instances : instances.filter(appliesTo);
+      }),
     );
   });
 

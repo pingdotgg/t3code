@@ -1,7 +1,9 @@
+import type { UsageProviderKind } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   totalTokens,
   type ProviderUsageReader,
+  type ProviderUsageScanInput,
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -30,11 +32,28 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** An OpenCode-format usage store: OpenCode itself, or a fork such as Kilo that keeps its schema. */
+export interface OpenCodeUsageFamily {
+  readonly provider: UsageProviderKind;
+  /** Database files are `<name>.db` or `<name>-<channel>.db`; the data folder is `<XDG data>/<name>`. */
+  readonly name: string;
+  readonly label: string;
+  readonly dataDirEnv?: string;
+}
+
+const OPENCODE_USAGE_FAMILY: OpenCodeUsageFamily = {
+  provider: "opencode",
+  name: "opencode",
+  label: "OpenCode",
+  dataDirEnv: "OPENCODE_DATA_DIR",
+};
+
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
 
 function parseOpenCodeMessage(
+  provider: UsageProviderKind,
   source: string,
   fallback: {
     readonly id?: string;
@@ -71,7 +90,7 @@ function parseOpenCodeMessage(
   const prefix = LITELLM_PREFIXES.get(providerId);
   const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
-    provider: "opencode",
+    provider,
     timestampMs,
     model,
     ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
@@ -84,7 +103,7 @@ function parseOpenCodeMessage(
         ? cost
         : null,
     speed: "standard",
-    dedupeKey: id ? `opencode:${id}` : null,
+    dedupeKey: id ? `${provider}:${id}` : null,
   };
 }
 
@@ -130,6 +149,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   root: string,
   sinceMs: number,
   retentionCutoffMs = sinceMs,
+  family: OpenCodeUsageFamily = OPENCODE_USAGE_FAMILY,
 ): Effect.fn.Return<OpenCodeUsageReadResult, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -148,10 +168,12 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
     records.push(record);
   };
 
+  const primaryDatabase = `${family.name}.db`;
+  const databasePattern = new RegExp(`^${family.name}(?:-[a-zA-Z0-9_-]+)?\\.db$`);
   const databases = yield* fileSystem.readDirectory(root).pipe(
     Effect.flatMap((names) =>
       Effect.filter(
-        names.filter((name) => /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/.test(name)),
+        names.filter((name) => databasePattern.test(name)),
         (name) =>
           entryInfo(path.join(root, name)).pipe(
             Effect.map((info) => info.type === "File"),
@@ -164,7 +186,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
     ),
     Effect.map((names) =>
       names.sort((a, b) =>
-        a === "opencode.db" ? -1 : b === "opencode.db" ? 1 : a.localeCompare(b),
+        a === primaryDatabase ? -1 : b === primaryDatabase ? 1 : a.localeCompare(b),
       ),
     ),
     Effect.catchTags({
@@ -337,7 +359,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           for (const row of rows) {
             parsed.set(
               row.row_id,
-              parseOpenCodeMessage(text(row.data), {
+              parseOpenCodeMessage(family.provider, text(row.data), {
                 id: text(row.id),
                 sessionId: text(row.session_id),
                 ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
@@ -424,7 +446,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             const id = name.slice(0, -5);
             // Messages cannot postdate file mtime; older files hold no in-window usage.
             const skip =
-              seen.has(`opencode:${id}`) ||
+              seen.has(`${family.provider}:${id}`) ||
               Option.exists(info.mtime, (mtime) => mtime.getTime() < sinceMs);
             if (found && skip) continue;
             if (yield* isSymbolicLink(entry)) continue;
@@ -433,7 +455,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             const file = { path: entry, records: [] as UsageRecord[] };
             files.push(file);
             yield* fileSystem.readFileString(entry).pipe(
-              Effect.map((source) => append(file.records, parseOpenCodeMessage(source, { id }))),
+              Effect.map((source) =>
+                append(file.records, parseOpenCodeMessage(family.provider, source, { id })),
+              ),
               Effect.catchTags({
                 PlatformError: (cause) => {
                   if (!isNotFound(cause)) error = true;
@@ -462,21 +486,25 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
 
 const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
   environment: NodeJS.ProcessEnv,
+  family: OpenCodeUsageFamily,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const homeDirectory = yield* HostProcess.HomeDirectory;
-  const roots = environment["OPENCODE_DATA_DIR"]
-    ?.split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const roots =
+    family.dataDirEnv === undefined
+      ? undefined
+      : environment[family.dataDirEnv]
+          ?.split(",")
+          .map((value) => value.trim())
+          .filter(Boolean);
   const dataHome = environment["XDG_DATA_HOME"]?.trim();
   const defaults = [
     path.join(
       dataHome && path.isAbsolute(dataHome)
         ? dataHome
         : path.join(homeDirectory, ".local", "share"),
-      "opencode",
+      family.name,
     ),
   ];
   const canonical = new Set<string>();
@@ -489,30 +517,37 @@ const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
 
 export type OpenCodeUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 
-export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCodeUsageReaderEnv> = {
-  kind: "scan",
-  provider: "opencode",
-  scan: Effect.fn("openCodeUsageReader.scan")(function* ({
+export const scanOpenCodeFamilyUsage = Effect.fn("scanOpenCodeFamilyUsage")(function* (
+  family: OpenCodeUsageFamily,
+  {
     instances,
     windowStartMs,
     retentionCutoffMs,
-  }) {
-    const roots = new Set<string>();
-    for (const instance of instances) {
-      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) roots.add(root);
+  }: Pick<ProviderUsageScanInput<unknown>, "instances" | "windowStartMs" | "retentionCutoffMs">,
+) {
+  const roots = new Set<string>();
+  for (const instance of instances) {
+    for (const root of yield* resolveOpenCodeDataDirs(instance.environment, family)) {
+      roots.add(root);
     }
-    return yield* Effect.forEach(
-      roots,
-      (dir) =>
-        readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs).pipe(
-          Effect.map((result) => ({
-            dir,
-            files: result.missing && !result.error ? null : result.files,
-            status: result.error ? ("partial" as const) : ("ok" as const),
-            ...(result.error ? { message: "Some OpenCode history could not be read." } : {}),
-          })),
-        ),
-      { concurrency: "unbounded" },
-    );
-  }),
+  }
+  return yield* Effect.forEach(
+    roots,
+    (dir) =>
+      readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs, family).pipe(
+        Effect.map((result) => ({
+          dir,
+          files: result.missing && !result.error ? null : result.files,
+          status: result.error ? ("partial" as const) : ("ok" as const),
+          ...(result.error ? { message: `Some ${family.label} history could not be read.` } : {}),
+        })),
+      ),
+    { concurrency: "unbounded" },
+  );
+});
+
+export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCodeUsageReaderEnv> = {
+  kind: "scan",
+  provider: "opencode",
+  scan: (input) => scanOpenCodeFamilyUsage(OPENCODE_USAGE_FAMILY, input),
 };

@@ -2987,6 +2987,41 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("asks only Kilo among the agents that share the ACP registry driver", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const registryAgent = (agentId: string): ProviderInstanceConfig => ({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        config: { agentId },
+      });
+      const summary = yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        yield* Effect.flatMap(settingsService.getSettings, (current) =>
+          settingsService.updateSettings({
+            providerInstances: {
+              ...current.providerInstances,
+              [ProviderInstanceId.make("acpRegistry_kilo")]: registryAgent("kilo"),
+              [ProviderInstanceId.make("acpRegistry_vibe")]: registryAgent("mistral-vibe"),
+            },
+          }),
+        );
+        return yield* (yield* UsageService.make).readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-acp-registry-test", home, settings })),
+      );
+      assert.deepStrictEqual(summary.accessRequests, [
+        {
+          instanceId: ProviderInstanceId.make("acpRegistry_kilo"),
+          driver: ProviderDriverKind.make("acpRegistry"),
+          provider: "kilo",
+          paths: [],
+        },
+      ]);
+    }),
+  );
+
   it.effect(
     "uses explicit account settings before environment and default homes, then refreshes them",
     () =>
