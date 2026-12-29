@@ -159,9 +159,11 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
     });
     const offered = (url: string) => new URL(url).searchParams.get("frameCodecs");
 
+    const cwd = `/workspace/${"🚀".repeat(8_000)}`;
+
     return Story.make({ name: "rpc-zstd-frames", hosts: [wireHost] })(
       Rpc.serveSplitConfig(wireHost, {
-        cwd: `/workspace/${"🚀".repeat(8_000)}`,
+        cwd,
         partBytes: 4_000,
         interval: 0,
         zstdFrame: (part) => new TextEncoder().encode(part),
@@ -172,7 +174,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         expect(info.splitPartCount).toBeGreaterThan(4);
       }),
       Rpc.expectSession(wireHost, "joins the decoded parts", ({ initialConfig }) => {
-        expect(initialConfig.cwd).toContain("🚀");
+        expect(initialConfig.cwd).toBe(cwd);
       }),
       Rpc.sendFrame(wireHost, new Uint8Array([0])),
       Rpc.expectDirectClosed(wireHost, { tag: "ConnectionTransientError", reason: "transport" }),
@@ -181,7 +183,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         expect(offered(socket.url)).toBeNull();
       }),
       Rpc.expectSession(wireHost, "reads text", ({ initialConfig }) => {
-        expect(initialConfig.cwd).toContain("🚀");
+        expect(initialConfig.cwd).toBe(cwd);
       }),
     );
   });
