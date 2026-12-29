@@ -93,8 +93,7 @@ const make = Effect.gen(function* () {
       ) {
         return yield* refuse("the device's account sign-in is not live");
       }
-      // Those answers took time, in which the device or the link may have been removed.
-      yield* readApproval;
+      // Those answers took time, in which the link may have been removed.
       if (!(yield* isStillLinked)) return yield* refuse("this machine's tunnel is down");
 
       // From here on this is an ordinary T3 Connect sign-in.
@@ -105,6 +104,8 @@ const make = Effect.gen(function* () {
         .issueConnectCredential({
           proofKeyThumbprint,
           requireApproval: requireConnectDeviceApproval,
+          // The device may have been revoked meanwhile.
+          onlyIf: readApproval,
         })
         .pipe(
           Effect.catchTags({

@@ -274,8 +274,8 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         const environmentId = EnvironmentId.make(decodeURIComponent(connectMatch[1]));
         connectCalls.push({ environmentId, count: connectCalls.length + 1 });
         const env = environments.get(environmentId);
-        if (env === undefined) {
-          return Response.json(
+        const notLinked = () =>
+          Response.json(
             {
               _tag: "RelayEnvironmentConnectNotAuthorizedError",
               code: "environment_connect_not_authorized",
@@ -284,7 +284,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             },
             { status: 403 },
           );
-        }
+        if (env === undefined) return notLinked();
         const fault = env.connectFault;
         if (fault !== undefined && fault !== null) {
           if (fault.kind === "silent") {
@@ -295,6 +295,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           }
           if (fault.kind === "delay") {
             yield* Effect.sleep(fault.delay);
+            if (!environments.has(environmentId)) return notLinked();
           } else if (fault.kind === "gate") {
             yield* Deferred.await(fault.gate);
           } else if (fault.kind === "tunnel_not_enabled") {

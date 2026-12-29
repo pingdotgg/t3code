@@ -35,6 +35,7 @@ const makeHost = () => {
     signIn: { accountId: "user-1", signInId: "sign-in-1" } as AccountSignIn.LiveSignIn | null,
     /** Runs while the renewal waits for its checks. */
     meanwhile: Effect.void as Effect.Effect<void>,
+    onTunnelCheck: Effect.void as Effect.Effect<void>,
     outbound: 0,
   };
   const layer = CloudConnectRenewal.layer.pipe(
@@ -52,14 +53,16 @@ const makeHost = () => {
         tunnelConnected: Stream.never,
         tunnelWanted: Stream.never,
         withLinkStateLock: (effect) => effect,
-        inspectConnector: Effect.sync(() => ({
-          pid: 1,
-          readyConnections: world.tunnelConnections,
-          hostname: null,
-          origin: null,
-          protocol: null,
-          connectedOrConfiguredAt: Effect.succeed(0),
-        })),
+        inspectConnector: Effect.suspend(() => world.onTunnelCheck).pipe(
+          Effect.map(() => ({
+            pid: 1,
+            readyConnections: world.tunnelConnections,
+            hostname: null,
+            origin: null,
+            protocol: null,
+            connectedOrConfiguredAt: Effect.succeed(0),
+          })),
+        ),
       }),
       Layer.succeed(AccountSignIn.AccountSignIn, {
         verify: () =>
@@ -226,5 +229,13 @@ it.effect("asks for everything the relay would", () => {
     world.meanwhile = auth.revokeSession(sessionId).pipe(Effect.ignore);
     yield* refuses("revoked while the checks ran");
     world.meanwhile = Effect.void;
+
+    const last = (yield* connect()).access_token;
+    let looks = 0;
+    world.onTunnelCheck = Effect.suspend(() =>
+      (looks += 1) === 2 ? auth.revokeConnectDevice(DEVICE).pipe(Effect.ignore) : Effect.void,
+    );
+    yield* refuses("revoked during the very last check", last);
+    expect(looks).toBe(2);
   }).pipe(Effect.provide(layer));
 });

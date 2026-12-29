@@ -220,6 +220,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     EnvironmentId,
     { readonly accessToken: string; readonly identity: ClientCapabilities.CloudSessionIdentity }
   >();
+  // Saved tokens that hosts issued, not the relay.
+  const hostIssuedTokens = new Map<EnvironmentId, string>();
   // An unreachable relay must not hold up a mint on a learned direct route.
   const pendingTokens = new Map<
     string,
@@ -631,9 +633,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }
     const answer = yield* Fiber.await(relay);
     if (relayFailure !== undefined && ManagedRelay.isRelayRefusal(relayFailure)) {
-      // An outage that follows a refusal must not bring the earlier approval back.
+      // An outage that follows a refusal must not bring the earlier approval back, and what a host
+      // issued on another route meanwhile goes too. A newer token from the relay stays.
       yield* tokenLock.withPermits(1)(
-        removeRejectedToken(environmentId, approved.value.accessToken),
+        Effect.gen(function* () {
+          yield* removeRejectedToken(environmentId, approved.value.accessToken);
+          const hostIssued = hostIssuedTokens.get(environmentId);
+          if (hostIssued !== undefined) yield* removeRejectedToken(environmentId, hostIssued);
+        }),
       );
     } else if (relayFailure !== undefined && ManagedRelay.isRelayOutage(relayFailure)) {
       const renewed = yield* renewal === undefined ? renew : Fiber.join(renewal);
@@ -726,11 +733,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                   pendingTokens.delete(key);
                 }
                 if (issued.renewedFrom !== undefined) {
-                  const saved = yield* tokenStore.get(token.environmentId);
-                  // The relay refused on another route meanwhile, which outranks the host.
-                  if (Option.isNone(saved)) return yield* approvalWithdrawn();
-                  // Or it answered there, and that token stays.
-                  if (saved.value.accessToken !== issued.renewedFrom.accessToken) return issued;
+                  const saved = yield* readSavedToken;
+                  if (
+                    Option.isNone(saved) ||
+                    saved.value.accessToken !== issued.renewedFrom.accessToken
+                  ) {
+                    // Another route heard from the relay meanwhile, which outranks the host: either
+                    // it has a token by now, or it was refused.
+                    const usable = yield* readUsableToken;
+                    if (Option.isSome(usable)) return { token: usable.value };
+                    return yield* approvalWithdrawn();
+                  }
                 }
                 // Only a relay mint verifies the tunnel. A LAN mint must not undo a rotation or eviction.
                 if (
@@ -754,6 +767,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                   accessToken: token.accessToken,
                   identity,
                 });
+                if (issued.renewedFrom === undefined) hostIssuedTokens.delete(token.environmentId);
+                else hostIssuedTokens.set(token.environmentId, token.accessToken);
                 return issued;
               }),
             ),

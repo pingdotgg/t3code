@@ -587,12 +587,14 @@ export class EnvironmentAuth extends Context.Service<
      * The one-time credential T3 Connect hands a device. With approval required, an untrusted
      * device key gets one that waits for approval, and keeps it across retries.
      */
-    readonly issueConnectCredential: (input: {
+    readonly issueConnectCredential: <E = never>(input: {
       readonly proofKeyThumbprint: string;
       readonly requireApproval: boolean;
+      /** Runs where no device can be revoked until the credential exists, which a revoke then ends. */
+      readonly onlyIf?: Effect.Effect<unknown, E>;
     }) => Effect.Effect<
       { readonly credential: string; readonly expiresAt: DateTime.Utc },
-      ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+      E | ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
     >;
     readonly approveConnectDevice: (
       pairingLinkId: string,
@@ -1381,8 +1383,9 @@ export const make = Effect.gen(function* () {
 
   const issueConnectCredential: EnvironmentAuth["Service"]["issueConnectCredential"] = Effect.fn(
     "EnvironmentAuth.issueConnectCredential",
-  )(function* ({ proofKeyThumbprint, requireApproval }) {
-    return yield* issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval }).pipe(
+  )(function* ({ proofKeyThumbprint, requireApproval, onlyIf = Effect.void }) {
+    return yield* onlyIf.pipe(
+      Effect.andThen(issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval })),
       connectTrustLock.withPermits(1),
     );
   });
@@ -1390,7 +1393,10 @@ export const make = Effect.gen(function* () {
   const issueConnectCredentialLocked = Effect.fnUntraced(function* ({
     proofKeyThumbprint,
     requireApproval,
-  }: Parameters<EnvironmentAuth["Service"]["issueConnectCredential"]>[0]) {
+  }: {
+    readonly proofKeyThumbprint: string;
+    readonly requireApproval: boolean;
+  }) {
     const mustWait =
       requireApproval &&
       !(yield* bootstrapCredentials

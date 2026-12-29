@@ -760,6 +760,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Auth.expectAttempt("asked", { failed: { tag: "ConnectionTransientError" } }),
       Auth.expectDpopCache(lanBox, { relayAbsent: true }),
 
+      // The tunnel route already has the host's answer when the other route's refusal arrives.
+      Story.Relay.linkHost(lanBox),
+      Auth.setRelay(lanBox, { connectFault: null }),
+      Auth.authorize(lanBox, { mode: "dpop" }),
+      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
+      Auth.setRelay(lanBox, { connectFault: { kind: "delay", delay: "2 seconds" } }),
+      Auth.startAttempt(lanBox, { as: "refused", kind: "dpop", directEndpoint: lanEndpoint }),
+      Story.settle(),
+      Auth.setRelay(lanBox, { connectFault: { kind: "unavailable", status: 503 } }),
+      Auth.authorize(lanBox, { mode: "dpop" }),
+      Story.do("unlink the host at the relay", (state) =>
+        state.relay.unlinkHost(lanBox.environmentId),
+      ),
+      Story.advance("3 seconds"),
+      Auth.expectAttempt("refused", { failed: {} }),
+      Auth.expectDpopCache(lanBox, { relayAbsent: true }),
+
       // The tunnel route is still waiting for the relay when the refusal arrives.
       Story.Relay.linkHost(lanBox),
       Auth.authorize(lanBox, { mode: "dpop" }),
