@@ -6,6 +6,7 @@ import {
   PreviewStreamHostSetup,
 } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -38,6 +39,9 @@ const textDecoder = new TextDecoder();
 
 const MAX_FRAME_WIDTH = 7680;
 const MAX_FRAME_HEIGHT = 4320;
+const VIEWER_LIVENESS_INTERVAL_MS = 20_000;
+const VIEWER_LIVENESS_TIMEOUT_MS = 10_000;
+const CONTENTION_LIVENESS_TIMEOUT_MS = 5_000;
 const FRAME_CAP_SUPPORTED = JSON.stringify({ type: "frameCapSupported" });
 
 const intValue = (raw: unknown, fallback: number, max: number) => {
@@ -81,7 +85,10 @@ const parseMessage = (chunk: Uint8Array | string): unknown => {
 };
 
 // Request middleware owns tracing, including long-lived WebSocket sessions.
-const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBrowser["Service"]) {
+const makeHandler = Effect.fnUntraced(function* (
+  browser: ServerBrowser.ServerBrowser["Service"],
+  activeOperators: Map<string, Set<() => void>>,
+) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
   if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
@@ -110,8 +117,32 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
   const sessions = yield* SessionStore.SessionStore;
+  const tabKey = `${threadId}\0${tabId}`;
+  const probeSignal = yield* Queue.dropping<void>(1);
+  const probeNow = () => {
+    Queue.offerUnsafe(probeSignal, undefined);
+  };
   const stream = Effect.scoped(
     Effect.gen(function* () {
+      if (canOperate) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            let peers = activeOperators.get(tabKey);
+            if (!peers) {
+              peers = new Set();
+              activeOperators.set(tabKey, peers);
+            }
+            peers.add(probeNow);
+          }),
+          () =>
+            Effect.sync(() => {
+              const peers = activeOperators.get(tabKey);
+              if (!peers) return;
+              peers.delete(probeNow);
+              if (peers.size === 0) activeOperators.delete(tabKey);
+            }),
+        );
+      }
       const attached = yield* browser
         .attachViewer({
           threadId,
@@ -135,6 +166,15 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             },
           }),
         );
+      // Another operating viewer on this tab may be a dead half-open socket; verify it now.
+      if (attached._tag === "attached" && canOperate) {
+        const peers = activeOperators.get(tabKey);
+        if (peers) {
+          for (const peer of peers) {
+            if (peer !== probeNow) peer();
+          }
+        }
+      }
       const incoming = NodeHttpServerRequest.toIncomingMessage(request);
       // JPEGs are already compressed. Disabling deflate also keeps all
       // pending writes in the socket buffer we bound below, not a zlib queue.
@@ -177,6 +217,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const window = makePreviewFrameWindow();
       let streamPaused = paused;
       let pending: Frame | null = null;
+      let lastHeardAt = yield* Clock.currentTimeMillis;
+      let probeDeadline: number | null = null;
       // Each unacked frame, with Chromium's ack unless it has been released.
       const held: Array<{ readonly frame: Frame; readonly ack: Effect.Effect<void> | null }> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
@@ -194,6 +236,21 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return writer.writeAll(messages);
         });
       const write = (data: Uint8Array | string) => writeAll([data]);
+      const startProbe = Effect.fnUntraced(function* (now: number, contention: boolean) {
+        const idle = window.idle();
+        // Keep the normal timeout while a frame is still downloading so slow links aren't cut short.
+        const timeoutMs =
+          contention && idle ? CONTENTION_LIVENESS_TIMEOUT_MS : VIEWER_LIVENESS_TIMEOUT_MS;
+        const deadline = now + timeoutMs;
+        const needsSend = probeDeadline === null;
+        probeDeadline = probeDeadline === null ? deadline : Math.min(probeDeadline, deadline);
+        if (!needsSend || !idle) return;
+        window.sent(now, true);
+        // Fork synchronously so the probe enters the socket in order without blocking deadline checks on drain.
+        yield* Effect.forkScoped(write(LATENCY_PROBE).pipe(Effect.ignore), {
+          startImmediately: true,
+        });
+      });
       // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
       // Frames are frequent and share the session span.
@@ -253,6 +310,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       );
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
+        const now = yield* Clock.currentTimeMillis;
+        lastHeardAt = now;
+        probeDeadline = null;
         const message = parseMessage(chunk);
         if (isPause(message) || isResume(message)) {
           const nextPaused = isPause(message);
@@ -277,7 +337,6 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const now = yield* Clock.currentTimeMillis;
         const received = window.acked(now) === "frame" ? held.shift() : undefined;
         received?.frame.onReceived?.();
         const next = !streamPaused && window.canSend(now) ? pending : null;
@@ -291,9 +350,44 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
       );
-      return yield* Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)).pipe(
-        Effect.onInterrupt(() => Effect.sync(() => transport.destroy())),
-      );
+      // Every viewer replies to an empty binary frame with `ack`, so silence detects half-open links.
+      const checkLiveness = Effect.gen(function* () {
+        for (;;) {
+          const now = yield* Clock.currentTimeMillis;
+          if (probeDeadline !== null) {
+            const remaining = probeDeadline - now;
+            if (remaining <= 0) {
+              return yield* Effect.sync(() => transport.destroy()).pipe(
+                Effect.as(HttpServerResponse.empty()),
+              );
+            }
+            const woken = yield* Queue.take(probeSignal).pipe(
+              Effect.as(true),
+              Effect.timeoutOption(Duration.millis(remaining)),
+            );
+            if (Option.isSome(woken)) {
+              yield* startProbe(yield* Clock.currentTimeMillis, true);
+            }
+            continue;
+          }
+          const waitMs = VIEWER_LIVENESS_INTERVAL_MS - (now - lastHeardAt);
+          if (waitMs <= 0) {
+            yield* startProbe(now, false);
+            continue;
+          }
+          const woken = yield* Queue.take(probeSignal).pipe(
+            Effect.as(true),
+            Effect.timeoutOption(Duration.millis(waitMs)),
+          );
+          if (Option.isSome(woken)) {
+            yield* startProbe(yield* Clock.currentTimeMillis, true);
+          }
+        }
+      });
+      return yield* Effect.raceFirst(
+        checkLiveness,
+        Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)),
+      ).pipe(Effect.onInterrupt(() => Effect.sync(() => transport.destroy())));
     }),
   ).pipe(
     Effect.catchTags({
@@ -417,7 +511,8 @@ export const routeLayer = HttpRouter.use((router) =>
     const platform = yield* Effect.context<
       HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
     >();
-    const handler = makeHandler(browser).pipe(Effect.provideContext(platform));
+    const activeOperators = new Map<string, Set<() => void>>();
+    const handler = makeHandler(browser, activeOperators).pipe(Effect.provideContext(platform));
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);
     yield* router.add("POST", `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`, handler);
   }),
