@@ -202,6 +202,7 @@ enum ComposerPasteStaging {
 
 final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
+  private static let attachmentLoadTimeout: TimeInterval = 60
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
   private var pendingImageLoads = 0
@@ -444,15 +445,27 @@ final class ComposerTextView: UITextView {
         loadPNG()
       }
     }
-    group.notify(queue: .main) { [weak self] in
-      guard let self else { return }
+    var settled = false
+    let finish = { [weak self] in
+      guard let self, !settled else { return }
+      settled = true
+      // After the deadline, a late provider can still be writing its result.
+      lock.lock()
+      let loadedImages = images
+      let loadedFiles = files
+      // The deadline keeps this closure alive, so it must not keep the image data too.
+      images = Array(repeating: nil, count: providers.count)
+      lock.unlock()
       self.pendingImageLoads -= 1
       // The editor may have locked for a queued send since it accepted this paste.
-      let urls = zip(images, files).compactMap { image, file in
+      let urls = zip(loadedImages, loadedFiles).compactMap { image, file in
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
       self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)
     }
+    group.notify(queue: .main, execute: finish)
+    // A provider whose file is still in iCloud may never call back.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.attachmentLoadTimeout, execute: finish)
   }
 
   /// iOS shows an inline prediction by adding grey marked text after the caret. Compositions, such

@@ -110,6 +110,7 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
 private final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
+  private static let attachmentLoadTimeout: TimeInterval = 60
   private static let readOnlyActions = Set([
     "cut:",
     "delete:",
@@ -404,9 +405,19 @@ private final class ComposerTextView: UITextView {
       }
     }
 
-    group.notify(queue: .main) { [weak self] in
+    var settled = false
+    let finish = { [weak self] in
+      guard !settled else { return }
+      settled = true
+      // After the deadline, a late provider can still be writing its result.
+      lock.lock()
+      let loadedImages = images
+      let loadedFiles = files
+      // The deadline keeps this closure alive, so it must not keep the image data too.
+      images = Array(repeating: nil, count: providers.count)
+      lock.unlock()
       let discardFiles = {
-        files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
+        loadedFiles.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
       }
       guard let self, self.imagePasteGeneration == generation else {
         discardFiles()
@@ -417,13 +428,18 @@ private final class ComposerTextView: UITextView {
         discardFiles()
         return
       }
-      let urls = zip(images, files).compactMap { image, file in
-        file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
+      let urls = providers.indices.compactMap { index in
+        loadedFiles[index]
+          ?? loadedImages[index].flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
+          ?? Self.unloadedAttachmentURL(for: providers[index])
       }
       if !urls.isEmpty {
         self.onPasteImages?(urls)
       }
     }
+    group.notify(queue: .main, execute: finish)
+    // A provider whose file is still in iCloud may never call back.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.attachmentLoadTimeout, execute: finish)
   }
 
   override func copy(_ sender: Any?) {
@@ -584,6 +600,14 @@ private final class ComposerTextView: UITextView {
       try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
     }
     return destination.absoluteString
+  }
+
+  /// Names a file that does not exist, so JS reports the attachment that did not load.
+  private static func unloadedAttachmentURL(for provider: NSItemProvider) -> String? {
+    if !provider.canLoadObject(ofClass: UIImage.self), let type = pastedFileType(of: provider) {
+      return copyTemporaryFile(nil, suggestedName: provider.suggestedName, type: type)
+    }
+    return try? temporaryPasteDirectory().appendingPathComponent("\(UUID().uuidString).png").absoluteString
   }
 
   private static func temporaryPasteDirectory() throws -> URL {

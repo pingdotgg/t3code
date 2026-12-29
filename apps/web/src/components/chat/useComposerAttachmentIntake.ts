@@ -56,6 +56,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
+  imageBytesArrive,
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
@@ -552,6 +553,7 @@ export function useComposerAttachmentIntake(input: {
       };
     });
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
+    for (const { file } of preparingImages) void imageBytesArrive(file);
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);
     // Capture before awaiting WSL path conversion so a failed conversion keeps the paste-time range,
