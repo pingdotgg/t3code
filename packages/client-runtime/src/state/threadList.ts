@@ -318,7 +318,10 @@ export function partitionThreadList<T extends PartitionableThread>(
               sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
       );
-  const activeThreads = captainsFirst(sortedActiveThreads);
+  // A captain brings its group along, or the group's other threads would list under another heading.
+  const activeThreads = input.sortActiveBySend
+    ? captainsFirst(sortedActiveThreads)
+    : adjacentGroupMembers(captainsFirst(sortedActiveThreads));
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
