@@ -872,13 +872,23 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-    const observations = get(
-      pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
-    );
-    const observed = observedPullRequestSummary(observations);
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
+    const held = get(
+      pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
+    );
+    const observations =
+      saved?.checksState === undefined || saved.observedAt === undefined
+        ? held
+        : observePullRequestChecks(held, {
+            checksState: saved.checksState,
+            readAt: saved.observedAt,
+            observedAt: saved.observedAt,
+            // Saved links count required checks too, so passing means every one reported.
+            rows: saved.checksState === "passing" ? [] : undefined,
+          });
+    const observed = observedPullRequestSummary(observations);
     const cached = restoreDetail
       ? restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity)
       : null;
