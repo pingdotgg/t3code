@@ -1031,33 +1031,32 @@ export default function DiffPanel({
     diffIgnoreWhitespace,
     repositoryFilter,
   ]);
-  // Keep other scopes warm. Only a file actually drawn in this scope replaces its highlight.
+  const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
+  const allDiffFileKeys = new Set(diffFileKeys);
+  const fileListComplete = hasNoNetChanges || (diffFileKeys.length > 0 && !preview?.incomplete);
   const highlights = useRef<{ scope: string; keys: Map<string, string> } | null>(null);
-  const trackHighlight = useStableCallback((id: string, file: FileDiffMetadata) => {
-    if (!workerPool || !file.cacheKey || file.cacheKey.endsWith(":pending")) return;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the worker can prime a file before it draws and cache it after it leaves the panel
+  useEffect(() => {
+    if (!workerPool) return;
     if (highlights.current?.scope !== highlightScopeKey) {
       highlights.current = { scope: highlightScopeKey, keys: new Map() };
     }
     const { keys } = highlights.current;
-    const key = buildFileDiffRenderKey(file);
-    const previous = keys.get(id);
-    if (previous === key) return;
-    if (previous !== undefined) evictHighlight(workerPool, previous);
-    keys.set(id, key);
-  });
-  const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
-  const allDiffFileKeys = new Set(diffFileKeys);
-  const fileListComplete = hasNoNetChanges || (diffFileKeys.length > 0 && !preview?.incomplete);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removed files no longer draw, even when the last file leaves and the viewer unmounts
-  useEffect(() => {
-    if (!workerPool || !fileListComplete || highlights.current?.scope !== highlightScopeKey) return;
-    const { keys } = highlights.current;
+    for (const { fileKey, fileDiff } of renderableFileEntries) {
+      if (!fileDiff.cacheKey || fileDiff.cacheKey.endsWith(":pending")) continue;
+      const key = buildFileDiffRenderKey(fileDiff);
+      const previous = keys.get(fileKey);
+      if (previous === key) continue;
+      if (previous !== undefined) evictHighlight(workerPool, previous);
+      keys.set(fileKey, key);
+    }
+    if (!fileListComplete) return;
     for (const [id, key] of keys) {
       if (allDiffFileKeys.has(id)) continue;
       evictHighlight(workerPool, key);
       keys.delete(id);
     }
-  }, [allDiffFileKeys, fileListComplete, highlightScopeKey, workerPool]);
+  }, [allDiffFileKeys, fileListComplete, highlightScopeKey, renderableFileEntries, workerPool]);
   const testFileCount = renderableFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
@@ -2251,12 +2250,7 @@ export default function DiffPanel({
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,
-                      onPostRender: (_node, _instance, phase, { item }) => {
-                        flushCodeView();
-                        if (phase !== "unmount" && item.type === "diff") {
-                          trackHighlight(item.id, item.fileDiff);
-                        }
-                      },
+                      onPostRender: flushCodeView,
                       ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
                     }}
                   />
