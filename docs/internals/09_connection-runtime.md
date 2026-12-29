@@ -104,11 +104,12 @@ active connections stay manageable without extending the credential's lifetime.
 - A background load skips a thread that has a reader: the reader saves its own state without a
   sequence check when it leaves, so the page could be written over a newer copy or be overwritten.
   Leaving a thread is not enough reason to skip it. A turn often finishes just after the user
-  leaves, and nothing fetches that page later. The page also replaces the resume snapshot, which
-  otherwise seeds the next open with the unfinished turn, but only once the store accepts it, and
-  not when the user loaded earlier turns that the page would drop. The store replaces only an
-  absent or older copy, or one with another `eventLogId`, checked at the write, because another
-  tab can save in between.
+  leaves, even while that last save is still running, and nothing fetches that page later, so the
+  load waits for the save instead. The page also replaces an older resume snapshot, which otherwise
+  seeds the next open with the unfinished turn, but not when the user loaded earlier turns that the
+  page would drop. The store replaces only an absent or older copy, or one with another
+  `eventLogId`, checked at the write, because another tab can save in between. The resume snapshot
+  moves up even then: the other tab updated only the store.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

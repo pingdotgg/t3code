@@ -24,6 +24,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -252,9 +253,9 @@ export interface ThreadResumeCache {
 }
 
 /**
- * Moves the resume snapshot of a thread nobody reads up to a page the store accepted, so a
- * return within the idle TTL opens as current as the saved copy. Expanded history stays: the
- * page would drop the earlier turns the user loaded.
+ * Moves the resume snapshot of a thread nobody reads up to a newer page, so a return within
+ * the idle TTL opens as current as the saved copy. Expanded history stays: the page would drop
+ * the earlier turns the user loaded.
  */
 function advanceResume(resume: ThreadResumeCache, page: OrchestrationV2ThreadDetailSnapshot) {
   const held = resume.snapshot;
@@ -345,10 +346,10 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
 
 /**
- * Fetches the latest page of a thread nobody is reading, saves it, and returns it if it was
- * written. It never subscribes: the server counts a subscriber as a viewer and keeps the
- * provider session loaded. `unread` turns false once a reader takes the thread, the thread is
- * deleted, or its environment is removed.
+ * Fetches the latest page of a thread nobody is reading, saves it, and returns it even if the
+ * store already held it. It never subscribes: the server counts a subscriber as a viewer and
+ * keeps the provider session loaded. `unread` turns false once a reader takes the thread, the
+ * thread is deleted, or its environment is removed.
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
@@ -387,12 +388,8 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     history,
     true,
   );
-  const saved = yield* services.cache.saveThreadIfNewer(
-    supervisor.target.environmentId,
-    page,
-    unread,
-  );
-  return saved ? page : undefined;
+  yield* services.cache.saveThreadIfNewer(supervisor.target.environmentId, page, unread);
+  return page;
 });
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
@@ -2057,8 +2054,8 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
-  // Counted: a thread can reopen while its previous sync is still saving on the way out.
-  const activeSyncs = new Map<string, number>();
+  // Each sync's end, saving on the way out included. A thread can reopen before the last one ends.
+  const activeSyncs = new Map<string, Set<Deferred.Deferred<void>>>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2110,14 +2107,14 @@ const make = Effect.gen(function* () {
         resume.snapshot = undefined;
         resume.owner = undefined;
       }
-      activeSyncs.set(key, (activeSyncs.get(key) ?? 0) + 1);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          const others = (activeSyncs.get(key) ?? 1) - 1;
-          if (others === 0) activeSyncs.delete(key);
-          else activeSyncs.set(key, others);
-        }),
-      );
+      const ended = yield* Deferred.make<void>();
+      const syncs = activeSyncs.get(key) ?? new Set();
+      activeSyncs.set(key, syncs.add(ended));
+      yield* Effect.addFinalizer(() => {
+        syncs.delete(ended);
+        if (syncs.size === 0) activeSyncs.delete(key);
+        return Deferred.succeed(ended, undefined);
+      });
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
@@ -2200,7 +2197,10 @@ const make = Effect.gen(function* () {
         );
       };
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unread()) return;
+      if (Option.isNone(historyController) || (yield* RcMap.has(states, key))) return;
+      // A reader that just left may still be saving the unfinished turn.
+      yield* Effect.forEach([...(activeSyncs.get(key) ?? [])], Deferred.await);
+      if (!unread()) return;
       yield* registry
         .run(
           ref.environmentId,
