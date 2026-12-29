@@ -99,3 +99,35 @@ describe("Bitbucket repository keys", () => {
     },
   );
 });
+
+describe("Bitbucket repository page URLs", () => {
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url));
+
+  it("reads the repository from raw, annotate, diff and file history pages", () => {
+    for (const page of [
+      "raw/main/README.md",
+      "annotate/main/README.md",
+      "diff/README.md?diff1=aaaaaaa&diff2=bbbbbbb",
+      "history-node/main/README.md",
+    ]) {
+      expect
+        .soft(repositoryUrl(`https://bitbucket.org/workspace/repo/${page}`), page)
+        .toBe("https://bitbucket.org/workspace/repo");
+    }
+  });
+
+  it("keeps repositories and workspaces named after a page", () => {
+    for (const url of [
+      "https://bitbucket.org/workspace/raw",
+      "https://bitbucket.org/workspace/diff.git",
+      "https://bitbucket.org/annotate/repo",
+      "https://bitbucket.org/workspace/repo.git",
+    ]) {
+      expect.soft(repositoryUrl(url), url).toBe(url);
+    }
+    expect(repositoryUrl("https://bitbucket.org/raw/diff/src/main/README.md")).toBe(
+      "https://bitbucket.org/raw/diff",
+    );
+    expect(repositoryUrl("https://bitbucket.example.test/scm/ops/raw")).toBeNull();
+  });
+});
