@@ -2,7 +2,6 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { ElementContent } from "hast";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -86,32 +85,23 @@ export function bareThreadLinkMatches(text: string) {
   return text.matchAll(BARE_CUSTOM_LINK);
 }
 
-function literalEmphasis(node: Nodes | ElementContent, source: string) {
-  if (node.type === "emphasis" || node.type === "strong") {
-    const start = node.position?.start.offset;
-    if (start !== undefined && source[start] === "_")
-      return source.slice(start, node.position?.end.offset);
-  }
-  // Words omits source positions on emphasis. Check the spelling against the source below.
-  if (node.type !== "element" || (node.tagName !== "em" && node.tagName !== "strong")) return;
-  const [text] = node.children;
-  if (node.children.length !== 1 || text?.type !== "text") return;
-  const marker = node.tagName === "em" ? "_" : "__";
-  return marker + text.value + marker;
-}
-
-// Both parsers split thread:_review_:0 into text, emphasis, then text. Keep the
-// delimiters inside the ID without consuming emphasis around the entire link.
-export function joinThreadLinkEmphasis(children: (Nodes | ElementContent)[], source: string) {
+// Markdown can split thread:_review_:0 into text, emphasis, then text. Only
+// rejoin underscores inside the ID, preserving emphasis around the whole URI.
+function joinThreadLinkEmphasis(children: Nodes[], source: string) {
   let write = 0;
   for (let read = 0; read < children.length; read++) {
     const child = children[read]!;
     const previous = children[write - 1];
-    const raw = previous?.type === "text" && literalEmphasis(child, source);
-    if (raw && previous.type === "text") {
+    const start = child.position?.start.offset;
+    if (
+      previous?.type === "text" &&
+      (child.type === "emphasis" || child.type === "strong") &&
+      start !== undefined &&
+      source[start] === "_"
+    ) {
       const prefix = previous.value.lastIndexOf(`${THREAD_LINK_PROTOCOL}://`);
-      const href = prefix < 0 ? "" : previous.value.slice(prefix) + raw;
-      if (WHOLE_CUSTOM_LINK.test(href) && source.includes(href)) {
+      const raw = source.slice(start, child.position?.end.offset);
+      if (prefix >= 0 && WHOLE_CUSTOM_LINK.test(previous.value.slice(prefix) + raw)) {
         previous.value += raw;
         const next = children[read + 1];
         if (next?.type === "text") {
@@ -127,6 +117,23 @@ export function joinThreadLinkEmphasis(children: (Nodes | ElementContent)[], sou
     write++;
   }
   if (write < children.length) children.length = write;
+}
+
+/** Words omits positions on emphasis. Escape only underscores in parsed bare destinations. */
+export function bareThreadLinkUnderscores(markdown: string) {
+  if (
+    !markdown.includes(`${THREAD_LINK_PROTOCOL}://`) ||
+    !markdown.includes("_") ||
+    !MAY_HAVE_BARE_CUSTOM_LINK.test(markdown)
+  ) {
+    return;
+  }
+  const offsets = new Set<number>();
+  for (const [start, { label, href }] of parsedLinkSource(markdown).links) {
+    if (label !== undefined || !href) continue;
+    for (let i = href.indexOf("_"); i !== -1; i = href.indexOf("_", i + 1)) offsets.add(start + i);
+  }
+  return offsets.size ? offsets : undefined;
 }
 
 const LINK_PATTERNS = [

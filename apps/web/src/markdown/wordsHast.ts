@@ -36,7 +36,7 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import {
   bareThreadLinkMatches,
-  joinThreadLinkEmphasis,
+  bareThreadLinkUnderscores,
   THREAD_LINK_PROTOCOL,
 } from "@t3tools/shared/threadLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
@@ -520,11 +520,15 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
-  const source = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
+  const text = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
+  const escapes = bareThreadLinkUnderscores(text);
+  const source = escapes
+    ? text.replaceAll("_", (character, offset: number) => (escapes.has(offset) ? "\\_" : character))
+    : text;
   return {
     markdown,
     options,
-    offsetOf: utf16Offsets(markdown),
+    offsetOf: utf16Offsets(markdown, escapes),
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
@@ -755,7 +759,6 @@ interface Walk {
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
-  readonly hasThreadUris: boolean;
   readonly options: WordsHastOptions;
   readonly renderOptions: RenderOptions;
   readonly mathEnabled: boolean;
@@ -772,11 +775,12 @@ interface Walk {
 const OFFSET_STEP = 256;
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
-function utf16Offsets(source: string): (byte: number) => number {
-  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
+function utf16Offsets(source: string, escapes?: ReadonlySet<number>): (byte: number) => number {
+  if (!escapes && !/[^\x00-\x7f]/.test(source)) return (byte) => byte;
   const bytesAt = (index: number) => {
     const code = source.charCodeAt(index);
-    if (code < 0x80) return 1;
+    // An escaped underscore consumes two bytes in Words and one character in the source.
+    if (code < 0x80) return escapes?.has(index) ? 2 : 1;
     if (code < 0x800) return 2;
     return source.codePointAt(index)! >= 0x10000 ? 4 : 3;
   };
@@ -989,8 +993,7 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 });
 
 function linkText(value: string, walk: Walk): ElementContent[] | null {
-  if (!walk.hasThreadUris || !value.includes(`${THREAD_LINK_PROTOCOL}://`))
-    return linkFilesAndReferences(value, walk);
+  if (!value.includes(`${THREAD_LINK_PROTOCOL}://`)) return linkFilesAndReferences(value, walk);
   const parts: ElementContent[] = [];
   let offset = 0;
   const appendText = (end: number) => {
@@ -1077,8 +1080,6 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
-  if (walk.hasThreadUris && !inCode && !inLink && children.length > 1)
-    joinThreadLinkEmphasis(children, walk.source);
   let expanded: ReturnType<typeof expandChildren> | undefined;
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
@@ -2032,7 +2033,6 @@ function walks(
 ): () => Walk {
   const { leadingWhitespace } = options.extensions;
   let documentDefinitions: string[] | undefined;
-  const hasThreadUris = source.includes(`${THREAD_LINK_PROTOCOL}://`);
   const breakHeadings = options.breaks && !hasRawHeading(source, renderOptions);
   return () => ({
     definitions: (markdown) =>
@@ -2048,7 +2048,6 @@ function walks(
         leadingWhitespace: leadingWhitespace === true && { indent },
       }),
     source,
-    hasThreadUris,
     options,
     renderOptions,
     mathEnabled: renderOptions.math === true,
