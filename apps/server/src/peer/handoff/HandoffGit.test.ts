@@ -707,6 +707,61 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
       ),
   );
 
+  it.effect("moves a submodule pin published only as a tag on origin", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir } = yield* repos;
+        const baseUrl = yield* serveGitRoot(root);
+        const sub = yield* makeHttpSubmodule(root, baseUrl, "tagged-sub", {
+          "lib.ts": "export const lib = 1;\n",
+        });
+        // Publish the next commit only as a tag; no remote branch contains it.
+        yield* fileSystem.writeFileString(
+          path.join(sub.seed, "lib.ts"),
+          "export const lib = 2;\n",
+        );
+        yield* sh(sub.seed, ["commit", "--quiet", "-am", "tagged release"]);
+        yield* sh(sub.seed, [
+          "-c",
+          "tag.gpgSign=false",
+          "-c",
+          "tag.forceSignAnnotated=false",
+          "tag",
+          "v2",
+        ]);
+        yield* sh(sub.seed, ["push", "--quiet", "origin", "refs/tags/v2"]);
+        yield* sh(sub.bare, ["--git-dir=.", "update-server-info"]);
+
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "tagged-module"]);
+        yield* sh(laptop, ["submodule", "add", "--quiet", sub.url, "lib"]);
+        const libDir = path.join(laptop, "lib");
+        yield* sh(libDir, ["fetch", "--quiet", "--tags", "origin"]);
+        yield* sh(libDir, ["checkout", "--quiet", "v2"]);
+        yield* sh(laptop, ["add", "lib", ".gitmodules"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Pin lib to v2"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "tagged-sub", outDir });
+        const worktree = path.join(root, "box-tagged-wt");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "tagged-sub",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "lib", "lib.ts")),
+          "export const lib = 2;\n",
+        );
+      }),
+    ),
+  );
+
   it.effect("moves an uncommitted first submodule add when HEAD has no .gitmodules", () =>
     Effect.scoped(
       Effect.gen(function* () {
