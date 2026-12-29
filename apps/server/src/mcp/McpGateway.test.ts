@@ -65,6 +65,8 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
+        /** What /token answers a refresh with instead of a new token, while set. */
+        readonly refresh: { failure?: { readonly status: number; readonly error: string } };
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
@@ -74,6 +76,7 @@ const mockUpstream = Effect.acquireRelease(
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
+        const refresh: { failure?: { readonly status: number; readonly error: string } } = {};
         let held: NodeHttp.ServerResponse | undefined;
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
@@ -104,7 +107,11 @@ const mockUpstream = Effect.acquireRelease(
             if (path === "/register") return json(201, { client_id: "registered" });
             if (path === "/token") {
               const form = new URLSearchParams(body);
-              return form.get("grant_type") === "refresh_token"
+              const refreshing = form.get("grant_type") === "refresh_token";
+              if (refreshing && refresh.failure !== undefined) {
+                return json(refresh.failure.status, { error: refresh.failure.error });
+              }
+              return refreshing
                 ? json(200, { access_token: "second", expires_in: 3600 })
                 : json(200, { access_token: "first", expires_in: 3600, refresh_token: "r" });
             }
@@ -199,6 +206,7 @@ const mockUpstream = Effect.acquireRelease(
             base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
             hits,
             refused,
+            refresh,
             heldClosed,
             stallArrived,
             releaseHeld: () => held?.end(),
@@ -860,6 +868,47 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("keeps the sign-in when a refresh fails in an outage, and asks once it is refused", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    const projections = Context.get(services, ProjectionStore.ProjectionStoreV2);
+    const notices = projections
+      .getThreadRecords(threadA, ["turnItems"])
+      .pipe(
+        Effect.map((records) => records.turnItems.filter((item) => item.type === "system_notice")),
+      );
+    yield* route();
+    const { handler } = yield* handlerFor(services, { servers });
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    const toolCall = call(handler, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/call", 5),
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+
+    upstream.refused.add("first");
+    upstream.refresh.failure = { status: 503, error: "temporarily_unavailable" };
+    const outage = yield* toolCall;
+    assert.strictEqual(outage.status, 502);
+    assert.deepInclude(yield* Effect.promise(() => outage.json()), {
+      error: "mcp_upstream_unreachable",
+    });
+    assert.deepStrictEqual(yield* notices, []);
+    assert.isNotTrue(yield* gateway.signInRequired(threadA, "logs"));
+
+    // The kept grant serves the same routed session once the sign-in server is back.
+    delete upstream.refresh.failure;
+    assert.strictEqual((yield* toolCall).status, 200);
+
+    // A refused grant is gone for good, so only a new sign-in helps.
+    upstream.refused.add("second");
+    upstream.refresh.failure = { status: 400, error: "invalid_grant" };
+    assert.strictEqual((yield* toolCall).status, 401);
+    assert.strictEqual((yield* notices).length, 1);
+    assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
   }).pipe(Effect.scoped),
 );
 
