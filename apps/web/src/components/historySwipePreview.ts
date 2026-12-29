@@ -1,4 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { subscribeRenderedAppearance } from "../hooks/useTheme";
 import { hasPendingHistoryMove, type HistoryDirection } from "../navigationHistory";
 
 const conversation =
@@ -15,7 +16,7 @@ function readRect() {
     .closest("[data-chat-column]")
     ?.querySelector("[data-chat-composer-overlay]");
   const height = Math.round(Math.min(bottom, composer?.getBoundingClientRect().top ?? bottom) - y);
-  return height > 0 && width > 0 ? { x, y, width: Math.round(width), height } : null;
+  return height > 0 && width > 0 ? { pane, x, y, width: Math.round(width), height } : null;
 }
 
 type PaneRect = NonNullable<ReturnType<typeof readRect>>;
@@ -44,8 +45,9 @@ export function createHistorySwipePreview(router: AnyRouter) {
   const capture = bridge.captureHistoryPane;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const snapshots = new Map<string, { image: HTMLImageElement; size: string }>();
+  const root = document.documentElement;
   const sizeKey = ({ x, y, width, height }: PaneRect) =>
-    `${x},${y}/${width}x${height}/${document.documentElement.classList.contains("dark")}`;
+    `${x},${y}/${width}x${height}/${root.classList.contains("dark")}/${root.dataset.themeId ?? ""}`;
   let timer: number;
   let generation = 0;
   const lifetime = new AbortController();
@@ -90,6 +92,7 @@ export function createHistorySwipePreview(router: AnyRouter) {
         !canCapture() ||
         readRenderedEntry() !== entry ||
         !after ||
+        after.pane !== rect.pane ||
         sizeKey(after) !== size ||
         popupOverlaps(after)
       )
@@ -123,42 +126,55 @@ export function createHistorySwipePreview(router: AnyRouter) {
   const onScroll = (event: Event) => {
     if (event.target instanceof Element && event.target.closest(conversation)) invalidate();
   };
-  const observer = new MutationObserver(invalidate);
-  let observedPane: HTMLElement | null = null;
-  const onRender = () => {
+  const observer = new MutationObserver((records) => {
+    if (bindPane() || records.some(({ target }) => observedPane?.contains(target))) invalidate();
+  });
+  let observedPane: HTMLElement | null | undefined;
+  function bindPane() {
     const pane = readPane();
-    if (pane !== observedPane) {
-      observer.disconnect();
-      observedPane = pane;
-      if (pane)
-        observer.observe(pane, {
-          subtree: true,
-          childList: true,
-          characterData: true,
-          attributeFilter: ["data-timeline-loading"],
-        });
+    if (pane === observedPane) return false;
+    observer.disconnect();
+    observedPane = pane;
+    if (pane) {
+      observer.observe(pane, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: ["data-timeline-loading"],
+      });
+      for (let parent = pane.parentElement; parent; parent = parent.parentElement) {
+        observer.observe(parent, { childList: true, attributeFilter: ["inert"] });
+      }
+    } else {
+      observer.observe(document.body, { childList: true, subtree: true });
     }
+    return true;
+  }
+  const onRender = () => {
+    if (bindPane()) invalidate();
+    else schedule();
+  };
+  const unsubscribeRoute = router.subscribe("onResolved", onRender);
+  const cancel = () => dismiss();
+  const refresh = () => {
+    cancel();
     schedule();
   };
-  const unsubscribe = router.subscribe("onResolved", onRender);
-  const cancel = () => dismiss();
+  const unsubscribeAppearance = subscribeRenderedAppearance(() => {
+    snapshots.clear();
+    refresh();
+  });
   const signal = lifetime.signal;
   window.navigation.addEventListener("currententrychange", stopCapture, { signal });
   document.addEventListener("scroll", onScroll, { capture: true, signal });
   window.addEventListener("blur", cancel, { signal });
-  window.addEventListener(
-    "resize",
-    () => {
-      cancel();
-      schedule();
-    },
-    { signal },
-  );
+  window.addEventListener("resize", refresh, { signal });
   onRender();
   return {
     dismiss: cancel,
     start(direction: HistoryDirection) {
       dismiss();
+      if (bindPane()) invalidate();
       if (hasPendingHistoryMove()) return null;
       const entry = readRenderedEntry();
       const rect = readRect();
@@ -214,7 +230,8 @@ export function createHistorySwipePreview(router: AnyRouter) {
       observer.disconnect();
       dismiss();
       stopCapture();
-      unsubscribe();
+      unsubscribeRoute();
+      unsubscribeAppearance();
     },
   };
 }
