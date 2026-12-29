@@ -947,6 +947,26 @@ describe("document preview contents", () => {
     expect(result.pages.map((page) => page.html)).toEqual(["<p>Visible slide text</p>"]);
   });
 
+  it("shows the words typed on an ODP picture", async () => {
+    // Impress saves them inside the picture, and an empty paragraph in a picture without any.
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const picture = (words: string) =>
+      `<draw:frame><draw:image xlink:href="Pictures/photo.png" draw:mime-type="image/png">${words}</draw:image></draw:frame>`;
+    const archive = new JSZip()
+      .file("Pictures/photo.png", png, { base64: true })
+      .file(
+        "content.xml",
+        `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:presentation><draw:page draw:name="page1">${picture("<text:p>North entrance</text:p><text:p>Opens in May</text:p>")}${picture("<text:p/>")}</draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    const image = `<img src="data:image/png;base64,${png}" alt="">`;
+    expect(result.pages.map((page) => page.html)).toEqual([
+      `${image}<p>North entrance</p><p>Opens in May</p>${image}`,
+    ]);
+  });
+
   it("shows each ODP slide's name for a slide name field", async () => {
     // Impress saves the field as the placeholder "<slide-name>" and an unnamed slide as "page2".
     const field = "<loext:page-name>&lt;slide-name&gt;</loext:page-name>";
@@ -1840,10 +1860,11 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape, Cairo and Observable Plot text needs in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot and Graphviz text needs in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
     // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
     // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
+    // Graphviz raises and lowers <SUP> and <SUB> labels only with baseline-shift.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1855,7 +1876,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text></svg></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1865,6 +1886,7 @@ describe("document preview contents", () => {
     expect(html).toContain('<symbol id="glyph0-1" overflow="visible">');
     expect(html).toMatch(/<g [^>]*paint-order="stroke"/);
     expect(html).toMatch(/<g [^>]*font-variant="tabular-nums"/);
+    expect(html).toContain('<text baseline-shift="super">6</text>');
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
