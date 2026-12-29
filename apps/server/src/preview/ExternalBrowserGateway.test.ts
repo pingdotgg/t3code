@@ -304,7 +304,15 @@ it.effect(
       expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
       expect(yield* restarted.gateway.snapshot).toMatchObject({
         hosts: [],
-        offlineHosts: [{ clientId, sessionId: "session-1", label: "Chrome on laptop" }],
+        offlineHosts: [
+          {
+            clientId,
+            sessionId: "session-1",
+            label: "Chrome on laptop",
+            instanceId: "chrome-laptop",
+            productName: "Chrome",
+          },
+        ],
       });
       // Another session ending changes nothing; the browser's own takes its bindings with it.
       yield* restarted.gateway.keepSessions(["session-1"]);

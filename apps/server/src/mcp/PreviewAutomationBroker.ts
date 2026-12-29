@@ -76,6 +76,8 @@ const SavedPairedHost = Schema.Struct({
   browserName: TrimmedNonEmptyString,
   os: TrimmedNonEmptyString,
   loopbackShared: Schema.Boolean,
+  instanceId: Schema.optional(TrimmedNonEmptyString),
+  productName: Schema.optional(TrimmedNonEmptyString),
   lastSeenAt: Schema.String,
 });
 const PairedHostsJson = Schema.fromJsonString(Schema.Array(SavedPairedHost));
@@ -85,7 +87,7 @@ const encodePairedHosts = Schema.encodeSync(PairedHostsJson);
 /** What a browser of the user's says about itself; the built-in preview hosts have none. */
 export type ExternalBrowserHost = Pick<
   ExternalBrowserHostSummary,
-  "sessionId" | "label" | "browserName" | "os" | "loopbackShared"
+  "sessionId" | "label" | "browserName" | "os" | "loopbackShared" | "instanceId" | "productName"
 >;
 
 // Carry an explicit preview_open reveal through navigation only on the in-process host.
@@ -144,7 +146,7 @@ export class PreviewAutomationBroker extends Context.Service<
       environmentId: PreviewAutomationHost["environmentId"],
     ) => Effect.Effect<
       ReadonlyArray<
-        Omit<ExternalBrowserHost, "sessionId"> & {
+        Omit<ExternalBrowserHost, "sessionId" | "instanceId"> & {
           readonly clientId: string;
           /** Threads' tabs there, and the user's own tabs they handed to an agent. */
           readonly tabs: ReadonlyArray<ExternalBrowserTabSummary>;
@@ -619,6 +621,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         browserName: external.browserName,
         os: external.os,
         loopbackShared: external.loopbackShared,
+        instanceId: external.instanceId,
+        productName: external.productName,
         connected,
         lastSeenAt: connected && known !== undefined ? known.lastSeenAt : now,
       };
@@ -632,7 +636,9 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         known.label === record.label &&
         known.browserName === record.browserName &&
         known.os === record.os &&
-        known.loopbackShared === record.loopbackShared;
+        known.loopbackShared === record.loopbackShared &&
+        known.instanceId === record.instanceId &&
+        known.productName === record.productName;
       return unchanged ? Effect.succeed(next) : savePaired(next);
     });
   });
@@ -789,7 +795,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     const { clients } = yield* SynchronizedRef.get(state);
     return Array.from(clients.values()).flatMap((host) => {
       if (host.external === undefined || host.environmentId !== environmentId) return [];
-      const { sessionId: _sessionId, ...external } = host.external;
+      const { sessionId: _sessionId, instanceId: _instanceId, ...external } = host.external;
       return [
         {
           clientId: host.clientId,

@@ -237,7 +237,12 @@ export const layer = Layer.effect(
         clientId: state.clientId,
         ...(chosenName === null
           ? { label: browser.label, browserName: browser.browserName }
-          : { label: `${chosenName} on ${browser.os}`, browserName: chosenName, named: true }),
+          : {
+              label: `${chosenName} on ${browser.os}`,
+              browserName: chosenName,
+              named: true,
+              productName: browser.browserName,
+            }),
         os: browser.os,
         // "This machine's localhost is the environment's" takes both: the environment was
         // paired at a loopback address, and the user lets its agents reach this machine.
