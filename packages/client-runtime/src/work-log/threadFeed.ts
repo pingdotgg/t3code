@@ -1506,24 +1506,31 @@ export function messageFoldRunId(
   let runlessKey: RunId | null = null;
   const lastSteerIdByRunId = new Map<RunId, string>();
   const foldBackgroundUpdates = foldsBackgroundUpdates(display);
-  const { groupsByRunId } = groupFeedEntriesByRun(
-    // Hiding tool calls can empty a prompt's run, which then takes no wakes.
-    foldBackgroundUpdates ? feed.flatMap((entry) => shownFeedEntry(entry, display) ?? []) : feed,
-    separateSubagentWakeRunIds(latestRun),
+  const separateWakes = separateSubagentWakeRunIds(latestRun);
+  const { groupsByRunId, wakeTargetByRunId: launches } = groupFeedEntriesByRun(
+    feed,
+    separateWakes,
     foldBackgroundUpdates,
   );
-  const visibleFolds = new Set(
-    presented.flatMap((row) => (row.type === "run-fold" && row.runId != null ? [row.runId] : [])),
-  );
-  const wakeFolds = new Map<RunId, RunId>();
-  for (const [runId, group] of groupsByRunId) {
-    let target = runId;
-    for (const wake of group.wakeSegments) {
-      if (visibleFolds.has(wake.runId)) target = wake.runId;
-      wakeFolds.set(wake.runId, target);
-    }
+  // A wake may have only a post-steer fold, so its run ID need not appear in presented.
+  let targets: ReadonlyMap<RunId, RunId> | undefined;
+  if (launches.size > 0) {
+    const retained = deriveFeedFoldRetainedAssistantIds(
+      groupsByRunId,
+      finalAnswerIds(feed),
+      foldBackgroundUpdates,
+    );
+    targets = feedWakeFoldTargets(groupsByRunId, retained);
   }
-  const foldKey = (runId: RunId) => wakeFolds.get(runId) ?? runId;
+  // Hiding tool calls can empty a prompt's run, which then takes no monitor wakes.
+  const wakeTargetByRunId = foldBackgroundUpdates
+    ? groupFeedEntriesByRun(
+        feed.flatMap((entry) => shownFeedEntry(entry, display) ?? []),
+        separateWakes,
+        true,
+      ).wakeTargetByRunId
+    : launches;
+  const foldKey = (runId: RunId) => targets?.get(runId) ?? wakeTargetByRunId.get(runId) ?? runId;
   for (const entry of feed) {
     if (entry.type === "message" && entry.message.role === "user") {
       if (entry.id === entryId) return null;
@@ -1538,7 +1545,9 @@ export function messageFoldRunId(
       if (runId === null || steerId === undefined) return runId;
       // Tool visibility can drop all output before the steer, leaving no split.
       const steerKey = steerFoldRunId(runId, steerId);
-      return visibleFolds.has(steerKey) ? steerKey : runId;
+      return presented.some((row) => row.type === "run-fold" && row.runId === steerKey)
+        ? steerKey
+        : runId;
     }
   }
   return null;
@@ -1635,6 +1644,7 @@ function groupFeedEntriesByRun(
 ): {
   groupsByRunId: Map<RunId, FeedRunGroup>;
   runlessKey: RunId | null;
+  wakeTargetByRunId: ReadonlyMap<RunId, RunId>;
   wakeEntryIds: ReadonlySet<string>;
 } {
   const promptIndexByRunId = new Map<RunId, number>();
@@ -1730,7 +1740,16 @@ function groupFeedEntriesByRun(
     if (wakeEntryIds.has(entry.id)) group.wakeNoticeIndexes.add(group.entries.length);
     group.entries.push(entry);
   }
-  return { groupsByRunId, runlessKey, wakeEntryIds };
+  return { groupsByRunId, runlessKey, wakeTargetByRunId, wakeEntryIds };
+}
+
+function feedWakeFoldTargets(
+  groups: ReadonlyMap<RunId, FeedRunGroup>,
+  retained: ReadonlySet<string>,
+) {
+  return wakeFoldTargets(groups, retained, (entry) =>
+    entry.type === "message" ? (feedEntryToTurnFoldReplyEntries(entry)[0] ?? null) : null,
+  );
 }
 
 function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
@@ -2666,9 +2685,7 @@ export function deriveThreadFeedPresentation(
         isWorking && runlessWorkActive,
         resolve,
         foldRetainedAssistantIds,
-        wakeFoldTargets(groupsByRunId, foldRetainedAssistantIds, (entry) =>
-          entry.type === "message" ? (feedEntryToTurnFoldReplyEntries(entry)[0] ?? null) : null,
-        ),
+        feedWakeFoldTargets(groupsByRunId, foldRetainedAssistantIds),
         display.hasSubagents === true,
         display.cutOffRun,
         foldBackgroundUpdates,
