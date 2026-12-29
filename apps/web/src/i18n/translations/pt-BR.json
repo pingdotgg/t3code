@@ -9345,7 +9345,7 @@
   "7e4d1ce9725c2327": "Rastreie um repositório ou uma pasta em qualquer lugar da máquina deste projeto.",
   "477d4252dc7c3df4": "Caminho da pasta",
   "d00aa47a947923ee": "Carregando pastas…",
-  "a4203e75586b0b84": ["Mais ", { "i": 1, "v": "v" }, ". Continue digitando para filtrar a lista."],
+  "522bf49a1beaa703": ["Mais ", { "i": 1, "v": "v" }, ". Continue digitando para filtrar a lista."],
   "f08b0edca3adb547": "Esta conexão não pode navegar por pastas. Informe um caminho absoluto.",
   "0aed6e958d5fffcd": "Não foi possível salvar a regra de agrupamento",
   "15acc9e2fc4d0919": ["Regra de agrupamento de ", ["path"], " em ", ["environment"]],
