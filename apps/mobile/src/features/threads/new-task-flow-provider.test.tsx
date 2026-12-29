@@ -526,3 +526,41 @@ it("saves the effort chosen in the picker over the previously remembered effort"
     options,
   });
 });
+
+it("starts tracked repositories from origin when the project folder is not a repository", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: { ...DEFAULT_SERVER_SETTINGS, newWorktreesStartFromOrigin: true },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  mocks.repositoryChoices.mockReturnValue({
+    choices: [],
+    tracksGitRepositories: true,
+    refresh: mocks.refreshRepositoryChoices,
+  });
+  screen.checkout("main", false);
+  await screen.render(true, screen.projects[0]);
+  act(() => {
+    screen.current.setPrompt("Update the billing logic");
+    screen.current.setSelectedModelKey("codex:test-model");
+    screen.current.setWorkspaceMode("worktree");
+  });
+
+  const message = screen.current.buildPendingTaskMessage({
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  });
+  expect(message?.creation).toMatchObject({ workspaceMode: "worktree", startFromOrigin: true });
+});

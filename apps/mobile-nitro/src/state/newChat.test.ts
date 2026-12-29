@@ -321,3 +321,20 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
 });
+
+it("starts tracked repositories from origin when the project folder is not a repository", async () => {
+  saved.config = { settings: { ...DEFAULT_SERVER_SETTINGS, newWorktreesStartFromOrigin: true } };
+  await startNewChat({
+    draft: { ...appAtomRegistry.get(newChatDraftAtom)!, workspaceMode: "worktree" },
+    text: "hello",
+    attachments: [],
+    currentBranch: null,
+    isGitRepo: false,
+    tracksGitRepositories: true,
+  });
+  saved.config = null;
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    workspaceMode: "worktree",
+    startFromOrigin: true,
+  });
+});
