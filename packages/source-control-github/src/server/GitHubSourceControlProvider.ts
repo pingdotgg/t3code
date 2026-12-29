@@ -576,7 +576,7 @@ function toPullRequestRecord(node: PullRequestNode): NormalizedGitHubPullRequest
   const title = trimmed(node.title);
   const url = trimmed(node.url);
   const baseRefName = trimAsciiWhitespace(node.baseRefName) || null;
-  const headRefName = trimmed(node.headRefName);
+  const headRefName = trimAsciiWhitespace(node.headRefName) || null;
   const updatedAt = DateTime.make(node.updatedAt);
   if (node.number < 1 || !title || !url || !baseRefName || !headRefName) return null;
   if (Option.isNone(updatedAt)) return null;
@@ -738,8 +738,9 @@ export const make = Effect.gen(function* () {
         : parseGitHubRepositorySelector(input.repository, base.host);
     if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);
     const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
-    const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());
-    const headRefName = ownerMatch?.[2] ?? input.headSelector.trim();
+    const selector = trimAsciiWhitespace(input.headSelector);
+    const ownerMatch = /^([^:/\s]+):([^\r\n]+)$/u.exec(selector);
+    const headRefName = ownerMatch?.[2] ?? selector;
     if (ownerMatch) {
       // GraphQL cannot filter heads by owner, and names like a fork's `main` match thousands.
       const query = new URLSearchParams({
