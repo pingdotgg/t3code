@@ -585,7 +585,7 @@ const ClientsTable = (
 /** Stays put while the environments scroll under it, so it paints the card's own background. */
 const StickyCell = (h: H, header: boolean) =>
   (header ? h.th.attr("scope", "col") : h.td).class(
-    "sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 group-hover/row:after:bg-muted/50",
+    "sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 after:transition-colors group-hover/row:after:bg-muted/50",
   );
 
 const ClientName = (h: H, row: AccessClientRow) =>
