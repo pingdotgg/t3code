@@ -1,6 +1,6 @@
-// Chromium opens at most six HTTP/1.1 connections to a server, and a player keeps one for 15 to 20
-// seconds after it pauses. Three paused ones leave room for the starting player and the app.
-const MAX_PAUSED_DOWNLOADS = 3;
+// Chromium opens at most six HTTP/1.1 connections to an origin, and a player keeps one for 15 to 20
+// seconds after it pauses. Five paused ones leave one for the starting player.
+const MAX_PAUSED_DOWNLOADS = 5;
 const PAUSED_DOWNLOAD_MS = 20_000;
 
 // When each player paused, oldest first. Older pauses hold no connection, so they are dropped.
@@ -49,12 +49,16 @@ function reloadPaused(media: HTMLMediaElement) {
 
 /** Call on `play`, so players paused just before cannot hold every connection this one needs. */
 export function limitOpenMediaDownloads(playing: HTMLMediaElement) {
-  if (playing.currentSrc.startsWith("blob:")) return;
+  // T3 Code serves plain HTTP. HTTPS servers mostly speak HTTP/2, which has no such limit.
+  if (!playing.currentSrc.startsWith("http:")) return;
   playing.addEventListener("pause", onPause, { once: true });
   recentlyPaused.delete(playing);
   dropClosedDownloads();
   if (recentlyPaused.size <= MAX_PAUSED_DOWNLOADS) return;
-  const open = [...recentlyPaused.keys()].filter((media) => !isDownloaded(media));
+  const { origin } = new URL(playing.currentSrc);
+  const open = [...recentlyPaused.keys()].filter(
+    (media) => new URL(media.currentSrc).origin === origin && !isDownloaded(media),
+  );
   for (const media of open.slice(0, -MAX_PAUSED_DOWNLOADS)) {
     recentlyPaused.delete(media);
     reloadPaused(media);
