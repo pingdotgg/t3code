@@ -84,7 +84,7 @@ import {
   scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
 } from "@t3tools/contracts/scheduledTask";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
 import {
   isProviderAvailable,
   type ServerProvider,
@@ -3354,7 +3354,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
         yield* Effect.annotateCurrentSpan({ "secret_request.status": "saved_pasted" });
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
-        return { status: "saved" as const, file };
+        return { status: "saved" as const, file, note: SECRET_FILE_NOTE };
       }
       const runId = run.id;
       const nodeId = run.rootNodeId;
@@ -3492,7 +3492,7 @@ const make = Effect.gen(function* () {
         const saved = yield* secretRequests
           .saveToFile({ threadId, turnItemId })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
-        return { status, ...saved };
+        return { status, ...saved, note: SECRET_FILE_NOTE };
       }
       const secretRef = yield* secretRequests.savedRef({ threadId: threadId, turnItemId });
       if (Option.isNone(secretRef)) {
