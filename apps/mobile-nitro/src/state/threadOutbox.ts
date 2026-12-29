@@ -47,7 +47,7 @@ import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
   releaseSavedModelPick,
-  releaseSavedRuntimeModePick,
+  releaseCreatedRuntimeModePick,
   threadEnvironment,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
@@ -319,13 +319,9 @@ function pruneDelivered() {
   }
 }
 
-function finish(
-  chat: QueuedNewChat,
-  attachments: DeliveredChat["attachments"] = chat.attachments,
-  sequence?: number,
-) {
+function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
   releaseSavedModelPick(chat, chat.modelSelection);
-  releaseSavedRuntimeModePick(chat, chat, sequence);
+  releaseCreatedRuntimeModePick(chat, chat);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
@@ -438,7 +434,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
-      await finish(chat, uploaded.references, result.value.sequence);
+      await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));

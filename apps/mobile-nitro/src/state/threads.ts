@@ -397,11 +397,34 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
 }
 
 /** Keep the acknowledged pick visible until the live shell has observed the save. */
+type SavedRuntimeModePick = {
+  readonly runtimeMode: RuntimeMode;
+  readonly runtimeModePickId?: string | undefined;
+};
+
 export function releaseSavedRuntimeModePick(
   ref: ThreadRef,
-  saved: { readonly runtimeMode: RuntimeMode; readonly runtimeModePickId?: string | undefined },
-  sequence?: number,
+  saved: SavedRuntimeModePick,
+  sequence: number,
   dispatched?: ShellCommandReceipt["dispatched"],
+) {
+  reconcileRuntimeModePick(ref, saved, { sequence, dispatched });
+}
+
+// A new thread has a unique id and its mode is persisted when created. A live
+// shell row confirms it even if a launch receipt came from an older history.
+export function releaseCreatedRuntimeModePick(ref: ThreadRef, saved: SavedRuntimeModePick) {
+  reconcileRuntimeModePick(ref, saved, { createdThread: true });
+}
+
+function reconcileRuntimeModePick(
+  ref: ThreadRef,
+  saved: SavedRuntimeModePick,
+  observation: {
+    readonly createdThread?: boolean;
+    readonly sequence?: number;
+    readonly dispatched?: ShellCommandReceipt["dispatched"];
+  },
 ) {
   const outcome = Atom.make((get) => {
     const current = get(composerSettingsAtom(ref));
@@ -417,8 +440,11 @@ export function releaseSavedRuntimeModePick(
       ),
       threadRuntimeMode: snapshot?.threads.find((candidate) => candidate.id === ref.threadId)
         ?.runtimeMode,
-      acknowledgedSequence: sequence,
-      dispatched,
+      acknowledgedSequence: observation.sequence,
+      ...(observation.createdThread === undefined
+        ? {}
+        : { createdThread: observation.createdThread }),
+      dispatched: observation.dispatched,
       commandHistory: shell.commandHistory,
     });
   });

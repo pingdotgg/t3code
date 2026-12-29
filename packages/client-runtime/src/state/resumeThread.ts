@@ -107,12 +107,16 @@ export function createThreadRuntimeModeSync() {
           ),
         );
       }
-      saved.set(key, {
-        runtimeMode: input.runtimeMode,
-        sequence: acknowledgedSequence,
-        observedSequence: latest.sequence,
-        dispatched: receipt,
-      });
+      if (latest.sequence < acknowledgedSequence) {
+        saved.set(key, {
+          runtimeMode: input.runtimeMode,
+          sequence: acknowledgedSequence,
+          observedSequence: latest.sequence,
+          dispatched: receipt,
+        });
+      } else {
+        saved.delete(key);
+      }
       return input.run(input.runtimeMode, acknowledgedSequence, receipt);
     };
     const sent = (tails.get(key) ?? Promise.resolve()).then(step);
@@ -151,15 +155,21 @@ export function runtimeModePickReleaseOutcome(input: {
   readonly pendingThread: boolean;
   readonly threadRuntimeMode: RuntimeMode | undefined;
   readonly acknowledgedSequence: number | undefined;
+  readonly createdThread?: boolean;
   readonly dispatched?: ShellCommandDispatch | undefined;
   readonly commandHistory?: EnvironmentShellState["commandHistory"];
 }) {
   if (!ownsComposerRuntimeModePick(input.current, input.saved)) return "superseded";
-  if (shellCommandHistoryInvalidated(input.dispatched, input.commandHistory)) return "invalidated";
+  if (
+    !input.createdThread &&
+    shellCommandHistoryInvalidated(input.dispatched, input.commandHistory)
+  )
+    return "invalidated";
   if (
     !input.shellLive ||
     input.snapshotSequence === undefined ||
-    (input.acknowledgedSequence !== undefined &&
+    (!input.createdThread &&
+      input.acknowledgedSequence !== undefined &&
       input.snapshotSequence < input.acknowledgedSequence) ||
     input.pendingThread ||
     input.threadRuntimeMode === undefined

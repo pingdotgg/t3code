@@ -198,13 +198,32 @@ describe("runtimeModePickReleaseOutcome", () => {
     ).toBe("saved");
   });
 
-  it("keeps a newly acknowledged creation pending until its sequence is observed", () => {
+  it("keeps an acknowledged existing-thread save pending until its sequence is observed", () => {
     expect(
       runtimeModePickReleaseOutcome({
         ...base,
         snapshotSequence: 8,
       }),
     ).toBe("pending");
+  });
+
+  it("reconciles an obsolete creation acknowledgement against the live thread", () => {
+    const session = {} as RpcSession;
+    const history = { rewind: { generation: 2, session, bootstrap: false } };
+    const input = {
+      ...base,
+      createdThread: true,
+      snapshotSequence: 8,
+      dispatched: { session, history: undefined },
+      commandHistory: history,
+    };
+    expect(runtimeModePickReleaseOutcome({ ...input, shellLive: false })).toBe("pending");
+    expect(runtimeModePickReleaseOutcome({ ...input, threadRuntimeMode: undefined })).toBe(
+      "pending",
+    );
+    expect(runtimeModePickReleaseOutcome({ ...input, threadRuntimeMode: "full-access" })).toBe(
+      "saved",
+    );
   });
 
   it("stops waiting for obsolete acknowledgements without consuming the current pick", () => {
