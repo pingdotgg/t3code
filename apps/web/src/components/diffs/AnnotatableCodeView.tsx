@@ -20,6 +20,7 @@ import {
   buildDiffReviewComment,
   diffSelectionBottom,
   hasDiffReviewLine,
+  isDiffReviewLineCollapsedByDefault,
   relocateDiffReviewComment,
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
@@ -219,6 +220,14 @@ export function AnnotatableCodeView({
     range: SelectedLineRange;
   } | null>(draftLines);
   const [selectionScope, setSelectionScope] = useState(unsent.scope);
+  const [draftContextVisibility, setDraftContextVisibility] = useState<{
+    readonly codeViewKey: string;
+    readonly fileKey: string;
+    readonly fileVersion: number;
+    readonly side: AnnotationSide;
+    readonly lineNumber: number;
+    readonly collapsed: boolean;
+  } | null>(null);
   if (selectionScope !== unsent.scope) {
     setSelectionScope(unsent.scope);
     setSelectedLines(draftLines);
@@ -292,13 +301,39 @@ export function AnnotatableCodeView({
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
-  const isDraftVisible = () =>
-    draftEntry !== null &&
-    draftFile !== undefined &&
-    !draftFile.collapsed &&
-    hasDiffReviewLine(draftFile.fileDiff, draftEntry.lineNumber, draftEntry.side);
+  const isDraftVisible = () => {
+    if (draft === null || draftEntry === null || draftFile === undefined || draftFile.collapsed) {
+      return false;
+    }
+    if (!hasDiffReviewLine(draftFile.fileDiff, draftEntry.lineNumber, draftEntry.side)) {
+      return false;
+    }
+    if (
+      options.expandUnchanged === true ||
+      hasDiffReviewLine(draftFile.fileDiff, draftEntry.lineNumber, draftEntry.side, false)
+    ) {
+      return true;
+    }
+    if (
+      draftContextVisibility !== null &&
+      draftContextVisibility.codeViewKey === codeViewKey &&
+      draftContextVisibility.fileKey === draft.fileKey &&
+      draftContextVisibility.fileVersion === draftFile.fileVersion &&
+      draftContextVisibility.side === draftEntry.side &&
+      draftContextVisibility.lineNumber === draftEntry.lineNumber
+    ) {
+      return !draftContextVisibility.collapsed;
+    }
+    return !isDiffReviewLineCollapsedByDefault(
+      draftFile.fileDiff,
+      draftEntry.lineNumber,
+      draftEntry.side,
+      options.collapsedContextThreshold,
+    );
+  };
   // A comment the user returned to can be out of sight, and must not keep other lines from one.
-  const canBeginComment = draftEntry === null || (unsent.box.isSaved && !isDraftVisible());
+  const canBeginComment = () => draftEntry === null || (unsent.box.isSaved && !isDraftVisible());
+  const commentingEnabled = canBeginComment();
   const commentsByFilePath =
     reviewComments.length === 0 ? null : new Map<string, Array<(typeof reviewComments)[number]>>();
   if (commentsByFilePath !== null) {
@@ -389,7 +424,7 @@ export function AnnotatableCodeView({
   const submitEntryStable = useStableCallback(submitEntry);
 
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
-    if (!range || (draftEntry !== null && (!unsent.box.isSaved || isDraftVisible()))) return;
+    if (!range || !canBeginComment()) return;
     const item = context.item;
     const file = filesByKey.get(item.id);
     if (item.type !== "diff" || !file) return;
@@ -414,6 +449,73 @@ export function AnnotatableCodeView({
     });
   };
 
+  const callerOnPostRender = options.onPostRender as ((...args: unknown[]) => unknown) | undefined;
+  const handlePostRender = useStableCallback(
+    (
+      container: HTMLElement,
+      instance: object,
+      phase: string,
+      context?: { item?: { id?: string; fileDiff?: FileDiffMetadata } },
+    ) => {
+      if (
+        phase !== "unmount" &&
+        !options.expandUnchanged &&
+        unsent.box.isSaved &&
+        draft !== null &&
+        draftEntry !== null &&
+        draftFile !== undefined &&
+        context?.item?.id === draft.fileKey &&
+        "isLineInCollapsedContext" in instance &&
+        typeof instance.isLineInCollapsedContext === "function"
+      ) {
+        const renderedDiff =
+          ("fileDiff" in instance
+            ? (instance.fileDiff as FileDiffMetadata | undefined)
+            : undefined) ??
+          context.item.fileDiff ??
+          draftFile.fileDiff;
+        if (!renderedDiff.isPartial) {
+          const collapsed = Boolean(
+            (
+              instance.isLineInCollapsedContext as (
+                lineNumber: number,
+                side?: AnnotationSide,
+              ) => boolean
+            )(draftEntry.lineNumber, draftEntry.side),
+          );
+          const defaultCollapsed = isDiffReviewLineCollapsedByDefault(
+            renderedDiff,
+            draftEntry.lineNumber,
+            draftEntry.side,
+            options.collapsedContextThreshold,
+          );
+          setDraftContextVisibility((current) => {
+            const matchesCurrent =
+              current !== null &&
+              current.codeViewKey === codeViewKey &&
+              current.fileKey === draft.fileKey &&
+              current.fileVersion === draftFile.fileVersion &&
+              current.side === draftEntry.side &&
+              current.lineNumber === draftEntry.lineNumber;
+            if (matchesCurrent) {
+              return current.collapsed === collapsed ? current : { ...current, collapsed };
+            }
+            if (collapsed === defaultCollapsed) return current;
+            return {
+              codeViewKey,
+              fileKey: draft.fileKey,
+              fileVersion: draftFile.fileVersion,
+              side: draftEntry.side,
+              lineNumber: draftEntry.lineNumber,
+              collapsed,
+            };
+          });
+        }
+      }
+      return callerOnPostRender?.(container, instance, phase, context);
+    },
+  ) as NonNullable<StyledDiffCodeViewOptions<DiffCommentAnnotationGroup>["onPostRender"]>;
+
   return (
     <StyledDiffCodeView<DiffCommentAnnotationGroup>
       key={codeViewKey}
@@ -433,9 +535,10 @@ export function AnnotatableCodeView({
       onSelectedLinesChange={setSelectedLines}
       options={{
         ...options,
-        enableGutterUtility: canBeginComment,
-        enableLineSelection: canBeginComment,
+        enableGutterUtility: commentingEnabled,
+        enableLineSelection: commentingEnabled,
         onGutterUtilityClick: beginComment,
+        onPostRender: handlePostRender,
         onItemCollapsedChange: (_item, nextItem) =>
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
       }}

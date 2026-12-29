@@ -788,12 +788,9 @@ function PullRequestCodeTab({
       false,
     );
     const file = parsed?.kind === "files" ? parsed.files[0] : undefined;
-    const sourceFile = parsed?.kind === "files" ? (parsed.sourceFiles[0] ?? file) : undefined;
-    if (file !== undefined && file.hunks.length > 0) {
+    if (parsed?.kind === "files" && file !== undefined && file.hunks.length > 0) {
       withheldFiles.set(path, file);
-      if (sourceFile !== undefined) {
-        withheldSourceFiles.set(buildFileDiffRenderKey(file), sourceFile);
-      }
+      withheldSourceFiles.set(buildFileDiffRenderKey(file), parsed.sourceFiles[0] ?? file);
       if (hasCutLines(data.patch)) cutFiles.add(file);
     } else withheldStatuses.set(path, "empty");
   });

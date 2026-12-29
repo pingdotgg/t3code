@@ -29,6 +29,7 @@ import {
   diffReviewSelectionId,
   formatReviewCommentFence,
   hasDiffReviewLine,
+  isDiffReviewLineCollapsedByDefault,
   relocateDiffReviewComment,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
@@ -225,6 +226,7 @@ describe("review comment context parsing", () => {
     expect(resolveDiffReviewPosition(fileDiff, 23, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 15, "deletions")).toBeNull();
     expect(hasDiffReviewLine(fileDiff, 25, "additions")).toBe(false);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 25, "additions")).toBe(false);
     // Expanding the file loads both sides whole, so the gaps around the hunks become lines
     // the viewer can select but the host will not anchor a comment to.
     hydratePartialDiff("merge", fileDiff, {
@@ -234,8 +236,17 @@ describe("review comment context parsing", () => {
     expect(fileDiff.isPartial).toBe(false);
 
     expect(hasDiffReviewLine(fileDiff, 25, "additions")).toBe(true);
+    expect(hasDiffReviewLine(fileDiff, 25, "additions", false)).toBe(false);
+    expect(hasDiffReviewLine(fileDiff, 33, "additions", false)).toBe(true);
     expect(hasDiffReviewLine(fileDiff, 15, "deletions")).toBe(true);
     expect(hasDiffReviewLine(fileDiff, 35, "deletions")).toBe(false);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 1, "additions")).toBe(true);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 25, "additions")).toBe(true);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 15, "deletions")).toBe(true);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 39, "additions")).toBe(true);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 39, "additions", 2)).toBe(false);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 1, "additions", 2)).toBe(true);
+    expect(isDiffReviewLineCollapsedByDefault(fileDiff, 33, "additions")).toBe(false);
     expect(resolveDiffReviewPosition(fileDiff, 1, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 25, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 39, "additions")).toBeNull();

@@ -1073,6 +1073,23 @@ function withLines(entry: FileCommentAnnotationEntry, contents: string) {
   return { ...entry, lines: lines.map((line) => `${line}\n`).join("") };
 }
 
+function addFileCommentAnnotationEntry(
+  annotations: ReadonlyArray<FileCommentLineAnnotation>,
+  entry: FileCommentAnnotationEntry,
+): FileCommentLineAnnotation[] {
+  const existingIndex = annotations.findIndex(
+    (annotation) => annotation.lineNumber === entry.endLine,
+  );
+  if (existingIndex < 0) {
+    return [...annotations, { lineNumber: entry.endLine, metadata: { entries: [entry] } }];
+  }
+  return annotations.map((annotation, index) =>
+    index === existingIndex
+      ? { ...annotation, metadata: { entries: [...annotation.metadata.entries, entry] } }
+      : annotation,
+  );
+}
+
 function EditableFileSurface({
   environmentId,
   projectId,
@@ -1111,12 +1128,7 @@ function EditableFileSurface({
       const entries = annotation.metadata.entries.filter((entry) => entry.id !== draft.id);
       return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
     });
-    const sameLine = others.find((annotation) => annotation.lineNumber === draft.endLine);
-    const entries = [...(sameLine?.metadata.entries ?? []), draft];
-    return [
-      ...others.filter((annotation) => annotation !== sameLine),
-      { lineNumber: draft.endLine, metadata: { entries } },
-    ];
+    return addFileCommentAnnotationEntry(others, draft);
   };
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
     placeSavedDraft(restoreFileCommentAnnotations(reviewComments, relativePath, contents)),
@@ -1228,11 +1240,9 @@ function EditableFileSurface({
         ? lineAnnotations
         : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
     setLineAnnotations(remapped);
-    // An edit can delete the line the draft sits on, and undoing it brings the draft back.
-    if (hasOpenCommentForm) moveDraft(null);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind === "draft" && entry.id === draft?.id) {
+        if (entry.kind === "draft") {
           moveDraft(withLines(entry, nextContents));
         }
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
@@ -1262,30 +1272,39 @@ function EditableFileSurface({
     if (!isOpenBox) removeReviewComment(composerDraftTarget, entryId);
     if (isDraft) setDraft(null);
     setSelectedRange(null);
-    const restored = savedComment
-      ? restoreFileCommentAnnotations([savedComment], relativePath, currentContents())[0]?.metadata
-          .entries[0]
-      : undefined;
+    const contentsNow = savedComment ? currentContents() : undefined;
+    let restored =
+      savedComment && contentsNow !== undefined
+        ? restoreFileCommentAnnotations([savedComment], relativePath, contentsNow)[0]?.metadata
+            .entries[0]
+        : undefined;
+    // Edits while a stale box stayed open moved the draft, not the saved comment with the same id.
+    if (!restored && savedComment && draft && contentsNow !== undefined) {
+      restored = restoreFileCommentAnnotations(
+        [{ ...savedComment, startIndex: draft.startLine - 1, endIndex: draft.endLine - 1 }],
+        relativePath,
+        contentsNow,
+      )[0]?.metadata.entries[0];
+      if (restored) {
+        addReviewComment(
+          composerDraftTarget,
+          buildFileReviewComment({
+            id: savedComment.id,
+            filePath: relativePath,
+            startLine: restored.startLine,
+            endLine: restored.endLine,
+            text: savedComment.text,
+            contents: contentsNow,
+          }),
+        );
+      }
+    }
     setLineAnnotations((current) => {
       const withoutEntry = current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       });
-      if (!restored) return withoutEntry;
-      const sameLine = withoutEntry.find(
-        (annotation) => annotation.lineNumber === restored.endLine,
-      );
-      if (!sameLine) {
-        return [
-          ...withoutEntry,
-          { lineNumber: restored.endLine, metadata: { entries: [restored] } },
-        ];
-      }
-      return withoutEntry.map((annotation) =>
-        annotation === sameLine
-          ? { ...annotation, metadata: { entries: [...annotation.metadata.entries, restored] } }
-          : annotation,
-      );
+      return restored ? addFileCommentAnnotationEntry(withoutEntry, restored) : withoutEntry;
     });
   };
 
@@ -1382,26 +1401,7 @@ function EditableFileSurface({
         const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       });
-      const existingIndex = withoutDraft.findIndex(
-        (annotation) => annotation.lineNumber === endLine,
-      );
-      if (existingIndex < 0) {
-        return [
-          ...withoutDraft,
-          {
-            lineNumber: endLine,
-            metadata: { entries: [draftEntry] },
-          },
-        ];
-      }
-      return withoutDraft.map((annotation, index) =>
-        index === existingIndex
-          ? {
-              ...annotation,
-              metadata: { entries: [...annotation.metadata.entries, draftEntry] },
-            }
-          : annotation,
-      );
+      return addFileCommentAnnotationEntry(withoutDraft, draftEntry);
     });
   };
   const hasOpenCommentForm = lineAnnotations.some((annotation) =>

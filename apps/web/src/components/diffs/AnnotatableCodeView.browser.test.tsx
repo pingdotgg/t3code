@@ -1,5 +1,6 @@
 import {
   hydratePartialDiff,
+  type AnnotationSide,
   type CodeViewDiffItem,
   type FileDiffMetadata,
   type SelectedLineRange,
@@ -10,54 +11,104 @@ import {
   readUnsentLineComment,
 } from "@t3tools/client-runtime/unsent-line-comments";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { StrictMode, type ComponentProps } from "react";
+import { StrictMode, useEffect, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileDiffIdentityKey } from "~/lib/diffRendering";
+import { isDiffReviewLineCollapsedByDefault } from "~/reviewCommentContext";
 
 type ViewerProps = Omit<ComponentProps<typeof StyledDiffCodeView<unknown>>, "options"> & {
   options: {
+    expandUnchanged?: boolean;
+    collapsedContextThreshold?: number;
     enableLineSelection: boolean;
     enableGutterUtility: boolean;
     onGutterUtilityClick: (
       range: SelectedLineRange,
       context: { item: CodeViewDiffItem<unknown> },
     ) => void;
+    onPostRender?: (
+      container: HTMLElement,
+      instance: {
+        fileDiff: FileDiffMetadata;
+        isLineInCollapsedContext: (lineNumber: number, side?: AnnotationSide) => boolean;
+      },
+      phase: "initial" | "update" | "unmount",
+      context: { item: CodeViewDiffItem<unknown> },
+    ) => void;
   };
 };
 
+let isMockLineCollapsed:
+  | ((item: CodeViewDiffItem<unknown>, lineNumber: number, side?: AnnotationSide) => boolean)
+  | null = null;
+let lastPostRenderEmit: (() => void) | null = null;
+
 // Replace only the virtualized viewer; comment editing and submission use the real components.
 vi.mock("./StyledDiffCodeView", () => ({
-  StyledDiffCodeView: (props: ViewerProps) =>
-    props.items
-      ?.filter((item) => item.type === "diff")
-      .map((item) => (
-        <section key={item.id}>
-          <button
-            disabled={!props.options?.enableLineSelection || !props.options?.enableGutterUtility}
-            onClick={() => {
-              props.onSelectedLinesChange?.({ id: item.id, range });
-              props.options?.onGutterUtilityClick?.(range, { item });
-            }}
-          >
-            Comment on {item.fileDiff.name}
-          </button>
-          {props.selectedLines?.id === item.id ? (
-            <mark>Line {props.selectedLines.range.start}</mark>
-          ) : null}
-          {item.annotations?.map((annotation) => (
+  StyledDiffCodeView: (props: ViewerProps) => {
+    const diffItems = props.items?.filter((item) => item.type === "diff") ?? [];
+    const lineCollapsed = (
+      item: CodeViewDiffItem<unknown>,
+      lineNumber: number,
+      side?: AnnotationSide,
+    ) => {
+      if (props.options?.expandUnchanged === true || item.fileDiff.isPartial) return false;
+      if (isMockLineCollapsed) return isMockLineCollapsed(item, lineNumber, side);
+      return isDiffReviewLineCollapsedByDefault(
+        item.fileDiff,
+        lineNumber,
+        side,
+        props.options?.collapsedContextThreshold,
+      );
+    };
+    const emitPostRender = () => {
+      for (const item of diffItems) {
+        props.options?.onPostRender?.(
+          document.createElement("div"),
+          {
+            fileDiff: item.fileDiff,
+            isLineInCollapsedContext: (lineNumber, side) => lineCollapsed(item, lineNumber, side),
+          },
+          "update",
+          { item },
+        );
+      }
+    };
+    lastPostRenderEmit = emitPostRender;
+    useEffect(() => {
+      emitPostRender();
+    });
+    return diffItems.map((item) => (
+      <section key={item.id}>
+        <button
+          disabled={!props.options?.enableLineSelection || !props.options?.enableGutterUtility}
+          onClick={() => {
+            props.onSelectedLinesChange?.({ id: item.id, range });
+            props.options?.onGutterUtilityClick?.(range, { item });
+          }}
+        >
+          Comment on {item.fileDiff.name}
+        </button>
+        {props.selectedLines?.id === item.id ? (
+          <mark>Line {props.selectedLines.range.start}</mark>
+        ) : null}
+        {item.annotations?.map((annotation) =>
+          lineCollapsed(item, annotation.lineNumber, annotation.side) ? null : (
             <div
               key={`${annotation.side}:${annotation.lineNumber}`}
               data-annotation={`${annotation.side}:${annotation.lineNumber}`}
             >
               {props.renderAnnotation?.(annotation, item.fileDiff, item)}
             </div>
-          ))}
-        </section>
-      )),
+          ),
+        )}
+      </section>
+    ));
+  },
 }));
 
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
@@ -97,6 +148,7 @@ function view(
   files: ReturnType<typeof file>[],
   codeViewKey = "initial",
   pendingFiles: FileDiffMetadata[] = [],
+  options: ComponentProps<typeof AnnotatableCodeView>["options"] = {},
 ) {
   return (
     <StrictMode>
@@ -109,7 +161,7 @@ function view(
         sectionId="unstaged"
         sectionTitle="Uncommitted"
         composerDraftTarget={target}
-        options={{}}
+        options={options}
         renderHeaderFilenameSuffix={() => null}
         renderHeaderPrefix={() => null}
         onFileCollapsedChange={() => {}}
@@ -145,6 +197,8 @@ function typeComment(text: string) {
 function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
   const reset = () => {
     range = defaultRange;
+    isMockLineCollapsed = null;
+    lastPostRenderEmit = null;
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
     clearUnsentLineComments("");
   };
@@ -283,17 +337,99 @@ describe("diff comment drafts", () => {
       });
       return entry;
     };
+    let gapExpanded = true;
+    isMockLineCollapsed = (_item, lineNumber) =>
+      !gapExpanded && lineNumber >= 4 && lineNumber <= 21;
     {
       await using _screen = await render(view([hydratedFile()]), { container });
       await click("Comment on expanded.ts");
       await typeComment("Keep expanded draft");
     }
 
-    await using _screen = await render(view([hydratedFile()], "reopened"), { container });
+    // Reopening with the draft's gap unfolded disables starting a second comment.
+    await using screen = await render(view([hydratedFile()], "reopened"), { container });
     expect(editor().value).toBe("Keep expanded draft");
-    const beginButton = Array.from(container.querySelectorAll("button")).find(
-      (node) => node.textContent === "Comment on expanded.ts",
+    const beginButton = () =>
+      Array.from(container.querySelectorAll("button")).find(
+        (node) => node.textContent === "Comment on expanded.ts",
+      );
+    expect(beginButton()?.disabled).toBe(true);
+
+    // Reopening with the gap folded keeps commenting enabled until the gap unfolds.
+    gapExpanded = false;
+    await screen.rerender(view([hydratedFile()], "reopened-folded"));
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(beginButton()?.disabled).toBe(false);
+
+    gapExpanded = true;
+    await act(() => {
+      lastPostRenderEmit?.();
+    });
+    expect(editor().value).toBe("Keep expanded draft");
+    expect(beginButton()?.disabled).toBe(true);
+  });
+
+  it("allows starting a comment when a saved draft sits in a still-folded gap after another gap expanded", async () => {
+    using _drafts = setup({ start: 10, end: 10, side: "additions" });
+    const oldLines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}\n`);
+    const newLines = oldLines
+      .with(0, "changed 1\n")
+      .with(23, "changed 24\n")
+      .with(39, "changed 40\n");
+    const hydratedFile = () => {
+      const entry = file(
+        "two-gaps.ts",
+        1,
+        "change",
+        undefined,
+        [
+          "@@ -1,3 +1,3 @@",
+          "-line 1",
+          "+changed 1",
+          " line 2",
+          " line 3",
+          "@@ -22,3 +22,3 @@",
+          " line 22",
+          " line 23",
+          "-line 24",
+          "+changed 24",
+          "@@ -38,3 +38,3 @@",
+          " line 38",
+          " line 39",
+          "-line 40",
+          "+changed 40",
+          "",
+        ].join("\n"),
+      );
+      hydratePartialDiff("merge", entry.fileDiff, {
+        oldFile: { name: "two-gaps.ts", contents: oldLines.join("") },
+        newFile: { name: "two-gaps.ts", contents: newLines.join("") },
+      });
+      return entry;
+    };
+    const other = file("other.ts", 1);
+
+    // Save a draft inside gap 1 (L4..L21) while gap 1 is expanded.
+    isMockLineCollapsed = () => false;
+    {
+      await using _screen = await render(view([hydratedFile(), other]), { container });
+      await click("Comment on two-gaps.ts");
+      await typeComment("Draft in first gap");
+    }
+
+    // Reopen with the file hydrated (another gap, L25..L37, was expanded) while gap 1 stays folded.
+    isMockLineCollapsed = (_item, lineNumber) => lineNumber >= 4 && lineNumber <= 21;
+    range = { start: 1, end: 1, side: "additions" };
+    await using _screen = await render(view([hydratedFile(), other], "reopened"), { container });
+    expect(container.querySelector("textarea")).toBeNull();
+    const otherButton = Array.from(container.querySelectorAll("button")).find(
+      (node) => node.textContent === "Comment on other.ts",
     );
-    expect(beginButton?.disabled).toBe(true);
+    expect(otherButton?.disabled).toBe(false);
+
+    await click("Comment on other.ts");
+    expect(editor().value).toBe("");
+    await typeComment("Comment on other file");
+    expect(readUnsentLineComment(scope)?.text).toBe("Comment on other file");
   });
 });

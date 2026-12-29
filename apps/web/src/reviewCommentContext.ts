@@ -365,10 +365,11 @@ function resolveDiffReviewLine(
   fileDiff: FileDiffMetadata,
   lineNumber: number,
   side: SelectionSide | undefined,
+  includeExpandedContext = !fileDiff.isPartial,
 ): DiffExcerptLine | null {
-  const lineIndex = findDiffReviewLineIndex(fileDiff, lineNumber, side);
+  const lineIndex = findDiffReviewLineIndex(fileDiff, lineNumber, side, includeExpandedContext);
   if (lineIndex < 0) return null;
-  const line = buildDiffReviewLines(fileDiff, !fileDiff.isPartial, {
+  const line = buildDiffReviewLines(fileDiff, includeExpandedContext, {
     startIndex: lineIndex,
     endIndex: lineIndex,
   })[0];
@@ -384,13 +385,55 @@ function resolveDiffReviewLine(
   return line;
 }
 
-/** Whether the line is present in the diff, including expanded unchanged context. */
+/** Whether the line is present in the diff, including expanded unchanged context by default. */
 export function hasDiffReviewLine(
   fileDiff: FileDiffMetadata,
   lineNumber: number,
   side: SelectionSide | undefined,
+  includeExpandedContext = !fileDiff.isPartial,
 ): boolean {
-  return resolveDiffReviewLine(fileDiff, lineNumber, side) !== null;
+  return resolveDiffReviewLine(fileDiff, lineNumber, side, includeExpandedContext) !== null;
+}
+
+/** Whether a hydrated diff's line starts hidden in a collapsed unchanged gap before any expansion. */
+export function isDiffReviewLineCollapsedByDefault(
+  fileDiff: FileDiffMetadata,
+  lineNumber: number,
+  side: SelectionSide | undefined,
+  collapsedContextThreshold = 1,
+): boolean {
+  if (fileDiff.isPartial) return false;
+  const targetSide: SelectionSide = side ?? "additions";
+  for (const hunk of fileDiff.hunks) {
+    const hunkStart =
+      targetSide === "deletions"
+        ? hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0)
+        : hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
+    const hunkCount = targetSide === "deletions" ? hunk.deletionCount : hunk.additionCount;
+    if (lineNumber < hunkStart) {
+      const gapSize = Math.max(hunk.collapsedBefore, 0);
+      return gapSize > collapsedContextThreshold && lineNumber >= hunkStart - gapSize;
+    }
+    if (lineNumber < hunkStart + hunkCount) return false;
+  }
+  const lastHunk = fileDiff.hunks.at(-1);
+  if (!lastHunk || fileDiff.additionLines.length === 0 || fileDiff.deletionLines.length === 0) {
+    return false;
+  }
+  const deletionTrailingStart =
+    lastHunk.deletionStart + (lastHunk.deletionCount === 0 ? 1 : 0) + lastHunk.deletionCount;
+  const additionTrailingStart =
+    lastHunk.additionStart + (lastHunk.additionCount === 0 ? 1 : 0) + lastHunk.additionCount;
+  const trailingSize = Math.min(
+    fileDiff.deletionLines.length - deletionTrailingStart + 1,
+    fileDiff.additionLines.length - additionTrailingStart + 1,
+  );
+  const trailingStart = targetSide === "deletions" ? deletionTrailingStart : additionTrailingStart;
+  return (
+    trailingSize > collapsedContextThreshold &&
+    lineNumber >= trailingStart &&
+    lineNumber < trailingStart + trailingSize
+  );
 }
 
 export function resolveDiffReviewPosition(

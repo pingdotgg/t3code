@@ -1734,7 +1734,9 @@ describe("source file highlight quoting", () => {
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
   });
+});
 
+describe("source file comment drafts", () => {
   it("restores the saved comment's validated range when cancelling a stale draft after it moved in another view", async () => {
     using _settings = setup();
     clearUnsentLineComments("");
@@ -1807,6 +1809,97 @@ describe("source file highlight quoting", () => {
       rangeLabel: "L4",
       diff: "const two = 2;",
       text: "Submitted from another view",
+    });
+  });
+
+  it("restores the saved comment at the moved range when editing before cancelling a stale draft", async () => {
+    using _settings = setup();
+    clearUnsentLineComments("");
+    using _cleanup = { [Symbol.dispose]: () => clearUnsentLineComments("") };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("edit-before-cancel-thread") };
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    state.file = {
+      relativePath: "src/edit-cancel.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/edit-cancel.ts", null, null, thread)}
+      </div>,
+    );
+    const getShadow = () => screen.container.querySelector("diffs-container")!.shadowRoot!;
+    const editor = await vi.waitFor(() => {
+      const content = getShadow().querySelector<HTMLElement>(
+        '[data-content][contenteditable="true"]',
+      );
+      expect(content?.textContent).toContain("const three = 3;");
+      return content!;
+    });
+
+    await userEvent.click(getShadow().querySelector<HTMLElement>('[data-column-number="2"]')!);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Draft in panel");
+
+    const draftScope = `${environmentId}:${thread.threadId}:undefined:${JSON.stringify(["/workspace", "src/edit-cancel.ts"])}`;
+    const draftId = (readUnsentLineComment(draftScope)?.anchor as { id: string } | undefined)?.id;
+    expect(draftId).toBeTruthy();
+
+    // Another view submits the same draft on L2 while this panel still holds the old box open.
+    useComposerDraftStore.getState().addReviewComment(
+      thread,
+      buildFileReviewComment({
+        id: draftId!,
+        filePath: "src/edit-cancel.ts",
+        startLine: 2,
+        endLine: 2,
+        text: "Submitted in preview dialog",
+        contents: original,
+      }),
+    );
+
+    // Editing above L2 moves the open draft to L3 while the stored comment still points at L2.
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{End}{Enter}");
+    await vi.waitFor(() =>
+      expect(state.optimistic?.contents).toContain("const one = 1;\n\nconst two = 2;"),
+    );
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L3" }))
+      .toHaveValue("Draft in panel");
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.element(screen.getByText("Submitted in preview dialog")).toBeVisible();
+
+    const saved = useComposerDraftStore
+      .getState()
+      .getComposerDraft(thread)
+      ?.reviewComments.find((entry) => entry.id === draftId);
+    expect(saved).toMatchObject({
+      rangeLabel: "L3",
+      startIndex: 2,
+      endIndex: 2,
+      diff: "const two = 2;",
+      text: "Submitted in preview dialog",
+    });
+
+    // Subsequent edits continue to track the restored comment marker on L3.
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{End}{Enter}");
+    await vi.waitFor(() => {
+      const shifted = useComposerDraftStore
+        .getState()
+        .getComposerDraft(thread)
+        ?.reviewComments.find((entry) => entry.id === draftId);
+      expect(shifted).toMatchObject({
+        rangeLabel: "L4",
+        startIndex: 3,
+        endIndex: 3,
+        diff: "const two = 2;",
+        text: "Submitted in preview dialog",
+      });
     });
   });
 
