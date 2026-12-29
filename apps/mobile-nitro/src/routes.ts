@@ -348,8 +348,20 @@ export type SettingsRoutes = {
   /** One client, by its row's key; `everywhere` shows it past the Settings filter. */
   AccessClient: { readonly clientKey: string; readonly everywhere?: boolean };
   PairingLink: { readonly environmentId: EnvironmentId };
+  LinkEnvironment: { readonly environmentId: EnvironmentId };
+  LinkedEnvironments: { readonly environmentId: EnvironmentId };
+  EnvironmentRoute: { readonly environmentId: EnvironmentId; readonly routeId: string };
+  EnvironmentDiagnosis: { readonly environmentId: EnvironmentId };
+  PullRequestRouting: undefined;
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+  AddEnvironment:
+    | {
+        readonly pairingUrl?: string;
+        readonly mode?: "direct";
+        /** The saved environment this adds a route to; any other machine is refused. */
+        readonly routeFor?: EnvironmentId;
+      }
+    | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;

@@ -83,6 +83,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environments":
     case "Environment":
     case "AddEnvironment":
+    case "LinkEnvironment":
+    case "LinkedEnvironments":
+    case "EnvironmentRoute":
+    case "EnvironmentDiagnosis":
+    case "PullRequestRouting":
       return "environments";
     case "Access":
     case "AccessPermissions":
@@ -258,6 +263,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`devices`,
             msg({ context: "settings search keyword" })`revoke`,
             msg({ context: "settings search keyword" })`permissions`,
+            msg("Shared threads"),
+            msg({ context: "settings search keyword" })`guest link`,
+            msg({ context: "settings search keyword" })`stop sharing`,
           ],
           open: openPage("Access"),
         },
