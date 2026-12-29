@@ -855,6 +855,8 @@ export interface ProviderAdapterMcpTool {
   readonly inputSchema: unknown;
   readonly _meta?: unknown;
   readonly annotations?: unknown;
+  /** Provider permission rules may cover the tool, so T3 asks before every app call. */
+  readonly requiresApproval?: boolean;
 }
 
 export interface ProviderAdapterMcpCallToolResult {
@@ -865,6 +867,8 @@ export interface ProviderAdapterMcpCallToolResult {
 }
 
 export interface ProviderAdapterMcpApps {
+  /** True when the provider omits `false` annotation hints and reports only `true` values. */
+  readonly omitsFalseAnnotations?: boolean;
   readonly listTools: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;

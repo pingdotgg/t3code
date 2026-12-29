@@ -6323,6 +6323,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       );
 
       const mcpApps = h.runtime.mcpApps!;
+      assert.isTrue(mcpApps.omitsFalseAnnotations);
       const [tool, appOnlyTool] = yield* mcpApps.listTools({
         providerThread: h.providerThread,
         server: "probe.server",
@@ -6331,6 +6332,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       assert.deepInclude(appOnlyTool, {
         annotations: { readOnlyHint: true, destructiveHint: false },
       });
+      assert.notProperty(appOnlyTool, "requiresApproval");
       const result = yield* mcpApps.callTool({
         providerThread: h.providerThread,
         server: "probe.server",
@@ -6541,10 +6543,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       const mcpApps = h.runtime.mcpApps!;
       const target = { providerThread: h.providerThread, server };
       const [listed] = yield* mcpApps.listTools(target);
-      assert.deepEqual(
-        listed?.annotations,
-        row.readOnly ? { readOnlyHint: true, destructiveHint: false } : { destructiveHint: false },
-      );
+      assert.deepEqual(listed?.annotations, { readOnlyHint: true, destructiveHint: false });
+      assert.equal(listed?.requiresApproval === true, !row.readOnly);
       const exit = yield* Effect.exit(
         mcpApps.callTool({ ...target, tool: "refresh_weather", arguments: {} }),
       );
