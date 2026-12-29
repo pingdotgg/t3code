@@ -7,6 +7,7 @@ import {
   targetsWithoutModel,
 } from "@t3tools/client-runtime/source-control-writing";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Equal from "effect/Equal";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -52,11 +53,9 @@ export function SettingsModelPickerRouteScreen({
   if (picked !== null && !picked.busy && !Equal.equals(picked.over, saved)) setPicked(null);
   const selection = picked?.selection ?? saved;
 
+  const offersProvider = (provider: ServerProvider) => providerFitsModelSetting(setting, provider);
   const models = buildModelOptions(
-    config && {
-      ...config,
-      providers: config.providers.filter((provider) => providerFitsModelSetting(setting, provider)),
-    },
+    config && { ...config, providers: config.providers.filter(offersProvider) },
     selection,
     undefined,
     target.projectId,
@@ -83,6 +82,7 @@ export function SettingsModelPickerRouteScreen({
       projectId={target.projectId}
       cwd={null}
       providerGroups={groupByProvider(models)}
+      offersProvider={offersProvider}
       selectedModel={selection}
       prompt=""
       onPromptChange={() => {}}

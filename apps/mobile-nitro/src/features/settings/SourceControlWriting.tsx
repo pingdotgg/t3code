@@ -208,6 +208,7 @@ function ModelRow(props: {
       disabled={props.disabled || target === undefined}
       menu={
         <MenuOverlay
+          accessibilityTitle={props.label}
           items={[
             {
               id: "fallback",
@@ -248,7 +249,8 @@ export function WritingInstructionsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const m = useMessages();
   const guide = setting === "reviewGuideInstructions";
-  const { targets, projectSelected, availability } = useScopedSettingsTargets();
+  const { projectSelected, availability } = useScopedSettingsTargets();
+  const { targets } = availability([setting]);
   const [saved] = useState(() => savedInstructions(targets, setting));
   const { draft, setDraft, leave } = useGuardedDraft<string | null>({
     key: `instructions:${setting}`,
@@ -269,7 +271,7 @@ export function WritingInstructionsScreen() {
     const text = draft.trim();
     setSaving(true);
     setProblem(undefined);
-    const failure = await saveSettingsWrites(availability([setting]).targets, (current) =>
+    const failure = await saveSettingsWrites(targets, (current) =>
       planMobileScopedSettingsPatch(
         current,
         projectSelected,

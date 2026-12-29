@@ -1,6 +1,5 @@
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
-import { Platform } from "nitro-ui-core";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -35,9 +34,9 @@ export function useGuardedDraft<T>(props: {
     return navigation.addListener("beforeRemove", (event) => {
       if (leaving.current) return;
       const { action } = event.data;
-      // UIKit reports Back and the swipe only once the page is gone, and putting it back while the
-      // alert opens can fail. So that page closes, and Keep editing opens it again.
-      const closed = Platform.OS === "ios" && action.type === "POP";
+      // A swipe or the system's Back is reported only once the sheet is gone, and putting it back
+      // while the alert opens can fail. So the page closes, and Keep editing opens it again.
+      const closed = action.type === "POP";
       if (!closed) event.preventDefault();
       void showAlert(m(msg("Discard changes?")), m(msg("Your unsaved changes will be lost.")), [
         { title: m(msg("Keep editing")), style: "cancel" },
