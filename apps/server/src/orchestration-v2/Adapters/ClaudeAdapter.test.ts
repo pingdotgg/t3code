@@ -6517,7 +6517,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
-        // A plugin's remote server is reported only once it has worked, also after a restart
+        // A plugin's remote server is reported when first seen, then only once it has worked
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -6525,7 +6525,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             const path = yield* Path.Path;
             const directory = yield* fileSystem.makeTempDirectoryScoped();
             const pluginServersFile = path.join(directory, "state", "claude");
-            const saved = yield* Deferred.make<void>();
+            const saved = yield* Queue.unbounded<void>();
             const plugin = (
               name: string,
               status: "needs-auth" | "failed" | "connected",
@@ -6534,45 +6534,49 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 url: "https://mcp.example.com/mcp",
               },
             ) => ({ name: `plugin:design:${name}`, status, source: "plugin", config });
-            const failuresAfterTurn = Effect.fn(function* (
+            // A new adapter each time, as after a server restart.
+            const failuresAfterTurn = (
               thread: string,
               statuses: ReadonlyArray<ReturnType<typeof plugin>>,
-            ) {
-              const h = yield* makeClaudeHarness({
-                threadId: ThreadId.make(thread),
-                pluginServersFile,
-                fileSystem: {
-                  ...fileSystem,
-                  writeFileString: (file, data, options) =>
-                    fileSystem
-                      .writeFileString(file, data, options)
-                      .pipe(
-                        Effect.tap(() =>
-                          file === pluginServersFile
-                            ? Deferred.succeed(saved, undefined)
-                            : Effect.void,
+            ) =>
+              Effect.gen(function* () {
+                const h = yield* makeClaudeHarness({
+                  threadId: ThreadId.make(thread),
+                  pluginServersFile,
+                  fileSystem: {
+                    ...fileSystem,
+                    writeFileString: (file, data, options) =>
+                      fileSystem
+                        .writeFileString(file, data, options)
+                        .pipe(
+                          Effect.tap(() =>
+                            file === pluginServersFile
+                              ? Queue.offer(saved, undefined)
+                              : Effect.void,
+                          ),
                         ),
-                      ),
-                },
-                query: { mcp: { mcpServerStatus: Effect.succeed(statuses) } },
+                  },
+                  query: { mcp: { mcpServerStatus: Effect.succeed(statuses) } },
+                });
+                yield* h.startTurn("Plan the sprint");
+                yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
+                yield* h.finishTurn("Planned");
+                return (yield* sessions.startupFailures).map(({ name, signIn }) => [
+                  name,
+                  signIn !== undefined,
+                ]);
               });
-              yield* h.startTurn("Plan the sprint");
-              yield* h.claude.emitAndWait(F.init({ mcp_servers: statuses }));
-              yield* h.finishTurn("Planned");
-              return (yield* sessions.startupFailures).map(({ name, signIn }) => [
-                name,
-                signIn !== undefined,
-              ]);
-            });
             assert.deepEqual(
               yield* failuresAfterTurn("thread-plugin-first", [
                 plugin("never", "needs-auth"),
                 plugin("no-address", "failed", { type: "http", url: "" }),
                 plugin("used", "connected"),
               ]),
-              [],
+              [["plugin:design:never", true]],
             );
-            yield* Deferred.await(saved);
+            yield* Queue.take(saved);
+            yield* Queue.take(saved);
+            yield* sessions.clearStartupFailures(() => true);
             assert.deepEqual(
               yield* failuresAfterTurn("thread-plugin-restarted", [
                 plugin("never", "needs-auth"),

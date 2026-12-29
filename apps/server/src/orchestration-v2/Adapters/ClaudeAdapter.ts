@@ -7241,7 +7241,7 @@ export interface ClaudeAdapterOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
-  /** Names of plugin MCP servers that have connected, one per line. */
+  /** Plugin MCP servers seen so far, one name per line; `?` marks one that never connected. */
   readonly pluginServersFile?: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -7307,41 +7307,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   // Claude reports a plugin's remote server the user never set up like one whose sign-in ran
-  // out, and its saved sign-ins are in the Keychain on macOS. Only one that has worked is
-  // reported, and the file keeps that across restarts.
-  const connectedPluginServers = new Set<string>();
+  // out, and its saved sign-ins are in the Keychain on macOS. So T3 keeps its own record: a
+  // server is reported the first time it is seen, and after that only if it has ever connected.
+  const pluginServers = new Map<string, boolean>();
   const { pluginServersFile } = adapterOptions;
-  const loadConnectedPluginServers = yield* Effect.cached(
+  const loadPluginServers = yield* Effect.cached(
     pluginServersFile === undefined
       ? Effect.void
       : fileSystem.readFileString(pluginServersFile).pipe(
-          Effect.map((names) => {
-            for (const name of names.split("\n")) if (name) connectedPluginServers.add(name);
+          Effect.map((lines) => {
+            for (const line of lines.split("\n")) {
+              if (!line.startsWith("?")) pluginServers.set(line, true);
+              else if (!pluginServers.has(line.slice(1))) pluginServers.set(line.slice(1), false);
+            }
           }),
           Effect.ignore,
         ),
   );
-  yield* Effect.forkDetach(loadConnectedPluginServers);
-  const rememberPluginServer = (name: string) =>
-    connectedPluginServers.has(name)
-      ? Effect.void
-      : loadConnectedPluginServers.pipe(
-          Effect.flatMap(() => {
-            if (connectedPluginServers.has(name)) return Effect.void;
-            connectedPluginServers.add(name);
-            if (pluginServersFile === undefined) return Effect.void;
-            return fileSystem
-              .makeDirectory(path.dirname(pluginServersFile), { recursive: true })
-              .pipe(
-                Effect.andThen(
-                  fileSystem.writeFileString(pluginServersFile, `${name}\n`, { flag: "a" }),
-                ),
-              );
-          }),
+  const notePluginServer = (name: string, connected: boolean) =>
+    loadPluginServers.pipe(
+      Effect.flatMap(() => {
+        const known = pluginServers.get(name);
+        if (known === true || known === connected) return Effect.void;
+        pluginServers.set(name, connected);
+        if (pluginServersFile === undefined) return Effect.void;
+        return fileSystem.makeDirectory(path.dirname(pluginServersFile), { recursive: true }).pipe(
+          Effect.andThen(
+            fileSystem.writeFileString(pluginServersFile, `${connected ? "" : "?"}${name}\n`, {
+              flag: "a",
+            }),
+          ),
           Effect.ignore,
           Effect.forkDetach,
           Effect.asVoid,
         );
+      }),
+    );
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -11300,7 +11301,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
               }
               if (status.status === "connected") {
-                if (status.source === "plugin") yield* rememberPluginServer(status.name);
+                if (status.source === "plugin" && pluginServers.get(status.name) !== true)
+                  yield* Effect.forkDetach(notePluginServer(status.name, true));
                 yield* mcpSessions.reportStartup(
                   context.input.threadId,
                   adapterOptions.instanceId,
@@ -11315,8 +11317,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 "url" in status.config
               ) {
                 if (!status.config.url) continue;
-                yield* loadConnectedPluginServers;
-                if (!connectedPluginServers.has(status.name)) continue;
+                yield* loadPluginServers;
+                if (pluginServers.get(status.name) === false) continue;
+                yield* notePluginServer(status.name, false);
               }
               const threadId = context.input.threadId;
               const signIn =
@@ -17742,10 +17745,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }
                   }
                   if (message.type === "system" && message.subtype === "init") {
+                    // Read ahead of the turn-end check, and only for people who have plugins.
+                    if (message.mcp_servers?.some((server) => server.name.startsWith("plugin:")))
+                      yield* Effect.forkDetach(loadPluginServers);
                     for (const server of message.mcp_servers ?? []) {
                       if (server.status === "connected") {
-                        if (server.name.startsWith("plugin:"))
-                          yield* rememberPluginServer(server.name);
+                        if (server.name.startsWith("plugin:") && !pluginServers.get(server.name))
+                          yield* Effect.forkDetach(notePluginServer(server.name, true));
                         if (stalledMcpServers.size && queryOptions.mcpServers?.[server.name])
                           stalledMcpServers.delete(startupKey(queryOptions, program, server.name));
                         yield* mcpSessions.reportStartup(
