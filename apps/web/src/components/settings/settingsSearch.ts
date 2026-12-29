@@ -1445,6 +1445,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
   },
   {
+    id: "browser-passkeys",
+    title: msg("Saved passkeys"),
+    to: "/settings/browser",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("passwords credentials Touch ID WebAuthn")],
+  },
+  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1913,6 +1921,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Browsing"),
     rows: [
       "browser-profiles",
+      "browser-passkeys",
       "browser-default-profile",
       "browser-link-target",
       "browser-auto-show-floating-preview",

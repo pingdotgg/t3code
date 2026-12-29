@@ -6,6 +6,8 @@ import * as Layer from "effect/Layer";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 const electron = vi.hoisted(() => ({
+  list: vi.fn(),
+  remove: vi.fn(),
   configureWebAuthn: vi.fn(),
   showMessageBox: vi.fn(),
   fromWebContents: vi.fn(),
@@ -17,6 +19,11 @@ vi.mock("electron", () => ({
   dialog: { showMessageBox: electron.showMessageBox },
   BrowserWindow: { fromWebContents: electron.fromWebContents },
   webContents: { fromFrame: () => undefined },
+}));
+vi.mock("./TouchIdPasskey.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./TouchIdPasskey.ts")>()),
+  listTouchIdPasskeys: electron.list,
+  deleteTouchIdPasskey: electron.remove,
 }));
 vi.mock("electron-webauthn", () => webauthn);
 
@@ -302,6 +309,57 @@ describe("PreviewPasskeys", () => {
       assert.strictEqual(electron.configureWebAuthn.mock.calls.length, 1);
       assert.isFalse(unpackaged.bridgeEnabled);
     }),
+  );
+
+  it.effect(
+    "matches only current Keychain rows and requires native confirmation for one fingerprint",
+    () =>
+      Effect.gen(function* () {
+        const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+        const store = passkeys.store!;
+        const parent = { isDestroyed: () => false } as Electron.BrowserWindow;
+        const fingerprint = "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925";
+        const row = { fingerprint, created: null };
+        electron.list.mockResolvedValue([row]);
+        assert.deepStrictEqual(yield* Effect.promise(store.list), [
+          { ...row, site: null, account: null },
+        ]);
+        store.observe({
+          relyingPartyId: "localhost",
+          frame: null,
+          accounts: [{ credentialId: Buffer.alloc(32).toString("base64url"), name: "Alice" }],
+        });
+        assert.deepStrictEqual(yield* Effect.promise(store.list), [
+          { ...row, site: "localhost", account: "Alice" },
+        ]);
+        const confirm = () => Effect.promise(() => store.confirmDelete(parent, fingerprint));
+        electron.showMessageBox.mockResolvedValueOnce({ response: 0 });
+        assert.isFalse(yield* confirm());
+        assert.strictEqual(electron.remove.mock.calls.length, 0);
+        const options = electron.showMessageBox.mock.calls[0]?.[1];
+        assert.include(options.detail, "localhost");
+        assert.include(options.detail, "Alice");
+        assert.include(options.detail.replaceAll(" ", ""), fingerprint);
+        assert.strictEqual(options.defaultId, 0);
+        assert.strictEqual(options.cancelId, 0);
+        electron.showMessageBox.mockResolvedValueOnce({ response: 1 });
+        assert.isTrue(yield* confirm());
+        assert.deepStrictEqual(electron.remove.mock.calls, [["test.webauthn", fingerprint]]);
+        electron.list.mockResolvedValue([]);
+        assert.isTrue(
+          yield* Effect.promise(() =>
+            store.confirmDelete(parent, fingerprint).then(
+              () => false,
+              () => true,
+            ),
+          ),
+        );
+        assert.strictEqual(electron.showMessageBox.mock.calls.length, 2);
+      }).pipe(
+        Effect.provide(
+          layerFor({ t3codeWebAuthn: { touchIdKeychainAccessGroup: "test.webauthn" } }),
+        ),
+      ),
   );
 
   it.effect("asks which passkey to use only when a site has several", () =>

@@ -385,6 +385,7 @@ function layerTest(input: {
           enabled: input.primaryPasteEnabled ?? true,
         }),
         Layer.mock(PreviewPasskeys.PreviewPasskeys)({
+          store: null,
           bridgeEnabled: input.previewPasskeyBridgeEnabled ?? false,
           installSessionHandlers: () => {},
           attachGuest: () => () => {},

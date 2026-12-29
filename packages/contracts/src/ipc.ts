@@ -1370,7 +1370,17 @@ export const DesktopPreviewPickElementInputSchema = Schema.Struct({
   voice: Schema.optional(DesktopPreviewAnnotationVoiceConfigSchema),
 });
 
+export const BrowserPasskeySchema = Schema.Struct({
+  fingerprint: Schema.String,
+  created: Schema.NullOr(Schema.Number),
+  site: Schema.NullOr(Schema.String),
+  account: Schema.NullOr(Schema.String),
+});
+export type BrowserPasskey = typeof BrowserPasskeySchema.Type;
+
 export interface DesktopPreviewBridge {
+  listBrowserPasskeys: () => Promise<ReadonlyArray<BrowserPasskey> | null>;
+  deleteBrowserPasskey: (fingerprint: string) => Promise<boolean>;
   setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) => Promise<void>;
   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;

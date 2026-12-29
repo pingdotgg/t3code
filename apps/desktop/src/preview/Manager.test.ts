@@ -208,6 +208,7 @@ const managerLayer = (
     ),
     Layer.provideMerge(
       Layer.mock(PreviewPasskeys.PreviewPasskeys)({
+        store: null,
         bridgeEnabled: false,
         installSessionHandlers: () => {},
         attachGuest: () => () => {},
