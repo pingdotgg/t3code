@@ -11734,6 +11734,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("remote operations", () => {
+    // Git releases without the symlinked submodule path check pass this either way.
+    it.effect("fetches a branch when a tracked submodule path goes through a symlink", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        const moved = pathService.join(yield* makeTmpDir("git-moved-"), "nested");
+        const nested = pathService.join(cwd, "nested");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* initRepoWithCommit(pathService.join(nested, "inner"));
+        yield* git(cwd, ["add", "nested/inner"]);
+        yield* git(cwd, ["commit", "-m", "track nested repository"]);
+        yield* git(cwd, ["push", "origin", "main"]);
+        yield* fileSystem.rename(nested, moved);
+        yield* fileSystem.symlink(moved, nested);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
+        assert.equal(
+          yield* git(cwd, ["rev-parse", "refs/remotes/origin/main"]),
+          yield* git(remote, ["--git-dir=.", "rev-parse", "refs/heads/main"]),
+        );
+      }),
+    );
+
     it.effect("fetch keeps an unchanged remote HEAD and follows a changed one", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
