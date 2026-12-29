@@ -17,6 +17,7 @@ import { EnvironmentsPage } from "./pages/Environments";
 import { IssuesPage } from "./pages/Issues";
 import { OrganizationsPage } from "./pages/Organizations";
 import { OverviewPage } from "./pages/Overview";
+import { PoliciesPage } from "./pages/Policies";
 import { SharedThreadsPage } from "./pages/SharedThreads";
 import { SsoProvidersPage } from "./pages/SsoProviders";
 import { UsersPage } from "./pages/Users";
@@ -81,6 +82,11 @@ const issuesRoute = createRoute({
   validateSearch: (search): { scope?: string | undefined } => ({ scope: text(search.scope) }),
   component: IssuesPage,
 });
+const policiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/policies",
+  component: PoliciesPage,
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/users",
@@ -110,6 +116,7 @@ const routeTree = rootRoute.addChildren([
   environmentsRoute,
   sharedThreadsRoute,
   issuesRoute,
+  policiesRoute,
   usersRoute,
   ssoRoute,
   auditLogsRoute,

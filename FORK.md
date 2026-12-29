@@ -26,8 +26,9 @@ Build new CabriCode functionality here instead of editing upstream modules inlin
 - `deploy/` and `docs/user/self-hosting.md` — `docker-compose.yml` (`postgres`, `migrate`, `cloud`, `web`, `admin`, optional `caddy`), the `Caddyfile`, which sends HSTS for `cloud.<domain>` and `admin.<domain>`, and the operator's guide to them.
 - `apps/web/{Dockerfile,Dockerfile.dockerignore,nginx.conf}` — The self-hosted web app's image. Its content policy copies `apps/desktop/src/electron/ElectronProtocol.ts`; when a sync changes one, change the other.
 - Phase 4 screens: `cloud/cabricodeAccount.ts`, `components/auth/ProviderSignIn.tsx`, `components/clerk/AccountSecurityPage.tsx`, `components/issue/CabriCodeNewIssueDialog.tsx`, and `components/issue/cabricodeNewIssueState.ts` in `apps/web/src/`, and the New Issue, account, and provider sign-in screens in `apps/mobile/src/` and `apps/mobile-nitro/src/`. The account and draft logic they share is in `packages/client-runtime` (above).
-- `fork-tests/` — Dedicated fork guardrail test suite (auth/RBAC, admin RBAC and grants, org suspension, settings and leaving, temporary access, accounts, single sign-on, what survives a restart, tunnel, issue tracker and its configuration, shared conversations, multi-user access against a real host, branding hygiene).
+- `fork-tests/` — Dedicated fork guardrail test suite (auth/RBAC, admin RBAC and grants, org suspension, settings and leaving, temporary access, accounts, single sign-on, managed policies, what survives a restart, tunnel, issue tracker and its configuration, shared conversations, multi-user access against a real host, branding hygiene).
 - `apps/server/testkit/CabriCodeHost.ts` — Runs a real server and tunnel against a test cloud, for `fork-tests/`.
+- `apps/server/testkit/CabriCodePolicyMachine.ts` — Reads a hosted policy as a starting server does, for `fork-tests/`.
 - `TRD.md`, `FORK.md`.
 
 ### Yellow Zone — Surgical upstream seams (keep diffs tiny and delegated)

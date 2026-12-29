@@ -14,6 +14,7 @@ import * as AuthService from "../auth/AuthService.ts";
 import * as CloudConfig from "../config.ts";
 import * as AdminApi from "./adminApi.ts";
 import * as CloudApi from "./cloudApi.ts";
+import * as PolicyJwt from "./policyJwt.ts";
 import * as RelayApi from "./relayApi.ts";
 
 const layerAuthRoutes = HttpRouter.use(
@@ -98,6 +99,7 @@ export const layer = Layer.mergeAll(
   RelayApi.layer,
   CloudApi.layer,
   AdminApi.layer,
+  PolicyJwt.layer,
   layerAuthRoutes,
   layerIssueRedirect,
   layerNotFound,

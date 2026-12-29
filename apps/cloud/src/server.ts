@@ -16,6 +16,7 @@ import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
 import * as AccountService from "./account/AccountService.ts";
 import * as AdminService from "./admin/AdminService.ts";
 import * as IssueAdminService from "./admin/IssueAdminService.ts";
+import * as PolicyAdminService from "./admin/PolicyAdminService.ts";
 import * as SsoAdminService from "./admin/SsoAdminService.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
@@ -57,6 +58,7 @@ export const layerServices = Layer.mergeAll(
   AdminService.layer,
   IssueAdminService.layer,
   SsoAdminService.layer,
+  PolicyAdminService.layer,
   AccountService.layer,
   SharedThreads.layer,
   TunnelServer.layer,

@@ -106,6 +106,21 @@ The email domains are required, so that a provider that serves many companies, s
 
 The dashboard itself always takes a password, so that you can still get in when the provider is down. Keep a password on at least one superadmin account.
 
+## Manage your machines with a policy
+
+A policy limits what CabriCode may do on your organization's machines: permission modes, providers, remote access, updates, and more. An organization's owners and admins set it in the dashboard under **Policies**.
+
+1. Under **Policy rules**, choose the rules and select **Save & publish**. Anyone who knows the policy URL can read the policy, so keep passwords and tokens out of it.
+2. Under **Signing keys & MDM deploy**, download the bootstrap file in **one** form: `policy.json`, a macOS profile, or a Windows registry file. A machine with two doesn't start.
+3. Try it on one machine: install the file, restart CabriCode, and run `cabricode policy show`. It prints the same fingerprint as the dashboard.
+4. Install the file on the other machines. Later changes reach them the next time CabriCode starts.
+
+A machine that can't download the policy applies the last one it saved. Without a saved one, it doesn't start.
+
+**To lift a policy**, publish one without any rules, or take the bootstrap file off the machines. Removing the policy in the dashboard, or suspending the organization, isn't enough: machines keep the last policy they saved, and new ones don't start.
+
+**To change the signing key**, choose **Rotate signing key**, install the new bootstrap file on every machine, and then revoke the old key. Until a machine has the new file, it stays on the policy it saved, and a new machine doesn't start with the old file.
+
 ## Use your own reverse proxy
 
 To use nginx, Traefik, or your own Caddy, remove `COMPOSE_PROFILES=caddy` from `.env`. The services then listen on this machine only, and your proxy connects them:
@@ -180,7 +195,7 @@ docker compose exec -T postgres pg_restore -U cabricode -d cabricode --clean --i
 docker compose up -d --build
 ```
 
-**Don't change `BETTER_AUTH_SECRET`.** It encrypts the key that your linked machines trust and the client secrets of single sign-on. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover either: every machine has to be linked again, and every client secret entered again in the dashboard.
+**Don't change `BETTER_AUTH_SECRET`.** It encrypts the key that your linked machines trust, the client secrets of single sign-on, and the keys that sign policies. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, and every policy's signing key rotated, with its new bootstrap file installed.
 
 ## Upgrade
 

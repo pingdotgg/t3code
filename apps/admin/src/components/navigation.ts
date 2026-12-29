@@ -6,6 +6,7 @@ import {
   MessagesSquareIcon,
   MonitorIcon,
   ScrollTextIcon,
+  ShieldCheckIcon,
   UsersIcon,
 } from "lucide-react";
 
@@ -37,6 +38,12 @@ const PAGES = [
     label: "Issues",
     icon: CircleDotIcon,
     keywords: "scopes workflow labels templates",
+  },
+  {
+    to: "/policies",
+    label: "Policies",
+    icon: ShieldCheckIcon,
+    keywords: "managed policy rules mdm signing keys deploy",
   },
   {
     to: "/users",

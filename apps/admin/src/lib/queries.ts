@@ -92,6 +92,20 @@ export const issueScopeQuery = (params: ScopeParams) =>
     queryFn: ({ signal }) => callAdmin((client) => client.issueConfig.getScope({ params }), signal),
   });
 
+export const orgPolicyQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["org-policy", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.orgPolicy.get({ params: { orgId } }), signal),
+  });
+
+export const orgPolicyBootstrapQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["org-policy-bootstrap", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.orgPolicy.bootstrap({ params: { orgId } }), signal),
+  });
+
 export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>
   queryOptions({
     queryKey: ["environments", query],

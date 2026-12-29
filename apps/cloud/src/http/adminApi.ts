@@ -7,6 +7,7 @@ import * as AdminAuth from "../admin/AdminAuth.ts";
 import * as AdminService from "../admin/AdminService.ts";
 import type { AdminCaller } from "../admin/guards.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
+import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
@@ -243,6 +244,27 @@ const layerIssueConfig = HttpApiBuilder.group(
   }),
 );
 
+const layerOrgPolicy = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "orgPolicy",
+  Effect.fnUntraced(function* (handlers) {
+    const policies = yield* PolicyAdminService.PolicyAdminService;
+    return handlers
+      .handle("get", ({ params }) => asAdmin((caller) => policies.get(caller, params.orgId)))
+      .handle("put", ({ params, payload }) =>
+        asAdmin((caller) => policies.put(caller, params.orgId, payload)),
+      )
+      .handle("delete", ({ params }) => asAdmin((caller) => policies.delete(caller, params.orgId)))
+      .handle("rotateKey", ({ params }) =>
+        asAdmin((caller) => policies.rotateKey(caller, params.orgId)),
+      )
+      .handle("revokeKey", ({ params }) => asAdmin((caller) => policies.revokeKey(caller, params)))
+      .handle("bootstrap", ({ params }) =>
+        asAdmin((caller) => policies.bootstrap(caller, params.orgId)),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -254,6 +276,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerSharedThreadSnapshots,
     layerSsoProviders,
     layerIssueConfig,
+    layerOrgPolicy,
   ]),
   Layer.provide(AdminAuth.layer),
 );
