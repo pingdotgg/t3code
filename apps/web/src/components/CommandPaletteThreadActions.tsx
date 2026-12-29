@@ -14,7 +14,6 @@ import {
   ListTreeIcon,
   UngroupIcon,
   MailOpenIcon,
-  MessageSquareIcon,
   MessageSquarePlusIcon,
   MonitorUpIcon,
   PinIcon,
@@ -47,7 +46,6 @@ const ICONS: Record<string, LucideIcon> = {
   "git-branch": GitBranchIcon,
   hash: HashIcon,
   "mail-open": MailOpenIcon,
-  "message-square": MessageSquareIcon,
   "message-square-plus": MessageSquarePlusIcon,
   "monitor-up": MonitorUpIcon,
   pin: PinIcon,
@@ -59,13 +57,6 @@ const ICONS: Record<string, LucideIcon> = {
   trash: Trash2Icon,
 };
 
-// The palette has its own rows for these, and no inline title editor for rename.
-const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
-  "rename",
-  "project-settings",
-  "copy-thread",
-]);
-
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
@@ -75,14 +66,13 @@ export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
-  const menu = readMenu();
+  const { readPaletteMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const menu = readPaletteMenu();
   if (!menu) return [];
 
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
-  ): CommandPaletteActionItem | CommandPaletteSubmenuItem | null => {
-    if (SKIPPED.has(item.id)) return null;
+  ): CommandPaletteActionItem | CommandPaletteSubmenuItem => {
     const Icon = item.icon ? ICONS[item.icon] : undefined;
     const shared = {
       value: `thread-action:${item.id}`,
@@ -94,10 +84,9 @@ export function useCommandPaletteThreadActions(input: {
     };
     if (item.children) {
       // Palette search lists children directly, so they inherit the parent's disabled state.
-      const children = item.children.flatMap(
-        (child) => toPaletteItem(item.disabled ? { ...child, disabled: true } : child) ?? [],
+      const children = item.children.map((child) =>
+        toPaletteItem(item.disabled ? { ...child, disabled: true } : child),
       );
-      if (children.length === 0) return null;
       return {
         ...shared,
         kind: "submenu",
@@ -122,5 +111,5 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return menu.items.map(toPaletteItem);
 }

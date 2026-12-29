@@ -16,7 +16,7 @@ test(
     await expect(forkActions).toBeVisible();
 
     await forkActions.tap();
-    await screen.getByRole("menuitem", "Rename thread").tap();
+    await screen.getByRole("menuitem", "Rename…").tap();
     const title = screen.getByRole("textbox", "Thread title");
     await title.fill("Storage notes");
     await title.press("Enter");
