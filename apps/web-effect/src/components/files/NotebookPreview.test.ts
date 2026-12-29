@@ -177,6 +177,38 @@ it("shows an equation saved only as LaTeX, as apps/web (#67957)", () => {
   ]);
 });
 
+it("shows saved JSON instead of IPython's object label, as apps/web (#68140)", () => {
+  const label = "<IPython.core.display.JSON object>";
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "display(JSON(rows))",
+          outputs: [
+            {
+              output_type: "display_data",
+              data: { "text/plain": label, "application/json": { rows: ["a", "b"] } },
+            },
+            {
+              output_type: "display_data",
+              data: { "text/plain": label, "application/json": "a".repeat(256_001) },
+            },
+            { output_type: "display_data", data: { "application/json": ["a", "b"] } },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs.map((output) => output.text)).toEqual([
+    '{"rows":["a","b"]}',
+    label,
+    '["a","b"]',
+  ]);
+});
+
 it("keeps the pictures pasted into a Markdown cell, as apps/web (#67053)", () => {
   const notebook = readNotebook(
     JSON.stringify({
