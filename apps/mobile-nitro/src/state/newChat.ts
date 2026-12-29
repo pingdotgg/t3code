@@ -16,6 +16,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -91,6 +92,8 @@ export type NewChatDraft = {
   readonly pullRequestReference?: string;
   /** The group the thread joins; it stays when the draft moves to another project. */
   readonly group?: ThreadGroup;
+  /** Picked on another device; this app has no control for it. */
+  readonly interactionMode?: ProviderInteractionMode;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -298,7 +301,7 @@ export async function moveUnsentNewChats(
 /** Lists a chat started on another device among the unsent ones, or follows it to its new project. */
 export function followSyncedNewChat(
   { environmentId, threadId }: ScopedThreadRef,
-  { group, modelSelection, projectId, runtimeMode, workspace }: ComposerNewChat,
+  { group, interactionMode, modelSelection, projectId, runtimeMode, workspace }: ComposerNewChat,
 ): void {
   const { newChat, newChatPicks } = readComposerDraft(`${environmentId}:${threadId}`);
   if (newChat?.projectId === projectId) return;
@@ -317,6 +320,7 @@ export function followSyncedNewChat(
         startFromOrigin: workspace?.startFromOrigin ?? null,
         repositories: workspace?.repositories ?? null,
         ...(group ? { group } : {}),
+        ...(interactionMode ? { interactionMode } : {}),
       };
   Atom.batch(() => {
     if (!newChat) appAtomRegistry.set(composerSettingsAtom({ environmentId, threadId }), settings);
@@ -543,7 +547,7 @@ export async function startNewChat(input: {
     title,
     modelSelection,
     runtimeMode,
-    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    interactionMode: draft.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
     projectId: project.id,
     projectTitle: project.title,
     projectCwd: project.workspaceRoot,

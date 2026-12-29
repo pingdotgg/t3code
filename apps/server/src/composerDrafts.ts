@@ -41,18 +41,26 @@ const decodeRows = Schema.decodeUnknownEffect(
 const NewChatJson = Schema.fromJsonString(ComposerNewChat);
 const encodeNewChat = Schema.encodeEffect(NewChatJson);
 const decodeNewChat = Schema.decodeUnknownOption(NewChatJson);
-const decodeNewChatProject = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ projectId: ProjectId })),
+const decodePartialNewChat = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ projectId: ProjectId, interactionMode: Schema.optionalKey(Schema.Unknown) }),
+  ),
 );
+/** Settings saved by another version must not hide the text, nor let the agent do more. */
+const readNewChat = (json: string): Option.Option<ComposerNewChat> =>
+  Option.orElse(decodeNewChat(json), () =>
+    Option.map(decodePartialNewChat(json), ({ projectId, interactionMode = "default" }) => ({
+      projectId,
+      runtimeMode: "approval-required" as const,
+      ...(interactionMode === "default" ? {} : { interactionMode: "plan" as const }),
+    })),
+  );
 
 const readDrafts = (rows: unknown) =>
   Effect.map(decodeRows(rows), (decoded) =>
     decoded.map(({ newChatJson, ...draft }): ComposerDraft => {
       if (newChatJson === null) return draft;
-      // Settings saved by another version must not hide the text, so only the project is required.
-      const newChat = Option.orElse(decodeNewChat(newChatJson), () =>
-        decodeNewChatProject(newChatJson),
-      );
+      const newChat = readNewChat(newChatJson);
       return Option.isSome(newChat) ? { ...draft, newChat: newChat.value } : draft;
     }),
   );

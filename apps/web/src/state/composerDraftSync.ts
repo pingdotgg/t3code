@@ -14,10 +14,8 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { ComposerNewChat } from "@t3tools/contracts/composerDraft";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-} from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Atom from "effect/reactivity/Atom";
 
 import {
@@ -36,6 +34,7 @@ import { moveDraftToProject } from "../lib/moveDraftToProject";
 import { retargetDraftWorkspace } from "../lib/retargetDraftWorkspace";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject } from "./entities";
+import { readEnvironment } from "./environments";
 
 const STORAGE_KEY = "t3code:composer-draft-sync:v1";
 
@@ -93,6 +92,7 @@ const readDrafts = () => {
 function addNewChat({ environmentId, threadId }: ScopedThreadRef, newChat: ComposerNewChat) {
   const projectRef = scopeProjectRef(environmentId, newChat.projectId);
   const project = readProject(projectRef);
+  const settings = readEnvironment(environmentId)?.serverConfig?.settings;
   // The same id in every tab, so two tabs adding this chat add it once.
   const draftId = DraftId.make(threadId);
   const { workspace } = newChat;
@@ -108,7 +108,12 @@ function addNewChat({ environmentId, threadId }: ScopedThreadRef, newChat: Compo
       : scopedProjectKey(projectRef),
     environmentSelection: "manual",
     createdAt: new Date().toISOString(),
-    runtimeMode: newChat.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+    // Before the project's default is known, ask rather than grant more than it allows.
+    runtimeMode:
+      newChat.runtimeMode ??
+      (settings
+        ? resolveProjectSettings(settings, newChat.projectId, project).settings.defaultRuntimeMode
+        : "approval-required"),
     interactionMode: newChat.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
     branch: workspace?.baseBranch ?? null,
     worktreePath: null,

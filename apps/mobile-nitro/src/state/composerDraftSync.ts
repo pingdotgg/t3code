@@ -54,6 +54,7 @@ const newChatsAtom = Atom.map(
                 },
               }),
           ...(newChat.group ? { group: newChat.group } : {}),
+          ...(newChat.interactionMode ? { interactionMode: newChat.interactionMode } : {}),
         };
         return [[key, synced] as const];
       }),

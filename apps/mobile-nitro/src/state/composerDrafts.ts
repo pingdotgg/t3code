@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   mergeSavedDraftAttachments,
   readSavedDrafts,
@@ -51,6 +51,7 @@ const NewChat = Schema.Struct({
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
   group: Schema.optionalKey(ThreadGroup),
+  interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,
