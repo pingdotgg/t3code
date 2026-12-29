@@ -15,7 +15,6 @@ import {
   resolveCloudPublicConfig,
   resolveRelayTracingConfig,
 } from "../cloud/publicConfig";
-import * as ZstdDecoder from "../connection/zstdDecoder";
 import * as ClientTracer from "../observability/clientTracer";
 
 function configuredRelayUrl(): string {
@@ -39,7 +38,6 @@ type RuntimeLayerSource =
   | typeof layerHttpClient
   | typeof Dpop.layer
   | typeof Socket.layerWebSocketConstructorGlobal
-  | typeof ZstdDecoder.layer
   | typeof layerRelayTracing
   | typeof ClientTracer.layer
   | ReturnType<typeof ManagedRelayLayer.layer>;
@@ -73,7 +71,6 @@ const layerRuntime = Layer.mergeAll(
   layerHttpClient,
   Dpop.layer,
   Socket.layerWebSocketConstructorGlobal,
-  ZstdDecoder.layer,
   ClientTracer.layer,
   layerRelayTracing,
   ManagedRelayLayer.layer(configuredRelayUrl()).pipe(
