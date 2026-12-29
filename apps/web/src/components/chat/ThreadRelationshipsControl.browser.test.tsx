@@ -474,6 +474,18 @@ it("folds the finished agents apart from the ones at work", async () => {
       ...["Website", "Files", "Video", "Limits"].map((title) => agent(title, "completed")),
     ],
   };
+  state.relatedShells = ["Planning", "Notes"].map((title, index) => ({
+    ...projection.thread,
+    title,
+    id: ThreadId.make(title),
+    lineage: {
+      ...projection.thread.lineage,
+      parentThreadId: projection.thread.id,
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+    status: index === 0 ? "running" : "idle",
+  }));
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -483,12 +495,13 @@ it("folds the finished agents apart from the ones at work", async () => {
     />,
   );
   const header = screen.getByRole("button", { name: /Subagents, 2 running/ });
-  const finishedLine = screen.getByRole("button", { name: "Finished 4" });
+  const finishedLine = screen.getByRole("button", { name: "Show 4 finished" });
   const running = screen.getByRole("button", { name: /^Review/ });
   const finished = screen.getByRole("button", { name: /^Website/ });
-  await expect.element(finished).toBeVisible();
-
+  await expect.element(finished).not.toBeInTheDocument();
   await finishedLine.click();
+  await expect.element(finished).toBeVisible();
+  await screen.getByRole("button", { name: "Hide finished" }).click();
   await expect.element(finished).not.toBeInTheDocument();
   await expect.element(running).toBeVisible();
 
@@ -502,4 +515,13 @@ it("folds the finished agents apart from the ones at work", async () => {
   await expect.element(finishedLine).toHaveAttribute("aria-expanded", "false");
   await finishedLine.click();
   await expect.element(finished).toBeVisible();
+  const notes = screen.getByRole("button", { name: /^Notes/ });
+  await expect.element(notes).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Show 1 other chat" }).click();
+  await expect.element(notes).toBeVisible();
+  await header.click();
+  await expect.element(notes).toBeVisible();
+  await screen.getByRole("button", { name: "Hide other chats" }).click();
+  await expect.element(notes).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /^Planning/ })).toBeVisible();
 });

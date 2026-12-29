@@ -52,7 +52,6 @@ import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowRightIcon,
-  CheckIcon,
   ChevronDownIcon,
   CornerLeftUpIcon,
   GitForkIcon,
@@ -64,7 +63,7 @@ import {
   UnplugIcon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, plural, part as gtPart, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -191,7 +190,7 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
 type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
 
-type LineageGroupKey = "agents" | "finishedAgents" | "sideChats";
+type LineageGroupKey = "agents" | "finishedAgents" | "sideChats" | "otherChats";
 
 const lineageRowStatus = (row: LineageRow) =>
   "remote" in row ? row.remote.status : row.edge.status;
@@ -199,8 +198,8 @@ const lineageRowStatus = (row: LineageRow) =>
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
 
-/** The line over the finished agents while others work: the group's own line, one step quieter. */
-function FinishedAgentsRow(props: {
+function HistoryRow(props: {
+  readonly sideChats: boolean;
   readonly count: number;
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
@@ -213,11 +212,6 @@ function FinishedAgentsRow(props: {
         aria-expanded={props.expanded}
         onClick={() => props.onExpandedChange(!props.expanded)}
       >
-        <CheckIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-        <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
-          {gt`Finished`}
-        </span>
-        <span className="shrink-0 text-xs font-normal tabular-nums">{props.count}</span>
         <ChevronDownIcon
           aria-hidden
           className={cn(
@@ -226,6 +220,21 @@ function FinishedAgentsRow(props: {
             !props.expanded && "-rotate-90",
           )}
         />
+        <span className="truncate text-xs font-normal">
+          {props.sideChats
+            ? props.expanded
+              ? gt`Hide other chats`
+              : gt`${plural(
+                  { count: props.count },
+                  {
+                    one: gtPart`Show ${{ count: props.count }} other chat`,
+                    other: gtPart`Show ${{ count: props.count }} other chats`,
+                  },
+                )}`
+            : props.expanded
+              ? gt`Hide finished`
+              : gt`Show ${{ count: props.count }} finished`}
+        </span>
       </ThreadDetailsControl>
     </li>
   );
@@ -240,6 +249,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly finished?:
     | {
         readonly rows: ReadonlyArray<Row>;
+        readonly sideChats: boolean;
         readonly expanded: boolean;
         readonly onExpandedChange: (expanded: boolean) => void;
       }
@@ -311,7 +321,8 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           {finished ? (
             <>
               {props.children(props.rows, false)}
-              <FinishedAgentsRow
+              <HistoryRow
+                sideChats={finished.sideChats}
                 count={finished.rows.length}
                 expanded={finished.expanded}
                 onExpandedChange={finished.onExpandedChange}
@@ -868,6 +879,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     [...remoteByChild.values()].map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
+  const { current = [], other = [] } = Arr.groupBy(sideChats, ({ edge }) =>
+    isFinishedAgentStatus(edge.status) ? "other" : "current",
+  );
+  const splitChats = current.length > 0 && other.length > 0;
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
   // A group opens by itself while something in it is at work, until its line is pressed.
   const isExpanded = (group: LineageGroupKey, atWork: boolean) =>
@@ -878,7 +893,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const finishedAgents: ReadonlyArray<LineageRow> = [...previous, ...remotePrevious];
   const agents = [...activeAgents, ...finishedAgents];
   const splitsAgents = activeAgents.length > 0 && finishedAgents.length > 0;
-  const finishedAgentsExpanded = !splitsAgents || isExpanded("finishedAgents", true);
+  const finishedAgentsExpanded = !splitsAgents || isExpanded("finishedAgents", false);
   const agentsExpanded = isExpanded("agents", activeAgents.length > 0);
   // Idle children are omitted from the shell. Load the family once an omitted child row is visible
   // (typically when Previous agents is expanded).
@@ -1411,6 +1426,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                 splitsAgents
                   ? {
                       rows: finishedAgents,
+                      sideChats: false,
                       expanded: finishedAgentsExpanded,
                       onExpandedChange: (expanded) => toggleGroup("finishedAgents", expanded),
                     }
@@ -1446,7 +1462,17 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                   ? gt`Side chats, ${{ runningSideChats }} running`
                   : gt`Side chats`
               }
-              rows={sideChats}
+              rows={splitChats ? current : sideChats}
+              finished={
+                splitChats
+                  ? {
+                      rows: other,
+                      sideChats: true,
+                      expanded: isExpanded("otherChats", false),
+                      onExpandedChange: (expanded) => toggleGroup("otherChats", expanded),
+                    }
+                  : undefined
+              }
               running={runningSideChats}
               expanded={isExpanded("sideChats", runningSideChats > 0)}
               onExpandedChange={(expanded) => toggleGroup("sideChats", expanded)}
