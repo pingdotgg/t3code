@@ -60,7 +60,7 @@ export function ThemeEditorScreen() {
     themeDraft(customThemes.find((theme) => theme.id === themeId) ?? null),
   );
   const [saving, setSaving] = useState(false);
-  const { draft, setDraft, leave } = useGuardedDraft({
+  const { draft, setDraft, leave, restore } = useGuardedDraft({
     key: `theme:${themeId ?? ""}`,
     initial: opened,
     // Discarding would not stop a save that has started, so closing meanwhile does not offer it.
@@ -92,7 +92,8 @@ export function ThemeEditorScreen() {
       await saveCustomTheme(theme, draft.editing === null);
     } catch (cause) {
       setSaving(false);
-      void showAlert(m(msg("Could not save the theme.")), errorDisplayMessage(cause, m) ?? "");
+      await showAlert(m(msg("Could not save the theme.")), errorDisplayMessage(cause, m) ?? "");
+      restore();
       return;
     }
     leave();
