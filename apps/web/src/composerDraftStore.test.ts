@@ -973,6 +973,59 @@ describe("composerDraftStore context persistence", () => {
     });
 
     it.each([
+      ["plain", false],
+      ["held until its upload ends", true],
+    ])(
+      "keeps a sent file out of the follow-up when settings stay saved and the other tab edits first: %s send",
+      async (_name, held) => {
+        const { uploader, editorStore } = await openTabs((tab) => {
+          seedSettings(tab);
+          tab.setPrompt(threadRef, "message");
+          attach(tab, "first");
+        });
+        const upload = Promise.withResolvers<void>();
+        uploader.clearComposerContent(threadRef, held ? { keepSavedUntil: upload.promise } : {});
+        await vi.advanceTimersByTimeAsync(300);
+        upload.resolve();
+        await upload.promise;
+        await vi.advanceTimersByTimeAsync(300);
+        typeMore(editorStore, " stale");
+        await vi.advanceTimersByTimeAsync(300);
+        uploader.setPrompt(threadRef, "follow up");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(savedDraft()).toMatchObject({ prompt: "follow up" });
+        expect(savedDraft()?.files).toBeUndefined();
+      },
+    );
+
+    it("keeps one copy of a file both tabs picked, and stays within the send limit", async () => {
+      const shared = Array.from({ length: 99 }, (_, index) => file(`shared-${index}`));
+      const { uploader, editorStore } = await openTabs((tab) => tab.addFiles(threadRef, shared));
+      const pick = (id: string) => ({ ...file(id), name: "picked.pdf" });
+      uploader.addFiles(threadRef, [pick("picked-there")]);
+      await vi.advanceTimersByTimeAsync(300);
+      editorStore.getState().addFiles(threadRef, [pick("picked-here")]);
+      await vi.advanceTimersByTimeAsync(300);
+      uploader.setPrompt(threadRef, "typed");
+      await vi.advanceTimersByTimeAsync(300);
+      const names = (await reloadedDraft())?.files.map(({ name }) => name) ?? [];
+      expect(names).toHaveLength(100);
+      expect(names.filter((name) => name === "picked.pdf")).toHaveLength(1);
+    });
+
+    it("does not go past the send limit when both tabs attach different files", async () => {
+      const shared = Array.from({ length: 99 }, (_, index) => file(`shared-${index}`));
+      const { uploader, editorStore } = await openTabs((tab) => tab.addFiles(threadRef, shared));
+      attach(uploader, "there");
+      await vi.advanceTimersByTimeAsync(300);
+      attach(editorStore.getState(), "here");
+      await vi.advanceTimersByTimeAsync(300);
+      uploader.setPrompt(threadRef, "typed");
+      await vi.advanceTimersByTimeAsync(300);
+      expect((await reloadedDraft())?.files).toHaveLength(100);
+    });
+
+    it.each([
       ["in the same save", false],
       ["after the send was saved", true],
     ])(

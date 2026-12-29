@@ -216,8 +216,15 @@ function mergeDraftFiles(
     merges ||= kept !== file;
     files.push(kept);
   }
+  // The same file picked in both tabs is one file, and the send limit holds as it does for a pick.
+  let addedHere: Set<string> | undefined;
   for (const file of theirs.values()) {
     if (before.has(file.id)) continue;
+    if (draft.attachments.length + files.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) break;
+    addedHere ??= new Set(
+      files.flatMap((mine) => (before.has(mine.id) ? [] : composerFileDedupKey(mine))),
+    );
+    if (addedHere.has(composerFileDedupKey(file))) continue;
     files.push(file);
     merges = true;
   }
@@ -289,7 +296,10 @@ function mergeComposerDraftStates(
             ? { ...draft, attachments: saved?.attachments ?? [] }
             : draft;
         if (messageKey === undefined) {
-          if (!persistedComposerDraftHasUserContent(draft)) return merged;
+          if (!persistedComposerDraftHasUserContent(draft)) {
+            messageKeys.set(key, undefined);
+            return merged;
+          }
           // A message whose files were all removed is still that message when typed into again.
           messageKey =
             saved?.messageKey !== undefined && !persistedComposerDraftHasUserContent(saved)
