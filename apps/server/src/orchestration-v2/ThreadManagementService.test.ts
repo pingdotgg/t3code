@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   contextFullCompactionMessageId,
+  isContextFullCompactionRun,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -80,6 +81,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
+import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -2490,4 +2492,116 @@ it.effect(
         timedOut: false,
       });
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "continueRestartedRun preserves context-full compaction identity, deduplicates replays, and keeps waitForThread on the prior failure",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:restart-context-full-dedup"), now);
+      const failed = makeRun(thread.id, RunId.make("run:context-full-failed"), now, {
+        ordinal: 1,
+        status: "failed",
+        completedAt: now,
+      });
+      const compactMessageId = contextFullCompactionMessageId(thread.id, failed.id);
+      const compaction = makeRun(thread.id, RunId.make("run:context-full-compact"), now, {
+        ordinal: 2,
+        userMessageId: compactMessageId,
+        status: "cancelled",
+        startedAt: now,
+        completedAt: now,
+      });
+      const compactMessage = makeMessage(thread.id, compactMessageId, now, {
+        runId: compaction.id,
+        role: "user",
+        text: "/compact",
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "onReturn",
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          runEvent("run:failed", "run.created", failed),
+          messageUpdatedEvent("msg:compact", compactMessage),
+          runEvent("run:compaction", "run.created", compaction),
+        ],
+      });
+
+      yield* continueRestartedRun({ threadId: thread.id, sourceRunId: compaction.id });
+      const afterFirst = yield* threads.getThreadRecords(thread.id, ["runs", "messages"]);
+      const continuation = afterFirst.runs.find(
+        (run) => run.restartContinuationOfRunId === compaction.id,
+      );
+      expect(continuation).toBeDefined();
+      expect(isContextFullCompactionRun(continuation!)).toBe(true);
+
+      // Completing the restart-continued compaction still leaves waitForThread on the prior failure.
+      yield* sink.write({
+        events: [
+          runEvent("run:continuation:done", "run.updated", {
+            ...continuation!,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      const waited = yield* threads.waitForThread({
+        projectId: thread.projectId,
+        threadId: thread.id,
+        timeoutMs: 1_000,
+      });
+      expect(waited).toMatchObject({
+        run: { id: failed.id, status: "failed" },
+        timedOut: false,
+      });
+
+      // With the preserved message id already recorded (and no newer run or receipt), a replay skips as already-dispatched.
+      const dedupThread = makeThread(
+        ThreadId.make("thread:restart-context-full-dedup-replay"),
+        now,
+      );
+      const dedupCompact = makeRun(dedupThread.id, RunId.make("run:context-full-compact"), now, {
+        ordinal: 1,
+        userMessageId: contextFullCompactionMessageId(dedupThread.id, failed.id),
+        status: "cancelled",
+        startedAt: now,
+        completedAt: now,
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("dedup:thread", dedupThread),
+          messageUpdatedEvent(
+            "dedup:compact-msg",
+            makeMessage(dedupThread.id, dedupCompact.userMessageId, now, {
+              runId: dedupCompact.id,
+              role: "user",
+              text: "/compact",
+              createdBy: "agent",
+              creationSource: "server",
+              idleCompaction: "onReturn",
+            }),
+          ),
+          runEvent("dedup:compact-run", "run.created", dedupCompact),
+          messageUpdatedEvent(
+            "dedup:prior-continuation-msg",
+            makeMessage(dedupThread.id, continuation!.userMessageId, now, {
+              runId: null,
+              role: "user",
+              text: "/compact",
+              createdBy: "agent",
+              creationSource: "server",
+              idleCompaction: "onReturn",
+            }),
+          ),
+        ],
+      });
+      yield* continueRestartedRun({ threadId: dedupThread.id, sourceRunId: dedupCompact.id });
+      const afterReplay = yield* threads.getThreadRecords(dedupThread.id, ["runs"]);
+      expect(afterReplay.runs).toHaveLength(1);
+    }).pipe(Effect.provide(makeLayer({ settings: { continueThreadsAfterServerUpdate: true } }))),
 );

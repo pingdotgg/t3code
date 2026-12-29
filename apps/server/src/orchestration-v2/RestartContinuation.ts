@@ -2,8 +2,10 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  CONTEXT_FULL_COMPACTION_PREFIX,
   idleCompactionOf,
   isCompactionCommandMessage,
+  isContextFullCompactionRun,
   isOrchestrationV2WorkActive,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
@@ -41,6 +43,14 @@ const CONTINUE_PROMPT =
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
+const RESTART_CONTINUATION_MESSAGE_PREFIX = "message:restart-continuation:";
+
+const restartContinuationMessageId = (sourceRunId: RunId, contextFullCompaction: boolean) =>
+  MessageId.make(
+    contextFullCompaction
+      ? `${CONTEXT_FULL_COMPACTION_PREFIX}restart-continuation:${sourceRunId}`
+      : `${RESTART_CONTINUATION_MESSAGE_PREFIX}${sourceRunId}`,
+  );
 
 export function restartContinuationBlocked(
   ...args: Parameters<typeof restartContinuationBlockReason>
@@ -213,18 +223,26 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return yield* skip("settings-unavailable");
     const threads = yield* ThreadManagementService.ThreadManagementService;
-    const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
+    const standardMessageId = restartContinuationMessageId(input.sourceRunId, false);
+    const contextFullMessageId = restartContinuationMessageId(input.sourceRunId, true);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      {
+        messageIds: [standardMessageId, contextFullMessageId],
+        turnItemTypes: ["secret_request"],
+      },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
         .continueThreadsAfterServerUpdate
     )
       return yield* skip("disabled");
-    if (projection.messages.some((message) => message.id === messageId))
+    if (
+      projection.messages.some(
+        (message) => message.id === standardMessageId || message.id === contextFullMessageId,
+      )
+    )
       return yield* skip("already-dispatched");
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return yield* skip("source-not-found");
@@ -310,6 +328,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         : note.settled
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
+    const messageId =
+      compact !== undefined && isContextFullCompactionRun(source)
+        ? contextFullMessageId
+        : standardMessageId;
     yield* threads
       .dispatch({
         type: "message.dispatch",

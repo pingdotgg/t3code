@@ -1,4 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import {
+  isContextFullCompactionRun,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -166,6 +172,81 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         Story.turnStarts(thread, "first"),
         Story.emit(Provider.turnCompleted(thread)),
         Story.turnStarts(thread, "second"),
+      );
+    },
+  );
+
+  it.effect.each(["is refused", "completes"] as const)(
+    "[#48668] keeps context-full compaction identity across chained restarts when compaction %s",
+    (outcome) => {
+      const thread = Thread.ref(`restart-context-full-${outcome}`);
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      let failedRunId: string | undefined;
+      return autoContinueStory(
+        Story.runningTurn(thread, "active"),
+        Story.when(
+          Thread.queue(thread, "delegate result", { createdBy: "agent", creationSource: "server" }),
+        ),
+        Story.emit(
+          Provider.turnFailed(thread, {
+            message: "The context window is full",
+            class: "provider_error",
+            code: PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
+          }),
+        ),
+        compaction,
+        // Two restarts in a row chain the context-full compaction twice.
+        Story.reconcile("startup"),
+        compaction,
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        compaction,
+        Story.projection(thread, (p) => {
+          failedRunId = p.runs.find((run) => run.ordinal === 1)?.id;
+          assert.isDefined(failedRunId);
+          const compactions = p.runs.filter((run) => run.ordinal >= 3 && run.status !== "queued");
+          assert.lengthOf(compactions, 3);
+          assert.isTrue(compactions.every((run) => isContextFullCompactionRun(run)));
+        }),
+        ...(outcome === "completes"
+          ? [
+              Story.emit(
+                Provider.turnItem(thread, {
+                  id: "compaction",
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("codex"),
+                  status: "completed",
+                }),
+              ),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.turnStarts(thread, "delegate result"),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.runs(thread, ["failed", "cancelled", "cancelled", "completed", "completed"]),
+            ]
+          : [
+              // Claude can complete the turn without compacting; held agent work must stay held
+              // and the original failure remains the task result and presented run.
+              Story.emit(
+                Provider.turnItem(thread, {
+                  id: "compaction",
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("codex"),
+                  status: "failed",
+                }),
+              ),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.runs(thread, ["failed", "queued:held", "cancelled", "cancelled", "completed"]),
+              Story.projection(thread, (p) => {
+                assert.equal(delegatedTaskProgress(p).resultRun?.id, failedRunId);
+              }),
+              Story.shell(thread, (shell) => {
+                assert.equal(shell.latestRunId, failedRunId);
+              }),
+            ]),
       );
     },
   );
