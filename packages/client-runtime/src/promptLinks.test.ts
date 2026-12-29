@@ -7,6 +7,7 @@ import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
+  promptLinkSourceControl,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
 
@@ -31,6 +32,17 @@ const tanstack = {
 describe("parseNewThreadLink", () => {
   const parse = (params: Record<string, string>) =>
     parseNewThreadLink(new URLSearchParams(params).toString());
+
+  it("keeps the forge's web path when copying a link from an SSH checkout", () => {
+    const canonicalKey = "forgejo.example.com/owner/repo";
+    for (const webUrl of ["https://forgejo.example.com/git/owner/repo", forgejoMounted.url]) {
+      const copied = promptLinkSourceControl.mountedRepository({ canonicalKey, webUrl });
+      expect(parse({ prompt: "Review", repo: copied?.url ?? "" })).toMatchObject({
+        ok: true,
+        value: { repository: { url: webUrl } },
+      });
+    }
+  });
 
   it("reads a repository by GitHub short form or by any known host's URL", () => {
     expect(

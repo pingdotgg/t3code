@@ -21,6 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
+import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
@@ -107,8 +108,31 @@ function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
     : { ...repository, url: cloneUrl };
 }
 
+/** An SSH remote can omit the path where the forge serves its web UI. */
+function mountedRepository({
+  canonicalKey,
+  webUrl,
+}: Pick<RepositoryIdentity, "canonicalKey" | "webUrl">): PromptLinkRepository | null {
+  const web = webUrl && parseUrl(webUrl);
+  if (!web || (web.protocol !== "https:" && web.protocol !== "http:")) return null;
+  const path = web.pathname.replace(/^\/+|\/+$/gu, "");
+  // Only use a longer path ending in the same repository, on a segment boundary.
+  const slash = canonicalKey.indexOf("/");
+  if (slash < 0 || !canonicalRepositoryPath(path).endsWith(canonicalKey.slice(slash))) return null;
+
+  const url = `${web.origin}/${path}`;
+  const repository = promptLinkSourceControl.repository(url);
+  if (repository?.path === path) return repository;
+  // A mount containing `src/branch/` looks like a shorter repository's page without .git.
+  const clone = promptLinkSourceControl.repository(`${url}.git`);
+  return clone?.path === path ? { ...clone, url: `${clone.url}.git` } : null;
+}
+
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl = {
+export const promptLinkSourceControl: PromptLinkSourceControl & {
+  readonly mountedRepository: typeof mountedRepository;
+} = {
+  mountedRepository,
   repository: (value) => {
     const repository = readRepository(value);
     return repository && withCloneUrl(repository);
