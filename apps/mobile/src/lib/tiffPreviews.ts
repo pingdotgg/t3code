@@ -16,7 +16,7 @@ export const tiffPreview = makeTiffPreviews({
     if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
     return response.arrayBuffer();
   },
-  store: (png, index) => {
+  store: async (png, index) => {
     if (directory === undefined) {
       directory = new Directory(Paths.cache, "tiff-previews");
       // The last run's pictures: nothing shows them any more.
@@ -24,7 +24,7 @@ export const tiffPreview = makeTiffPreviews({
       directory.create({ intermediates: true });
     }
     const file = new File(directory, `${index}.png`);
-    file.write(png);
+    await file.write(png);
     return file.uri;
   },
   discard: (uri) => {

@@ -167,7 +167,7 @@ export function ThreadMarkdownImageView(props: {
       : drawableUri(convertedUris, props.uri);
   const failed =
     props.unavailable ||
-    drawUri === null ||
+    (props.uri !== null && drawUri === null) ||
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =

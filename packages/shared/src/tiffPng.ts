@@ -1,4 +1,4 @@
-import { unzlibSync, Zlib } from "fflate";
+import { Unzlib, Zlib } from "fflate";
 
 // A phone decodes this on its JS thread, so the bound is lower than the web worker's.
 const MAX_PIXELS = 16_000_000;
@@ -104,6 +104,24 @@ function inflateLzw(input: Uint8Array, limit: number) {
       if (next === 1 << bits && bits < 12) bits += 1;
     }
   }
+  // Short input would leave the rest of the strip as invented black pixels.
+  check(written === limit);
+  return output;
+}
+
+/** Inflates a strip that must hold exactly `limit` bytes, stopping soon after it holds more. */
+function inflateStrip(input: Uint8Array, limit: number) {
+  const output = new Uint8Array(limit);
+  let written = 0;
+  const inflate = new Unzlib((piece) => {
+    check(written + piece.length <= limit);
+    output.set(piece, written);
+    written += piece.length;
+  });
+  // In small pieces: the inflater finishes each piece it is given, however much that expands to.
+  for (let from = 0; from < input.length; from += 4096)
+    inflate.push(input.subarray(from, from + 4096), from + 4096 >= input.length);
+  check(written === limit);
   return output;
 }
 
@@ -145,11 +163,14 @@ export async function tiffToPng(file: Uint8Array): Promise<Uint8Array<ArrayBuffe
   const color = photometric === 2;
   const palette = photometric === 3;
   check(depth === 8 || depth === 16);
+  for (let index = 1; index < samples; index++) check(tag(258, depth, index) === depth);
   check(photometric <= 3 && samples >= (color ? 3 : 1) && samples <= 4);
   check(tag(284, 1) === 1 && tag(274, 1) === 1 && tag(339, 1) === 1);
   check(!palette || (depth === 8 && tags.has(320)));
   check(predictor === 1 || predictor === 2);
-  const alpha = tags.has(338) && samples > (color ? 3 : 1) ? samples - 1 : -1;
+  // The first extra sample is alpha only when the file says so (1 or 2), not when unspecified.
+  const extra = color ? 3 : 1;
+  const alpha = samples > extra && [1, 2].includes(tag(338, 0)) ? extra : -1;
 
   const tiled = tags.has(322);
   const blockWidth = tiled ? tag(322, 0) : width;
@@ -192,8 +213,7 @@ export async function tiffToPng(file: Uint8Array): Promise<Uint8Array<ArrayBuffe
     else if (compression === 5) data = inflateLzw(packed, limit);
     else {
       check(compression === 8 || compression === 32946);
-      // A fixed buffer: a strip that inflates past its rows stops there instead of growing.
-      data = unzlibSync(packed, { out: new Uint8Array(limit) });
+      data = inflateStrip(packed, limit);
     }
     check(data.length === limit);
 

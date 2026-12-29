@@ -279,6 +279,7 @@ export function ChatMarkdownImage(props: {
       src,
       name: props.alt.trim() || "image",
       actionsSource: props.actionsSource,
+      ...(mimeType ? { mimeType } : {}),
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
     });
     return cancelDetachedImage(image);

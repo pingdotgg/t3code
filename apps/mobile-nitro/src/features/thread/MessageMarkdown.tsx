@@ -879,7 +879,9 @@ function InlineResolvedMarkdown(props: {
     // A tap reports the URL the view drew; previews and sharing need the file's own.
     const sources = new Map<string, string>();
     for (const [href, url] of urlByHref) {
-      const drawn = drawableImageUrl(converted, url) ?? url;
+      const png = drawableImageUrl(converted, url) ?? url;
+      // Numbered, so two files with the same pixels stay apart; native drops the fragment.
+      const drawn = png === url ? url : `${png}#${sources.size}`;
       drawnByHref.set(href, drawn);
       if (drawn !== url) sources.set(drawn, url);
     }
@@ -892,6 +894,15 @@ function InlineResolvedMarkdown(props: {
   const openImage = useCallback(
     (url: string) => onImagePress(sourceByDrawn.get(url) ?? url),
     [onImagePress, sourceByDrawn],
+  );
+  // The same file can also stand alone in the reply, where it loads and opens by its own URL.
+  const { renderImage } = props;
+  const renderSourceImage = useCallback(
+    (image: MarkdownImage, index: number) => {
+      const source = sourceByDrawn.get(image.url);
+      return renderImage(source === undefined ? image : { ...image, url: source }, index);
+    },
+    [renderImage, sourceByDrawn],
   );
 
   return (
@@ -918,7 +929,7 @@ function InlineResolvedMarkdown(props: {
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={openImage}
-        renderImage={props.renderImage}
+        renderImage={renderSourceImage}
       />
     </>
   );

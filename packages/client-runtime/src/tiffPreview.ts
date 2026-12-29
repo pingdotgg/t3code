@@ -29,33 +29,37 @@ export function makeTiffPreviews(options: {
   /** Frees what `store` kept for a picture that left the cache. */
   readonly discard?: (stored: string) => void;
 }) {
-  const previews = new Map<string, Promise<string>>();
+  // Null for bytes that are no TIFF: those draw from the URL of whoever asks, which may be newer.
+  const previews = new Map<string, Promise<string | null>>();
+  const finished = new Map<Promise<string | null>, string | null>();
   let stored = 0;
-  const forget = (name: string) => {
-    const preview = previews.get(name);
+  const forget = (name: string, preview: Promise<string | null>) => {
     previews.delete(name);
     // A picture is named by its key and its URL; it goes with the last of them.
-    if (preview === undefined || [...previews.values()].includes(preview)) return;
-    preview.then(
-      (drawn) => {
-        if (drawn !== name) options.discard?.(drawn);
-      },
-      () => undefined,
-    );
+    if ([...previews.values()].includes(preview)) return;
+    const drawn = finished.get(preview);
+    finished.delete(preview);
+    if (drawn) options.discard?.(drawn);
   };
-  return (url: string, key = url): Promise<string> => {
+  return async (url: string, key = url): Promise<string> => {
     const known = previews.get(key) ?? previews.get(url);
-    if (known) return known;
-    while (previews.size + 2 > CAPACITY) forget(previews.keys().next().value!);
-    const preview = options.download(url).then(async (bytes) => {
+    if (known) return (await known) ?? url;
+    // Oldest first, and only finished ones: a caller still waiting is about to draw its picture.
+    for (const [name, old] of previews) {
+      if (previews.size + 2 <= CAPACITY) break;
+      if (finished.has(old)) forget(name, old);
+    }
+    const preview: Promise<string | null> = options.download(url).then(async (bytes) => {
       const file = new Uint8Array(bytes);
-      return isTiff(file) ? options.store(await tiffToPng(file), stored++) : url;
+      const drawn = isTiff(file) ? await options.store(await tiffToPng(file), stored++) : null;
+      finished.set(preview, drawn);
+      return drawn;
     });
     // Under its URL too, for a view that has only that, such as the full-screen one.
     for (const name of new Set([key, url])) previews.set(name, preview);
     preview.catch(() => {
       for (const name of [key, url]) if (previews.get(name) === preview) previews.delete(name);
     });
-    return preview;
+    return (await preview) ?? url;
   };
 }
