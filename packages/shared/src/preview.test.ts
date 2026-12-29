@@ -76,6 +76,9 @@ describe("resolveAddressBarInput", () => {
       "http://app.localhost/hello%20world",
     );
     expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
+    expect(resolveAddressBarInput("foo(bar).localhost.:3000/reset?token=EXAMPLE")).toBe(
+      "http://foo(bar).localhost.:3000/reset?token=EXAMPLE",
+    );
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
