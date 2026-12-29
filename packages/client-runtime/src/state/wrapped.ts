@@ -273,12 +273,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         const result = get(
           options.server.usageSummary({
             environmentId,
-            // T3 Code's own spend starts and ends on UTC days, so the rest has to as well.
-            input: {
-              sinceDay: utcDay(sinceAt),
-              untilDay: utcDay(Math.min(DateTime.toEpochMillis(DateTime.nowUnsafe()), LAST_AT)),
-              timeZone: "UTC",
-            },
+            // Keep the UTC range stable so offline machines can reuse yesterday's saved summary.
+            input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
           }),
         );
         if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {
