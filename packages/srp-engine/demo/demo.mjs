@@ -75,6 +75,6 @@ if (contractPath) {
   const result = preflight(root, [touched]);
   console.log("\n== Preflight ==");
   console.log(`Changed: ${touched}`);
-  for (const warning of result.warnings) console.log(`  warning: ${warning.evidence}`);
+  for (const warning of result.warnings) console.log(`  warning (${warning.severity}): ${warning.evidence}`);
   if (result.warnings.length === 0) console.log("  no warnings");
 }

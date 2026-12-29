@@ -23,6 +23,22 @@ describe("SrpDiffPreflight", () => {
     expect(decoded.warnings[0]?.severity).toBe("critical");
   });
 
+  it("still decodes a payload from before severity existed", () => {
+    const decoded = decodePreflight({
+      status: "declared",
+      touchedContracts: ["urn:srp:example:contract:orders-api"],
+      warnings: [
+        {
+          contract: "urn:srp:example:contract:orders-api",
+          changedPath: "src/orders/api.ts",
+          evidence: "declared by .srp/contracts/orders-api.json",
+        },
+      ],
+      coveredBy: [],
+    });
+    expect(decoded.warnings[0]?.severity).toBeUndefined();
+  });
+
   it("rejects a severity outside warning and critical", () => {
     expect(() =>
       decodePreflight({

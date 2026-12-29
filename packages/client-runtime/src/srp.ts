@@ -81,7 +81,7 @@ export function srpPreflightWarningLines(
   if (preflight === undefined || preflight.status === "no-declaration") return [];
   const lines: Array<string | Msg> = preflight.warnings.map(
     (warning) =>
-      msg`SRP warning (${{ severity: warning.severity }}): ${{ changedPath: warning.changedPath }} touches declared contract ${{ contract: warning.contract }} without an approved covering System Change. ${{ evidence: warning.evidence }}`,
+      msg`SRP warning (${{ severity: warning.severity ?? "warning" }}): ${{ changedPath: warning.changedPath }} touches declared contract ${{ contract: warning.contract }} without an approved covering System Change. ${{ evidence: warning.evidence }}`,
   );
   if (preflight.coveredBy.length > 0) {
     lines.push(

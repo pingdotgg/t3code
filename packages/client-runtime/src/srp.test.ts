@@ -131,6 +131,25 @@ describe("srpPreflightWarningLines", () => {
     ]);
   });
 
+  it("treats a warning without severity as warning severity", () => {
+    expect(
+      lines(
+        srpPreflightWarningLines({
+          status: "declared",
+          touchedContracts: ["urn:srp:example:contract:orders-api"],
+          warnings: [
+            {
+              contract: "urn:srp:example:contract:orders-api",
+              changedPath: "src/orders/api.ts",
+              evidence: "path is declared under the contract",
+            },
+          ],
+          coveredBy: [],
+        }),
+      )[0],
+    ).toContain("SRP warning (warning):");
+  });
+
   it("names the covering System Change instead of warning", () => {
     expect(
       lines(

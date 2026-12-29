@@ -50,7 +50,9 @@ export type SrpPreflightSeverity = typeof SrpPreflightSeverity.Type;
 export const SrpPreflightWarning = Schema.Struct({
   contract: TrimmedNonEmptyString,
   changedPath: Schema.String,
-  severity: SrpPreflightSeverity,
+  // Optional so a payload from before severity existed still decodes;
+  // readers treat absence as "warning". The engine always sends it.
+  severity: Schema.optionalKey(SrpPreflightSeverity),
   /** Why this severity, with the declaring record as the reference. */
   evidence: Schema.String,
 });
