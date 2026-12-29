@@ -201,11 +201,12 @@ export function resolveAddressBarInput(
       } catch {}
       if (!loopback) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    const authority = address.split(/[/?#]/, 1)[0] ?? "";
-    const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
-    if (!protocolRelative && !/[@/?#\\]/.test(address) && /[()]/.test(address)) {
+    // URL parsing accepts parentheses in a host, but Chromium cannot open it ("Promise.all()").
+    if (!protocolRelative && /[()]/.test(address) && !/[@/?#\\]/.test(address)) {
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
+    const authority = address.split(/[/?#]/, 1)[0] ?? "";
+    const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
