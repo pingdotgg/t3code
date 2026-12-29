@@ -319,6 +319,8 @@ export function usePendingThreadRequests(input: {
       readonly draft: string;
       readonly key: string;
       readonly text: string;
+      /** `text` as the draft holds it: a chip can point at the copy the draft already had. */
+      readonly draftText: string;
       readonly attachmentIds: ReadonlyArray<string>;
     }>
   >([]);
@@ -574,6 +576,8 @@ export function usePendingThreadRequests(input: {
           questionId,
         )
       : null;
+    // Written before the attachments move, which repoints the chips of any the draft already has.
+    if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
     // The answer can be attachments alone, so they leave the question with or without text.
     // Without room for them the option is not taken: they would be sent with it.
     const attachmentIds =
@@ -584,6 +588,7 @@ export function usePendingThreadRequests(input: {
           })
         : [];
     if (attachmentIds === null) {
+      if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, currentPrompt);
       toastManager.add({
         type: "error",
         title: m(msg("The attachment limit has been reached.")),
@@ -592,11 +597,14 @@ export function usePendingThreadRequests(input: {
       return false;
     }
     if (nextPrompt !== currentPrompt) {
-      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+      const text = displacedAnswer ?? "";
+      const draftPrompt =
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
       displacedAnswers.current.push({
         draft: displacedDraftKey,
         key: `${activePendingRequestKey}:${questionId}`,
-        text: displacedAnswer ?? "",
+        text,
+        draftText: draftPrompt.slice(nextPrompt.length - text.trim().length),
         attachmentIds,
       });
       toastManager.add({
@@ -661,13 +669,13 @@ export function usePendingThreadRequests(input: {
     const later = entries
       .slice(index + 1)
       .filter((entry) => entry.draft === displaced.draft)
-      .map((entry) => entry.text);
+      .map((entry) => entry.draftText);
     displacedAnswers.current = entries.filter((entry) => entry !== displaced);
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = withdrawDisplacedCustomAnswerFromPrompt(
       currentPrompt,
-      displaced.text,
+      displaced.draftText,
       later,
     );
     if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
