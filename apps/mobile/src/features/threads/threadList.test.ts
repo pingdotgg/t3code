@@ -123,6 +123,16 @@ describe("layoutThreadListRowMenuActions", () => {
         .toSorted(),
     );
 
+    // Without orchestration:operate the server refuses the rest, Mark unread included.
+    expect(leafIds(layoutThreadListRowMenuActions({ ...full, operateDenied: true }))).toEqual([
+      "select",
+      "new-thread-on-branch",
+      "arrange",
+      "share-guest",
+      "copy-thread",
+      "copy-thread-id",
+    ]);
+
     // A group with one entry shows that entry directly instead of a one-item submenu.
     const singleChild = layoutThreadListRowMenuActions({
       ...full,

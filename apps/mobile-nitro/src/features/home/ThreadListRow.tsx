@@ -2190,6 +2190,7 @@ function threadRowMenu(input: {
     secondary: groupsUnderMore ? [...secondaryMeta, ...groupMenuItems] : secondaryMeta,
     handOff,
     destructive: [DELETE],
+    operateDenied: context.operateDenied,
   };
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>

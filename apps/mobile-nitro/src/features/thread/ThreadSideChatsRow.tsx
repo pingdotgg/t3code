@@ -19,13 +19,14 @@ import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly canOperate: boolean;
   readonly onClose: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
-  const { sideChats } = props;
+  const { canOperate, sideChats } = props;
   if (sideChats.length === 0) return null;
 
   return (
@@ -58,7 +59,59 @@ export function ThreadSideChatsRow(props: {
         >
           {sideChats.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
-            return (
+            const trigger = (
+              <Pressable
+                key={sideChat.id}
+                onPress={() => {
+                  props.onClose?.();
+                  if (openInspectorPreview !== null) {
+                    openInspectorPreview({
+                      type: "thread",
+                      environmentId: sideChat.environmentId,
+                      threadId: sideChat.id,
+                      title: sideChat.title,
+                    });
+                    return;
+                  }
+                  navigation.push("Thread", {
+                    environmentId: sideChat.environmentId,
+                    threadId: sideChat.id,
+                    title: sideChat.title,
+                    subtitle: "",
+                  });
+                }}
+                layout={{
+                  maxWidth: 192,
+                  height: 26,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                }}
+                style={{ background: theme.subtle, cornerRadius: 13 }}
+              >
+                {needs === null ? null : (
+                  <View
+                    layout={{ width: 6, height: 6 }}
+                    style={{
+                      background: needs === "approval" ? theme.warningForeground : theme.input,
+                      cornerRadius: 3,
+                    }}
+                  />
+                )}
+                <Text
+                  fontSize={12}
+                  color={theme.foreground}
+                  numberOfLines={1}
+                  iosRenderer="label"
+                  layout={{ flexShrink: 1 }}
+                >
+                  {sideChat.title}
+                </Text>
+              </Pressable>
+            );
+            return canOperate ? (
               <ContextMenu
                 key={sideChat.id}
                 items={[
@@ -73,56 +126,10 @@ export function ThreadSideChatsRow(props: {
                   if (id === "delete") void confirmDeleteThread(sideChat);
                 }}
               >
-                <Pressable
-                  onPress={() => {
-                    props.onClose?.();
-                    if (openInspectorPreview !== null) {
-                      openInspectorPreview({
-                        type: "thread",
-                        environmentId: sideChat.environmentId,
-                        threadId: sideChat.id,
-                        title: sideChat.title,
-                      });
-                      return;
-                    }
-                    navigation.push("Thread", {
-                      environmentId: sideChat.environmentId,
-                      threadId: sideChat.id,
-                      title: sideChat.title,
-                      subtitle: "",
-                    });
-                  }}
-                  layout={{
-                    maxWidth: 192,
-                    height: 26,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    paddingLeft: 10,
-                    paddingRight: 10,
-                  }}
-                  style={{ background: theme.subtle, cornerRadius: 13 }}
-                >
-                  {needs === null ? null : (
-                    <View
-                      layout={{ width: 6, height: 6 }}
-                      style={{
-                        background: needs === "approval" ? theme.warningForeground : theme.input,
-                        cornerRadius: 3,
-                      }}
-                    />
-                  )}
-                  <Text
-                    fontSize={12}
-                    color={theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                    layout={{ flexShrink: 1 }}
-                  >
-                    {sideChat.title}
-                  </Text>
-                </Pressable>
+                {trigger}
               </ContextMenu>
+            ) : (
+              trigger
             );
           })}
         </ScrollViewContent>

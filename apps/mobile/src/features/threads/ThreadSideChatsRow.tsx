@@ -16,9 +16,10 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly canOperate: boolean;
   readonly onClose?: () => void;
 }) {
-  const { sideChats } = props;
+  const { canOperate, sideChats } = props;
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
   const gt = useGT();
@@ -52,7 +53,52 @@ export function ThreadSideChatsRow(props: {
         <View className="flex-row gap-1 pr-4">
           {sideChats.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
-            return (
+            const trigger = (
+              <Pressable
+                key={sideChat.id}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  needs === null
+                    ? gt`Open side chat ${{ title: sideChat.title }}`
+                    : needs === "approval"
+                      ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
+                      : gt`Open side chat ${{ title: sideChat.title }}, needs input`
+                }
+                className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
+                accessibilityActions={
+                  canOperate ? [{ name: "delete", label: gt`Delete side chat` }] : undefined
+                }
+                onAccessibilityAction={
+                  canOperate
+                    ? (event) => {
+                        if (event.nativeEvent.actionName === "delete") {
+                          confirmDeleteThread(sideChat);
+                        }
+                      }
+                    : undefined
+                }
+                onPress={() => {
+                  props.onClose?.();
+                  openLinkedThread({
+                    environmentId: sideChat.environmentId,
+                    threadId: sideChat.id,
+                  });
+                }}
+              >
+                {needs === null ? null : (
+                  <View
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      needs === "approval" ? "bg-warning-foreground" : "bg-adaptive-indigo-600-300",
+                    )}
+                  />
+                )}
+                <Text className="shrink text-xs text-foreground" numberOfLines={1}>
+                  {sideChat.title}
+                </Text>
+              </Pressable>
+            );
+            return canOperate ? (
               <Menu
                 key={sideChat.id}
                 shouldOpenOnLongPress
@@ -69,43 +115,10 @@ export function ThreadSideChatsRow(props: {
                   if (nativeEvent.event === "delete") confirmDeleteThread(sideChat);
                 }}
               >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    needs === null
-                      ? gt`Open side chat ${{ title: sideChat.title }}`
-                      : needs === "approval"
-                        ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
-                        : gt`Open side chat ${{ title: sideChat.title }}, needs input`
-                  }
-                  className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
-                  accessibilityActions={[{ name: "delete", label: gt`Delete side chat` }]}
-                  onAccessibilityAction={(event) => {
-                    if (event.nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
-                  }}
-                  onPress={() => {
-                    props.onClose?.();
-                    openLinkedThread({
-                      environmentId: sideChat.environmentId,
-                      threadId: sideChat.id,
-                    });
-                  }}
-                >
-                  {needs === null ? null : (
-                    <View
-                      className={cn(
-                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                        needs === "approval"
-                          ? "bg-warning-foreground"
-                          : "bg-adaptive-indigo-600-300",
-                      )}
-                    />
-                  )}
-                  <Text className="shrink text-xs text-foreground" numberOfLines={1}>
-                    {sideChat.title}
-                  </Text>
-                </Pressable>
+                {trigger}
               </Menu>
+            ) : (
+              trigger
             );
           })}
         </View>

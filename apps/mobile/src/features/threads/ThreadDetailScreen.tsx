@@ -2126,6 +2126,7 @@ function ThreadDetailBody(
                     {props.sideChats?.length ? (
                       <ThreadSideChatsRow
                         sideChats={props.sideChats}
+                        canOperate={props.canOperateThread}
                         onClose={props.onCloseSideChats}
                       />
                     ) : null}

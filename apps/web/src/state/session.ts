@@ -71,15 +71,23 @@ export function sessionHasScope(
   return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
-const environmentsWithScopeAtom = Atom.family((key: string) => {
+/** The permitted ids as one string, so a revalidation that changes no grant notifies nobody. */
+const environmentIdsWithScopeAtom = Atom.family((key: string) => {
   const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
   const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
   const statesAtom = environmentSessionStatesAtom(idsKey);
   return Atom.make((get) => {
     const states = get(statesAtom);
-    return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
-  }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
+    return ids.filter((_, index) => sessionHasScope(states[index]!, scope)).join("\n");
+  }).pipe(Atom.withLabel(`web-environment-ids-with-scope:${key}`));
 });
+
+const environmentsWithScopeAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const ids = get(environmentIdsWithScopeAtom(key));
+    return new Set(ids === "" ? [] : (ids.split("\n") as EnvironmentId[]));
+  }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`)),
+);
 
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
