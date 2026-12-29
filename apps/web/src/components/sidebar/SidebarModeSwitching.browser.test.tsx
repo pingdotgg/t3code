@@ -110,9 +110,9 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(router.state.location.pathname).toBe(THREAD_PATH);
 
     // The thread stays open in the workspace, which its rail button marks.
-    const agents = screen.getByRole("button", { name: /^Agents/ }).element();
+    const agents = screen.getByRole("button", { name: /^Threads/ }).element();
     expect(agents.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
-    // Like Agents', the Messaging unread badge hides while its own list is showing.
+    // Like Threads', the Ping unread badge hides while its own list is showing.
     const messaging = screen.getByRole("button", { name: /^Ping/ }).element();
     expect(messaging.querySelector("[data-switcher-badge]")).toBeNull();
 
@@ -129,7 +129,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     await expect.element(composer).toHaveValue("unsent draft message");
   });
 
-  it("opens each section from the rail, and Agents returns to the last thread after a restart", async () => {
+  it("opens each section from the rail, and Threads returns to the last thread after a restart", async () => {
     using env = setup();
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     await page.viewport(1280, 800);
@@ -154,7 +154,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     await expect.poll(() => router.state.location.pathname).toBe("/ping/chat");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
 
-    await userEvent.click(screen.getByRole("button", { name: /^Agents/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Threads/ }));
     await expect.poll(() => router.state.location.pathname).toBe(THREAD_PATH);
     expect(useSidebarModeStore.getState().mode).toBe("code");
   });
@@ -199,7 +199,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     scrollViewport().scrollTop = 90;
 
     // Return to Code: both search query and scrollTop restore
-    await userEvent.click(screen.getByRole("button", { name: /^Agents/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Threads/ }));
     await expect
       .element(screen.getByRole("combobox", { name: "Search threads" }))
       .toHaveValue("auth");
@@ -295,7 +295,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(bots.getAttribute("data-open-in-workspace")).toBeNull();
     expect(bots.querySelector("[data-active-workspace-indicator]")).toBeNull();
 
-    // Navigating to a real split layout with Agents + Bots marks Bots as open in a pane.
+    // Navigating to a real split layout with Threads + Bots marks Bots as open in a pane.
     useSplitViewStore.getState().syncFromRoute({
       kind: "thread",
       environmentId: TEST_ENV_ID,

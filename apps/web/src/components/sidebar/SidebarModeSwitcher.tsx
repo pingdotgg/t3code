@@ -255,7 +255,7 @@ export function BotsSwitcherBadge({
 }
 
 /**
- * Zone 2 on phones: Agents | Messaging | Bots. Wide screens use the HubRail.
+ * Zone 2 on phones: Threads | Ping | Bots. Wide screens use the HubRail.
  * Clicking switches only the sidebar lens without navigating the main workspace or stealing focus.
  */
 export function SidebarModeSwitcher({
@@ -313,7 +313,7 @@ export function SidebarModeSwitcher({
                 data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
               >
                 <span className="truncate">
-                  <T>Agents</T>
+                  <T>Threads</T>
                 </span>
                 <CodeSwitcherBadge
                   threads={codeThreads}

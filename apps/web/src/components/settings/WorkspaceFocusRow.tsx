@@ -38,7 +38,7 @@ export function WorkspaceFocusRow() {
       {...setting("workspace-focus")}
       description={
         <T>
-          Picks where The Hub opens and what first run suggests. Agents, Ping and Bots stay in the
+          Picks where The Hub opens and what first run suggests. Threads, Ping and Bots stay in the
           main navigation whatever you pick.
         </T>
       }

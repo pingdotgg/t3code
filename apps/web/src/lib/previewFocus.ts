@@ -17,16 +17,16 @@ export function isPreviewFocused(doc: Document = document): boolean {
   if (activeElement.tagName.toLowerCase() === "webview") return true;
   // Page overlays of a sheet-hosted browser render outside the panel, above its webview.
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;
-  // A side chat shares the preview's right panel but is a chat, not the preview.
+  // Side chats and terminals share the preview's right panel but are not the preview.
   return (
     activeElement.closest("[data-preview-panel-mode]") !== null &&
-    activeElement.closest("[data-side-chat-pane]") === null
+    activeElement.closest("[data-side-chat-pane], [data-terminal-owner]") === null
   );
 }
 
 /** Narrower than isPreviewFocused, whose panel also hosts PR, diff, files and other surfaces. */
-export function isBrowserSurfaceFocused(): boolean {
-  const activeElement = document.activeElement;
+export function isBrowserSurfaceFocused(doc: Document = document): boolean {
+  const activeElement = doc.activeElement;
   if (!(activeElement instanceof HTMLElement) || !activeElement.isConnected) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;

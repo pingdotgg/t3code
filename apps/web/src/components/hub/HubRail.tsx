@@ -180,7 +180,7 @@ function HubRailSections({
       <HubRailButton
         {...sectionProps("code")}
         icon={AgentsIcon}
-        label={gt`Agents`}
+        label={gt`Threads`}
         badge={
           <CodeSwitcherBadge
             threads={codeThreads}

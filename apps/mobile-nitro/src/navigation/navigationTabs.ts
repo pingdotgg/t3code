@@ -14,7 +14,7 @@ export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number];
 export const DEFAULT_NAVIGATION_TAB_CAPACITY = 3;
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
-  threads: msg({ context: "navigation tab, list of agent threads" })`Agents`,
+  threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
   messaging: msg({ context: "navigation tab, team chat channels and direct messages" })`Ping`,
   bots: msg({ context: "navigation tab, the user's AI bots" })`Bots`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`PRs`,
@@ -23,7 +23,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
 };
 
 export const NAVIGATION_TAB_SETTINGS_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
-  threads: msg({ context: "navigation tab, list of agent threads" })`Agents`,
+  threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
   messaging: msg({ context: "navigation tab, team chat channels and direct messages" })`Ping`,
   bots: msg({ context: "navigation tab, the user's AI bots" })`Bots`,
   pullRequests: msg("Pull requests"),

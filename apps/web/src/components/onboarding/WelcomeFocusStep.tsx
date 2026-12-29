@@ -138,8 +138,8 @@ function FocusFlow() {
                 </h1>
                 <p className="mt-2.5 text-sm text-muted-foreground">
                   {connected && status?.identity
-                    ? gt`Signed in as ${{ name: status.identity.displayName }}. This picks where The Hub opens; Agents, Ping and Bots stay one click away. Change it any time in Settings → General.`
-                    : gt`This picks where The Hub opens; Agents, Ping and Bots stay one click away. Change it any time in Settings → General.`}
+                    ? gt`Signed in as ${{ name: status.identity.displayName }}. This picks where The Hub opens; Threads, Ping and Bots stay one click away. Change it any time in Settings → General.`
+                    : gt`This picks where The Hub opens; Threads, Ping and Bots stay one click away. Change it any time in Settings → General.`}
                 </p>
                 <RadioGroup
                   className="mt-6"

@@ -140,7 +140,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
     },
   );
 
-  it("keeps the rail and Zone 3 search at identical top/height across Agents, Messaging, and Bots (D-01, D-02, D-07)", async () => {
+  it("keeps the rail and Zone 3 search at identical top/height across Threads, Ping, and Bots (D-01, D-02, D-07)", async () => {
     // Even when signed out (so MessagingSignInPrompt appears), fixed chrome must not jump; signed-out
     // Messaging has nothing to search, so its Zone 3 is gone rather than disabled.
     const thread = makeTestThreadShell(1, "Drafting the weekly report");
@@ -558,6 +558,6 @@ describe("SidebarAnatomy (Stream S1)", () => {
     );
     expect(collapsedWrapper?.getAttribute("data-sidebar-state")).toBe("collapsed");
     expect(collapsedSidebar!.getBoundingClientRect().right).toBeLessThanOrEqual(0);
-    await expect.element(collapsedScreen.getByRole("button", { name: /^Agents/ })).toBeVisible();
+    await expect.element(collapsedScreen.getByRole("button", { name: /^Threads/ })).toBeVisible();
   });
 });

@@ -76,7 +76,7 @@ function storeLastAppSection(section: AppSection) {
   } catch {}
 }
 
-// Agents on the HubRail opens the last thread, also in a session that started in another section.
+// Threads on the HubRail opens the last thread, also in a session that started in another section.
 const LAST_THREAD_HREF_STORAGE_KEY = "trucode:last-thread-href:v1";
 
 function readLastThreadHref(): string | null {

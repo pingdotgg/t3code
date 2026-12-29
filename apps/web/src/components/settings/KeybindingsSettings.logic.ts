@@ -621,7 +621,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "filePicker.toggle": msg("File Picker: Toggle"),
   "projectSearch.toggle": msg("Project Search: Toggle"),
   "usage.open": msg("Usage: Toggle"),
-  "code.open": msg("Sidebar: Show Agents"),
+  "code.open": msg("Sidebar: Show Threads"),
   "teamRelay.open": msg("Sidebar: Show Ping"),
   "bots.open": msg("Sidebar: Show Bots"),
   "bots.new": msg("Bots: New Bot"),
