@@ -131,15 +131,21 @@ export function PullRequestReviewScreen() {
         setError(failure);
         return;
       }
-      store.update((current) =>
-        reviewing
+      let clearedText = false;
+      store.update((current) => {
+        const next = reviewing
           ? clearSubmittedReview(current, submitted)
-          : { ...current, comment: current.comment === submitted.comment ? "" : current.comment },
-      );
+          : { ...current, comment: current.comment === submitted.comment ? "" : current.comment };
+        clearedText = reviewing
+          ? current.summary !== "" && next.summary === ""
+          : current.comment !== "" && next.comment === "";
+        return next;
+      });
       void store.flush();
       appAtomRegistry.refresh(pullRequests.detail(target));
       appAtomRegistry.refresh(pullRequests.activity(target));
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
+      else if (clearedText) completions.reset();
     });
   };
 

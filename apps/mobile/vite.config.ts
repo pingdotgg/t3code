@@ -76,7 +76,7 @@ const babel: {
   transformAsync: (
     code: string,
     options: Record<string, unknown>,
-  ) => Promise<{ code?: string | null; map?: object | null } | null>;
+  ) => Promise<{ code?: string | null; map?: { mappings: string } | null } | null>;
 } = require("@babel/core");
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
 // Tests assert upstream's copy as written, as the web build's branding does not apply in tests.

@@ -348,7 +348,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     INSTALL_IDENTITY.homeDirName,
     LEGACY_INSTALL_IDENTITY.homeDirName,
     ".t3",
-  ].some((name) => resolvedBaseDir === path.join(userHome, name));
+  ].some((name) => path.resolve(resolvedBaseDir) === path.resolve(userHome, name));
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;
   } else {

@@ -1,5 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
+import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -163,10 +164,11 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   );
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-      // The same project on the other machine, matched by title as apps/mobile falls back to.
-      const match = allProjects.find(
-        (entry) => entry.environmentId === chosen && entry.title === project?.title,
-      );
+      // An open project at the same folder of the repository on the other machine, else the same title.
+      const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
+      const match =
+        (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
+        onChosen.find((entry) => entry.title === project?.title);
       // A base picked for a new worktree goes along; one the destination lacks falls back below.
       const base =
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"

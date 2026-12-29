@@ -1,8 +1,8 @@
 name: PR Size
 
+# The fork runs this only when someone starts it (Actions → Run workflow): no automatic checks on pull requests.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_dispatch:
 
 permissions:
   contents: read

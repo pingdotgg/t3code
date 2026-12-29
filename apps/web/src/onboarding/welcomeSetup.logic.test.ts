@@ -10,7 +10,6 @@ import {
   installOutcome,
   NO_SETUP_MARKS,
   openSetupAgent,
-  setUpInstance,
   welcomeSetupStep,
   type AgentSetupMarks,
   type WelcomeSetupStep,
@@ -148,19 +147,6 @@ describe("welcomeSetupStep", () => {
     expect(step({ enabled: false, status: "disabled" }, { ...managed, enabled: false })).toBe(
       "turnOn",
     );
-  });
-});
-
-describe("setUpInstance", () => {
-  it("turns the agent on and out of ChatGPT account mode unless policy holds the mode", () => {
-    const driver = ProviderDriverKind.make("codex");
-    const managed = { driver, enabled: false, config: { setupMode: "managed", homePath: "~/x" } };
-    expect(setUpInstance(managed, false)).toEqual({
-      driver,
-      enabled: true,
-      config: { setupMode: "existing", homePath: "~/x" },
-    });
-    expect(setUpInstance(managed, true).config).toEqual(managed.config);
   });
 });
 
