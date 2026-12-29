@@ -22,6 +22,10 @@ export function summarizeChangedFiles(
 }
 
 const GENERATED_FILES = new Set([
+  // Yarn's Plug'n'Play loader, rewritten with yarn.lock.
+  ".pnp.cjs",
+  ".pnp.js",
+  ".pnp.loader.mjs",
   ".terraform.lock.hcl",
   "buf.lock",
   "bun.lock",
@@ -32,6 +36,7 @@ const GENERATED_FILES = new Set([
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
+  "gems.locked",
   "generated-uniwind-default-theme-variables.json",
   "generated-uniwind-theme-names.json",
   "generated-uniwind-themes.css",
