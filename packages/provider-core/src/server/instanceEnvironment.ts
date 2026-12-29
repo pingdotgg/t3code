@@ -69,3 +69,97 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   }
   return next;
 });
+
+const readEffectiveEnv = (
+  env: NodeJS.ProcessEnv,
+  canonical: string,
+  isWin: boolean,
+): string | undefined => {
+  if (!isWin) return env[canonical];
+  // Node/libuv on Windows sorts env keys by code unit and delivers the first defined match.
+  let bestKey: string | undefined;
+  for (const name of Object.keys(env)) {
+    if (env[name] === undefined || name.toUpperCase() !== canonical) continue;
+    if (bestKey === undefined || name < bestKey) bestKey = name;
+  }
+  return bestKey === undefined ? undefined : env[bestKey];
+};
+
+const parseGitConfigCount = (inherited: string | undefined): number | null => {
+  if (inherited === undefined || inherited === "") return 0;
+  // Match Git's strtoul count syntax, including whitespace, signs and non-negative -0.
+  if (/^[ \t\r\n\v\f]*(?:\+?\d+|-0+)/.exec(inherited)?.[0] !== inherited) return null;
+  const count = Number.parseInt(inherited, 10);
+  return count > 0x7fff_ffff ? null : count;
+};
+
+export const mergeProcessEnv = (
+  base: NodeJS.ProcessEnv,
+  overlay: NodeJS.ProcessEnv | undefined,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  if (overlay === undefined) return base;
+  if (platform !== "win32") return { ...base, ...overlay };
+  const merged: NodeJS.ProcessEnv = { ...base };
+  for (const [name, value] of Object.entries(overlay)) {
+    const upper = name.toUpperCase();
+    for (const existing of Object.keys(merged)) {
+      if (existing.toUpperCase() === upper) delete merged[existing];
+    }
+    if (value !== undefined) merged[name] = value;
+  }
+  return merged;
+};
+
+/**
+ * Append after inherited entries without changing argv or the user's config.
+ * Windows env keys ignore case: read the first ASCII-sorted defined spelling (matching libuv),
+ * then update every defined spelling so no inherited variant can shadow the new value.
+ * Leave invalid counts untouched so Git reports them; return {} when trailing entries already match.
+ */
+export const gitConfigEntriesEnv = (
+  env: NodeJS.ProcessEnv,
+  entries: ReadonlyArray<readonly [string, string]>,
+  platform: NodeJS.Platform,
+): Record<string, string> => {
+  if (entries.length === 0) return {};
+  const isWin = platform === "win32";
+  const count = parseGitConfigCount(readEffectiveEnv(env, "GIT_CONFIG_COUNT", isWin));
+  if (count === null) return {};
+  if (
+    count >= entries.length &&
+    entries.every(
+      ([key, value], index) =>
+        readEffectiveEnv(env, `GIT_CONFIG_KEY_${count - entries.length + index}`, isWin) === key &&
+        readEffectiveEnv(env, `GIT_CONFIG_VALUE_${count - entries.length + index}`, isWin) ===
+          value,
+    )
+  ) {
+    return {};
+  }
+  if (count > 0x7fff_ffff - entries.length) return {};
+  const result: Record<string, string> = { GIT_CONFIG_COUNT: String(count + entries.length) };
+  for (let i = 0; i < entries.length; i++) {
+    const [key, value] = entries[i]!;
+    result[`GIT_CONFIG_KEY_${count + i}`] = key;
+    result[`GIT_CONFIG_VALUE_${count + i}`] = value;
+  }
+  if (isWin) {
+    for (const name of Object.keys(env)) {
+      if (env[name] === undefined) continue;
+      const canonical = name.toUpperCase();
+      if (Object.hasOwn(result, canonical)) result[name] = result[canonical]!;
+    }
+  }
+  return result;
+};
+
+// A lazy fetch during commit-graph maintenance can start another detached maintenance run.
+// Guard the whole process tree: a shell can change repositories and servers can serve many.
+export const GIT_MAINTENANCE_CONFIG = [
+  ["maintenance.auto", "false"],
+  ["gc.auto", "0"],
+] as const;
+
+export const gitMaintenanceEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  gitConfigEntriesEnv(env, GIT_MAINTENANCE_CONFIG, platform);
