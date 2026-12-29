@@ -15,7 +15,7 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 `;
 
 /** Its own export because Muse Code sends it without the rest of the orchestration text. */
-export const T3_CODE_SECRET_INSTRUCTIONS = `- A login, token, PIN, pairing code or sudo password only the user has: call \`request_secret\`, not a chat ask or handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's sudo file (<24h, same user@host), else \`grep -r fprintd /etc/pam.d; fprintd-list $USER\`. Both: \`send_to_user\` (touch, or card in 30s), \`sudo -S <cmd> </dev/null\`. If not: \`delivery:"file"\`. Only scheduling: \`schedule_task\`, don't run it.`;
+export const T3_CODE_SECRET_INSTRUCTIONS = `- A login, token, PIN, pairing code or sudo password only the user has: call \`request_secret\`, not a chat ask or handoff. Not for access you have. \`sudo -n\` needs a password: reuse this thread's sudo file (<24h, same user@host), else \`grep -r fprintd /etc/pam.d; fprintd-list $USER\`. Both: \`send_to_user\` (touch, or card in 30s), \`sudo -S <cmd> </dev/null\` (input: file arg). Else \`delivery:"file"\`. Only scheduling: \`schedule_task\`, don't run it.`;
 
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
@@ -43,9 +43,9 @@ Ordinary coding tasks need no T3 tools.
 - Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - Subagent or child: do the work yourself. No subagents unless your task says to.`,
-  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only if the user asks. "Subagent", "delegate", "parallel" never mean one. Worktree thread: set \`workspaceStrategy\` (without it: project root). Base: as asked; dependent or unpublished work: its local branch; else the default branch as \`remote/branch\` with \`startFromOrigin:true\`, or the local one with no remote. No setup in its prompt.
+  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only if the user asks. "Subagent", "delegate", "parallel" never mean one. Worktree thread: set \`workspaceStrategy\` (without it: project root). Base: as asked; dependent or unpublished work: its local branch; else the default branch as \`remote/branch\` with \`startFromOrigin:true\`, or local if no remote. No setup in its prompt.
 - "Create a new worktree and do X there" moves this thread: \`t3_worktree_handoff\`, not \`git worktree add\` (only if already in one or for an extra checkout).
-- Given a thread id, \`t3_thread_read\` it before answering. To look past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. To settle a thread, this one too: \`t3_thread_organize\`.
+- Given a thread id, \`t3_thread_read\` it before answering. To look past compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. To settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continue this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - Link threads with \`[title](link)\` for bare URIs. Copy formatted links verbatim.
