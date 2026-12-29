@@ -1,5 +1,5 @@
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
-import { SLASH_COMMAND_PATTERN, trimMessageText } from "./model.ts";
+import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -247,7 +247,7 @@ export function isSlashCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
-  return message.attachments.length === 0 && SLASH_COMMAND_PATTERN.test(message.text.trim());
+  return message.attachments.length === 0 && /^\/[\w.:-]+(?:\s|$)/u.test(message.text.trim());
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

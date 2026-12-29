@@ -217,6 +217,7 @@ it.each([
   ["/compact", { type: "queue_after_active" }],
   ["/speckit.specify add login", { type: "queue_after_active" }],
   ["/home/me/x.ts fails", { type: "steer_active", targetRunId: activeRunId }],
+  ["/* keep this */ is required", { type: "steer_active", targetRunId: activeRunId }],
 ] as const)("steers %j only when it is not a slash command", (text, expected) => {
   const projection = dispatchProjection(baseCapabilities);
   for (const deliveryIntent of ["auto", "steer"] as const) {
