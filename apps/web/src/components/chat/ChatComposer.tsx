@@ -382,8 +382,10 @@ import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
+  readEnvironmentScopeDenied,
   readPreparedConnection,
   useEnvironmentScope,
+  useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -574,6 +576,7 @@ export interface ChatComposerProps {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
+  canQueueOffline?: boolean;
 
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
@@ -791,6 +794,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isPreparingWorktree,
     canSteer,
     environmentUnavailable,
+    canQueueOffline = false,
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
     onHeldRequestIdsChange,
@@ -894,6 +898,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
+  const operateScopeDenied = useEnvironmentScopeDenied(
+    environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -1702,9 +1710,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     hiddenBlockCount: expandedControlsHiddenBlockCount,
     iconOnlyBlockCount: expandedControlsIconOnlyBlockCount,
   } = useRestingComposerControlsLayout(null, true);
+  const replyTo = composerDraft?.replyTo ?? null;
+  // A send waits for compressing images, so they count as attached.
+  const holdsNoAttachedContext =
+    composerImages.length + composerFiles.length + allPreparingComposerImages.length === 0 &&
+    composerSendState.sendableTerminalContexts.length === 0 &&
+    composerPreviewAnnotations.length === 0 &&
+    composerReviewComments.length === 0 &&
+    composerThreadContexts.length === 0 &&
+    composerEnvironmentContexts.length === 0;
+  const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
+  const commandRunsLocally = composerRunsDraftLocally({
+    text: prompt,
+    commandText: composerSendState.trimmedPrompt,
+    holdsOnlyText: holdsNoAttachedContext && replyTo === null,
+    sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
+    usageLimits:
+      props.onUsageLimitsCommand !== undefined && !composerDraftHasNonPromptContent(composerDraft),
+    codexFeedback: codexFeedbackOffered,
+    fork:
+      !isEditingQueuedMessage &&
+      pendingApprovals.length === 0 &&
+      incomingPendingUserInputs.length === 0 &&
+      !composerDraftHasNonPromptContent(composerDraft),
+    freshSession: props.onFreshSession !== undefined,
+  });
+  // `/feedback` runs with a pending reply too, which then stays in the bar.
+  const feedbackRunsLocally =
+    codexFeedbackOffered &&
+    holdsNoAttachedContext &&
+    parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
+  const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const canSubmitWhileUnavailable =
+    environmentUnavailable !== null &&
+    !operateScopeDenied &&
+    !draftRunsLocally &&
+    canQueueOffline &&
+    !activePendingProgress &&
+    activePendingApproval === null &&
+    multipleModelSelections === null &&
+    !noProviderAvailable &&
+    !projectSelectionRequired;
   const showResumeAction =
     canResume &&
+    environmentUnavailable === null &&
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
@@ -1715,15 +1765,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendDisabled ||
     noProviderAvailable ||
     projectSelectionRequired ||
-    environmentUnavailable !== null ||
+    (environmentUnavailable !== null && !canSubmitWhileUnavailable) ||
     (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : showResumeAction
       ? gt`Resume thread`
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
-        ? gt`Open composer to compact and send`
-        : gt`Send message`;
+      : canSubmitWhileUnavailable
+        ? gt`Queue message offline`
+        : props.resumeCompactionTokens !== null && !props.keepFullHistory
+          ? gt`Open composer to compact and send`
+          : gt`Send message`;
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
 
@@ -2549,7 +2601,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
-    environmentUnavailable: environmentUnavailable !== null,
+    environmentUnavailable: environmentUnavailable !== null && !canSubmitWhileUnavailable,
   });
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
@@ -3130,10 +3182,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
+    const queueOffline =
+      canSubmitWhileUnavailable && hasMessageToSend && !options?.sendsQueuedMessage;
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
       submissionBlocked ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      (queueOffline
+        ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+        : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       event?.preventDefault();
       return false;
@@ -3574,37 +3630,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
-  const replyTo = composerDraft?.replyTo ?? null;
-  // A send waits for compressing images, so they count as attached.
-  const holdsNoAttachedContext =
-    composerImages.length + composerFiles.length + allPreparingComposerImages.length === 0 &&
-    composerSendState.sendableTerminalContexts.length === 0 &&
-    composerPreviewAnnotations.length === 0 &&
-    composerReviewComments.length === 0 &&
-    composerThreadContexts.length === 0 &&
-    composerEnvironmentContexts.length === 0;
-  const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
-  const commandRunsLocally = composerRunsDraftLocally({
-    text: prompt,
-    commandText: composerSendState.trimmedPrompt,
-    holdsOnlyText: holdsNoAttachedContext && replyTo === null,
-    sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
-    usageLimits:
-      props.onUsageLimitsCommand !== undefined && !composerDraftHasNonPromptContent(composerDraft),
-    codexFeedback: codexFeedbackOffered,
-    fork:
-      !isEditingQueuedMessage &&
-      pendingApprovals.length === 0 &&
-      incomingPendingUserInputs.length === 0 &&
-      !composerDraftHasNonPromptContent(composerDraft),
-    freshSession: props.onFreshSession !== undefined,
-  });
-  // `/feedback` runs with a pending reply too, which then stays in the bar.
-  const feedbackRunsLocally =
-    codexFeedbackOffered &&
-    holdsNoAttachedContext &&
-    parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
-  const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
@@ -5523,7 +5548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     <ComposerPrimaryActions
                       compact
-                      canOperateThread={canOperateThread}
+                      canOperateThread={canSubmitWhileUnavailable || canOperateThread}
                       pendingAction={pendingPrimaryAction}
                       isRunning={false}
                       canInterrupt={false}
@@ -5607,7 +5632,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
-                    canOperateThread={canOperateThread}
+                    canOperateThread={canSubmitWhileUnavailable || canOperateThread}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}
@@ -5621,6 +5646,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isSendHeld={composerSendHeld}
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
+                    canQueueOffline={canSubmitWhileUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
                     hasSendableContent={hasMessageToSend || voiceInputActive}
                     canResume={showResumeAction}

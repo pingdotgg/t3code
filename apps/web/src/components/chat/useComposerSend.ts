@@ -27,7 +27,7 @@ import {
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
   ResponseContextRecord,
@@ -75,7 +75,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -152,7 +152,21 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  readPreparedConnection,
+} from "../../state/session";
+import {
+  enqueueWebOutboxMessage,
+  hasWebOutboxBacklog,
+  loadWebThreadOutbox,
+  type WebOutboxAttachmentDraft,
+} from "../../state/threadOutbox";
+import {
+  outboxStageCommandId,
+  shouldRetryThreadOutboxDelivery,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -566,15 +580,26 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    const canQueueOffline =
+      isServerThread &&
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !answeringQuestion &&
+      !startsSideChat &&
+      pendingApprovals.length === 0;
+    const operateBlocked =
+      activeEnvironmentUnavailable && canQueueOffline
+        ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+        : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      operateBlocked ||
       !activeThread ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
-      threadDetailLoading ||
+      (threadDetailLoading && !(activeEnvironmentUnavailable && canQueueOffline)) ||
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
@@ -618,7 +643,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (activeEnvironmentUnavailable) {
+    if (activeEnvironmentUnavailable && !canQueueOffline) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -1255,6 +1280,135 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
 
+    const commandIdForSend = CommandId.make(randomUUID());
+    const compactCommandIdForSend = compactBeforeSend
+      ? outboxStageCommandId(commandIdForSend, "compact")
+      : undefined;
+    const compactMessageIdForSend = compactBeforeSend ? newMessageId() : undefined;
+    const buildOutboxPayload = (
+      resolvedDispatch: ComposerDispatchMode,
+      includeCompact: boolean,
+    ) => {
+      const attachments: Array<WebOutboxAttachmentDraft> = [];
+      const releasable: Array<(typeof composerAttachmentsSnapshot)[number]> = [];
+      for (const att of composerAttachmentsSnapshot) {
+        const upload = readAttachmentUpload(att.id);
+        const uploadedAttachmentId =
+          upload?.status === "ready" && upload.environmentId === environmentId
+            ? upload.attachmentId
+            : att.type === "file" && att.uploadEnvironmentId === environmentId
+              ? att.uploadedAttachmentId
+              : undefined;
+        // Prefer local bytes (so releaseDraftAttachments discards any partial upload cleanly);
+        // keep uploadedAttachmentId only when local bytes are absent (e.g. recovered audio).
+        if (att.file || !uploadedAttachmentId) releasable.push(att);
+        attachments.push({
+          id: att.id,
+          type: att.type,
+          name: att.name,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+          ...(att.file ? { blob: att.file } : {}),
+          ...(!att.file && uploadedAttachmentId ? { uploadedAttachmentId } : {}),
+          ...(att.type === "image" && att.source ? { imageSource: att.source } : {}),
+          ...(att.type === "file" && att.source ? { fileSource: att.source } : {}),
+        });
+      }
+      return {
+        releasable,
+        payload: {
+          environmentId,
+          threadId: threadIdForSend,
+          messageId: messageIdForSend,
+          commandId: commandIdForSend,
+          text: outgoingMessageText,
+          draftText: sendSnapshot.draftText,
+          ...(outgoingMessageContext ? { context: outgoingMessageContext } : {}),
+          attachments,
+          modelSelection: ctxSelectedModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: resolvedDispatch,
+          ...(includeCompact
+            ? {
+                compactBeforeSend: true,
+                ...(compactCommandIdForSend ? { compactCommandId: compactCommandIdForSend } : {}),
+                ...(compactMessageIdForSend ? { compactMessageId: compactMessageIdForSend } : {}),
+              }
+            : {}),
+          ...(freshArm !== undefined ? { freshContext: true } : {}),
+          createdAt: messageCreatedAt,
+        },
+      };
+    };
+    const eligibleForOfflineOutbox =
+      canQueueOffline &&
+      multipleModelSelections === null &&
+      !isLocalDraftThread &&
+      !prepareWorktree;
+    if (eligibleForOfflineOutbox) {
+      let handledOffline = false;
+      const draftBeforeOfflineEnqueue = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      await loadWebThreadOutbox().catch(() => undefined);
+      const draftAfterOutboxHydrate = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      if (composerDraftContentChanged(draftBeforeOfflineEnqueue, draftAfterOutboxHydrate)) {
+        sendInFlightRef.current = false;
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      if (activeEnvironmentUnavailable || hasWebOutboxBacklog(environmentId, threadIdForSend)) {
+        handledOffline = true;
+        const { payload, releasable } = buildOutboxPayload(
+          compactBeforeSend || (dispatchMode !== "steer" && dispatchMode !== "restart")
+            ? "queue"
+            : dispatchMode,
+          compactBeforeSend,
+        );
+        const queued = await enqueueWebOutboxMessage(payload).catch(() => null);
+        if (!queued) {
+          setThreadError(threadIdForSend, m(msg("Could not queue message offline.")));
+        } else {
+          setThreadError(threadIdForSend, null);
+          if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
+          if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+          clearUsageLimitsFor(routeThreadKey);
+          const currentDraft = useComposerDraftStore
+            .getState()
+            .getComposerDraft(composerDraftTarget);
+          if (!composerDraftContentChanged(draftBeforeOfflineEnqueue, currentDraft)) {
+            releaseDraftAttachments(releasable);
+            clearComposerDraftContent(composerDraftTarget);
+            if (isCurrentRouteThread()) {
+              composerImagesRef.current = [];
+              composerFilesRef.current = [];
+              composerTerminalContextsRef.current = [];
+              writeToEditor("");
+            }
+          }
+          if (isCurrentRouteThread()) {
+            if (submissionIntent === "background") {
+              handleNewThreadInActiveProject();
+            } else if (submissionIntent === "next") {
+              (
+                planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+                handleNewThreadInActiveProject
+              )();
+            }
+          }
+        }
+      }
+      sendInFlightRef.current = false;
+      if (handledOffline) return;
+    }
+
     const readLiveAttachmentCapabilities = () =>
       liveAttachmentCapabilities(environmentId, composerFilesSnapshot, m);
 
@@ -1664,13 +1818,15 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
+    let compactSucceeded = false;
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
         input: {
+          ...(compactCommandIdForSend ? { commandId: compactCommandIdForSend } : {}),
           threadId: threadIdForSend,
           message: {
-            messageId: newMessageId(),
+            messageId: compactMessageIdForSend ?? newMessageId(),
             role: "user",
             text: "/compact",
             attachments: [],
@@ -1680,15 +1836,19 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
+          ...(eligibleForOfflineOutbox ? { resendAfterSocketLoss: false } : {}),
         },
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
+      } else {
+        compactSucceeded = true;
       }
     }
 
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
+    let dispatchAttempted = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
@@ -1748,6 +1908,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const launch = startThreadTurn({
         environmentId,
         input: {
+          commandId: commandIdForSend,
           threadId: threadIdForSend,
           message: {
             messageId: messageIdForSend,
@@ -1769,7 +1930,11 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
           waitForSession: true,
-          onSent: markMessageSent,
+          ...(eligibleForOfflineOutbox ? { resendAfterSocketLoss: false } : {}),
+          onSent: () => {
+            dispatchAttempted = true;
+            markMessageSent();
+          },
         },
       });
       const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -1857,7 +2022,38 @@ export function useComposerSend(input: ComposerSendInput) {
 
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
-    if (failure !== null && !serverRemoved) {
+    let capturedToOutbox = false;
+    if (
+      failure !== null &&
+      !serverRemoved &&
+      eligibleForOfflineOutbox &&
+      (isAtomCommandInterrupted(failure) ||
+        shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(failure)))
+    ) {
+      const { payload, releasable } = buildOutboxPayload(
+        turnDispatchMode === "steer" || turnDispatchMode === "restart" ? turnDispatchMode : "queue",
+        compactBeforeSend && !compactSucceeded,
+      );
+      const captured = await enqueueWebOutboxMessage({ ...payload, dispatchAttempted }).catch(
+        () => null,
+      );
+      if (captured) {
+        capturedToOutbox = true;
+        setOptimisticUserMessages((existing) =>
+          existing.filter((message) => message.id !== messageIdForSend),
+        );
+        optimisticBlobPreviews.release(optimisticMessage);
+        if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
+        if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+        clearUsageLimitsFor(routeThreadKey);
+        if (turnUsesAttachmentUploads) releaseDraftAttachments(releasable);
+        if (isCurrentRouteThread()) {
+          if (submissionIntent === "background") handleNewThreadInActiveProject();
+          else advanceToNextThread?.();
+        }
+      }
+    }
+    if (failure !== null && !serverRemoved && !capturedToOutbox) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(

@@ -1,10 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { queuedDisplayText } from "@t3tools/client-runtime/state/thread-outbox";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -13,19 +15,14 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
+  MessageId,
   RunId,
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-  stripAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
-  composerFileLinksToPlainText,
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
@@ -33,7 +30,7 @@ import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
-import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
+import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -48,6 +45,16 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import {
+  editQueuedExistingMessage,
+  existingCountForThreadAtom,
+  existingMessagesForThreadAtom,
+  holdQueuedExistingMessage,
+  isExistingMessageInFlightAtom,
+  removeQueuedExistingMessage,
+  retryQueuedExistingMessage,
+  type QueuedExistingMessage,
+} from "../../state/threadOutbox.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -89,20 +96,189 @@ function QueuedAutomationSender(props: {
   );
 }
 
-/** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
-function queuedDisplayText(text: string): string {
-  return isAttachmentOnlyBootstrapPrompt(text)
-    ? ""
-    : assistantCitationsToPlainText(
-        composerFileLinksToPlainText(
-          replaceComposerContextReferences(text, (reference) => reference.label),
-        ),
-      ).trim();
-}
-
 function QueueContent() {
   const target = useAtomValue(targetAtom);
   return target === null ? null : <ThreadQueue target={target} />;
+}
+
+function OfflineQueuedRow(props: {
+  readonly entry: QueuedExistingMessage;
+  readonly busy: boolean;
+  readonly onSaveEdit: (id: MessageId, nextText: string) => Promise<boolean>;
+  readonly onRetry: (id: MessageId) => void;
+  readonly onRemove: (id: MessageId) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const inFlight = useAtomValue(isExistingMessageInFlightAtom(props.entry.messageId));
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const releaseHoldRef = useRef<(() => void) | null>(null);
+  const failed = props.entry.failure !== undefined;
+  const editable = !props.busy && !inFlight && props.entry.dispatchAttempted !== true;
+  const rawEditableText = stripAttachmentOnlyBootstrapPrompt(props.entry.text);
+  const title =
+    queuedDisplayText(props.entry.text) ||
+    (props.entry.attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+
+  useEffect(
+    () => () => {
+      releaseHoldRef.current?.();
+      releaseHoldRef.current = null;
+    },
+    [],
+  );
+
+  const releaseHold = () => {
+    releaseHoldRef.current?.();
+    releaseHoldRef.current = null;
+  };
+
+  const beginEdit = () => {
+    if (!editable) return;
+    releaseHold();
+    releaseHoldRef.current = holdQueuedExistingMessage(props.entry.messageId);
+    setDraft(rawEditableText);
+    setEditError(null);
+    setEditing(true);
+  };
+
+  const cancelEdit = () => {
+    setEditing(false);
+    setEditError(null);
+    releaseHold();
+  };
+
+  const saveEdit = async () => {
+    const trimmed = draft.trim();
+    if (props.busy || (trimmed.length === 0 && props.entry.attachments.length === 0)) return;
+    setEditError(null);
+    const saved = await props.onSaveEdit(props.entry.messageId, trimmed);
+    if (!saved) {
+      setEditError(m(msg("Could not queue message.")));
+      return;
+    }
+    setEditing(false);
+    releaseHold();
+  };
+
+  return (
+    <View>
+      {editing ? (
+        <View layout={{ gap: 8, paddingTop: 10, paddingBottom: 10 }}>
+          <View
+            layout={{ paddingHorizontal: 10 }}
+            style={{ background: theme.inputBackground, cornerRadius: 10 }}
+          >
+            <TextInput
+              multiline
+              layout={{ minHeight: 72 }}
+              defaultValue={draft}
+              onTextChanged={({ text }) => setDraft(text)}
+            />
+          </View>
+          {editError !== null ? (
+            <Text fontSize={12} color={theme.danger} iosRenderer="label">
+              {editError}
+            </Text>
+          ) : null}
+          <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
+            <Pressable onPress={cancelEdit} layout={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+              <Text fontSize={13} color={theme.muted}>
+                {m(msg("Cancel"))}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void saveEdit()}
+              layout={{ paddingHorizontal: 8, paddingVertical: 6 }}
+            >
+              <Text
+                fontSize={13}
+                fontWeight="medium"
+                color={
+                  props.busy || (draft.trim().length === 0 && props.entry.attachments.length === 0)
+                    ? theme.muted
+                    : theme.primaryText
+                }
+              >
+                {m(msg("Save"))}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            minHeight: 56,
+            paddingTop: 10,
+            paddingBottom: 10,
+          }}
+        >
+          <Icon
+            name={failed ? "exclamationmark.circle" : "clock"}
+            size={15}
+            color={failed ? theme.danger : theme.muted}
+          />
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={14} color={theme.foreground} numberOfLines={2} iosRenderer="label">
+              {title}
+            </Text>
+            <Text
+              fontSize={12}
+              color={failed ? theme.danger : theme.muted}
+              numberOfLines={2}
+              iosRenderer="label"
+            >
+              {failed
+                ? props.entry.failure
+                : inFlight
+                  ? m(msg("Sending…"))
+                  : m(msg("Queued offline"))}
+            </Text>
+          </View>
+          <Pressable
+            onPress={beginEdit}
+            layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}
+          >
+            <Text
+              fontSize={13}
+              fontWeight="medium"
+              color={editable ? theme.foreground : theme.muted}
+            >
+              {m(msg({ context: "verb, menu action" })`Edit`)}
+            </Text>
+          </Pressable>
+          {failed ? (
+            <Pressable
+              onPress={() => {
+                if (!props.busy && !inFlight) props.onRetry(props.entry.messageId);
+              }}
+              layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}
+            >
+              <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+                {m(msg({ context: "verb, retries a failed queued message" })`Retry`)}
+              </Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={() => {
+              if (!props.busy && !inFlight) props.onRemove(props.entry.messageId);
+            }}
+            layout={{ paddingLeft: 8, paddingRight: 4, paddingTop: 6, paddingBottom: 6 }}
+          >
+            <Text fontSize={13} color={inFlight || props.busy ? theme.muted : theme.danger}>
+              {m(msg({ context: "verb, menu action" })`Remove`)}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+      <View layout={{ height: 1 }} style={{ background: theme.border }} />
+    </View>
+  );
 }
 
 /** apps/mobile's ThreadQueueSheet: the thread's queued messages, to send now, edit or remove. */
@@ -110,16 +286,20 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const theme = useTheme();
   const m = useMessages();
   const { target } = props;
+  const threadKey = scopedThreadKey(target);
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
+  const offlineMessages = useAtomValue(existingMessagesForThreadAtom(threadKey));
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [busyOffline, setBusyOffline] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ reason: string; direct?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const totalQueued = queuedRuns.length + offlineMessages.length;
   const mentionedModels = useMentionedModels(
     target.environmentId,
     queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
@@ -132,12 +312,29 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
-  const hadQueuedRuns = useRef(queuedRuns.length > 0);
-  // Closes the native sheet once the server-side queue empties after it had runs.
+  const hadQueuedRuns = useRef(totalQueued > 0);
+  // Closes the native sheet once both server-side and offline queues empty after having rows.
   useEffect(() => {
-    if (queuedRuns.length > 0) hadQueuedRuns.current = true;
+    if (totalQueued > 0) hadQueuedRuns.current = true;
     else if (hadQueuedRuns.current) uikit().dismissSheet();
-  }, [queuedRuns.length]);
+  }, [totalQueued]);
+
+  const saveOfflineEdit = async (id: MessageId, nextText: string): Promise<boolean> => {
+    if (busyOffline) return false;
+    setBusyOffline(true);
+    const saved = await editQueuedExistingMessage(id, nextText).catch(() => false);
+    setBusyOffline(false);
+    return saved;
+  };
+
+  const changeOffline = async (action: (id: MessageId) => Promise<unknown>, id: MessageId) => {
+    if (busyOffline) return;
+    setFailure(null);
+    setBusyOffline(true);
+    const saved = await action(id).catch(() => false);
+    setBusyOffline(false);
+    if (!saved) setFailure({ reason: m(msg("Could not update thread")), direct: true });
+  };
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (resuming || busyRunId !== null) return;
@@ -189,7 +386,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
       const reason = atomCommandFailureMessage(result, mNow);
-      setFailure({ reason, move: beforeRunId !== undefined });
+      setFailure({ reason, direct: beforeRunId !== undefined });
     }
   };
 
@@ -219,7 +416,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
-          {failure.move
+          {failure.direct
             ? failure.reason
             : m(msg`Could not send queued message. ${{ reason: failure.reason }}`)}
         </Text>
@@ -234,7 +431,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {editBlockedReason}
         </Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {totalQueued === 0 ? (
         <Text
           key="empty"
           fontSize={14}
@@ -391,6 +588,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           </View>
         );
       })}
+      {offlineMessages.map((entry) => (
+        <OfflineQueuedRow
+          key={`offline:${entry.messageId}`}
+          entry={entry}
+          busy={busyOffline}
+          onSaveEdit={saveOfflineEdit}
+          onRetry={(id) => void changeOffline(retryQueuedExistingMessage, id)}
+          onRemove={(id) => void changeOffline(removeQueuedExistingMessage, id)}
+        />
+      ))}
     </ScrollPage>
   );
 }
@@ -425,7 +632,9 @@ export function openQueueSheet(target: QueueTarget): void {
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
-  if (props.count === 0) return null;
+  const offlineCount = useAtomValue(existingCountForThreadAtom(scopedThreadKey(props.target)));
+  const totalCount = props.count + offlineCount;
+  if (totalCount === 0) return null;
   return (
     <View layout={{ alignItems: "center" }}>
       <Pressable onPress={() => openQueueSheet(props.target)}>
@@ -444,7 +653,7 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
           <Icon name="list.number" size={13} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
             {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+              msg`${plural({ count: totalCount }, { other: part`${{ count: totalCount }} queued` })}`,
             )}
           </Text>
         </GlassSurface>

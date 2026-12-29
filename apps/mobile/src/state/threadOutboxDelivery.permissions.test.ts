@@ -10,7 +10,8 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -26,6 +27,7 @@ const state = vi.hoisted(() => ({
   start: vi.fn(),
   metadata: vi.fn(),
   runtime: vi.fn(),
+  shell: vi.fn(),
   interaction: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
@@ -69,7 +71,7 @@ const state = vi.hoisted(() => ({
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
 vi.mock("../features/voice-input/VoiceInputProvider", () => ({ voiceInputAtom: {} }));
-vi.mock("./shell", () => ({ environmentShell: {} }));
+vi.mock("./shell", () => ({ environmentShell: { stateValueAtom: state.shell } }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("./atom-registry");
@@ -178,7 +180,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -407,16 +409,59 @@ afterEach(() => {
 });
 
 describe("queued task operation access", () => {
+  it("keeps the message queued until the shell sees its acknowledged mode change", async () => {
+    setOperateGrant("secondary", true);
+    const observed = Promise.withResolvers<void>();
+    const sequence = Atom.make(7);
+    state.shell.mockReturnValueOnce(
+      Atom.make((get) => {
+        observed.resolve();
+        return { status: "live", snapshot: Option.some({ snapshotSequence: get(sequence) }) };
+      }),
+    );
+    state.runtime.mockResolvedValueOnce(AsyncResult.success({ sequence: 8 }));
+    const queued = message({
+      runtimeModeAtEnqueue: "full-access",
+      runtimeMode: "approval-required",
+    });
+    await state.manager.enqueue(queued);
+    const drained = runDrain();
+    await Promise.race([observed.promise, drained]);
+    expect(state.draftText).toBe("Keep this draft separate");
+    expect(remaining()).toEqual([queued]);
+    expect(state.start).not.toHaveBeenCalled();
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, runtimeMode: "approval-required" },
+    ]);
+    appAtomRegistry.set(sequence, 8);
+    await drained;
+    expect(state.runtime).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
+    expect(remaining()).toEqual([]);
+  });
+
   it("parks a connected read-only target, then delivers its unchanged queue after a grant", async () => {
-    const queued = message();
+    const queued = message({ runtimeMode: "full-access" });
     await state.manager.enqueue(queued);
     startDelivery();
     expect(state.start).not.toHaveBeenCalled();
     expect(state.prepare).not.toHaveBeenCalled();
     expect(remaining()).toEqual([queued]);
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, runtimeMode: "approval-required" },
+    ]);
     setOperateGrant("secondary", true);
     await runDrain();
-    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.runtime).not.toHaveBeenCalled();
+    expect(state.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
     expect(remaining()).toEqual([]);
   });
 

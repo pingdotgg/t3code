@@ -118,6 +118,7 @@ vi.mock("./server", async () => {
   return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
 });
 vi.mock("./git", () => ({ gitEnvironment: {} }));
+vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./threads", () => ({ threadEnvironment: {} }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: () => async () => undefined }));

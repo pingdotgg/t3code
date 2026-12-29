@@ -703,4 +703,99 @@ describe("thread outbox", () => {
       ),
     ).toBe(true);
   });
+
+  it("shared controller drains FIFO on reconnect, preserves unrelated thread identity, and caps upload concurrency", async () => {
+    const { createThreadOutboxController, runOutboxUploads } =
+      await import("@t3tools/client-runtime/state/thread-outbox");
+    const Atom = await import("effect/reactivity/Atom");
+    const { scopedThreadKey } = await import("@t3tools/client-runtime/environment");
+
+    const registry = AtomRegistry.make();
+    const connected = Atom.make(false).pipe(Atom.keepAlive);
+    const envId = EnvironmentId.make("env-1");
+    const tA = ThreadId.make("t-a");
+    const tB = ThreadId.make("t-b");
+    const delivered: Array<string> = [];
+    const drained = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const ctrl = createThreadOutboxController<QueuedThreadMessage>({
+      registry,
+      labelPrefix: "test",
+      randomUUID: () => "u-1",
+      isSameMessage: Object.is,
+      isEnvironmentConnected: (get) => get(connected),
+      canOperateEnvironment: () => true,
+      readShellStatus: () => "live",
+      readThreadExists: () => true,
+      removalSignal: () => signal,
+      withMessageLock: async (id, run) => {
+        if (id !== "removed") return run();
+        // Another tab removes the head before the lock request settles.
+        ctrl.hydrate(registry.get(ctrl.messagesAtom).filter((m) => m.messageId !== id));
+        return null;
+      },
+      persistUpsert: async (e) => {
+        if (e.text === "edited") throw new Error("Disk full");
+        return e;
+      },
+      persistRemove: async () => undefined,
+      persistClearEnvironment: async () => undefined,
+      dispatch: async (e, _signal, _patch, beforeSend) => {
+        await beforeSend();
+        delivered.push(e.messageId);
+        if (delivered.length === 3) drained.resolve();
+      },
+      formatFailure: () => "failed",
+    });
+    const stop = ctrl.start();
+    try {
+      const entry = (messageId: string, threadId = tA) =>
+        queuedMessage({
+          environmentId: envId,
+          threadId,
+          messageId,
+          createdAt: "2026-12-29T10:00:00.000Z",
+        });
+      const first = entry("m1");
+      await ctrl.enqueue(first);
+      await ctrl.enqueue(entry("b1", tB));
+      const refB = registry.get(
+        ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
+      );
+      await ctrl.enqueue(entry("removed"));
+      await ctrl.enqueue(entry("m2"));
+      expect(
+        registry.get(
+          ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
+        ),
+      ).toBe(refB);
+      const release = ctrl.hold(first.messageId);
+      await expect(ctrl.update(first.messageId, (m) => ({ ...m, text: "edited" }))).rejects.toThrow(
+        "Disk full",
+      );
+      registry.set(connected, true);
+      expect(registry.get(ctrl.readyHeadsAtom).map((m) => m.threadId)).toEqual([tB]);
+      release();
+      await drained.promise;
+      expect(delivered.filter((id) => id.startsWith("m"))).toEqual(["m1", "m2"]);
+      let active = 0;
+      let peak = 0;
+      const upload = async (n: number) => {
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active -= 1;
+        return n * 2;
+      };
+      const out = await Promise.all(
+        [
+          [1, 2, 3],
+          [4, 5, 6],
+        ].map((items) => runOutboxUploads(signal, items, 3, upload)),
+      );
+      expect(peak).toBe(3);
+      expect(out.flat()).toEqual([2, 4, 6, 8, 10, 12]);
+    } finally {
+      stop();
+    }
+  });
 });

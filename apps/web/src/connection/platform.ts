@@ -927,6 +927,13 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
         ),
+        Effect.andThen(
+          Effect.promise(() =>
+            import("../state/threadOutbox")
+              .then((mod) => mod.clearWebThreadOutboxEnvironment(environmentId))
+              .catch(() => undefined),
+          ),
+        ),
       );
     }),
   }),

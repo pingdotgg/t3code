@@ -328,7 +328,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import {
   primaryServerKeybindingsAtom,
   providersIgnoringCheckedAtAtom,
@@ -432,6 +432,8 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import { OfflineQueuedRows } from "./chat/OfflineQueuedRows";
+import { webOutboxCountForThreadAtom } from "../state/threadOutbox";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -643,6 +645,10 @@ export default function ChatView(props: ChatViewProps) {
     selectShellWorktreePath,
   );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const operateScopeDenied = useEnvironmentScopeDenied(
+    environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -1651,11 +1657,19 @@ export default function ChatView(props: ChatViewProps) {
         return environment ? [environment] : [];
       })
     : EMPTY_AUTO_UPDATE_ENVIRONMENTS;
+  const canQueueOffline =
+    isServerThread &&
+    !operateScopeDenied &&
+    missingWorkspace === null &&
+    !queuedRunEdit.isEditing &&
+    (serverPendingRequests?.approvals.length ?? 0) === 0 &&
+    (serverPendingRequests?.userInputs.length ?? 0) === 0;
   const systemComposerBannerItems = useSystemComposerBanners({
     activeEnvironment,
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
+    canQueueOffline,
     serverConfig,
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
@@ -3115,6 +3129,13 @@ export default function ChatView(props: ChatViewProps) {
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
   const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
+  const offlineQueuedCount = useAtomValue(
+    webOutboxCountForThreadAtom(
+      isServerThread && activeThread
+        ? scopedThreadKey({ environmentId: activeThread.environmentId, threadId: activeThread.id })
+        : null,
+    ),
+  );
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =
@@ -3129,6 +3150,7 @@ export default function ChatView(props: ChatViewProps) {
     !nativeResumeCompactionDismissed &&
     !compactDisabled &&
     !hasHeldQueuedRuns &&
+    offlineQueuedCount === 0 &&
     multipleModelSelections === null
       ? resumeCompactionAvailableAtMs({
           provider: selectedProvider,
@@ -3894,31 +3916,29 @@ export default function ChatView(props: ChatViewProps) {
     null;
   const queuedRunsControl =
     isServerThread && activeThread ? (
-      <>
-        <QueuedRunsControl
-          ref={queuedRunsControlRef}
-          canOperateThread={canOperateThread}
-          steerShortcut={steerShortcut}
-          editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
-          })}
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          optimisticMessages={optimisticUserMessages}
-          editingRunId={queuedRunEdit.editingRunId}
-          isSavingEdit={queuedRunEdit.isSaving}
-          workspaceMissing={missingWorkspace !== null}
-          editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
-            messages,
-          )}
-          onEditQueuedRun={queuedRunEdit.beginEdit}
-          onCancelEdit={queuedRunEdit.cancelEdit}
-          timestampFormat={timestampFormat}
-          onOpenThread={onOpenRelatedThreadStable}
-          onImageExpand={onExpandDraftImage}
-        />
-      </>
+      <QueuedRunsControl
+        ref={queuedRunsControlRef}
+        canOperateThread={canOperateThread}
+        steerShortcut={steerShortcut}
+        editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+          context: { composerFocus: true },
+        })}
+        environmentId={activeThread.environmentId}
+        threadId={activeThread.id}
+        optimisticMessages={optimisticUserMessages}
+        editingRunId={queuedRunEdit.editingRunId}
+        isSavingEdit={queuedRunEdit.isSaving}
+        workspaceMissing={missingWorkspace !== null}
+        editBlockedReason={queuedRunEditBlockedReason(
+          { openQuestionCount: pendingUserInputs.length },
+          messages,
+        )}
+        onEditQueuedRun={queuedRunEdit.beginEdit}
+        onCancelEdit={queuedRunEdit.cancelEdit}
+        timestampFormat={timestampFormat}
+        onOpenThread={onOpenRelatedThreadStable}
+        onImageExpand={onExpandDraftImage}
+      />
     ) : null;
   const resendAfterWorkLocally = () => {
     setWorkLocallyResendDraftId(null);
@@ -4004,6 +4024,7 @@ export default function ChatView(props: ChatViewProps) {
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
+    offlineQueuedCount === 0 &&
     missingWorkspace === null ? (
       pendingHandoff
     ) : (
@@ -4024,6 +4045,12 @@ export default function ChatView(props: ChatViewProps) {
           />
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}
+        {offlineQueuedCount > 0 && isServerThread && activeThread ? (
+          <OfflineQueuedRows
+            environmentId={activeThread.environmentId}
+            threadId={activeThread.id}
+          />
+        ) : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning
             thread={activeThreadRef}
@@ -4601,7 +4628,11 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  (
+                                    activeEnvironmentUnavailable && canQueueOffline
+                                      ? operateScopeDenied
+                                      : !canOperateThread
+                                  )
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4613,9 +4644,10 @@ export default function ChatView(props: ChatViewProps) {
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
                                             ? gt`Sending feedback`
-                                            : threadLoadError !== null
+                                            : !activeEnvironmentUnavailable &&
+                                                threadLoadError !== null
                                               ? gt`Could not load conversation`
-                                              : threadDetailLoading
+                                              : !activeEnvironmentUnavailable && threadDetailLoading
                                                 ? gt`Messages loading`
                                                 : worktreeSetupBlocksSend
                                                   ? gt`Preparing worktree`
@@ -4643,6 +4675,7 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 environmentUnavailable={activeEnvironmentUnavailableState}
+                                canQueueOffline={canQueueOffline}
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}

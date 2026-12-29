@@ -98,7 +98,7 @@ vi.mock("./server.ts", () => ({
 }));
 vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
-  createAttachmentEnvironmentAtoms: () => ({}),
+  createAttachmentEnvironmentAtoms: () => ({ checkHttpOrigin: { run: () => Effect.void } }),
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload: () => Effect.succeed({ status: "verified" }),
 }));
@@ -325,6 +325,14 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
       },
     ]);
 
+  for (const error of [
+    "java.net.SocketTimeoutException: timeout",
+    "NSURLErrorDomain Code=-1009",
+    "Network request failed",
+  ]) {
+    uploadCacheFile.mockRejectedValueOnce(new Error(error));
+    expect(await send()).toMatchObject({ _tag: "Failed", temporary: true });
+  }
   uploadCacheFile.mockResolvedValueOnce(503);
   expect(await send()).toMatchObject({ _tag: "Failed", temporary: true });
 

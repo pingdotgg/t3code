@@ -125,7 +125,11 @@ import {
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
-import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import {
+  existingCountForThreadAtom,
+  type PendingThreadMessage,
+  threadPendingMessageAtom,
+} from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
   environmentProjects,
@@ -1677,10 +1681,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(threadRef));
+  const offlineQueuedCount = useAtomValue(existingCountForThreadAtom(scopedThreadKey(threadRef)));
   // A message on its way is already taking the merged context along.
   const sendsInFlight = useAtomValue(threadSendsInFlightAtom(scopedThreadKey(threadRef)));
   const mergeBackPending =
     queuedCount === 0 &&
+    offlineQueuedCount === 0 &&
     pendingMessage === null &&
     sendsInFlight === 0 &&
     hasPendingMergeBack(threadId, projection?.contextTransfers);

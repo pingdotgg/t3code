@@ -24,7 +24,9 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -47,7 +49,7 @@ import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
   collectAssistantCitations,
@@ -159,7 +161,20 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { randomUUID } from "../../platform/native.ts";
+import {
+  enqueueExistingThreadMessage,
+  existingCountForThreadAtom,
+  hasQueuedExistingMessages,
+  startThreadOutbox,
+} from "../../state/threadOutbox.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1209,7 +1224,7 @@ export const Composer = memo(function Composer(props: {
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
-    uploadStatuses,
+    connected ? uploadStatuses : {},
   );
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,
@@ -1228,6 +1243,8 @@ export const Composer = memo(function Composer(props: {
   const canSendDictation =
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
+  const offlineCount = useAtomValue(existingCountForThreadAtom(composerKey));
+  const hasQueue = offlineCount > 0 || (controls?.queuedCount ?? 0) > 0;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
@@ -1245,7 +1262,7 @@ export const Composer = memo(function Composer(props: {
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
-      deliveryDeferred: !draftRunsLocally && (!connected || (controls?.queuedCount ?? 0) > 0),
+      deliveryDeferred: !draftRunsLocally && (!connected || hasQueue),
     },
     m,
   );
@@ -1264,7 +1281,7 @@ export const Composer = memo(function Composer(props: {
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
-    idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
+    idle: controls?.busy !== true && !hasQueue,
   });
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
@@ -1369,6 +1386,87 @@ export const Composer = memo(function Composer(props: {
       const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
       if (failure !== null) setError(failure);
       return;
+    }
+    const eligibleForOffline = props.onSend === undefined && !sideChat && approvals.length === 0;
+    if (eligibleForOffline) {
+      const outboxReady = await startThreadOutbox().catch(() => false);
+      if (!outboxReady && !connected) {
+        setError(m(msg("Could not queue message.")));
+        return;
+      }
+    }
+    const readOutboxMeta = () => {
+      const detail = appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef));
+      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
+      const settings = appAtomRegistry.get(composerSettingsAtom(props.threadRef));
+      const modelSelection = picks.selection ?? detail?.projection.thread.modelSelection ?? null;
+      const runtimeMode =
+        settings.runtimeMode ?? detail?.projection.thread.runtimeMode ?? shell?.runtimeMode;
+      const interactionMode = detail?.projection.thread.interactionMode;
+      const running = controls?.busy === true;
+      return { modelSelection, runtimeMode, interactionMode, running };
+    };
+    const outboxDispatchMode = (compactFlag: boolean, running: boolean) => {
+      if (compactFlag) return "queue" as const;
+      if (followUp === "steer" || followUp === "restart" || followUp === "queue") return followUp;
+      if (!running) return "queue" as const;
+      const resolved = resolveComposerDispatchMode({
+        running: true,
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        ...(controls ? { canSteer: controls.canSteer } : {}),
+      });
+      return resolved === "auto" ? ("queue" as const) : resolved;
+    };
+    if (eligibleForOffline && (!connected || hasQueuedExistingMessages(props.threadRef))) {
+      const meta = readOutboxMeta();
+      if (meta.modelSelection !== null) {
+        const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
+        const reviewComments = takeReviewComments(
+          props.threadRef,
+          text,
+          sendingReviewCommentIds,
+          records.length,
+        );
+        const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+        const freshContext = freshSession && local.offersFreshSession;
+        const keptFullHistory = compaction.readKeepFullHistory();
+        const compactBeforeSend =
+          !freshContext &&
+          followUp === undefined &&
+          compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+        const queued = await enqueueExistingThreadMessage({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          messageId: MessageId.make(randomUUID()),
+          commandId: CommandId.make(randomUUID()),
+          text: reviewComments.text,
+          attachments: sending,
+          ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+          modelSelection: meta.modelSelection,
+          ...(meta.runtimeMode !== undefined ? { runtimeMode: meta.runtimeMode } : {}),
+          ...(meta.interactionMode ? { interactionMode: meta.interactionMode } : {}),
+          dispatchMode: outboxDispatchMode(compactBeforeSend, meta.running),
+          ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
+          createdAt: new Date().toISOString(),
+        });
+        releaseAttachments();
+        if (!queued) {
+          restoreDraftAttachments(draftKey, environmentId, sending);
+          reviewComments.restore();
+          setError(m(msg("Could not queue message.")));
+          return;
+        }
+        setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
+        if (freshContext) setFreshSessionPending(composerKey, false);
+        reviewComments.commit();
+        if (keptFullHistory) setKeepFullHistory(composerKey, false);
+        if (readComposerDraft(draftKey).text === typed) clearDraft();
+        editor.current?.blur();
+        void flushComposerDrafts();
+        return;
+      }
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
@@ -1521,6 +1619,16 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+    const sendCommandId = CommandId.make(randomUUID());
+    const sendMessageId = MessageId.make(randomUUID());
+    let pendingCompaction = compactFirst
+      ? {
+          compactCommandId: CommandId.make(randomUUID()),
+          compactMessageId: MessageId.make(randomUUID()),
+        }
+      : undefined;
+    const sendMeta = eligibleForOffline ? readOutboxMeta() : null;
+    let dispatchAttempted = false;
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1531,9 +1639,55 @@ export const Composer = memo(function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
+      commandId: sendCommandId,
+      messageId: sendMessageId,
+      ...pendingCompaction,
+      onCompacted: () => {
+        pendingCompaction = undefined;
+      },
       modelSelection: picks.selection,
-      onSent: messageSent,
+      ...(sendMeta?.runtimeMode !== undefined ? { runtimeMode: sendMeta.runtimeMode } : {}),
+      ...(eligibleForOffline ? { resendAfterSocketLoss: false } : {}),
+      onSent: () => {
+        dispatchAttempted = true;
+        messageSent();
+      },
     });
+    if (
+      result?._tag === "Failure" &&
+      eligibleForOffline &&
+      (Cause.hasInterrupts(result.cause) ||
+        shouldRetryThreadOutboxDelivery(Cause.squash(result.cause)))
+    ) {
+      const meta = sendMeta;
+      if (meta && meta.modelSelection !== null) {
+        const captured = await enqueueExistingThreadMessage({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          messageId: sendMessageId,
+          commandId: sendCommandId,
+          dispatchAttempted,
+          text: reviewComments.text,
+          attachments: sending,
+          ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+          modelSelection: meta.modelSelection,
+          ...(meta.runtimeMode !== undefined ? { runtimeMode: meta.runtimeMode } : {}),
+          ...(meta.interactionMode ? { interactionMode: meta.interactionMode } : {}),
+          dispatchMode: outboxDispatchMode(compactFirst, meta.running),
+          ...(pendingCompaction ? { compactBeforeSend: true, ...pendingCompaction } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
+          createdAt: new Date().toISOString(),
+        });
+        if (captured) {
+          release();
+          reviewComments.commit();
+          if (freshContext) setFreshSessionPending(composerKey, false);
+          if (keptFullHistory) setKeepFullHistory(composerKey, false);
+          void flushComposerDrafts();
+          return;
+        }
+      }
+    }
     const failure =
       result === null
         ? appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) === null

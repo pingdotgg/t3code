@@ -27,6 +27,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  type CommandId,
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
@@ -415,6 +416,16 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** Explicit runtime mode captured at send time so offline fallback matches what was sent. */
+    readonly runtimeMode?: RuntimeMode;
+    /** Pre-allocated command/message identity for safe offline fallback without duplicates. */
+    readonly commandId?: CommandId;
+    readonly messageId?: MessageId;
+    readonly compactCommandId?: CommandId;
+    readonly compactMessageId?: MessageId;
+    readonly onCompacted?: () => void;
+    /** Disable transport-owned reconnect resend when the caller captures disconnects into the durable outbox. */
+    readonly resendAfterSocketLoss?: boolean;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
   },
@@ -437,15 +448,17 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
+  const runtimeMode =
+    input.runtimeMode ?? settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,
         input: {
+          ...(input.compactCommandId ? { commandId: input.compactCommandId } : {}),
           threadId: input.threadId,
           message: {
-            messageId: MessageId.make(randomUUID()),
+            messageId: input.compactMessageId ?? MessageId.make(randomUUID()),
             role: "user",
             text: "/compact",
             attachments: [],
@@ -456,6 +469,7 @@ export function sendMessage(
           interactionMode,
           dispatchMode: "queue",
           waitForSession: input.onSent !== undefined,
+          ...(input.resendAfterSocketLoss === false ? { resendAfterSocketLoss: false } : {}),
         },
       })
     : null;
@@ -463,9 +477,10 @@ export function sendMessage(
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
+        ...(input.commandId ? { commandId: input.commandId } : {}),
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: input.messageId ?? MessageId.make(randomUUID()),
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
@@ -480,6 +495,7 @@ export function sendMessage(
         dispatchMode,
         ...(input.freshContext ? { freshContext: true } : {}),
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
+        ...(input.resendAfterSocketLoss === false ? { resendAfterSocketLoss: false } : {}),
       },
     });
   const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
@@ -487,7 +503,11 @@ export function sendMessage(
   return (
     compaction === null
       ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+      : compaction.then((result) => {
+          if (result._tag !== "Success") return result;
+          input.onCompacted?.();
+          return send();
+        })
   )
     .then((result) => {
       if (result._tag === "Success" && pick !== undefined) {

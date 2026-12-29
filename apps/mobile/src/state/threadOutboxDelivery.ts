@@ -8,6 +8,7 @@ import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
+  shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
 import {
   type AtomCommand,
@@ -19,6 +20,7 @@ import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { queuedModeChanged, queuedRuntimeMode } from "@t3tools/client-runtime/state/thread-outbox";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -33,8 +35,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, getMessages, msg, select } from "gt-react-native";
 
 import { createDebugLogger } from "../lib/debugLog";
@@ -64,6 +68,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentShell } from "./shell";
 import {
   confirmThreadOutboxMessageQueued,
   threadOutboxManager,
@@ -903,17 +908,31 @@ export function createThreadOutboxDelivery(): {
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
-    thread: EnvironmentThreadShell,
   ) {
     const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
+    const readThread = () =>
+      findThread(appAtomRegistry.get(environmentThreadShells.threadShellsAtom), queuedMessage);
+    const thread = readThread();
+    if (!thread) return yield* retryDelivery;
     const serverConfig = appAtomRegistry.get(
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
-    const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
+    // Mobile also queues online sends. Only apply an explicit composer change to the mode it replaced.
+    const runtimeMode =
+      queuedMessage.runtimeModeAtEnqueue === thread.runtimeMode
+        ? queuedMessage.runtimeMode
+        : queuedRuntimeMode(queuedMessage.runtimeMode, thread.runtimeMode);
+    if (!runtimeMode)
+      return yield* restoreQueuedMessage(queuedMessage, initialMessages(queuedModeChanged));
+    const settings = resolveQueuedThreadSettings(
+      { ...queuedMessage, runtimeMode },
+      thread,
+      serverConfig.providers,
+    );
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,
@@ -933,6 +952,7 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
 
+    let modeSequence: number | undefined;
     if (settings.runtimeMode !== thread.runtimeMode) {
       if (!hasAccess()) return;
       const runtimeResult = yield* deliveryCommand(threadEnvironment.setRuntimeMode, {
@@ -957,6 +977,7 @@ export function createThreadOutboxDelivery(): {
         }
         return yield* retryDelivery;
       }
+      modeSequence = deliveredSequence(runtimeResult);
     }
 
     if (settings.interactionMode !== thread.interactionMode) {
@@ -982,7 +1003,7 @@ export function createThreadOutboxDelivery(): {
     }
 
     if (!hasAccess()) return;
-    // Waiting on the shared upload is the one part of a send that may be cut short.
+    // Stop waiting for a shared upload without interrupting the upload itself.
     const preparedExit = yield* Effect.exit(
       Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
     );
@@ -1003,6 +1024,22 @@ export function createThreadOutboxDelivery(): {
     }
     if (preparedExit.value.status === "abandoned") return;
     const { prepared, persistedMessage, deliveryRevision } = preparedExit.value;
+    // A fast upload can finish before the shell reflects our acknowledged mode change.
+    if (modeSequence !== undefined) {
+      yield* AtomRegistry.toStream(
+        appAtomRegistry,
+        environmentShell.stateValueAtom(queuedMessage.environmentId),
+      ).pipe(
+        Stream.filter(
+          (shell) =>
+            shell.status === "live" && (shellSnapshotSequence(shell) ?? -1) >= modeSequence,
+        ),
+        Stream.runHead,
+        Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => retryDelivery }),
+        Effect.interruptible,
+      );
+      if (!hasAccess()) return;
+    }
     if (isEditingQueuedMessage(queuedMessage.messageId)) {
       yield* preserveUploadedAttachmentsForEditor(queuedMessage, persistedMessage);
       return;
@@ -1023,8 +1060,13 @@ export function createThreadOutboxDelivery(): {
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
+    const currentThread = readThread();
+    if (!currentThread) return yield* retryDelivery;
+    if (!queuedRuntimeMode(runtimeMode, currentThread.runtimeMode)) {
+      return yield* restoreQueuedMessage(persistedMessage, m(queuedModeChanged));
+    }
     const sendSettings = resolveQueuedThreadSettings(
-      queuedMessage,
+      { ...queuedMessage, runtimeMode: currentThread.runtimeMode },
       settings,
       currentConfig.providers,
     );
@@ -1564,9 +1606,7 @@ export function createThreadOutboxDelivery(): {
           ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
           : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project");
       }
-      return yield* thread !== undefined
-        ? sendQueuedMessage(nextQueuedMessage, thread)
-        : retryDelivery;
+      return yield* sendQueuedMessage(nextQueuedMessage);
     });
     return { _tag: "Dispatch", messageId, run };
   }
