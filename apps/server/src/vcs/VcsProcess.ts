@@ -129,7 +129,7 @@ const gitMetricOperations = new Set([
  * then update every spelling because Node may keep any one.
  * Leave invalid counts untouched so Git reports them.
  */
-const gitConfigEntriesEnv = (
+export const gitConfigEntriesEnv = (
   env: NodeJS.ProcessEnv,
   entries: ReadonlyArray<readonly [string, string]>,
   platform: NodeJS.Platform,

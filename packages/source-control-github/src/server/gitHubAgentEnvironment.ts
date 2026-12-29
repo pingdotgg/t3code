@@ -60,12 +60,7 @@ export const make = Effect.gen(function* () {
     return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
   });
 
-  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (
-    cwd: string,
-    remoteUrl?: string,
-  ) {
-    // For Git, only its `gh auth git-credential` helper reads GH_TOKEN, and SSH never asks it.
-    if (remoteUrl !== undefined && !/^https:\/\//i.test(remoteUrl)) return NONE;
+  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
     const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
     if (Option.isNone(settings)) return NONE;
     const { hosts } = readSourceControlHostSettings(
@@ -77,10 +72,7 @@ export const make = Effect.gen(function* () {
       ([host, choice]) => GitHubCredentials.isGitHubDotCom(host) && choosesLogin(choice),
     );
     if (!mayApply) return NONE;
-    const locator =
-      remoteUrl === undefined
-        ? yield* repositoryOf(cwd)
-        : parseGitHubRepositorySelector(remoteUrl, "github.com");
+    const locator = yield* repositoryOf(cwd);
     if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return NONE;
     const repository = `${locator.owner}/${locator.name}`;
     const chosen = hostAccountsFor(hosts[locator.host], repository);

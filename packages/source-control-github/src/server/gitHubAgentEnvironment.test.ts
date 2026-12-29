@@ -13,7 +13,6 @@ import * as GitHubCredentials from "./GitHubCredentials.ts";
 
 const forCheckout = (input: {
   readonly remote: string;
-  readonly contacted?: string;
   readonly hosts: Record<
     string,
     { readonly account?: string; readonly owners?: Record<string, string> }
@@ -22,7 +21,7 @@ const forCheckout = (input: {
 }) =>
   Effect.gen(function* () {
     const make = yield* GitHubAgentEnvironment.make;
-    const environment = yield* make("/repo", input.contacted);
+    const environment = yield* make("/repo");
     return Object.fromEntries(
       Object.entries(environment).map(([name, value]) => [
         name,
@@ -71,24 +70,6 @@ const forCheckout = (input: {
   );
 
 describe("GitHubAgentEnvironment", () => {
-  it.effect("gives Git the login chosen for the remote it contacts, not the checkout's", () =>
-    Effect.gen(function* () {
-      const environmentFor = (contacted: string) =>
-        forCheckout({
-          remote: "https://github.com/acme/web.git",
-          contacted,
-          hosts: { "github.com": { owners: { fork: "personal" } } },
-          credential: { token: Redacted.make("token"), source: "gh", account: "personal" },
-        });
-      expect(yield* environmentFor("https://github.com/Fork/web.git")).toEqual({
-        GH_TOKEN: { token: "token", account: "github.com/personal" },
-      });
-      expect(yield* environmentFor("https://github.com/acme/web.git")).toEqual({});
-      expect(yield* environmentFor("git@github.com:fork/web.git")).toEqual({});
-      expect(yield* environmentFor("https://gitlab.com/fork/web.git")).toEqual({});
-    }),
-  );
-
   it.effect("hands an agent the login Settings chose for the checkout's repository", () =>
     Effect.gen(function* () {
       const work = { token: Redacted.make("work-token"), source: "gh" as const, account: "work" };

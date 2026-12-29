@@ -79,13 +79,13 @@ export interface SourceControlDriverInstance {
   readonly starRepository?: (host: string, repository: string) => Effect.Effect<boolean>;
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
-   * account Settings chose for the repository there. Empty when nothing was chosen. Given a
-   * `remoteUrl`, they are for a Git command that contacts it, whichever repository `cwd` is.
+   * account Settings chose for the repository there. Empty when nothing was chosen.
    */
   readonly agentEnvironment?: (
     cwd: string,
-    remoteUrl?: string,
   ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
+  /** Git config that signs Git in as the account Settings chose for each repository it contacts. */
+  readonly gitConfig?: Effect.Effect<ReadonlyArray<readonly [key: string, value: string]>>;
 }
 
 /** What the server gives every driver. A driver builds anything else it needs itself. */

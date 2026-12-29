@@ -14,12 +14,11 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerConfig from "../config.ts";
-import * as GitRemoteEnvironment from "../vcs/GitRemoteEnvironment.ts";
+import * as GitAccountConfig from "../vcs/GitAccountConfig.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -97,26 +96,33 @@ it.effect(
   },
 );
 
-// Git runs `git-remote-capture` for a remote with this `vcs`, so no command reaches the network.
+// Git runs `git-remote-local` for a remote with this `vcs`: a stand-in for its HTTPS transport that
+// signs in through Git's credential helpers and serves only the login a repository accepts.
+const TRANSPORT = (root: string) => `#!/bin/sh
+repository="\${2#https://github.com/}"
+while read -r line; do
+case "$line" in
+capabilities) printf 'connect\\n\\n' ;;
+connect*)
+password=$(printf 'url=%s\\n\\n' "$2" | git credential fill | sed -n 's/^password=//p')
+printf '%s %s %s\\n' "$repository" "$password" "\${GH_TOKEN-none}" >> '${root}/signed-in'
+[ "$password" = "$(cat "${root}/$repository/accepts")" ] || exit 1
+printf '\\n'
+exec git "\${line#connect git-}" "${root}/$repository"
+;;
+esac
+done
+`;
+const GH = `#!/bin/sh
+case "$*" in
+"auth token"*) for account in "$@"; do :; done; echo "$account-token" ;;
+"auth git-credential get") cat > /dev/null; printf 'username=x\\npassword=%s\\n' "\${GH_TOKEN:-personal-token}" ;;
+esac
+`;
+
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "hands Git the account chosen for the remote each command contacts",
+  "signs Git in as the account chosen for each repository one command contacts",
   () => {
-    const contacted: Array<string | undefined> = [];
-    const loaders = {
-      ...BuiltInDrivers.DriverLoaders.defaultValue(),
-      github: async () => ({
-        driver: {
-          make: Effect.succeed({
-            ...fakeSourceControlDriverInstance("github"),
-            agentEnvironment: (_cwd: string, remoteUrl?: string) =>
-              Effect.sync(() => {
-                contacted.push(remoteUrl);
-                return { GH_TOKEN: Redacted.make("work-token") };
-              }),
-          }),
-        },
-      }),
-    };
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       sourceControlHosts: {
         github: { hosts: { "github.com": { enabled: true, owners: { acme: "work" } } } },
@@ -127,62 +133,110 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const path = yield* Path.Path;
       const environment = yield* HostProcess.Environment;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-git-account-" });
-      const captured = path.join(root, "captured");
-      yield* fileSystem.writeFileString(
-        path.join(root, "git-remote-capture"),
-        `#!/bin/sh\nprintf '%s' "$GH_TOKEN" > '${captured}'\nexit 1\n`,
-        { mode: 0o755 },
+      const write = (name: string, content: string) =>
+        fileSystem.writeFileString(path.join(root, name), content, { mode: 0o755 });
+      yield* write("git-remote-local", TRANSPORT(root));
+      yield* write("gh", GH);
+      yield* write(
+        "gitconfig",
+        `[user]
+name = T
+email = t@t.test
+[init]
+defaultBranch = main
+[credential "https://github.com"]
+helper = !gh auth git-credential
+`,
       );
       yield* Effect.gen(function* () {
         yield* BuiltInDrivers.make;
         const git = yield* GitVcsDriver.GitVcsDriver;
-        const run = (...args: ReadonlyArray<string>) =>
-          git.execute({ operation: "test", cwd: root, args, allowNonZeroExit: true });
-        yield* run("init", "--initial-branch=main");
-        yield* run(
-          "-c",
-          "user.name=T",
-          "-c",
-          "user.email=t@t.test",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "a",
+        const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+          git
+            .execute({ operation: "test", cwd, args })
+            .pipe(Effect.map((out) => out.stdout.trim()));
+        const repository = Effect.fnUntraced(function* (name: string, login: string) {
+          const directory = path.join(root, name);
+          yield* fileSystem.makeDirectory(directory, { recursive: true });
+          yield* run(directory, "init", "--bare");
+          yield* write(`${name}/accepts`, login);
+          return directory;
+        });
+        const web = yield* repository("acme/web.git", "work-token");
+        const lib = yield* repository("other/lib.git", "personal-token");
+        yield* repository("other/web.git", "personal-token");
+
+        const checkout = path.join(root, "checkout");
+        const child = path.join(checkout, "lib");
+        const commitTo = Effect.fnUntraced(function* (origin: string, cwd: string) {
+          yield* run(cwd, "commit", "--allow-empty", "-m", "change");
+          yield* run(cwd, "push", origin, "HEAD:refs/heads/main");
+          return yield* run(cwd, "rev-parse", "HEAD");
+        });
+        yield* fileSystem.makeDirectory(child, { recursive: true });
+        yield* write(
+          "checkout/.gitmodules",
+          '[submodule "lib"]\npath = lib\nurl = https://github.com/other/lib.git\n',
         );
-        for (const [key, value] of [
-          ["url", "https://github.com/upstream/web.git"],
-          ["pushurl", "https://github.com/acme/web.git"],
-          ["fetch", "+refs/heads/*:refs/remotes/origin/*"],
-          ["vcs", "capture"],
+        for (const [cwd, url] of [
+          [checkout, "https://github.com/acme/web.git"],
+          [child, "https://github.com/other/lib.git"],
         ] as const) {
-          yield* run("config", `remote.origin.${key}`, value);
+          yield* run(cwd, "init");
+          yield* run(cwd, "remote", "add", "origin", url);
+          yield* run(cwd, "config", "remote.origin.vcs", "local");
         }
-        assert.deepStrictEqual(contacted, []);
-        yield* Effect.flip(git.pushCurrentBranch(root, null));
-        assert.strictEqual(contacted.at(-1), "https://github.com/acme/web.git");
-        assert.strictEqual(yield* fileSystem.readFileString(captured), "work-token");
+        yield* commitTo(lib, child);
+        yield* run(checkout, "config", "fetch.recurseSubmodules", "true");
+        yield* run(checkout, "add", ".gitmodules", "lib");
+        yield* commitTo(web, checkout);
 
-        yield* fileSystem.remove(captured);
-        yield* Effect.flip(git.fetchRemote({ cwd: root, remoteName: "origin" }));
-        assert.strictEqual(contacted.at(-1), "https://github.com/upstream/web.git");
-        assert.strictEqual(yield* fileSystem.readFileString(captured), "work-token");
+        // The parent's remote moves to a child commit this checkout does not have yet.
+        const [parentHead, childHead] = [
+          yield* run(checkout, "rev-parse", "HEAD"),
+          yield* run(child, "rev-parse", "HEAD"),
+        ];
+        const advanced = yield* commitTo(lib, child);
+        yield* run(checkout, "add", "lib");
+        yield* commitTo(web, checkout);
+        yield* run(checkout, "reset", "--hard", parentHead);
+        yield* run(child, "reset", "--hard", childHead);
+        yield* run(child, "reflog", "expire", "--expire=now", "--all");
+        yield* run(child, "prune", "--expire=now");
 
-        // One push contacts both, so neither account may stand in for the other.
-        yield* fileSystem.remove(captured);
-        yield* run("config", "--add", "remote.origin.pushurl", "https://github.com/other/web.git");
-        yield* Effect.flip(git.pushCurrentBranch(root, null));
-        assert.strictEqual(yield* fileSystem.readFileString(captured), "");
+        const signedIn = fileSystem
+          .readFileString(path.join(root, "signed-in"))
+          .pipe(Effect.map((lines) => [...new Set(lines.trim().split("\n"))]));
+        yield* git.fetchRemote({ cwd: checkout, remoteName: "origin" });
+        assert.strictEqual(yield* run(child, "rev-parse", "origin/main"), advanced);
+        assert.deepStrictEqual(yield* signedIn, [
+          "acme/web.git work-token none",
+          "other/lib.git personal-token none",
+        ]);
+
+        yield* run(
+          checkout,
+          "remote",
+          "set-url",
+          "--push",
+          "origin",
+          "https://github.com/other/web.git",
+        );
+        yield* git.pushCurrentBranch(checkout, null);
+        assert.include(yield* signedIn, "other/web.git personal-token none");
       }).pipe(
         Effect.provide(
           Layer.merge(GitVcsDriver.layer, TestSourceControlHost.layer({ settings })).pipe(
-            Layer.provideMerge(GitRemoteEnvironment.layer),
+            Layer.provideMerge(GitAccountConfig.layer),
             Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-account-" })),
           ),
         ),
-        Effect.provideService(BuiltInDrivers.DriverLoaders, loaders),
         Effect.provideService(HostProcess.Environment, {
           ...environment,
           GH_TOKEN: undefined,
+          GITHUB_TOKEN: undefined,
+          GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"),
+          GIT_CONFIG_NOSYSTEM: "1",
           PATH: `${root}:${environment.PATH}`,
         }),
       );

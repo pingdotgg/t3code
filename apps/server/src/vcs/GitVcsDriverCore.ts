@@ -24,8 +24,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Record from "effect/Record";
-import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -74,10 +72,11 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
-import * as GitRemoteEnvironment from "./GitRemoteEnvironment.ts";
+import * as GitAccountConfig from "./GitAccountConfig.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
+  gitConfigEntriesEnv,
   gitConfigEnv,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
@@ -965,23 +964,16 @@ const GIT_DIAGNOSTIC_LINE_PATTERN = /^(?:fatal|error):|^!\s|^\s+!\s/;
 const SSH_TRANSPORT_REFUSAL_PATTERN =
   /Permission denied \((?:publickey|password|keyboard-interactive)|Permission denied, please try again|Host key verification failed/i;
 
-/** What a Git command contacts; null for one that stays local or names no remote after `--`. */
-function contactedRemote(args: ReadonlyArray<string>) {
+function contactsRemote(args: ReadonlyArray<string>) {
   let index = 0;
   while (args[index]?.startsWith("-")) {
     index += ["-c", "-C", "--git-dir", "--work-tree"].includes(args[index]!) ? 2 : 1;
   }
   const command = args[index] ?? "";
-  const contacts =
+  return (
     ["push", "fetch", "pull", "ls-remote", "clone"].includes(command) ||
-    (command === "remote" && args.includes("--auto"));
-  if (!contacts) return null;
-  const separator = args.indexOf("--", index);
-  const name = separator === -1 ? undefined : args[separator + 1];
-  const push = command === "push";
-  // Only a bare pull is sure to contact the remote `ls-remote --get-url` answers for.
-  if (name === undefined && command !== "pull") return null;
-  return { globalArgs: args.slice(0, index), push, name };
+    (command === "remote" && args.includes("--auto"))
+  );
 }
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
@@ -1745,7 +1737,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
-  const remoteEnvironment = yield* GitRemoteEnvironment.GitRemoteEnvironment;
+  const accountConfig = yield* GitAccountConfig.GitAccountConfig;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
   const driveMountInfo =
@@ -2091,6 +2083,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...trace2Monitor.env,
         };
         const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        if (contactsRemote(input.args)) {
+          Object.assign(
+            serverEnv,
+            gitConfigEntriesEnv(serverEnv, yield* accountConfig.read, hostPlatform),
+          );
+        }
         const limits = yield* hookLimits(input);
         // Git reads these from the environment since 2.31, well before it had configured hooks.
         const env = { ...serverEnv };
@@ -2290,46 +2288,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
   const withPullLock = makeRepositoryLock();
 
-  /**
-   * Without a name, `ls-remote --get-url` answers for the remote a bare pull uses. Null
-   * for a remote with several push URLs: one push contacts them all, and they may need different
-   * accounts.
-   */
-  const contactedUrl = (
-    cwd: string,
-    { globalArgs, push, name }: NonNullable<ReturnType<typeof contactedRemote>>,
-  ) =>
-    executeLocal({
-      operation: "GitVcsDriver.contactedUrl",
-      cwd,
-      args: [
-        ...globalArgs,
-        ...(push ? ["remote", "get-url", "--push", "--all"] : ["ls-remote", "--get-url"]),
-        ...(name === undefined ? [] : ["--", name]),
-      ],
-      timeoutMs: 5_000,
-    }).pipe(
-      Effect.map(({ stdout }) => {
-        const url = trimAsciiWhitespace(stdout);
-        return url === "" || url.includes("\n") ? null : url;
-      }),
-      Effect.orElseSucceed(() => null),
-    );
-
-  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) => {
-    const remote = contactedRemote(input.args);
-    if (remote === null) return executeLocal(input);
-    return remoteEnvironment.forRemote(input.cwd, contactedUrl(input.cwd, remote)).pipe(
-      Effect.flatMap((variables) =>
-        executeLocal({
-          ...input,
-          env: { ...Record.map(variables, (value) => Redacted.value(value)), ...input.env },
-        }),
-      ),
-    );
-  };
-
-  const executeLocal: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
+  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
     executeRaw(input).pipe(
       withMetrics({
         counter: gitCommandsTotal,

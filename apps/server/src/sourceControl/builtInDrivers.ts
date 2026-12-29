@@ -18,7 +18,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
-import * as GitRemoteEnvironment from "../vcs/GitRemoteEnvironment.ts";
+import * as GitAccountConfig from "../vcs/GitAccountConfig.ts";
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
@@ -115,29 +115,26 @@ export const make = Effect.gen(function* () {
   });
 
   const { settings } = yield* SourceControlHost.SourceControlHost;
-  const { connect } = yield* GitRemoteEnvironment.GitRemoteEnvironment;
+  const { connect } = yield* GitAccountConfig.GitAccountConfig;
   yield* connect(
-    Effect.fn("SourceControlDrivers.gitRemoteEnvironment")(
-      function* (cwd, remoteUrl) {
-        const { sourceControlHosts } = yield* settings.get;
-        // Runs before every fetch and push: load no driver and start no Git without a choice.
-        const kind = sourceControlDefinitions.definitions.find(
-          (definition) =>
-            definition.credentials?.accountRules === true &&
-            Object.values(
-              readSourceControlHostSettings(
-                HostCredentialSettings,
-                sourceControlHosts[definition.kind],
-              ).hosts,
-            ).some(choosesLogin),
-        )?.kind;
-        if (kind === undefined) return {};
-        const url = yield* remoteUrl;
-        if (url === null) return {};
-        const driver = yield* get(kind);
-        return yield* driver?.agentEnvironment?.(cwd, url) ?? Effect.succeed({});
-      },
-      Effect.orElseSucceed(() => ({})),
+    Effect.gen(function* () {
+      const { sourceControlHosts } = yield* settings.get;
+      // Runs before every fetch and push: load no driver without a choice.
+      const kinds = sourceControlDefinitions.definitions.flatMap(({ kind, credentials }) =>
+        credentials?.accountRules === true &&
+        Object.values(
+          readSourceControlHostSettings(HostCredentialSettings, sourceControlHosts[kind]).hosts,
+        ).some(choosesLogin)
+          ? [kind]
+          : [],
+      );
+      const config = yield* Effect.forEach(kinds, (kind) =>
+        get(kind).pipe(Effect.flatMap((driver) => driver?.gitConfig ?? Effect.succeed([]))),
+      );
+      return config.flat();
+    }).pipe(
+      Effect.orElseSucceed(() => []),
+      Effect.withSpan("SourceControlDrivers.gitConfig"),
     ),
   );
 
