@@ -288,6 +288,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const readCurrentRouting = () => {
       const current = readRouting();
       const latestDraft = getDraftSession(draftId);
+      const latestComposerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
       const draftMatches =
         latestDraft === originalDraft ||
         // The picker may fill an empty base while any of the routing reads are pending.
@@ -316,13 +317,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             current.input.loadBalancingSettings.loadBalancingWeights ===
               loadBalancingSettings.loadBalancingWeights &&
             current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
-            !hasRestoredUploadedFile(
-              useComposerDraftStore.getState().getComposerDraft(draftId),
-            ) &&
-            sameComposerDraftContent(
-              useComposerDraftStore.getState().getComposerDraft(draftId),
-              composerDraft,
-            )))
+            !hasRestoredUploadedFile(latestComposerDraft) &&
+            sameComposerDraftContent(latestComposerDraft, composerDraft)))
         ? current
         : null;
     };
