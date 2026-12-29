@@ -435,6 +435,47 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     );
   });
 
+  it.effect("delivers a side chat merged back after its fork base run was rolled back", () => {
+    const parent = Thread.ref("merge-after-base-rollback-parent");
+    const side = Thread.ref("merge-after-base-rollback-side");
+    return story(
+      Story.runningTurn(parent, "base feature"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "which cache?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(side, /which cache\?$/),
+      Story.emit(Provider.assistantMessage(side, "SIDE_RESULT")),
+      Story.emit(Provider.turnCompleted(side)),
+
+      // Rewind past the fork's base run and replace it before merging the side chat back.
+      Story.advance("1 second"),
+      Story.when(Thread.rollback(parent, 0, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: parent }),
+      Story.succeed(Provider.rollbackThread),
+      Story.when(Thread.send(parent, "replacement branch")),
+      Story.turnStarts(parent, "replacement branch"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.advance("1 second"),
+      Story.when(Thread.mergeBack(side, parent)),
+      Story.projection(parent, (p) => {
+        const mergeBacks = p.contextTransfers.filter((transfer) => transfer.type === "merge_back");
+        assert.lengthOf(mergeBacks, 1);
+        assert.equal(mergeBacks[0]?.status, "pending");
+      }),
+      Story.when(Thread.send(parent, "use it")),
+      Story.turnStarts(parent, /SIDE_RESULT[\s\S]*use it$/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        const mergeBacks = p.contextTransfers.filter((transfer) => transfer.type === "merge_back");
+        assert.lengthOf(mergeBacks, 1);
+        assert.equal(mergeBacks[0]?.status, "consumed");
+      }),
+    );
+  });
+
   it.effect("does not revive an older merge when a different side chat is merged", () => {
     const parent = Thread.ref("merge-replacement-parent");
     const firstSide = Thread.ref("merge-replacement-first-side");

@@ -102,6 +102,21 @@ function latestPendingMergeBackTransfer(
   }, undefined);
 }
 
+function isMergeBackInvalidatedByRollback(
+  transfer: Pick<ContextTransfer, "basePoint" | "createdAt">,
+  runs: ReadonlyArray<Pick<Run, "id" | "status" | "completedAt">> | undefined,
+): boolean {
+  const baseRunId = transfer.basePoint?.runId;
+  if (baseRunId === undefined || runs === undefined) return false;
+  const baseRun = runs.find((run) => run.id === baseRunId);
+  return (
+    baseRun !== undefined &&
+    baseRun.status === "rolled_back" &&
+    baseRun.completedAt != null &&
+    DateTime.toEpochMillis(baseRun.completedAt) > DateTime.toEpochMillis(transfer.createdAt)
+  );
+}
+
 /** A fork was merged into this thread and the next message sent here will deliver its context. */
 export function hasPendingMergeBack(
   threadId: ThreadId | undefined,
@@ -120,14 +135,7 @@ export function hasPendingMergeBack(
   const candidate = latestPendingMergeBackTransfer(pending);
   // The server records an error on a transfer the next message cannot deliver.
   if (candidate === undefined || candidate.error !== null) return false;
-  const baseRunId = candidate.basePoint?.runId;
-  if (
-    baseRunId !== undefined &&
-    runs?.some((run) => run.id === baseRunId && run.status === "rolled_back")
-  ) {
-    return false;
-  }
-  return true;
+  return !isMergeBackInvalidatedByRollback(candidate, runs);
 }
 
 export type MergeBackState = "none" | "pending" | "attached";

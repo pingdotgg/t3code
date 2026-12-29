@@ -1926,6 +1926,21 @@ function latestContextTransfer(
   }, undefined);
 }
 
+function isMergeBackInvalidatedByRollback(
+  transfer: Pick<OrchestrationV2ContextTransfer, "basePoint" | "createdAt">,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "completedAt">>,
+): boolean {
+  const baseRunId = transfer.basePoint?.runId;
+  if (baseRunId === undefined) return false;
+  const baseRun = runs.find((run) => run.id === baseRunId);
+  return (
+    baseRun !== undefined &&
+    baseRun.status === "rolled_back" &&
+    baseRun.completedAt !== null &&
+    DateTime.toEpochMillis(baseRun.completedAt) > DateTime.toEpochMillis(transfer.createdAt)
+  );
+}
+
 function shouldPrepareLegacyImportHandoff(input: {
   readonly hasNativeHistory?: boolean;
   readonly hasCompletedRun: boolean;
@@ -8056,7 +8071,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         transfer.type === "merge_back" &&
         transfer.status === "pending" &&
         transfer.targetThreadId === command.targetThreadId &&
-        transfer.sourceThreadId !== command.sourceThreadId,
+        transfer.sourceThreadId !== command.sourceThreadId &&
+        !isMergeBackInvalidatedByRollback(transfer, targetProjection.runs),
     );
     if (otherPendingMergeBack) {
       return yield* new OrchestratorDispatchError({
@@ -8097,7 +8113,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const sourceProviderThread = providerThreadForRun(sourceProjection, sourceRun);
-    const now = command.createdAt ?? (yield* DateTime.now);
+    // Rollback stamps completedAt on the server clock, so keep merge-back creation on it too.
+    const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const transferId = yield* mapDispatchError(command)(
       idAllocator.allocate.contextTransfer({
@@ -8106,12 +8123,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "merge_back",
       }),
     );
-    const pendingMergeBackTransfersForPair = targetProjection.contextTransfers.filter(
+    const pendingMergeBackTransfersToSupersede = targetProjection.contextTransfers.filter(
       (transfer) =>
         transfer.type === "merge_back" &&
         transfer.status === "pending" &&
-        transfer.sourceThreadId === command.sourceThreadId &&
-        transfer.targetThreadId === command.targetThreadId,
+        transfer.targetThreadId === command.targetThreadId &&
+        (transfer.sourceThreadId === command.sourceThreadId ||
+          isMergeBackInvalidatedByRollback(transfer, targetProjection.runs)),
     );
     const transfer: OrchestrationV2ContextTransfer = {
       id: transferId,
@@ -8133,7 +8151,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       consumedAt: null,
     };
 
-    for (const pendingTransfer of pendingMergeBackTransfersForPair) {
+    for (const pendingTransfer of pendingMergeBackTransfersToSupersede) {
       yield* emitEvent({
         type: "context-transfer.updated",
         threadId: command.targetThreadId,
@@ -10692,16 +10710,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pendingMergeBackTransferCandidate = latestContextTransfer(pendingMergeBackTransfers);
-    // A rollback before the fork point discards the parent context that the pending merge-back
-    // was based on. Do not re-apply that side-chat result to the replacement branch.
+    // A rollback after the merge-back discards its base context; merging after a rewind stays pending.
     const pendingMergeBackTransfer =
       pendingMergeBackTransferCandidate !== undefined &&
-      pendingMergeBackTransferCandidate.basePoint?.runId !== undefined &&
-      projection.runs.some(
-        (run) =>
-          run.id === pendingMergeBackTransferCandidate.basePoint?.runId &&
-          run.status === "rolled_back",
-      )
+      isMergeBackInvalidatedByRollback(pendingMergeBackTransferCandidate, projection.runs)
         ? undefined
         : pendingMergeBackTransferCandidate;
     const supersededMergeBackTransfers = pendingMergeBackTransfers.filter(

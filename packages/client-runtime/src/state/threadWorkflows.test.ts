@@ -516,7 +516,13 @@ describe("thread workflows", () => {
     const rolledBackBaseRunId = RunId.make("rolled-back-base");
     const pending = {
       thread: { id: "target" },
-      runs: [{ id: baseRunId, status: "completed" }],
+      runs: [
+        {
+          id: baseRunId,
+          status: "completed",
+          completedAt: DateTime.makeUnsafe("2026-12-28T00:00:00.000Z"),
+        },
+      ],
       contextHandoffs: [],
       contextTransfers: [
         {
@@ -527,6 +533,7 @@ describe("thread workflows", () => {
           basePoint: { threadId: "target", runId: baseRunId },
           status: "pending",
           error: null,
+          createdAt: DateTime.makeUnsafe("2026-12-28T00:00:01.000Z"),
           updatedAt: DateTime.makeUnsafe("2026-12-28T00:00:01.000Z"),
         },
       ],
@@ -538,15 +545,41 @@ describe("thread workflows", () => {
     expect(
       resolveMergeBackState(target, {
         ...(pending as object),
-        runs: [{ id: baseRunId, status: "rolled_back" }],
+        runs: [
+          {
+            id: baseRunId,
+            status: "rolled_back",
+            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:00.000Z"),
+          },
+        ],
+      } as never),
+    ).toBe("pending");
+    expect(
+      resolveMergeBackState(target, {
+        ...(pending as object),
+        runs: [
+          {
+            id: baseRunId,
+            status: "rolled_back",
+            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
+          },
+        ],
       } as never),
     ).toBe("none");
     expect(
       resolveMergeBackState(target, {
         ...(pending as object),
         runs: [
-          { id: baseRunId, status: "completed" },
-          { id: rolledBackBaseRunId, status: "rolled_back" },
+          {
+            id: baseRunId,
+            status: "completed",
+            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:00.000Z"),
+          },
+          {
+            id: rolledBackBaseRunId,
+            status: "rolled_back",
+            completedAt: DateTime.makeUnsafe("2026-12-28T00:00:03.000Z"),
+          },
         ],
         contextTransfers: [
           ...(pending as { contextTransfers: ReadonlyArray<unknown> }).contextTransfers,
@@ -558,6 +591,7 @@ describe("thread workflows", () => {
             basePoint: { threadId: "target", runId: rolledBackBaseRunId },
             status: "pending",
             error: null,
+            createdAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
             updatedAt: DateTime.makeUnsafe("2026-12-28T00:00:02.000Z"),
           },
         ],
