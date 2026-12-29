@@ -203,6 +203,10 @@ it.effect("asks for everything the relay would", () => {
     yield* refuses("removing the machine from the account deleted its tunnel");
     world.tunnelConnections = 4;
 
+    yield* secrets.set(RELAY_URL_SECRET, bytes(""));
+    yield* refuses("no relay to be out");
+    yield* secrets.set(RELAY_URL_SECRET, bytes("https://relay.example.test"));
+
     const live = world.signIn;
     world.signIn = null;
     yield* refuses("signed out");

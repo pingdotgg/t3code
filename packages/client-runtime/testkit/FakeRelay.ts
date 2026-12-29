@@ -97,8 +97,8 @@ export interface FakeRelay {
   readonly relayUrl: string;
   readonly origin: string;
   readonly environments: Map<EnvironmentId, LinkedRelayEnvironment>;
-  /** Leaves `/v1/client/dpop-token` unanswered. */
-  tokenExchangeHangs: boolean;
+  /** How long `/v1/client/dpop-token` takes. */
+  tokenExchangeDelay: Duration.Input;
   readonly bootstrapCredentials: Array<string>;
   readonly connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }>;
   readonly listCalls: Array<{ readonly atMillis: number }>;
@@ -203,7 +203,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       const now = yield* Clock.currentTimeMillis;
 
       if (url.pathname === "/v1/client/dpop-token") {
-        if (relay.tokenExchangeHangs) return yield* Effect.never;
+        yield* Effect.sleep(relay.tokenExchangeDelay);
         let requestedScope = "environment:connect";
         const bodyText = readFetchBody(init.body);
         if (bodyText !== null) {
@@ -339,7 +339,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     relayUrl,
     origin,
     environments,
-    tokenExchangeHangs: false,
+    tokenExchangeDelay: 0,
     connectCalls,
     bootstrapCredentials,
     listCalls,

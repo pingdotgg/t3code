@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import type * as Duration from "effect/Duration";
 import * as Base64Url from "effect/encoding/Base64Url";
 
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
@@ -651,6 +652,13 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     );
   });
 
+  const readableAccount = {
+    accountId: "account-1",
+    clerkToken: ['{"alg":"RS256"}', '{"sub":"account-1"}', "signature"]
+      .map((part) => Base64Url.encode(part))
+      .join("."),
+  };
+
   it.effect("renews at every host while they all queue for one hung relay request", () => {
     const boxes = [1, 2, 3, 4].map((index) =>
       Story.Host.define(`env-outage-${index}`, {
@@ -663,12 +671,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     return Story.make({
       name: "relay-outage-many-hosts",
       // Hosts share one relay token, and queue for it, only when the account is readable.
-      initialCloudAccount: {
-        accountId: "account-1",
-        clerkToken: ['{"alg":"RS256"}', '{"sub":"account-1"}', "signature"]
-          .map((part) => Base64Url.encode(part))
-          .join("."),
-      },
+      initialCloudAccount: readableAccount,
       hosts: boxes,
     })(
       ...boxes.flatMap((box) => [
@@ -678,7 +681,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.rememberCounts(box),
       ]),
       Story.do("hang the relay's token exchange", (state) => {
-        state.relay.tokenExchangeHangs = true;
+        state.relay.tokenExchangeDelay = "1 hour";
       }),
       // The relay's own token lasts 30 minutes, a host's an hour, renewed from a minute before.
       // One hung request at a time takes 10 s, so waiting in line would take the last host 40 s.
@@ -832,21 +835,47 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
-  it.effect("keeps the relay's late answer when the host can't renew", () =>
-    learnedLan("slow-relay-older-host")(
-      ...connectRelay(),
-      Story.Host.configure(lanBox, "lose the renewal capability", (host) => {
-        const { connectSessionRenewal: _, ...capabilities } = host.descriptor.capabilities;
-        host.descriptor = { ...host.descriptor, capabilities };
+  it.effect("keeps the relay's late answer when the host can't renew", () => {
+    const [stuck, older] = ["stuck", "older"].map((name) =>
+      Story.Host.define(`env-late-${name}`, {
+        label: name,
+        httpBaseUrl: `https://late-${name}.example.test`,
+        dpopEnabled: true,
       }),
-      Auth.setRelay(lanBox, { connectFault: { kind: "delay", delay: "9 seconds" } }),
-      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
-      Auth.startAttempt(lanBox, { as: "slow", kind: "dpop" }),
+    ) as [ReturnType<typeof Story.Host.define>, ReturnType<typeof Story.Host.define>];
+    const setTokenDelay = (delay: Duration.Input) =>
+      Story.do(`the relay's token exchange takes ${String(delay)}`, (state) => {
+        state.relay.tokenExchangeDelay = delay;
+      });
+    return Story.make({
+      name: "slow-relay-older-host",
+      initialCloudAccount: readableAccount,
+      hosts: [stuck, older],
+    })(
+      ...[stuck, older].flatMap((box) => [
+        Story.Relay.linkHost(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      ]),
+      // Past the relay's own token, which hosts share and queue for.
+      Story.advance("31 minutes"),
+      Auth.setRelayDpop(stuck, { expiresInMs: -1_000 }),
+      Auth.setRelayDpop(older, { expiresInMs: -1_000 }),
+      Auth.rememberCounts(older),
+      setTokenDelay("1 hour"),
+      Auth.startAttempt(stuck, { as: "stuck", kind: "dpop" }),
       Story.settle(),
-      Story.advance("10 seconds"),
+      setTokenDelay("7 seconds"),
+      Auth.startAttempt(older, { as: "slow", kind: "dpop" }),
+      Story.settle(),
+      // Ten seconds behind the stuck request and seven for its own. The host is asked at fifteen.
+      Story.advance("16 seconds"),
+      Auth.expectCounts(older, { tokenExchangesDelta: 0 }),
+      Story.advance("2 seconds"),
       Auth.expectAttempt("slow", { sharedToken: { count: 1 } }),
-    ),
-  );
+      Auth.expectAttempt("stuck", { failed: {} }),
+    );
+  });
 
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",
