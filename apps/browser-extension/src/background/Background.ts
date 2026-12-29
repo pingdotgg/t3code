@@ -121,10 +121,10 @@ const layerPopup = PopupRpcs.toLayer(
     // One at a time: each checks the environment against those already paired, and two at once
     // could both find it new and pair it at different addresses.
     const pairing = yield* Semaphore.make(1);
-    /** What the user removed since the pairing now running began, which it must not bring back. */
-    const removedMeanwhile = new Set<string>();
-    const pair = Effect.fn("Background.pair")(function* (link: string) {
-      removedMeanwhile.clear();
+    // A removal wins over every pairing asked for before it, whether running or still queued.
+    let removals = 0;
+    const removedAt = new Map<string, number>();
+    const pairAskedAt = Effect.fn("Background.pair")(function* (link: string, askedAt: number) {
       const { environments: known } = yield* state.get;
       const paired = yield* Pairing.pair({
         link,
@@ -136,7 +136,7 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
       );
-      if (removedMeanwhile.has(paired.environmentId)) {
+      if ((removedAt.get(paired.environmentId) ?? 0) > askedAt) {
         return yield* refuse(`You removed "${paired.label}" while it was being paired.`);
       }
       const origin = new URL(paired.httpBaseUrl).origin;
@@ -168,6 +168,7 @@ const layerPopup = PopupRpcs.toLayer(
       if ((yield* state.get).connections[paired.environmentId] === "connected") return;
       yield* connections.connect(paired.environmentId);
     }, pairing.withPermits(1));
+    const pair = (link: string) => Effect.suspend(() => pairAskedAt(link, removals));
 
     const patchEnvironment = (
       environmentId: string,
@@ -308,7 +309,8 @@ const layerPopup = PopupRpcs.toLayer(
       tab: BrowserTab & { readonly id: number },
       url: URL,
     ) {
-      const local = yield* Effect.result(pair(url.href));
+      const askedAt = removals;
+      const local = yield* Effect.result(pairAskedAt(url.href, askedAt));
       if (local._tag === "Failure") {
         return yield* showPairResult(tab.id, url.origin, local.failure.message);
       }
@@ -329,7 +331,7 @@ const layerPopup = PopupRpcs.toLayer(
           }
           continue;
         }
-        const result = yield* Effect.result(pair(link));
+        const result = yield* Effect.result(pairAskedAt(link, askedAt));
         if (result._tag === "Failure") failures.push(result.failure.message);
       }
       yield* showPairResult(
@@ -523,7 +525,7 @@ const layerPopup = PopupRpcs.toLayer(
           allowedOrigins: paired.allowedOrigins.filter((allowed) => allowed !== origin),
         })),
       RemoveEnvironment: ({ environmentId }) =>
-        Effect.sync(() => removedMeanwhile.add(environmentId)).pipe(
+        Effect.sync(() => removedAt.set(environmentId, ++removals)).pipe(
           Effect.andThen(connections.disconnect(environmentId)),
           Effect.andThen(automation.closeEnvironment(environmentId)),
           Effect.andThen(

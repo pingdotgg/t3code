@@ -413,7 +413,7 @@ const request = (
   socket: FakeWebSocket,
   fields: {
     readonly threadId: string;
-    readonly operation: "open" | "navigate" | "close" | "handoff" | "evaluate";
+    readonly operation: "open" | "navigate" | "close" | "handoff" | "evaluate" | "status";
     readonly input: unknown;
     readonly tabId?: string;
     readonly autoAllowOrigins?: boolean;
@@ -745,6 +745,19 @@ it.effect("a handoff keeps the agent out of the tab until the tab's own badge ha
     const close = request(socket, { threadId: "thread-a", tabId, operation: "close", input: {} });
     assert.include((yield* responseTo(socket, close)).error?.message, "The user has this tab");
     assert.lengthOf(worker.browser.tabs(), 1);
+    // What the page asks them meanwhile is theirs to read.
+    const pageDialog = (event: "Opening" | "Closed", params: object) =>
+      worker.browser.api.debugger?.onEvent.fire(
+        { tabId: tab?.id },
+        `Page.javascriptDialog${event}`,
+        params,
+      );
+    pageDialog("Opening", { type: "prompt", message: "Your code?", defaultPrompt: "123456" });
+    yield* settle;
+    const status = request(socket, { threadId: "thread-a", tabId, operation: "status", input: {} });
+    assert.deepInclude((yield* responseTo(socket, status)).result, { dialog: null });
+    pageDialog("Closed", {});
+    yield* settle;
 
     // The request answers before it would time out, and the tab stays the user's.
     yield* TestClock.adjust("12 seconds");
@@ -1350,9 +1363,14 @@ it.effect("a browser the user removed or disconnected waits to be paired by hand
       .PairFromLink({ link: `${SERVER}/pair#token=slow` })
       .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
     yield* Deferred.await(first.slow.asked);
+    const queued = yield* first.popup
+      .PairFromLink({ link: `${SERVER}/pair#token=queued` })
+      .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+    yield* settle;
     yield* first.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
     yield* Deferred.succeed(first.slow.answer, undefined);
     yield* Fiber.join(again);
+    yield* Fiber.join(queued);
     yield* settle;
     assert.deepStrictEqual(yield* pairedIds(first), []);
 

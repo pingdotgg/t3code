@@ -807,7 +807,10 @@ export const layer = Layer.effect(
         url: live.url ?? null,
         title: live.title ?? null,
         loading: live.status === "loading",
-        dialog: Option.getOrNull(yield* engine.dialog(tab.browserTabId)),
+        // What a page asks the user while they have the tab is not the agent's to read.
+        dialog: current.tabs.some((known) => known.tabId === tab.tabId && withUser(known))
+          ? null
+          : Option.getOrNull(yield* engine.dialog(tab.browserTabId)),
         tabs: tabsOf(current, tab.environmentId, tab.threadId).map((other) => ({
           tabId: other.tabId,
           url: other.url,
