@@ -89,12 +89,11 @@ import { useTheme } from "../../ui/theme.ts";
 import {
   buildModelOptions,
   buildProviderUpdateNotices,
+  defaultModelPickerRail,
   findModelOption,
   groupByProvider,
   type ModelOption,
-  type ModelPickerRail,
   optionDescriptors,
-  resolveModelPickerRail,
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
@@ -121,7 +120,7 @@ export type DraftModelPickerTarget = {
   };
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
-type Rail = ModelPickerRail;
+type Rail = "favorites" | string;
 
 function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerTarget {
   return target !== null && "kind" in target && target.kind === "draft";
@@ -248,9 +247,7 @@ type MainRowMap = {
     readonly label: string;
     readonly selected: boolean;
   };
-  notice: {
-    readonly text: string;
-  };
+  notice: { readonly text: string };
   empty: {
     readonly message: string;
   };
@@ -848,16 +845,18 @@ function ModelPickerContent() {
     ),
   );
   const groups = groupByProvider(options, pickerConfig, projectId);
-  const rail = resolveModelPickerRail({
-    railChoice,
-    config: pickerConfig,
-    projectId,
-    groups,
-    options,
-    favoriteKeys,
-    current,
-    selection,
-  });
+  const validRailChoice =
+    railChoice !== null &&
+    (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
+      ? railChoice
+      : null;
+  const rail: Rail =
+    validRailChoice ??
+    defaultModelPickerRail(
+      groups,
+      favoriteKeys,
+      current?.providerKey ?? selection?.instanceId ?? null,
+    );
   const searching = query.trim().length > 0;
   const inRail = options.filter(
     (option) =>
@@ -1088,19 +1087,7 @@ function ModelPickerContent() {
     railDataSource.replaceData(railItems);
   }, [railDataSource, railItems]);
 
-  const updateNotices = buildProviderUpdateNotices({
-    config: pickerConfig,
-    projectId,
-    rail,
-    query,
-    favoriteKeys,
-    resolve: m,
-    locale,
-  }).map(({ instanceId, text }) => ({
-    type: "notice" as const,
-    key: `notice:${instanceId}`,
-    data: { text },
-  }));
+  const updateNotices = buildProviderUpdateNotices(groups, rail, query, favoriteKeys, m, locale);
 
   const mainItems: Array<
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }
@@ -1180,7 +1167,9 @@ function ModelPickerContent() {
         data: { providerKey: rail, expanded: legacyExpanded },
       });
     }
-    mainItems.push(...updateNotices);
+    for (const { instanceId, text } of updateNotices) {
+      mainItems.push({ type: "notice", key: `notice:${instanceId}`, data: { text } });
+    }
   }
 
   if (hasOptions && !searching && !pinsOptions) {

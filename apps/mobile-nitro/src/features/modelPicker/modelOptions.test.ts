@@ -5,8 +5,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildModelOptions,
   buildProviderUpdateNotices,
+  defaultModelPickerRail,
   groupByProvider,
-  resolveModelPickerRail,
 } from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
@@ -145,55 +145,16 @@ describe("buildModelOptions", () => {
     expect(groups.map((g) => g.providerKey)).toEqual(["codex", "claudeAgent"]);
 
     // With no selection or favorites, skip a leading update-only provider for one with models.
-    expect(
-      resolveModelPickerRail({
-        railChoice: null,
-        config,
-        projectId: null,
-        groups,
-        options,
-        favoriteKeys: new Set(),
-        current: null,
-        selection: null,
-      }),
-    ).toBe("claudeAgent");
+    expect(defaultModelPickerRail(groups, new Set(), null)).toBe("claudeAgent");
 
     // When no provider has selectable models, still fall back to the update-only provider.
-    expect(
-      resolveModelPickerRail({
-        railChoice: null,
-        config,
-        projectId: null,
-        groups: groups.slice(0, 1),
-        options: [],
-        favoriteKeys: new Set(),
-        current: null,
-        selection: null,
-      }),
-    ).toBe("codex");
+    expect(defaultModelPickerRail(groups.slice(0, 1), new Set(), null)).toBe("codex");
 
     // Favorited gated model opens on Favorites and shows its update notice.
     const gatedFavoriteKeys = new Set(["codex:gpt-6"]);
-    const favoritedGatedRail = resolveModelPickerRail({
-      railChoice: null,
-      config,
-      projectId: null,
-      groups,
-      options,
-      favoriteKeys: gatedFavoriteKeys,
-      current: null,
-      selection: null,
-    });
+    const favoritedGatedRail = defaultModelPickerRail(groups, gatedFavoriteKeys, null);
     expect(favoritedGatedRail).toBe("favorites");
-    expect(
-      buildProviderUpdateNotices({
-        config,
-        projectId: null,
-        rail: favoritedGatedRail,
-        query: "",
-        favoriteKeys: gatedFavoriteKeys,
-      }),
-    ).toEqual([
+    expect(buildProviderUpdateNotices(groups, favoritedGatedRail, "", gatedFavoriteKeys)).toEqual([
       {
         instanceId: "codex",
         text: "Update the Codex CLI to v1.2.0 or newer to use GPT-6.",
@@ -202,52 +163,42 @@ describe("buildModelOptions", () => {
 
     // Favorites that only match uninstalled providers fall back off the empty Favorites rail.
     const excludedFavoriteKeys = new Set(["cursor:cursor-next"]);
-    expect(
-      resolveModelPickerRail({
-        railChoice: null,
-        config,
-        projectId: null,
-        groups,
-        options,
-        favoriteKeys: excludedFavoriteKeys,
-        current: null,
-        selection: null,
-      }),
-    ).toBe("claudeAgent");
-    expect(
-      buildProviderUpdateNotices({
-        config,
-        projectId: null,
-        rail: "favorites",
-        query: "",
-        favoriteKeys: excludedFavoriteKeys,
-      }),
-    ).toEqual([]);
+    expect(defaultModelPickerRail(groups, excludedFavoriteKeys, null)).toBe("claudeAgent");
+    expect(buildProviderUpdateNotices(groups, "favorites", "", excludedFavoriteKeys)).toEqual([]);
 
     // Opening with a gated selection (and no usable favorites) selects that provider's rail.
-    const selectedGatedRail = resolveModelPickerRail({
-      railChoice: null,
-      config,
-      projectId: null,
-      groups,
-      options,
-      favoriteKeys: excludedFavoriteKeys,
-      current: null,
-      selection: { instanceId: "codex", model: "gpt-6" } as ModelSelection,
-    });
+    const selectedGatedRail = defaultModelPickerRail(groups, excludedFavoriteKeys, "codex");
     expect(selectedGatedRail).toBe("codex");
-    expect(
-      buildProviderUpdateNotices({
-        config,
-        projectId: null,
-        rail: selectedGatedRail,
-        query: "",
-        favoriteKeys: excludedFavoriteKeys,
-      }),
-    ).toEqual([
+    expect(buildProviderUpdateNotices(groups, selectedGatedRail, "", excludedFavoriteKeys)).toEqual(
+      [
+        {
+          instanceId: "codex",
+          text: "Update the Codex CLI to v1.2.0 or newer to use GPT-6 and GPT-6 Mini.",
+        },
+      ],
+    );
+
+    // Providers with both selectable and gated models still surface search notices.
+    const mixedConfig = {
+      ...config,
+      providers: [
+        {
+          ...config.providers[1]!,
+          updateRequiredModels: [
+            { slug: "claude-opus-5", name: "Claude Opus 5", minVersion: "2.1.0" },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+    const mixedGroups = groupByProvider(
+      buildModelOptions(mixedConfig, null, null),
+      mixedConfig,
+      null,
+    );
+    expect(buildProviderUpdateNotices(mixedGroups, "codex", "Opus 5", new Set())).toEqual([
       {
-        instanceId: "codex",
-        text: "Update the Codex CLI to v1.2.0 or newer to use GPT-6 and GPT-6 Mini.",
+        instanceId: "claudeAgent",
+        text: "Update Claude Code to v2.1.0 or newer to use Claude Opus 5.",
       },
     ]);
   });

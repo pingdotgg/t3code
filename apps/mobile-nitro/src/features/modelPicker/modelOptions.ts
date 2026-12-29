@@ -41,6 +41,7 @@ export type ProviderGroup = {
   readonly providerBadge: ProviderInstanceBadge | undefined;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
+  readonly updateRequired?: Provider;
 };
 
 type Provider = ServerConfig["providers"][number];
@@ -124,7 +125,7 @@ function isProviderUsable(
   config: ServerConfig | null,
   provider: Provider,
   projectId: ProjectId | null,
-): boolean {
+) {
   return (
     (!isProviderDriverKind(provider.driver) ||
       isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
@@ -216,10 +217,12 @@ export function groupByProvider(
   const providerBadgeFor = createProviderInstanceBadgeResolver(config);
   return config.providers.flatMap((provider) => {
     const existing = groups.get(provider.instanceId);
-    if (existing) return existing;
-    if (!isProviderUsable(config, provider, projectId) || !provider.updateRequiredModels?.length) {
-      return [];
-    }
+    const updateRequired =
+      provider.updateRequiredModels?.length && isProviderUsable(config, provider, projectId)
+        ? provider
+        : undefined;
+    if (existing) return updateRequired ? { ...existing, updateRequired } : existing;
+    if (!updateRequired) return [];
     return {
       providerKey: provider.instanceId,
       providerLabel: resolveProviderInstanceDisplayName(provider),
@@ -227,81 +230,56 @@ export function groupByProvider(
       providerBadge: providerBadgeFor(provider.instanceId),
       driver: provider.driver,
       models: [],
+      updateRequired,
     };
   });
 }
 
-export type ModelPickerRail = "favorites" | string;
-
-function favoritedUpdateRequiredModels(provider: Provider, favoriteKeys: ReadonlySet<string>) {
-  return (provider.updateRequiredModels ?? []).filter((model) =>
-    favoriteKeys.has(`${provider.instanceId}:${model.slug}`),
+const gatedFavorites = (provider: Provider, favorites: ReadonlySet<string>) =>
+  (provider.updateRequiredModels ?? []).filter((m) =>
+    favorites.has(`${provider.instanceId}:${m.slug}`),
   );
-}
 
-export function resolveModelPickerRail(params: {
-  readonly railChoice: ModelPickerRail | null;
-  readonly config: ServerConfig | null;
-  readonly projectId: ProjectId | null;
-  readonly groups: ReadonlyArray<ProviderGroup>;
-  readonly options: ReadonlyArray<ModelOption>;
-  readonly favoriteKeys: ReadonlySet<string>;
-  readonly current: ModelOption | null;
-  readonly selection: ModelSelection | null;
-}): ModelPickerRail {
-  const { railChoice, config, projectId, groups, options, favoriteKeys, current, selection } =
-    params;
+export function defaultModelPickerRail(
+  groups: ReadonlyArray<ProviderGroup>,
+  favorites: ReadonlySet<string>,
+  selectedProvider: string | null,
+) {
   if (
-    railChoice !== null &&
-    (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
-  ) {
-    return railChoice;
-  }
-  if (
-    favoriteKeys.size > 0 &&
-    (options.some((option) => favoriteKeys.has(option.key)) ||
-      (config?.providers ?? []).some(
-        (provider) =>
-          isProviderUsable(config, provider, projectId) &&
-          favoritedUpdateRequiredModels(provider, favoriteKeys).length > 0,
-      ))
+    favorites.size > 0 &&
+    groups.some(
+      (g) =>
+        g.models.some((m) => favorites.has(m.key)) ||
+        (g.updateRequired !== undefined && gatedFavorites(g.updateRequired, favorites).length > 0),
+    )
   ) {
     return "favorites";
   }
   return (
-    current?.providerKey ??
-    groups.find((group) => group.providerKey === selection?.instanceId)?.providerKey ??
-    groups.find((group) => group.models.length > 0)?.providerKey ??
+    groups.find((g) => g.providerKey === selectedProvider)?.providerKey ??
+    groups.find((g) => g.models.length > 0)?.providerKey ??
     groups[0]?.providerKey ??
     "favorites"
   );
 }
 
-export function buildProviderUpdateNotices(params: {
-  readonly config: ServerConfig | null;
-  readonly projectId: ProjectId | null;
-  readonly rail: ModelPickerRail;
-  readonly query: string;
-  readonly favoriteKeys: ReadonlySet<string>;
-  readonly resolve?: M;
-  readonly locale?: string;
-}): ReadonlyArray<{ readonly instanceId: string; readonly text: string }> {
-  const { config, projectId, rail, query, favoriteKeys, resolve, locale } = params;
+export function buildProviderUpdateNotices(
+  groups: ReadonlyArray<ProviderGroup>,
+  rail: string,
+  query: string,
+  favorites: ReadonlySet<string>,
+  resolve?: M,
+  locale?: string,
+) {
   const searching = query.trim().length > 0;
-  return (config?.providers ?? []).flatMap((provider) => {
-    if (!provider.updateRequiredModels?.length || !isProviderUsable(config, provider, projectId)) {
-      return [];
-    }
-    if (!searching && rail !== "favorites" && provider.instanceId !== rail) return [];
+  return groups.flatMap(({ providerKey, updateRequired }) => {
+    if (!updateRequired || (!searching && rail !== "favorites" && providerKey !== rail)) return [];
     const target =
       !searching && rail === "favorites"
-        ? {
-            ...provider,
-            updateRequiredModels: favoritedUpdateRequiredModels(provider, favoriteKeys),
-          }
-        : provider;
+        ? { ...updateRequired, updateRequiredModels: gatedFavorites(updateRequired, favorites) }
+        : updateRequired;
     const text = formatProviderUpdateRequiredNotice(target, query, resolve, locale);
-    return text ? { instanceId: provider.instanceId, text } : [];
+    return text ? { instanceId: providerKey, text } : [];
   });
 }
 
