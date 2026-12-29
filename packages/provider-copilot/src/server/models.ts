@@ -31,6 +31,13 @@ export const COPILOT_FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
 export const copilotModel = (selection: ModelSelection) =>
   selection.model === "default" ? COPILOT_AUTO_MODEL : selection.model;
 
+/**
+ * Models Copilot sends every tool up front; it searches tools for the others itself. Its catalog does
+ * not say which: `session.tool_baseline` in a session's events.jsonl does (`surface: ...:none`).
+ */
+export const lacksToolSearch = (selection: ModelSelection) =>
+  /^(?:gemini-|mai-code-|gpt-5\.3-)/u.test(copilotModel(selection));
+
 const contextTier = (selection: ModelSelection, model: CopilotModel | undefined) =>
   getModelSelectionStringOptionValue(selection, "contextWindow") ??
   (model !== undefined && promptBudgets(model).longIsFree ? "long_context" : "default");

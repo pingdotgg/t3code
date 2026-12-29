@@ -6,6 +6,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -154,26 +155,39 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("asks T3's MCP server for deferred tool exposure", () =>
+    it.effect("defers T3's tools only for a model Copilot cannot search tools for", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const { copilot, thread } = yield* open({});
+          const instanceId = ProviderInstanceId.make("copilot-test");
           const sessions = yield* McpProviderSessions.McpProviderSessions;
           yield* sessions.set({
             environmentId: EnvironmentId.make("environment"),
             threadId: thread.threadId,
             providerSessionId: "session",
-            providerInstanceId: ProviderInstanceId.make("copilot-test"),
+            providerInstanceId: instanceId,
             endpoint: "http://127.0.0.1:3773/mcp",
             authorizationHeader: "Bearer session",
             browserToolsAvailable: false,
           });
-          yield* thread.turn("Hello");
-          const server = copilot.session.options.mcp?.servers?.[T3_MCP_SERVER] as
-            | { readonly headers?: Readonly<Record<string, string | undefined>> }
-            | undefined;
-          assert.isDefined(server);
-          assert.equal(server?.headers?.["t3-tool-exposure"], "deferred");
+          const listing = (model: string) =>
+            Effect.gen(function* () {
+              yield* thread.turn("Hello", { modelSelection: { instanceId, model } });
+              const { mcp, systemMessage } = copilot.session.options;
+              const server = mcp?.servers?.[T3_MCP_SERVER];
+              return {
+                exposure: (server as { headers?: Record<string, string> }).headers?.[
+                  MCP_TOOL_EXPOSURE_HEADER
+                ],
+                deferTools: server?.deferTools,
+                explained: systemMessage?.content?.includes("call `tool_search`"),
+              };
+            });
+          const all = { exposure: undefined, deferTools: undefined, explained: false };
+          const deferred = { exposure: "deferred", deferTools: "never" as const, explained: true };
+          assert.deepEqual(yield* listing("claude-test"), all);
+          assert.deepEqual(yield* listing("gemini-test"), deferred);
+          assert.deepEqual(yield* listing("auto"), all);
         }),
       ),
     );
