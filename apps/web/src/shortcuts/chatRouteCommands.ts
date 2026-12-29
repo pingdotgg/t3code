@@ -65,6 +65,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
     registry: appAtomRegistry,
     handleNewThread,
+    currentPage: () => router.state.location.pathname,
   });
 
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});

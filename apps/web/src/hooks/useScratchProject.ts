@@ -42,6 +42,8 @@ export function createScratchProjectActions(input: {
   readonly primaryEnvironmentId: () => EnvironmentId | null;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
+  /** The page on screen; a start that finishes after the user left it opens nothing. */
+  readonly currentPage?: () => string;
 }) {
   const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
     let environment: ScratchEnvironment | undefined;
@@ -86,9 +88,10 @@ export function createScratchProjectActions(input: {
     options?: Parameters<NewThreadHandler>[1],
   ) => {
     const start = ++latestStart;
+    const page = input.currentPage?.();
     const project = await openScratchProject(environmentId);
     // A slow machine's answer must not replace the thread a later shortcut opened.
-    if (project && start === latestStart) {
+    if (project && start === latestStart && page === input.currentPage?.()) {
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id), options)
         .catch((error: unknown) => reportScratchFailure(error));

@@ -21,6 +21,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -164,8 +165,17 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     useNewChatContext(props.draft);
   const opening = useRef<AbortController | null>(null);
   useEffect(() => () => opening.current?.abort(), []);
-  /** Keeps a chat without a project that way on a machine that may not have its folder yet. */
+  /** Creates the folder on a machine that has none yet, so the chat stays without a project. */
   const moveScratch = async (chosen: EnvironmentId) => {
+    const chosenConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(chosen));
+    const connected = targets.find((entry) => entry.environmentId === chosen)?.connected;
+    if (!connected || chosenConfig?.scratchWorkspaceRoot == null) {
+      alert(
+        m(msg("Could not start without a project")),
+        m(msg("This machine cannot start threads without a project.")),
+      );
+      return;
+    }
     opening.current?.abort();
     const request = new AbortController();
     opening.current = request;
@@ -180,16 +190,14 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   };
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-      const chosenConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(chosen));
-      const connected = targets.find((target) => target.environmentId === chosen)?.connected;
-      if (isScratchDraft && connected && chosenConfig?.scratchWorkspaceRoot != null) {
-        void moveScratch(chosen);
-        return;
-      }
       // The same project on the other machine, matched by title as apps/mobile falls back to.
       const match = allProjects.find(
         (entry) => entry.environmentId === chosen && entry.title === project?.title,
       );
+      if (isScratchDraft && match === undefined) {
+        void moveScratch(chosen);
+        return;
+      }
       // A base picked for a new worktree goes along; one the destination lacks falls back below.
       const base =
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
