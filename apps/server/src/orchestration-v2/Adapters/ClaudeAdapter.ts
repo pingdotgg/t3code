@@ -103,8 +103,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile has no exclusive flag.
-import * as NodeFSP from "node:fs/promises";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -206,7 +204,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -19106,25 +19103,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const kept = path.join(projectDir, `${forked.sessionId}.jsonl`);
           return {
             ...forked,
-            // Only a new file is ours to discard, even on a volume without hard links.
+            // Run uninterrupted. It never replaces a file that is already there: only a new file is
+            // the caller's to discard. Some file systems have no links, so there an empty file
+            // claims the name before the rename.
             keep: fileSystem.link(copy, kept).pipe(
               Effect.catchIf(
                 (error) => error.reason._tag !== "AlreadyExists",
                 () =>
-                  Effect.tryPromise({
-                    try: () => NodeFSP.copyFile(copy, kept, NodeFSP.constants.COPYFILE_EXCL),
-                    catch: (cause) =>
-                      PlatformError.systemError({
-                        _tag:
-                          cause instanceof Error && "code" in cause && cause.code === "EEXIST"
-                            ? "AlreadyExists"
-                            : "Unknown",
-                        module: "FileSystem",
-                        method: "copyFile",
-                        pathOrDescriptor: kept,
-                        cause,
-                      }),
-                  }),
+                  fileSystem
+                    .writeFileString(kept, "", { flag: "wx", mode: 0o600 })
+                    .pipe(
+                      Effect.andThen(
+                        fileSystem
+                          .rename(copy, kept)
+                          .pipe(
+                            Effect.onError(() =>
+                              fileSystem.remove(kept, { force: true }).pipe(Effect.ignore),
+                            ),
+                          ),
+                      ),
+                    ),
               ),
               Effect.as(kept),
             ),
