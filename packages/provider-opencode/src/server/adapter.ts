@@ -241,7 +241,9 @@ function accumulateOpenCodeStepUsage(
   accumulator.cacheCreationTokens += part.tokens.cache.write;
   accumulator.outputTokens += part.tokens.output + part.tokens.reasoning;
   accumulator.reasoningTokens += part.tokens.reasoning;
-  accumulator.lastStep = part;
+  const { input, output, reasoning, cache } = part.tokens;
+  // A step without a model request reports zeros, which are not the context's size.
+  if (input + output + reasoning + cache.read + cache.write > 0) accumulator.lastStep = part;
 }
 
 // The last step's prompt plus output is the context the next request starts from.
