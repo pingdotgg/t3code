@@ -316,7 +316,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { isAutomaticRecovery, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -6751,7 +6751,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     automatic:
                       command.limitRecovery.autoResume === undefined
-                        ? isAutomaticRecovery(previousRecovery)
+                        ? previousRecovery?.automatic === true
                         : command.limitRecovery.automatic === true,
                     requestId: command.commandId,
                   };
@@ -9343,9 +9343,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery?.autoResume === true &&
         recovery.requestId === command.usageLimitRecoveryRequestId &&
         recovery.runId === command.usageLimitContinuationOfRunId;
+      // Arms from before `automatic` existed. The retry of a refused resume may be someone's choice.
+      const isLegacyAutomatic =
+        recovery?.requestId?.startsWith("limit-arm:") === true &&
+        run?.usageLimitContinuationOfRunId === undefined;
       // Nobody waits for this work any more. A resume someone chose on the task still runs.
       const isAbandoned =
-        isArmed && isAutomaticRecovery(recovery) && (yield* isAbandonedSubagent(projection.thread));
+        isArmed &&
+        (recovery.automatic ?? isLegacyAutomatic) &&
+        (yield* isAbandonedSubagent(projection.thread));
       if (
         isAbandoned ||
         run?.id !== command.usageLimitContinuationOfRunId ||
@@ -20616,7 +20622,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             resetAt: recovery.resetAt,
             autoResume: true,
             snooze: false,
-            automatic: isAutomaticRecovery(recovery),
+            automatic: recovery.automatic === true,
           },
         }).pipe(Effect.ignore);
       }

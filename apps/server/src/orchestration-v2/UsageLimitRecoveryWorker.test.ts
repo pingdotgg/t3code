@@ -215,6 +215,7 @@ describe("limitRecoveryCommand arming", () => {
     { cancel: "by settling its grandparent", cancelStatus: null, resumed: false },
     { cancel: "until its parent reopens", cancelStatus: null, resumed: true },
     { cancel: "by its parent until someone resumes it", cancelStatus: null, resumed: true },
+    { cancel: "by its parent, on an older server's retry", cancelStatus: null, resumed: true },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
@@ -472,6 +473,31 @@ describe("limitRecoveryCommand arming", () => {
               commandId: CommandId.make("resume-at-reset"),
               threadId: childThreadId,
               limitRecovery: { runId, resetAt, autoResume: true },
+            });
+          }
+          if (cancel === "by its parent, on an older server's retry") {
+            // Older servers re-armed a refused resume without recording who chose it.
+            const { runs, thread } = yield* orchestrator.getThreadProjection(childThreadId);
+            const { automatic: _automatic, ...limitRecovery } = thread.limitRecovery!;
+            const run = { ...runs[0]!, usageLimitContinuationOfRunId: RunId.make("refused") };
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("event:legacy-retry-run"),
+                  type: "run.updated",
+                  threadId: childThreadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: run,
+                },
+                {
+                  id: EventId.make("event:legacy-retry-arm"),
+                  type: "thread.metadata-updated",
+                  threadId: childThreadId,
+                  occurredAt: now,
+                  payload: { ...thread, limitRecovery },
+                },
+              ],
             });
           }
           if (cancel === "never") {
