@@ -73,6 +73,7 @@ export function openAttachmentSheet(input: {
     sheet,
     "",
     "",
+    false,
     () => {},
     () => {
       if (appAtomRegistry.get(targetAtom) !== target) return;

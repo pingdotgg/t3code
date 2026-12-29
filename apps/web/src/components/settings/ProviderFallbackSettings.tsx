@@ -352,7 +352,7 @@ export function ProviderFallbackSettings({
                             size="xs"
                             disabled={locked}
                             triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                            triggerAriaLabel={gt`Fallback model #${{ rank: index + 1 }}`}
+                            settingLabel={gt`Fallback model #${{ rank: index + 1 }}`}
                             getModelDisabledReason={(instanceId, model) =>
                               isDuplicateFallbackModel(policy.order, { instanceId, model }, index)
                                 ? gt`Already in fallback order`
@@ -461,7 +461,7 @@ export function ProviderFallbackSettings({
                     size="xs"
                     disabled={!canAddModel}
                     triggerLabel={gt`Add model`}
-                    triggerAriaLabel={gt`Add model to fallback order`}
+                    settingLabel={gt`Add model to fallback order`}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     getModelDisabledReason={(instanceId, model) =>
                       isDuplicateFallbackModel(policy.order, { instanceId, model }, null)

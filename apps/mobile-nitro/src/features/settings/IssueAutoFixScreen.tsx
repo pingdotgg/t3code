@@ -108,7 +108,7 @@ export const issueAutoFixControls: Controls = {
       <ValueRow
         label={label}
         value={value}
-        chevron="down"
+        chevron="menu"
         menu={
           <MenuOverlay
             accessibilityTitle={[label, value].join(", ")}

@@ -19,11 +19,11 @@ export function clampFallbackPercent(value: number): number {
   return Math.min(MAX_FALLBACK_PERCENT, Math.max(MIN_FALLBACK_PERCENT, Math.round(value)));
 }
 
-export function fallbackModelKey(selection: Pick<ModelSelection, "instanceId" | "model">): string {
+function fallbackModelKey(selection: Pick<ModelSelection, "instanceId" | "model">): string {
   return JSON.stringify([selection.instanceId, selection.model]);
 }
 
-export function hasFallbackDeviceOverride(
+function hasFallbackDeviceOverride(
   settings: Pick<ServerSettings, "providerFallbackByDevice">,
   deviceKey: string | null,
 ): boolean {

@@ -58,7 +58,7 @@ export function devCacheBytes(entries: readonly HostDevCacheEntry[]) {
   const prune = entries.some((e) => e.actionKind === "simctl-unavailable");
   return entries.reduce((sum, e) => sum + (prune && e.unavailable ? 0 : (e.sizeBytes ?? 0)), 0);
 }
-export function devCacheSize(entries: readonly HostDevCacheEntry[], m: M, format = formatBytes) {
+function devCacheSize(entries: readonly HostDevCacheEntry[], m: M, format = formatBytes) {
   if (entries.length && entries.every((e) => e.sizeBytes === null)) return m(msg("Unknown"));
   const size = format(devCacheBytes(entries));
   return entries.some((e) => e.sizeBytes === null) ? m(msg`At least ${{ size }}`) : size;

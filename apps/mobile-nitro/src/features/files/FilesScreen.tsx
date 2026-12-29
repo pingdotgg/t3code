@@ -580,7 +580,12 @@ function ThreadFilesBrowser(props: {
       >
         <NavigationBar
           title={{ text: title, subtitle }}
-          search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
+          search={{
+            placeholder: m(msg("Search files")),
+            onChange: setQuery,
+            debounceMs: 200,
+            clearsAtOnce: true,
+          }}
         />
         <List
           dataSource={rows}

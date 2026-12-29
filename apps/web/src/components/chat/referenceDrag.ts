@@ -83,7 +83,7 @@ function readReference(transfer: DataTransfer): DraggedReference | null {
 }
 
 /** Hands `reference` to the composer that `element` sits in or around. */
-export function dropReference(element: Element, reference: DraggedReference): boolean {
+function dropReference(element: Element, reference: DraggedReference): boolean {
   const { target } = findThreadContextDropTarget(element);
   target?.dispatchEvent(new CustomEvent(REFERENCE_DROP_EVENT, { detail: reference }));
   return target !== null;

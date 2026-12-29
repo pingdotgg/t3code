@@ -9,6 +9,7 @@ import {
   tailscalePairingOrigin,
 } from "@t3tools/client-runtime/mobile-pairing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -28,9 +29,10 @@ import {
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import {
+  reachesEnvironment,
+  connectExpectedPairingUrl,
   connectPairingUrl,
   environmentPresentations,
-  reachesEnvironment,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -94,7 +96,8 @@ export function AddEnvironmentScreen() {
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
-  const showSignIn = !signedIn && params?.mode !== "direct";
+  const routeFor = params?.routeFor;
+  const showSignIn = !signedIn && params?.mode !== "direct" && routeFor === undefined;
   const signInFirst = showSignIn && !linkedPairingUrl && !tailscale;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
@@ -168,21 +171,33 @@ export function AddEnvironmentScreen() {
     setMigrationBatch((prev) => (prev ? { ...prev, running: false } : prev));
   };
 
+  // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:
+  // refilling remounts the fields, which would end typing mid-link.
+  const fillFromPastedLink = (value: string, previous: string): boolean => {
+    if (value.length - previous.length <= 1) return false;
+    const pairing = parsePairingUrl(value);
+    if (!pairing.code) return false;
+    fill(pairing);
+    return true;
+  };
+
   const onHostChange = (value: string) => {
     setConfirmedOrigin(null);
     const bundle = parseMobileMigrationQrPayload(value);
-    if (bundle) {
+    if (bundle && routeFor === undefined) {
       void runMigrationBatch(bundle.entries);
       return;
     }
-    // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
-    const pasted = value.length - host.length > 1;
-    const pairing = parsePairingUrl(value);
-    if (pasted && pairing.code) fill(pairing);
-    else {
+    if (!fillFromPastedLink(value, host)) {
       setHost(value);
       if (tailscalePairingOrigin(value)) setScannerPaused(true);
     }
+    setError(null);
+  };
+
+  const onCodeChange = (value: string) => {
+    setConfirmedOrigin(null);
+    if (!fillFromPastedLink(value, code)) setCode(value);
     setError(null);
   };
 
@@ -204,7 +219,7 @@ export function AddEnvironmentScreen() {
   const onScan = (data: string) => {
     if (scannerPaused) return;
     const bundle = parseMobileMigrationQrPayload(data);
-    if (bundle) {
+    if (bundle && routeFor === undefined) {
       void runMigrationBatch(bundle.entries);
       return;
     }
@@ -227,18 +242,18 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
-        if (!mountedRef.current) return;
-        setConnecting(false);
-        if (result._tag !== "Success") {
-          setError(firstError(result.cause));
-          return;
-        }
-        if (!navigation.isFocused()) return;
-        navigation.goBack();
-      },
-    );
+    const pairingUrl = buildPairingUrl(host, code);
+    const paired = registerPairing(pairingUrl, routeFor);
+    void paired.then((result) => {
+      if (!mountedRef.current) return;
+      setConnecting(false);
+      if (result._tag !== "Success") {
+        setError(firstError(result.cause));
+        return;
+      }
+      if (!navigation.isFocused()) return;
+      navigation.goBack();
+    });
   };
 
   const cameraActive = cameraGranted && !scannerPaused;
@@ -283,7 +298,7 @@ export function AddEnvironmentScreen() {
       <NavigationBar
         itemStyle="standard"
         confirm={{
-          label: m(msg("Add environment")),
+          label: routeFor === undefined ? m(msg("Add environment")) : m(msg("Add route")),
           onPress: submit,
           disabled: connectDisabled,
           busyLabel: connecting ? m(msg({ context: "connection status" })`Connecting`) : undefined,
@@ -472,11 +487,7 @@ export function AddEnvironmentScreen() {
               label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
               defaultValue={code}
-              onChange={(value) => {
-                setConfirmedOrigin(null);
-                setCode(value);
-                setError(null);
-              }}
+              onChange={onCodeChange}
             />
           </View>
           {error || !tailscale ? (
@@ -497,7 +508,8 @@ export function AddEnvironmentScreen() {
           ) : null}
           {tailscale && address ? (
             <TailscaleActions
-              key={JSON.stringify([address.origin, accountOrigin])}
+              key={JSON.stringify([address.origin, routeFor, accountOrigin])}
+              routeFor={routeFor}
               origin={address.origin}
               accountOrigin={accountOrigin}
               confirmed={confirmedOrigin === accountOrigin}
@@ -511,7 +523,7 @@ export function AddEnvironmentScreen() {
           ) : null}
         </View>
 
-        {signedIn ? <T3ConnectSection key="connect" /> : null}
+        {signedIn && routeFor === undefined ? <T3ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
       </ScrollPage>
     </View>
@@ -629,7 +641,24 @@ function NearbyComputers({
   );
 }
 
+function registerPairing(
+  pairingUrl: string,
+  expectedEnvironmentId: EnvironmentId | undefined,
+  signal?: AbortSignal,
+) {
+  const options = signal ? { signal, reportFailure: false, reportDefect: false } : undefined;
+  return expectedEnvironmentId === undefined
+    ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl, options)
+    : runAtomCommand(
+        appAtomRegistry,
+        connectExpectedPairingUrl,
+        { pairingUrl, expectedEnvironmentId },
+        options,
+      );
+}
+
 function TailscaleActions(props: {
+  readonly routeFor: EnvironmentId | undefined;
   readonly origin: string;
   readonly accountOrigin: string | null;
   readonly confirmed: boolean;
@@ -661,12 +690,7 @@ function TailscaleActions(props: {
       const code = await requestTailscalePairing(origin, controller.signal);
       const result =
         code && active()
-          ? await runAtomCommand(
-              appAtomRegistry,
-              connectPairingUrl,
-              buildPairingUrl(origin, code),
-              { signal: controller.signal, reportFailure: false, reportDefect: false },
-            )
+          ? await registerPairing(buildPairingUrl(origin, code), props.routeFor, controller.signal)
           : null;
       if (!active()) return;
       if (result?._tag === "Success") props.onPaired();
@@ -683,7 +707,7 @@ function TailscaleActions(props: {
     setCheck("checking");
     const result = await runAtomCommand(appAtomRegistry, reachesEnvironment, {
       host: props.origin,
-      environmentId: null,
+      environmentId: props.routeFor ?? null,
     });
     setCheck(result._tag === "Success" && result.value ? "reachable" : "unreachable");
   };
@@ -772,7 +796,7 @@ function T3ConnectSection() {
       <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ paddingLeft: 16 }}>
         {m(msg("Or use the managed relay"))}
       </Text>
-      <CloudEnvironmentRows connected={cloud} showHeader={false} />
+      <CloudEnvironmentRows connected={cloud} />
     </View>
   );
 }

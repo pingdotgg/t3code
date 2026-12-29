@@ -97,7 +97,7 @@ export class ProgressReporterService extends Context.Service<
   ProgressReporterShape
 >()("t3/progress/ProgressReporterService") {}
 
-export const makeProgressReporterService = Effect.fn("ProgressReporterService.make")(function* () {
+const makeProgressReporterService = Effect.fn("ProgressReporterService.make")(function* () {
   const config = yield* ServerConfig;
   const sampleTrees = yield* makeProcessTreeSampler();
   const clock = yield* Clock.Clock;

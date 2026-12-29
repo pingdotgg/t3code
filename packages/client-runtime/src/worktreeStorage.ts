@@ -334,7 +334,7 @@ export function createWorktreeScan(
   };
 }
 
-export function safeCleanableWorktrees(
+function safeCleanableWorktrees(
   items: readonly StorageWorktree[],
   runningPaths: ReadonlySet<string>,
 ) {

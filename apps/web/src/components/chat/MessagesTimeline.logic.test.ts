@@ -3253,7 +3253,7 @@ it.each([
       item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
     } as never,
   };
-  const ids = deriveMessagesTimelineRows({
+  const input = {
     timelineEntries: [
       work("delegate", "initial", 1),
       ...(childSecond < 5 ? [child] : []),
@@ -3279,10 +3279,30 @@ it.each([
     activeTurnStartedAt: null,
     turnDiffSummaries: [],
     supportsConversationRollback: false,
-  }).map((row) => row.id);
-  expect(ids).toContain("summary");
-  expect(ids).toContain("status");
-  expect(ids).not.toContain("read-logs");
+  } as const;
+  const ids = deriveMessagesTimelineRows(input).map((row) => row.id);
+  expect(ids.filter((id) => id !== "child-review")).toEqual([
+    "turn-fold:initial",
+    "summary",
+    "review",
+    "turn-fold:wake",
+    "status",
+  ]);
+  const expanded = deriveMessagesTimelineRows({
+    ...input,
+    expandedRunIds: new Set([RunId.make("wake")]),
+  });
+  expect(expanded.filter((row) => row.id === "review")).toHaveLength(1);
+  expect(expanded).toContainEqual(
+    expect.objectContaining({
+      id: "work-group:check-size:details",
+      groupedEntries: [
+        expect.objectContaining({ id: "check-size" }),
+        expect.objectContaining({ id: "read-logs" }),
+      ],
+    }),
+  );
+  expect(expanded.map((row) => row.id)).not.toContain("delegate");
 });
 
 it("leaves the idle gap before a delegated task wakes the thread out of the worked time", () => {

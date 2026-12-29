@@ -88,7 +88,6 @@ export function PreviewAnnotationSpeech({
     speech,
     disabled: false,
     terminalOpen: false,
-    modelPickerOpen: false,
     previewFocus: true,
     ownsFocus: () => guestFocused.current,
     subscribeKeys,

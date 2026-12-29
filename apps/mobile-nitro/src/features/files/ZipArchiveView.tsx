@@ -38,6 +38,7 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useListBottomPadding, useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -173,6 +174,7 @@ function ZipArchiveSession(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const sizeBytes = props.sizeBytes ?? 0;
+  const listBottomPadding = useListBottomPadding(28);
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
   });
@@ -365,7 +367,7 @@ function ZipArchiveSession(props: {
     });
 
   return (
-    <ScrollPage lazy paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={listBottomPadding}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}
@@ -490,6 +492,8 @@ function ZipEntryPreview(props: {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const markdownBottomPadding = useListBottomPadding(16);
+  const imageBottomInset = useUnadjustedBottomInset();
   const [rendered, setRendered] = useState(true);
   const kind = filePreviewKind({ name: entry.name, mimeType: entry.mimeType });
   const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
@@ -569,10 +573,12 @@ function ZipEntryPreview(props: {
           )}
         />
       ) : kind === "image" && !isSvg ? (
-        <ImageGalleryView
-          urls={[`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`]}
-          layout={{ flex: 1 }}
-        />
+        <View layout={{ flex: 1, paddingBottom: imageBottomInset }}>
+          <ImageGalleryView
+            urls={[`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`]}
+            layout={{ flex: 1 }}
+          />
+        </View>
       ) : decoded !== null ? (
         isSvg && rendered ? (
           <SvgFilePreview svg={decoded.text} />
@@ -580,7 +586,14 @@ function ZipEntryPreview(props: {
           <DelimitedFilePreview table={table} />
         ) : kind === "markdown" && rendered ? (
           <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent layout={{ padding: 16 }}>
+            <ScrollViewContent
+              layout={{
+                paddingTop: 16,
+                paddingBottom: markdownBottomPadding,
+                paddingLeft: 16,
+                paddingRight: 16,
+              }}
+            >
               <Markdown text={decoded.text} />
             </ScrollViewContent>
           </ScrollView>

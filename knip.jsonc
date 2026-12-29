@@ -36,6 +36,9 @@
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         // The personal release launcher sets the host tool paths before starting Node.
+        "fork/aur.ts",
+        "fork/pacman-repo.ts",
+        "fork/rebrand-akcode.ts",
         "fork/release.ts",
         "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
@@ -182,6 +185,10 @@
     },
     "infra/state-key": {
       "entry": ["alchemy.run.ts!"],
+    },
+    "infra/status": {
+      // Alchemy bundles each Worker from the module that defines it.
+      "entry": ["alchemy.run.ts!", "src/adminWorker.ts!", "src/publicWorker.ts!"],
     },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.

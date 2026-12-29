@@ -336,7 +336,7 @@ export function hasFreshQuotaRecovery(
   return quota.remainingPercent >= Math.max(1, minRemainingPercent);
 }
 
-export function shouldSwitchForQuota(
+function shouldSwitchForQuota(
   quota: ModelQuotaStatus | null,
   policy: ProviderFallbackPolicy,
   confirmedLimit: boolean,
@@ -355,7 +355,7 @@ export function shouldSwitchForQuota(
   return "none";
 }
 
-export function isCandidateQuotaEligible(
+function isCandidateQuotaEligible(
   quota: ModelQuotaStatus,
   policy: ProviderFallbackPolicy,
 ): { readonly eligible: boolean; readonly reason: string | null } {

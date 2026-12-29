@@ -20,7 +20,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
-    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
+    fitsContent _: Bool, onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
     onConfirm: (any Callback<(), Void>)?, preferredHeight: Double?
   ) throws {
     guard let hybrid = content as? HybridViewController else {
@@ -420,6 +420,18 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func pickColor(
+    title: String, color: String, onChange: any Callback<(String), Void>,
+    onClose: any Callback<(), Void>
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        ColorPickerPresenter.present(
+          title: title, color: cssColor(color), onChange: onChange, onClose: onClose)
+      }
+    }
+  }
+
   func showToast(
     message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
@@ -491,6 +503,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       guard let root = ComposeTab.rootView() else { return nil }
       return BottomChrome.railLine(in: root).map(Double.init)
     }
+  }
+
+  func reducesMotion() throws -> Bool {
+    MainActor.assumeIsolated { UIAccessibility.isReduceMotionEnabled }
   }
 
   func isListScrolling() throws -> Bool {

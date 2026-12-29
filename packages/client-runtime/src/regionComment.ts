@@ -35,7 +35,7 @@ export interface RegionSelection {
   scroll?: Point;
 }
 
-export function regionLocation({ rect, bounds, surface, label, scroll }: RegionSelection) {
+function regionLocation({ rect, bounds, surface, label, scroll }: RegionSelection) {
   const round = Math.round;
   return [
     label,

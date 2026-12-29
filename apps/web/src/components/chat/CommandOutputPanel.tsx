@@ -101,6 +101,7 @@ export function CommandOutputPanel(props: {
       <div
         dir="ltr"
         ref={scrollRef}
+        aria-keyshortcuts="Space Shift+Space"
         onScroll={(event) => {
           const element = event.currentTarget;
           followRef.current =

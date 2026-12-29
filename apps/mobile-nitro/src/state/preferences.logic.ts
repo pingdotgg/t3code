@@ -19,6 +19,7 @@ import {
   ClientSettingsSchema,
   SidebarProjectGroupingMode,
   TaskPercentageOverrides,
+  DiffColorScheme,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -258,6 +259,9 @@ const Preferences = Schema.Struct({
   codeFontSize: Schema.NullOr(Schema.Number),
   codeWordBreak: Schema.Boolean,
   markdownOpenMode: ClientSettingsSchema.fields.markdownOpenMode,
+  diffIgnoreWhitespace: Schema.Boolean,
+  diffFilesCollapsed: Schema.Boolean,
+  diffColorScheme: DiffColorScheme,
   /** `null` derives from `baseFontSize`. */
   terminalFontSize: Schema.NullOr(Schema.Number),
   followUpBehavior: FollowUpBehavior,
@@ -346,6 +350,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   codeFontSize: null,
   codeWordBreak: false,
   markdownOpenMode: "dialog",
+  diffIgnoreWhitespace: false,
+  diffFilesCollapsed: false,
+  diffColorScheme: "red-green",
   terminalFontSize: null,
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
@@ -502,6 +509,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ClientSettingsSchema.fields.markdownOpenMode,
       record.markdownOpenMode,
       DEFAULT_PREFERENCES.markdownOpenMode,
+    ),
+    diffIgnoreWhitespace: boolOr(
+      record.diffIgnoreWhitespace,
+      DEFAULT_PREFERENCES.diffIgnoreWhitespace,
+    ),
+    diffFilesCollapsed: boolOr(record.diffFilesCollapsed, DEFAULT_PREFERENCES.diffFilesCollapsed),
+    diffColorScheme: fieldOr(
+      DiffColorScheme,
+      record.diffColorScheme,
+      DEFAULT_PREFERENCES.diffColorScheme,
     ),
     terminalFontSize,
     followUpBehavior: fieldOr(

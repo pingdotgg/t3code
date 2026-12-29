@@ -1029,6 +1029,11 @@ describe("MessagesTimeline work rows", () => {
       }
       expect(region?.querySelector('[aria-hidden="true"]')).toBeNull();
       expect(details?.textContent).not.toMatch(/L\d+-\d+/);
+      // Copy takes the selection's text, which must keep the file's blank lines.
+      const selection = document.getSelection()!;
+      selection.selectAllChildren(region!);
+      expect(selection.toString()).toBe(content);
+      selection.removeAllRanges();
     },
   );
 
@@ -1151,6 +1156,10 @@ describe("MessagesTimeline messages", () => {
         `earlier-${index}`,
       ),
     );
+    const list = message("- item\n".repeat(200), { role: "assistant" }, "list");
+    const replies = Array.from({ length: 580 }, (_, index) =>
+      message(`Done ${index}.`, { role: "assistant" }, `reply-${index}`),
+    );
     let nestedCommits = 0;
     let maxNestedCommits = 0;
     const onRender = (_id: string, phase: string) => {
@@ -1162,16 +1171,21 @@ describe("MessagesTimeline messages", () => {
         <MessagesTimeline {...props} timelineEntries={entries} />
       </Profiler>
     );
-    await using screen = await renderElement(timeline([tall]));
+    await using screen = await renderElement(timeline([list, tall]));
+    (screen.container as HTMLElement).style.height = "2560px";
     await vi.waitFor(() =>
-      expect(props.listRef.current?.getState().sizeAtIndex(0)).toBeGreaterThan(100_000),
+      expect(props.listRef.current?.getState().sizeAtIndex(1)).toBeGreaterThan(100_000),
     );
     const viewport = props.listRef.current!.getScrollableNode()!;
     await act(() => {
       viewport.scrollTop = 0;
       viewport.dispatchEvent(new Event("scroll"));
     });
-    await screen.rerender(timeline([...earlier, tall]));
+    await vi.waitFor(() =>
+      expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeGreaterThan(4_000),
+    );
+    const entries = [...earlier, list, tall, ...replies];
+    await screen.rerender(timeline(entries));
     await act(() => {
       void props.listRef.current!.scrollToIndex({ index: 0, animated: false });
     });
@@ -1182,6 +1196,14 @@ describe("MessagesTimeline messages", () => {
       });
       expect(screen.text().includes("Reply 0")).toBe(true);
       expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeGreaterThan(0);
+    });
+    await act(() => {
+      viewport.scrollTop = viewport.scrollHeight;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => {
+      expect(props.listRef.current!.getState().sizeAtIndex(entries.length - 1)).toBeLessThan(100);
+      expect(screen.text()).toContain("Done 579.");
     });
     expect(maxNestedCommits).toBeLessThan(20);
   });
@@ -3155,6 +3177,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         hitStrip={{ left: 0, width: 24 }}
         items={items}
         stripMap={new Map()}
+        onMarksRegroup={() => {}}
         scrollNode={document.body}
         onSelect={onSelect}
       />
@@ -3200,6 +3223,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               hitStrip={{ left: 0, width: 24 }}
               items={items}
               stripMap={new Map()}
+              onMarksRegroup={() => {}}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
             />

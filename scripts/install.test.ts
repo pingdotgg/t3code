@@ -102,9 +102,11 @@ async function installOver(input: {
   const binary = input.script === "install.sh" ? "t3" : "t3.exe";
   await NodeFSP.writeFile(NodePath.join(target, binary), "", { mode: 0o755 });
   const installer = NodePath.resolve(import.meta.dirname, input.script);
+  // Bash as /bin/sh restores an absent SHELL from passwd. Unset it after startup for this case.
+  const unsetShell = input.env && "SHELL" in input.env && input.env.SHELL === undefined;
   const [command, args] =
     input.script === "install.sh"
-      ? ["sh", [installer]]
+      ? ["sh", unsetShell ? ["-c", 'unset SHELL; . "$0"', installer] : [installer]]
       : ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer]];
   const result = NodeChildProcess.spawnSync(command, args, {
     encoding: "utf8",
@@ -236,6 +238,30 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
     }
   });
 
+  // regression: #67749
+  it("expands a home-relative T3CODE_HOME the way the server does", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-tilde-"));
+    try {
+      const cwd = NodePath.join(root, "cwd");
+      const binDir = NodePath.join(root, "bin");
+      await NodeFSP.mkdir(cwd);
+      const installed = await installOver({
+        script: "install.sh",
+        home: NodePath.join(root, "t3-data"),
+        binDir,
+        cwd,
+        env: { HOME: root, T3CODE_HOME: "~/t3-data" },
+      });
+      expect(installed.code, installed.output).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(binDir, "t3"), "utf8")).toBe(
+        launcherScript(NodePath.join(installed.target, "t3")),
+      );
+      expect(await NodeFSP.readdir(cwd)).toEqual([]);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+
   // regression: #66527
   it("keeps a desktop launcher that runs a newer build than the default channel", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-desktop-"));
@@ -301,6 +327,31 @@ echo 'v1.2.4-nightly.20261226.1'
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
+  // regression: #67749
+  it("expands a home-relative T3CODE_HOME the way the server does", async () => {
+    // PowerShell takes its home folder from the account, so the test home has to be inside it.
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.homedir(), "t3-install-tilde-"));
+    try {
+      const cwd = NodePath.join(root, "cwd");
+      const binDir = NodePath.join(root, "bin");
+      await NodeFSP.mkdir(cwd);
+      const installed = await installOver({
+        script: "install.ps1",
+        home: NodePath.join(root, "t3-data"),
+        binDir,
+        cwd,
+        env: { T3CODE_HOME: `~/${NodePath.basename(root)}/t3-data` },
+      });
+      expect(installed.code, installed.output).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(binDir, "t3.cmd"), "utf8")).toContain(
+        `"${NodePath.join(installed.target, "t3.exe")}"`,
+      );
+      expect(await NodeFSP.readdir(cwd)).toEqual([]);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("replaces only its own t3.cmd, also in non-ASCII and bracketed paths", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
     try {

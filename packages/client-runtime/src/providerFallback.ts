@@ -1,17 +1,13 @@
 import type { AuthSessionState } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROVIDER_FALLBACK_POLICY,
   type ProviderFallbackPolicy,
-  type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import {
   effectiveProviderFallbackPolicy,
-  evaluateFallbackPlan,
-  isDeviceOverrideActive,
   sameModelTarget,
   selectionIdentityKey,
   type FallbackCandidateEvaluation,
@@ -20,17 +16,11 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 
 export {
-  DEFAULT_PROVIDER_FALLBACK_POLICY,
   effectiveProviderFallbackPolicy,
-  evaluateFallbackPlan,
-  isDeviceOverrideActive,
   sameModelTarget,
-  selectionIdentityKey,
   type FallbackCandidateEvaluation,
   type FallbackPlanEvaluation,
 };
-
-export const FALLBACK_DEVICE_STORAGE_KEY = "t3code.fallbackDeviceId.v1";
 
 export function clampFallbackPercent(value: number, fallback = 5): number {
   if (!Number.isFinite(value)) return fallback;
@@ -84,36 +74,6 @@ export function moveFallbackSelection(
   return { ...policy, order: next };
 }
 
-export function updateFallbackSelectionOptions(
-  policy: ProviderFallbackPolicy,
-  index: number,
-  selection: ModelSelection,
-): ProviderFallbackPolicy {
-  if (index < 0 || index >= policy.order.length) return policy;
-  const next = [...policy.order];
-  next[index] = selection;
-  return { ...policy, order: next };
-}
-
-export type FallbackEditScope = "service" | "device";
-
-export function buildProviderFallbackPatch(input: {
-  readonly scope: FallbackEditScope;
-  readonly deviceId: string;
-  readonly policy: ProviderFallbackPolicy | null;
-}): ServerSettingsPatch {
-  if (input.scope === "device") {
-    return {
-      providerFallbackByDevice: {
-        [input.deviceId]: input.policy,
-      },
-    };
-  }
-  return {
-    providerFallback: input.policy ?? DEFAULT_PROVIDER_FALLBACK_POLICY,
-  };
-}
-
 export function updateProviderFallbackPolicy(
   _settings: {
     readonly providerFallback: ProviderFallbackPolicy;
@@ -153,72 +113,3 @@ export const providerFallbackDeviceKeyAtom = Atom.family((environmentId: Environ
     return session.proofKeyThumbprint ?? session.sessionId ?? null;
   }).pipe(Atom.withLabel(`provider-fallback-device-key:${environmentId}`)),
 );
-
-export function isPolicyEqual(
-  left: ProviderFallbackPolicy,
-  right: ProviderFallbackPolicy,
-): boolean {
-  return (
-    left.enabled === right.enabled &&
-    left.switchBelowPercent === right.switchBelowPercent &&
-    left.minimumTargetPercent === right.minimumTargetPercent &&
-    left.autoRedeem === right.autoRedeem &&
-    left.includeMainThreads === right.includeMainThreads &&
-    left.order.length === right.order.length &&
-    left.order.every(
-      (entry, index) =>
-        sameModelTarget(entry, right.order[index]) &&
-        JSON.stringify(entry.options ?? []) === JSON.stringify(right.order[index]?.options ?? []),
-    )
-  );
-}
-
-export function formatSelectionLabel(
-  selection: ModelSelection,
-  providers: ReadonlyArray<ServerProvider>,
-): { readonly providerLabel: string; readonly modelLabel: string } {
-  const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
-  const providerLabel = provider?.displayName ?? selection.instanceId;
-  const modelEntry = provider?.models.find(
-    (entry) => entry.slug === selection.model || entry.aliases?.includes(selection.model),
-  );
-  const modelLabel = modelEntry?.name ?? selection.model;
-  return { providerLabel, modelLabel };
-}
-
-export function canTakeOverThread(input: {
-  readonly status: string;
-  readonly archived?: boolean;
-  readonly isSubagent?: boolean;
-  readonly lastErrorClass?: string | null;
-}): boolean {
-  if (input.archived) return false;
-  if (
-    input.status === "running" ||
-    input.status === "waiting" ||
-    input.status === "starting" ||
-    input.status === "queued"
-  ) {
-    return true;
-  }
-  if (input.status === "failed" || input.status === "interrupted") {
-    return true;
-  }
-  return input.isSubagent === true && input.status !== "deleted";
-}
-
-export function resolveScopePolicy(
-  settings: Pick<ServerSettings, "providerFallback" | "providerFallbackByDevice">,
-  scope: FallbackEditScope,
-  deviceId: string,
-): {
-  readonly policy: ProviderFallbackPolicy;
-  readonly hasDeviceOverride: boolean;
-} {
-  const hasDeviceOverride = isDeviceOverrideActive(settings, deviceId);
-  const policy =
-    scope === "device"
-      ? effectiveProviderFallbackPolicy(settings, deviceId)
-      : settings.providerFallback;
-  return { policy, hasDeviceOverride };
-}

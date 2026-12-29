@@ -3,18 +3,18 @@ import { msg } from "gt-i18n";
 import { scopeThreadRef, scopedThreadKey, parseScopedThreadKey } from "./environment/scoped.ts";
 import { threadFollowsConnection, type EnvironmentThreadShell } from "./state/models.ts";
 import { filterSearchableThreads } from "./state/threadSearch.ts";
-export const INFINITY_CELL_WIDTH = 451;
-export const INFINITY_CELL_HEIGHT = 772;
-export const INFINITY_GUTTER = 8;
+const INFINITY_CELL_WIDTH = 451;
+const INFINITY_CELL_HEIGHT = 772;
+const INFINITY_GUTTER = 8;
 
-export const INFINITY_PITCH_X = INFINITY_CELL_WIDTH + INFINITY_GUTTER;
-export const INFINITY_PITCH_Y = INFINITY_CELL_HEIGHT + INFINITY_GUTTER;
-export const INFINITY_CANVAS_PADDING = 8;
+const INFINITY_PITCH_X = INFINITY_CELL_WIDTH + INFINITY_GUTTER;
+const INFINITY_PITCH_Y = INFINITY_CELL_HEIGHT + INFINITY_GUTTER;
+const INFINITY_CANVAS_PADDING = 8;
 const INFINITY_BOTTOM_RESERVE = 138;
 const INFINITY_TOP_RESERVE = 52;
-export const INFINITY_MIN_ZOOM = 0.1;
-export const INFINITY_MAX_ZOOM = 2;
-export const INFINITY_LIVE_PANE_CAP = 4;
+const INFINITY_MIN_ZOOM = 0.1;
+const INFINITY_MAX_ZOOM = 2;
+const INFINITY_LIVE_PANE_CAP = 4;
 export interface InfinityCell {
   readonly col: number;
   readonly row: number;
@@ -74,7 +74,7 @@ export function infinityMetrics(width: number, height: number): InfinityMetrics 
   };
 }
 
-export function clampInfinityZoom(zoom: number): number {
+function clampInfinityZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
   return Math.min(INFINITY_MAX_ZOOM, Math.max(INFINITY_MIN_ZOOM, zoom));
 }
@@ -88,7 +88,7 @@ export function infinityCellWorldRect(cell: InfinityCell): InfinityRect {
   };
 }
 
-export function infinityCellScreenRect(camera: InfinityCamera, cell: InfinityCell): InfinityRect {
+function infinityCellScreenRect(camera: InfinityCamera, cell: InfinityCell): InfinityRect {
   const world = infinityCellWorldRect(cell);
   return {
     left: camera.x + world.left * camera.zoom,
@@ -117,7 +117,7 @@ export function zoomInfinityCameraAt(
   return { zoom: nextZoom, x: screenX - world.x * nextZoom, y: screenY - world.y * nextZoom };
 }
 
-export function centreInfinityCameraOnPoint(
+function centreInfinityCameraOnPoint(
   worldX: number,
   worldY: number,
   zoom: number,
@@ -132,7 +132,7 @@ export function centreInfinityCameraOnPoint(
   };
 }
 
-export function centreInfinityCamera(
+function centreInfinityCamera(
   cell: InfinityCell,
   zoom: number,
   metrics: InfinityMetrics,
@@ -366,11 +366,11 @@ export function infinityMinimapPaneRect(
   return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
 }
 
-export function sameInfinityCell(a: InfinityCell, b: InfinityCell): boolean {
+function sameInfinityCell(a: InfinityCell, b: InfinityCell): boolean {
   return a.col === b.col && a.row === b.row;
 }
 
-export function infinityPaneAt(
+function infinityPaneAt(
   panes: readonly InfinityPane[],
   cell: InfinityCell,
   ignorePaneId?: string,
@@ -378,7 +378,7 @@ export function infinityPaneAt(
   return panes.find((pane) => pane.id !== ignorePaneId && sameInfinityCell(pane, cell)) ?? null;
 }
 
-export function nextFreeInfinityCell(
+function nextFreeInfinityCell(
   panes: readonly InfinityPane[],
   anchor: InfinityCell | null,
 ): InfinityCell {
@@ -416,7 +416,7 @@ function nearestInfinityCellWhere(
   return null;
 }
 
-export function nearestFreeInfinityCell(
+function nearestFreeInfinityCell(
   panes: readonly InfinityPane[],
   target: InfinityCell,
   ignorePaneId?: string,
@@ -437,11 +437,11 @@ export function snapInfinityCell(worldX: number, worldY: number): InfinityCell {
   };
 }
 
-export function createInfinityDesktop(id: string, name: string): InfinityDesktop {
+function createInfinityDesktop(id: string, name: string): InfinityDesktop {
   return { id, name, panes: [], focusedPaneId: null, camera: null };
 }
 
-export function findInfinityDesktop(
+function findInfinityDesktop(
   state: InfinityLayoutState,
   desktopId: string,
 ): InfinityDesktop | null {
@@ -467,14 +467,14 @@ function updateDesktop(
   return changed ? { ...state, desktops } : state;
 }
 
-export function addInfinityDesktop(
+function addInfinityDesktop(
   state: InfinityLayoutState,
   desktop: InfinityDesktop,
 ): InfinityLayoutState {
   return { desktops: [...state.desktops, desktop], activeDesktopId: desktop.id };
 }
 
-export function renameInfinityDesktop(
+function renameInfinityDesktop(
   state: InfinityLayoutState,
   desktopId: string,
   name: string,
@@ -668,7 +668,7 @@ function sanitizeDesktop(value: unknown): InfinityDesktop | null {
   };
 }
 
-export function sanitizeInfinityLayout(value: unknown): InfinityLayoutState | null {
+function sanitizeInfinityLayout(value: unknown): InfinityLayoutState | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
   const desktops: InfinityDesktop[] = [];
