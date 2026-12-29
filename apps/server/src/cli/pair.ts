@@ -6,7 +6,12 @@ import {
 } from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
+import {
+  formatHostForUrl,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
@@ -14,6 +19,8 @@ import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
+  probeTailscaleHttpsEndpoint,
+  readTailscaleServeHttpsOwnsPort,
   readTailscaleServeRootHolder,
   readTailscaleServePortIsShareable,
   readTailscaleStatus,
@@ -220,16 +227,6 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   }
 }
 
-const resolveDirectPairingBaseUrl = (
-  state: PersistedServerRuntimeState,
-  platform: NodeJS.Platform,
-): string =>
-  state.devUrl ??
-  resolveHeadlessConnectionString(state.host, state.port, {
-    privateNetworkOnly: state.privateNetworkOnly,
-    platform,
-  });
-
 export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotProxiableError>()(
   "DevServerNotProxiableError",
   { devUrl: Schema.String },
@@ -335,6 +332,42 @@ interface DiscoveredPairTarget {
   readonly state: PersistedServerRuntimeState;
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
+
+const resolveDirectPairingBase = Effect.fn("pair.resolveDirectPairingBase")(function* (
+  target: DiscoveredPairTarget,
+) {
+  const { state } = target;
+  if (state.devUrl !== undefined) return { baseUrl: state.devUrl, serve: "unused" as const };
+  const baseUrl = resolveHeadlessConnectionString(state.host, state.port, {
+    privateNetworkOnly: state.privateNetworkOnly,
+    platform: yield* HostProcess.Platform,
+  });
+  const direct = { baseUrl, serve: "unused" as const };
+  const host = new URL(baseUrl).hostname;
+  if (!isSharedAddressSpaceHost(host) && !isTailnetHost(host)) return direct;
+
+  // This machine reaches its own tailnet address without passing Serve, so probing the HTTP URL
+  // would succeed here and still fail on every other device.
+  const serve = yield* Effect.all(
+    [readTailscaleStatus, readTailscaleServeHttpsOwnsPort(state.port)],
+    { concurrency: 2 },
+  ).pipe(Effect.option);
+  if (Option.isNone(serve)) return direct;
+  const [{ magicDnsName, tailnetIpv4Addresses }, httpsOwnsPort] = serve.value;
+  // Other VPNs also use Tailscale's IPv4 range.
+  if (!httpsOwnsPort || !(isTailnetHost(host) || tailnetIpv4Addresses.includes(host))) {
+    return direct;
+  }
+  if (magicDnsName !== null) {
+    const httpsBaseUrl = buildTailscaleHttpsBaseUrl({ magicDnsName, servePort: state.port });
+    const probed = yield* probeTailscaleHttpsEndpoint({
+      baseUrl: httpsBaseUrl,
+      environmentId: target.descriptor.environmentId,
+    });
+    if (probed === "matched") return { baseUrl: httpsBaseUrl, serve: "published" as const };
+  }
+  return { baseUrl, serve: "blocking" as const };
+});
 
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
@@ -661,8 +694,13 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
-        pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-        if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
+        const direct = yield* resolveDirectPairingBase(target);
+        pairingBaseUrl = direct.baseUrl;
+        if (direct.serve === "blocking") {
+          notes.push(
+            `Other devices cannot open this URL, because Tailscale Serve expects HTTPS on port ${String(target.state.port)}. To get one they can open, re-run with --tailscale.`,
+          );
+        } else if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           const upCommand = yield* resolveHostCliHint(
             "up",
             Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
@@ -670,7 +708,7 @@ export const pairCommand = Command.make("pair", {
           notes.push(
             `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
-        } else if (target.state.privateNetworkOnly) {
+        } else if (target.state.privateNetworkOnly && direct.serve === "unused") {
           notes.push(
             "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
           );
