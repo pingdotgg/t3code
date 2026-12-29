@@ -28,6 +28,7 @@ export {
   hostAccountsFor,
   type HostAccountChoice,
   type HostCredentialSettings,
+  type ImageAttributes,
   type ParsedChangeRequestUrl,
   type ReferenceAutolink,
   type SourceControlAppSignIn,

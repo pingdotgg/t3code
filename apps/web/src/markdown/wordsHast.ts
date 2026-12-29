@@ -10,7 +10,10 @@ import { find, html as htmlSchema, svg as svgSchema } from "property-information
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
-import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
+import type {
+  ImageAttributes,
+  ReferenceAutolink,
+} from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
@@ -66,6 +69,8 @@ export interface MarkdownExtensions {
     readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
+  /** Reads the host's attribute list after an image, which sizes the image instead of showing. */
+  readonly imageAttributes?: ((text: string) => ImageAttributes | null) | undefined;
   /** An issue's body: root-relative media resolve on its host, with no other forge formatting. */
   readonly mediaPage?: { readonly provider: string; readonly url: string };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
@@ -1045,6 +1050,33 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+function applyImageAttributes(
+  node: Root | Element,
+  read: NonNullable<MarkdownExtensions["imageAttributes"]>,
+  source: string,
+) {
+  node.children.forEach((child, index) => {
+    if (child.type !== "element") return;
+    applyImageAttributes(child, read, source);
+    const next = node.children[index + 1];
+    const end = child.position?.end.offset;
+    // Raw HTML has no position, and only a Markdown image takes a list.
+    if (child.tagName !== "img" || end === undefined || next?.type !== "text") return;
+    // Read the source, so escapes and comments inside the list keep it text.
+    const attributes = read(source.slice(end));
+    if (attributes === null || !next.value.startsWith(source.slice(end, end + attributes.length))) {
+      return;
+    }
+    const { length, ...size } = attributes;
+    Object.assign(child.properties, size);
+    next.value = next.value.slice(length);
+  });
+  // An emptied text node would still count as content beside the image.
+  node.children = node.children.filter(
+    (child) => child.type !== "text" || child.value !== "",
+  ) as typeof node.children;
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -2000,7 +2032,7 @@ function walks(
   renderOptions: RenderOptions,
   insightMarker: RegExp | null = null,
 ): () => Walk {
-  const { leadingWhitespace } = options.extensions;
+  const { leadingWhitespace, imageAttributes } = options.extensions;
   let documentDefinitions: string[] | undefined;
   const breakHeadings = options.breaks && !hasRawHeading(source, renderOptions);
   return () => ({
@@ -2011,11 +2043,14 @@ function walks(
       ]
         .map((definition) => `${definition}\n\n`)
         .join(""),
-    render: (markdown, indent) =>
-      parse(markdown, {
+    render: (markdown, indent) => {
+      const root = parse(markdown, {
         ...renderOptions,
         leadingWhitespace: leadingWhitespace === true && { indent },
-      }),
+      });
+      if (imageAttributes) applyImageAttributes(root, imageAttributes, markdown);
+      return root;
+    },
     source,
     options,
     renderOptions,
@@ -2030,6 +2065,8 @@ function walks(
 
 /** Words' hast with the chat's additions, sanitized. Its math waits for `restoreMath`. */
 function chatHast(tree: Root, walk: Walk): Root {
+  const { imageAttributes } = walk.options.extensions;
+  if (imageAttributes) applyImageAttributes(tree, imageAttributes, walk.source);
   transform(tree, walk, false, false);
   if (walk.mathEntries.length > 0) populateMathSearchText(walk);
   preserveImageSourceMeta(tree as never);

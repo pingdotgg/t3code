@@ -191,8 +191,14 @@ function PullRequestBodySegmentView(props: {
   const { segment, onTaskListChange } = props;
   const autolinks = useContext(AutolinksContext);
   const githubEmoji = useContext(GithubEmojiContext);
+  const provider = useContext(ChangeRequestContext)?.provider ?? "";
   if (segment.kind === "markdown") {
-    const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji);
+    const prose = nativePullRequestMarkdown(
+      segment.text,
+      autolinks,
+      githubEmoji,
+      sourceControlClients.find(provider)?.imageAttributes,
+    );
     return (
       <PullRequestMarkdownContent
         key={props.undoneTicks}

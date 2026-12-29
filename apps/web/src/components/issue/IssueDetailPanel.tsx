@@ -542,7 +542,10 @@ export function IssueDetailPanel({
   }
 
   const markdownContext = {
-    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
+    extensions: {
+      mediaPage: { provider: detail.tracker, url: detail.url },
+      imageAttributes: sourceControlClients.find(detail.tracker)?.imageAttributes,
+    },
     lineBreaks: false,
     threadRef,
     repository: null,
