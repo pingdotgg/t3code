@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  compactionSinceUsage,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffBudget,
@@ -1198,4 +1199,23 @@ describe("handoff delivery", () => {
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
     }),
   );
+
+  it("treats only usage reported before the latest /compact as stale", () => {
+    const messageId = MessageId.make("msg:compact");
+    const compaction = {
+      providerThreadId: providerThread.id,
+      status: "completed" as const,
+      startedAt: DateTime.makeUnsafe("2026-01-01T00:01:00.000Z"),
+      userMessageId: messageId,
+    };
+    const projection = {
+      runs: [compaction],
+      messages: [{ id: messageId, role: "user" as const, text: "/compact", attachments: [] }],
+    };
+    const since = (reportedAt: string) =>
+      compactionSinceUsage(projection, providerThread.id, reportedAt);
+    assert.strictEqual(since("2026-01-01T00:00:59.000Z"), compaction);
+    // The compaction's own report, or one from a later run that never completed.
+    assert.isUndefined(since("2026-01-01T00:01:01.000Z"));
+  });
 });
