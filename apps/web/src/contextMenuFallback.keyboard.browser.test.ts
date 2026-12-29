@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import {
   dismissContextMenu,
   isContextMenuOpen,
@@ -94,23 +94,29 @@ it("opens in the window that was right-clicked while another one has the keyboar
   const composer = popout.document.body.appendChild(popout.document.createElement("input"));
   const rightClick = (target: Element) =>
     target.dispatchEvent(new PointerEvent("pointerdown", { button: 2, bubbles: true }));
-  const menuIn = (doc: Document) => doc.querySelector("[data-context-menu]");
+  const windows = { main: document, popout: popout.document };
+  const expectMenuIn = (names: ReadonlyArray<string>) =>
+    vi.waitFor(() =>
+      expect(
+        Object.entries(windows).flatMap(([name, doc]) =>
+          doc.querySelector("[data-context-menu]") ? [name] : [],
+        ),
+      ).toEqual(names),
+    );
 
   composer.focus();
-  expect(popout.document.hasFocus()).toBe(true);
+  await vi.waitFor(() => expect(popout.document.hasFocus()).toBe(true));
   rightClick(document.body);
   const inMain = showContextMenuFallback(items);
-  expect(menuIn(document)).not.toBeNull();
-  expect(menuIn(popout.document)).toBeNull();
+  await expectMenuIn(["main"]);
 
   // The main window was never active, so it reports no blur when the user goes back to the pop-out.
   composer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  expect(menuIn(document)).toBeNull();
+  await expectMenuIn([]);
   await expect(inMain).resolves.toBeNull();
 
   window.focus();
   rightClick(composer);
   void showContextMenuFallback(items);
-  expect(menuIn(popout.document)).not.toBeNull();
-  expect(menuIn(document)).toBeNull();
+  await expectMenuIn(["popout"]);
 });
