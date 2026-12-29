@@ -177,7 +177,7 @@ test(
         const page = document.querySelector<HTMLIFrameElement>(
           'iframe[title^="guide.epub"]',
         )?.contentDocument;
-        return `${page?.querySelector("h1")?.textContent} ${page?.documentElement.style.zoom} ${Math.round(page?.defaultView?.scrollY ?? 0)}`;
+        return `${page?.querySelector("h1")?.textContent} ${page?.documentElement?.style.zoom} ${Math.round(page?.defaultView?.scrollY ?? 0)}`;
       });
 
     const leaveAndReturn = async (
@@ -221,6 +221,7 @@ test(
     await open("guide.epub");
     const next = screen.getByRole("button", "Next chapter");
     await next.waitFor({ timeout: 120_000 });
+    await expect.poll(chapterInView).toMatch(/^Chapter 1:/);
     await leaveAndReturn("epub", chapterInView, async () => {
       await next.tap();
       await next.tap();
