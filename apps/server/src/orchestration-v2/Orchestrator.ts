@@ -6215,7 +6215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
       // The watch already counts this news as told, so cancelling its wake would lose it for good.
-      const watchNewsQueued = [...queuedMessages.values()].some((message) =>
+      const watchNewsQueued = queuedMessages.values().some((message) =>
         monitorPullRequestStamps(message.notification?.source).some(
           (stamp) =>
             stamp.watchEnded !== true &&

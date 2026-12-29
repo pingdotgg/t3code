@@ -116,7 +116,7 @@ it.effect(
       const insertThread = (
         id: string,
         watch: object | undefined,
-        options: { source?: string; archived?: boolean; deleted?: boolean } = {},
+        options: { source?: string; settled?: boolean; archived?: boolean; deleted?: boolean } = {},
       ) =>
         sql`
           INSERT INTO orchestration_v2_projection_threads (
@@ -126,6 +126,7 @@ it.effect(
             ${id}, 'project-1', ${id}, 'codex', 'full-access', 'default', ${at}, ${at},
             ${options.archived ? at : null}, ${options.deleted ? at : null},
             ${JSON.stringify({
+              settledOverride: options.settled ? "settled" : null,
               pullRequests: [
                 {
                   host: "github.com",
@@ -141,6 +142,7 @@ it.effect(
 
       yield* insertThread("unwatched", undefined);
       yield* insertThread("waiting-on-review", { checksPending: false });
+      yield* insertThread("settled", { checksPending: true }, { settled: true });
       yield* insertThread("archived", { checksPending: true }, { archived: true });
       yield* insertThread("deleted", { checksPending: true }, { deleted: true });
       yield* insertThread("dismissed", { checksPending: true }, { source: "stack-dismissed" });

@@ -24,7 +24,6 @@ function thread(
     runStatus: "running",
     activeRunId: null,
     snoozed: false,
-    outcomeSilenced: false,
     ...state,
   };
 }

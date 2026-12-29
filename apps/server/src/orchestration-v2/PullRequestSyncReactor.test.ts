@@ -728,7 +728,7 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect("still sweeps watched links after settling, and links a side chat added later", () =>
+  it.effect("still sweeps links a side chat watches or added after its parent settled", () =>
     Effect.gen(function* () {
       const parentId = ThreadId.make("parent");
       const watch = {
@@ -747,7 +747,7 @@ describe("PullRequestSyncReactor", () => {
           makeSyncThread("parent", {
             settledOverride: "settled",
             settledAt: DateTime.makeUnsafe("2026-08-21T00:00:00.000Z"),
-            pullRequests: [makeLink(9), makeLink(10), makeLink(12, null, { watch })],
+            pullRequests: [makeLink(9), makeLink(10)],
           }),
           makeSyncThread("side-chat", {
             createdAt: DateTime.makeUnsafe("2026-08-15T00:00:00.000Z"),
@@ -772,7 +772,7 @@ describe("PullRequestSyncReactor", () => {
           (yield* Ref.get(fixture.summaryCalls))
             .map((call) => call.number)
             .toSorted((a, b) => a - b),
-          [9, 11, 12],
+          [9, 11],
         );
       }).pipe(Effect.provide(fixture.layer));
     }),

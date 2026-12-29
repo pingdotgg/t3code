@@ -1150,8 +1150,7 @@ const make = Effect.gen(function* () {
           threadPullRequestKeysEqual(link, target),
         );
         if (existing && existing.source !== "stack-dismissed") {
-          // The sweep skips unwatched links on settled threads, so a relink is how an agent refreshes
-          // a stale state.
+          // The sweep skips settled threads, so a relink is how an agent refreshes a stale state.
           yield* pullRequestSync.requestSync(target);
           return { ...target, alreadyLinked: true, ...next };
         }
