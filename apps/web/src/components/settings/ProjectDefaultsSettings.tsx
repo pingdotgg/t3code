@@ -10,7 +10,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { shortcutLabelForCommand } from "../../keybindings";
+import { shortcutContextForCommand, shortcutLabelForCommand } from "../../keybindings";
 import {
   defaultModelSelectionsAreMixed,
   getCustomModelOptionsByInstance,
@@ -64,7 +64,9 @@ function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules
 function SecondaryShortcutDescription() {
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const shortcut = shortcutLabelForCommand(keybindings, SECONDARY_THREAD_COMMAND);
+  const shortcut = shortcutLabelForCommand(keybindings, SECONDARY_THREAD_COMMAND, {
+    context: shortcutContextForCommand(keybindings, SECONDARY_THREAD_COMMAND),
+  });
   return (
     <T>
       Starts a new thread without a project.{" "}

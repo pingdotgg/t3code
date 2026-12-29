@@ -82,20 +82,27 @@ class T3KeyboardCommandsView(
       return null
     }
     return when {
-      event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
-        "copyThreadReference"
-      event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
-        "cycleHost"
-      event.keyCode == KeyEvent.KEYCODE_N && event.isAltPressed && !event.isShiftPressed ->
-        "newTaskWithoutProject"
-      event.keyCode == KeyEvent.KEYCODE_P && event.isAltPressed && !event.isShiftPressed ->
-        "newTaskWithoutProjectSecondary"
-      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
-        !event.isShiftPressed && !event.isAltPressed ->
+      event.isAltPressed -> if (event.isShiftPressed) null else altCommandFor(event.keyCode)
+      event.isShiftPressed -> shiftCommandFor(event.keyCode)
+      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
         "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
       else -> null
     }
   }
+
+  private fun altCommandFor(keyCode: Int): String? =
+    when (keyCode) {
+      KeyEvent.KEYCODE_N -> "newTaskWithoutProject"
+      KeyEvent.KEYCODE_P -> "newTaskWithoutProjectSecondary"
+      else -> null
+    }
+
+  private fun shiftCommandFor(keyCode: Int): String? =
+    when (keyCode) {
+      KeyEvent.KEYCODE_C -> "copyThreadReference"
+      KeyEvent.KEYCODE_H -> "cycleHost"
+      else -> null
+    }
 }
 
 /**
