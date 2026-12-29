@@ -244,6 +244,8 @@ export function ServerUpdateSection(props: {
   const updatesDenial = managedUpdatesDenial(managedPolicy, m);
   const running = state.status === "running";
   const release = check !== null && check.fromVersion === version ? check : null;
+  // A check on an outdated server asks the host itself, so its version is current.
+  const versionIsCurrent = props.connected || (props.outdated && release !== null);
   const canUpdate = props.outdated
     ? true
     : props.connected &&
@@ -318,7 +320,13 @@ export function ServerUpdateSection(props: {
   return (
     <GroupedSection title="T3 Code">
       <TextBlock
-        title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
+        title={
+          version === null
+            ? m(msg("Update required"))
+            : versionIsCurrent
+              ? m(msg`Version ${{ version }}`)
+              : m(msg`Last known host version ${{ version }}`)
+        }
         lines={[
           managedPolicy === undefined
             ? undefined
