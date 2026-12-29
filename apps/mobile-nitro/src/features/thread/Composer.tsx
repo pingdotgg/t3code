@@ -252,6 +252,8 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
+  /** Fires on a long press even while busy, such as to cancel dictation. */
+  readonly onLongPress?: (() => void) | undefined;
   readonly tone?: "danger" | "secondary";
   /** A native menu over the button, opened by a long press. It takes the taps: give it `onPress`. */
   readonly menu?: React.ReactNode;
@@ -338,6 +340,7 @@ function RoundButton(props: {
       onPress={() => {
         if (enabled) props.onPress();
       }}
+      onLongPress={props.onLongPress}
       accessibilityTitle={props.title}
       layout={layout}
     >
@@ -1873,7 +1876,7 @@ export const Composer = memo(function Composer(props: {
           icon={phase === "recording" ? "stop.fill" : "mic"}
           title={
             dictationBusy
-              ? m(msg("Preparing voice input"))
+              ? m(msg("Preparing voice input. Long press to cancel."))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
                 : m(msg("Start dictation"))
@@ -1884,6 +1887,7 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
+          onLongPress={dictationBusy ? dictation.cancel : undefined}
         />
       ) : null}
       {dictating ? (

@@ -101,7 +101,7 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
+import { ComposerSpeechControls, isFreshClick } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -1361,7 +1361,8 @@ function TranscriptionTest(props: {
                   variant="outline"
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
-                  onClick={() => {
+                  onClick={(event) => {
+                    if (!isFreshClick(event)) return;
                     setShowTranscript(true);
                     void speech.start();
                   }}

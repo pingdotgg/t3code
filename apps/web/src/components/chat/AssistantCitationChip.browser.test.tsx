@@ -450,7 +450,7 @@ describe("citation comment voice persistence across thread switches", () => {
     expect(storedPrompts["thread-b"]).toBe("Thread B draft");
   });
 
-  it("saves typed text and keeps transcribing when a KeepAlive thread hides, while Cancel and Escape discard dictation", async () => {
+  it("saves typed text and keeps transcribing when a KeepAlive thread hides, while Cancel, Escape, and the transcribing spinner discard dictation", async () => {
     using source = setup();
     chooseAudioDestination({
       kind: "environment",
@@ -536,6 +536,33 @@ describe("citation comment voice persistence across thread switches", () => {
     });
     expect(textarea()).toBeNull();
     await finishEscaped("must not be written after escape");
+    expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
+
+    // The transcribing spinner cancels on a click, but not on a double-click's second click.
+    const finishSpinnerCancelled = deferTranscript();
+    await act(async () => editTrigger.click());
+    await startDictation();
+    await stopDictation();
+    const spinner = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Cancel voice input"]',
+    );
+    expect(spinner).not.toBeNull();
+    await act(async () =>
+      spinner!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })),
+    );
+    expect(document.querySelector('button[aria-label="Start voice input"]')).toBeNull();
+    await act(async () => spinner!.click());
+    await vi.waitFor(() =>
+      expect(document.querySelector('button[aria-label="Start voice input"]')).not.toBeNull(),
+    );
+    // A double-click on the spinner must not start a new recording with its second click.
+    await act(async () =>
+      document
+        .querySelector('button[aria-label="Start voice input"]')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })),
+    );
+    expect(document.querySelector('button[aria-label="Start voice input"]')).not.toBeNull();
+    await finishSpinnerCancelled("must not be written after the spinner cancels");
     expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
   });
 });

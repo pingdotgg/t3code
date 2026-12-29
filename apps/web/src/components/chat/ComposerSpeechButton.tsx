@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, type MouseEvent, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -77,6 +77,26 @@ export function StopGlyph() {
   );
 }
 
+/** A spinner that shows the cancel cross while its `group/voice-cancel` button is hovered or focused. */
+export function CancellableSpinnerGlyph() {
+  return (
+    <>
+      <Spinner
+        aria-hidden
+        size="sm"
+        className="group-hover/voice-cancel:hidden group-focus-visible/voice-cancel:hidden"
+      />
+      <XIcon
+        aria-hidden
+        className="hidden group-hover/voice-cancel:block group-focus-visible/voice-cancel:block"
+      />
+    </>
+  );
+}
+
+/** A double-click's second click lands on the control the first click swapped in; ignore it. */
+export const isFreshClick = (event: MouseEvent) => event.detail < 2;
+
 type SpeechControlsProps = {
   state: VoiceInputState;
   rawAudio?: boolean | undefined;
@@ -94,13 +114,14 @@ type SpeechControlsProps = {
   download?: DownloadProgress | undefined;
   onStart(): void;
   onStop(): void;
+  onCancel(): void;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
 };
 
 /**
- * The one dictation control: a mic that becomes Stop while it records and a spinner while
- * dictation starts or the transcript is on its way. It never moves or grows.
+ * The one dictation control: a mic that becomes Stop while it records and a spinner, which
+ * cancels, while dictation starts or the transcript is on its way. It never moves or grows.
  */
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
@@ -109,6 +130,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   if (phase === "error" && !props.floatingStatus) return null;
   const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
+  const cancellable = phase === "preparing" || phase === "transcribing";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
@@ -130,9 +152,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const onClick = () => {
+  const onClick = (event: MouseEvent) => {
+    if (!isFreshClick(event)) return;
     if (recording) props.onStop();
     else if (idle && !props.disabled) props.onStart();
+    else if (cancellable) props.onCancel();
   };
 
   return (
@@ -144,15 +168,15 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             props.size === "compact" ? "icon-xs" : props.floatingStatus ? "icon-pill" : "icon-sm"
           }
           variant={recording ? "secondary" : "ghost"}
-          aria-label={label}
+          aria-label={cancellable ? gt`Cancel voice input` : label}
           aria-busy={!idle && !recording ? true : undefined}
-          aria-disabled={!idle && !recording ? true : undefined}
+          aria-disabled={!idle && !recording && !cancellable ? true : undefined}
           disabled={idle && props.disabled}
           onPointerDown={keepFocus}
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
-          className="shrink-0"
+          className="group/voice-cancel shrink-0"
         />
       }
       label={
@@ -162,17 +186,26 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
           {recording ? <div>{gt`Esc discards the recording`}</div> : null}
+          {cancellable ? <div>{gt`Cancel voice input`}</div> : null}
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        <MicIcon />
+      ) : recording ? (
+        <StopGlyph />
+      ) : cancellable ? (
+        <CancellableSpinnerGlyph />
+      ) : (
+        <Spinner aria-hidden size="sm" />
+      )}
     </SharedTooltipTrigger>
   );
 }
 
 /** Every dictation state for one editor: the mic, its error, and Skip while a transcript is cleaned up. */
 export function ComposerSpeechControls(
-  props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
+  props: SpeechControlsProps & { onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
   // With a floating status, ComposerSpeechNotice shows (and clears) the note instead.

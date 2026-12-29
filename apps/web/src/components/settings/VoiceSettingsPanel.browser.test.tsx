@@ -401,7 +401,7 @@ it("tests the selected model after download and preserves its transcript across 
   );
 });
 
-it("treats a silent model test as a quiet note, not an error to retry", async () => {
+it("treats a silent model test as a quiet note, not an error to retry, and ignores a double-click's second click", async () => {
   const target = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("voice-silence"),
     label: "Test environment",
@@ -453,6 +453,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     errorAction: "retry",
     errorCode: "no-speech",
   } as const;
+  let starts = 0;
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
     () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
     async () => {
@@ -488,7 +489,10 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             busyElsewhere: false,
             blocksSubmission: false,
             freezesEditor: false,
-            start: async () => setState(silent),
+            start: async () => {
+              starts += 1;
+              setState(silent);
+            },
             submitAfterDictation: () => {},
             stop: async () => {},
             prewarm: () => {},
@@ -504,7 +508,11 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             </SettingsScopeProvider>,
           );
           await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-          await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
+          const testModel = screen.getByRole("button", { name: "Test model", exact: true });
+          // A double-click on the cancel spinner lands its second click here.
+          testModel.element().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+          expect(starts).toBe(0);
+          await userEvent.click(testModel);
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
           expect(

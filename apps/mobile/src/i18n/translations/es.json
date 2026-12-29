@@ -2280,6 +2280,7 @@
   "071b8c1c6ac06f60": "Envía un mensaje para rechazar y redirigir al agente",
   "38a21c63de1daf72": "No se pudo agregar la cita",
   "ec3d4812e6db0664": "Esta cita haría que el mensaje sea demasiado largo para enviarlo. Acorta el borrador o selecciona menos texto.",
+  "b6d023d43371aeae": "Preparando la entrada de voz. Mantén pulsado para cancelar.",
   "63fb55da2b0d1aa9": "Editando mensaje en cola",
   "13f7bdd4cffdd47c": "Modelo no disponible. Abre los ajustes del modelo.",
   "d718fdf33b5ef28a": "Tu próximo mensaje inicia una sesión nueva. El agente no verá los mensajes anteriores de este hilo.",

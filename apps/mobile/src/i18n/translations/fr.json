@@ -2280,6 +2280,7 @@
   "071b8c1c6ac06f60": "Envoyez un message pour refuser et réorienter l’agent",
   "38a21c63de1daf72": "Impossible d’ajouter la citation",
   "ec3d4812e6db0664": "Avec cette citation, le message serait trop long pour être envoyé. Raccourcissez le brouillon ou sélectionnez moins de texte.",
+  "b6d023d43371aeae": "Préparation de la saisie vocale. Appuyez longuement pour annuler.",
   "63fb55da2b0d1aa9": "Modification d’un message en file d’attente",
   "13f7bdd4cffdd47c": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "d718fdf33b5ef28a": "Votre prochain message démarre une nouvelle session. L’agent ne verra pas les messages précédents de ce fil.",

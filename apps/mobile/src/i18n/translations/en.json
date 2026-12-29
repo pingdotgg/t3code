@@ -2280,6 +2280,7 @@
   "071b8c1c6ac06f60": "Send a message to decline and redirect the agent",
   "38a21c63de1daf72": "Could not add quote",
   "ec3d4812e6db0664": "This quote would make the message too long to send. Shorten the draft or select less text.",
+  "b6d023d43371aeae": "Preparing voice input. Long press to cancel.",
   "63fb55da2b0d1aa9": "Editing queued message",
   "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",

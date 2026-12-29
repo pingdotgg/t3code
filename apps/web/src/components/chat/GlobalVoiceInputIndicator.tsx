@@ -12,7 +12,13 @@ import {
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { resolveSpeechPresentation, StopGlyph, useQuietNoSpeech } from "./ComposerSpeechButton";
+import {
+  CancellableSpinnerGlyph,
+  isFreshClick,
+  resolveSpeechPresentation,
+  StopGlyph,
+  useQuietNoSpeech,
+} from "./ComposerSpeechButton";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE } from "./VoiceInputPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -117,6 +123,30 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             label={gt`Stop voice input`}
           >
             <StopGlyph />
+          </SharedTooltipTrigger>
+        ) : state.phase === "preparing" || state.phase === "transcribing" ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant="ghost"
+                aria-label={gt`Cancel voice input`}
+                aria-busy
+                onClick={(event) => {
+                  if (isFreshClick(event)) session.cancel();
+                }}
+                className="group/voice-cancel shrink-0"
+              />
+            }
+            label={
+              <>
+                <div>{status}</div>
+                <div>{gt`Cancel voice input`}</div>
+              </>
+            }
+          >
+            <CancellableSpinnerGlyph />
           </SharedTooltipTrigger>
         ) : (
           <span
