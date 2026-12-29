@@ -62,15 +62,23 @@ export function makePersonalSlack(
     readonly code?: string;
   }) => {
     const mapped = error.code ? FAILURE_DETAIL_BY_CODE.get(error.code) : undefined;
+    const reason =
+      error.reason === "unreachable"
+        ? ("unreachable" as const)
+        : error.reason === "sign-in-required" || error.reason === "not-configured"
+          ? ("not-configured" as const)
+          : ("refused" as const);
     return new TeamRelayError({
-      reason: "refused",
+      reason,
       detail:
         mapped ??
         (error.status === 404
           ? "Personal Slack access is unavailable on this TruSphere server."
-          : error.reason === "sign-in-required" || error.reason === "not-configured"
+          : reason === "not-configured"
             ? "Reconnect TruSphere in Settings → Ping."
-            : "TruSphere couldn't complete the Slack request. Try again."),
+            : reason === "unreachable"
+              ? "TruSphere is unreachable right now. Try again shortly."
+              : "TruSphere couldn't complete the Slack request. Try again."),
       ...(error.status === undefined ? {} : { status: error.status }),
     });
   };

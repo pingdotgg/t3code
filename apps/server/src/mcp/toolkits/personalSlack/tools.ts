@@ -9,6 +9,7 @@ import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SignedHttpClient from "../../../signedHttp/SignedHttpClient.ts";
 import * as TeamRelay from "../../../teamRelay/TeamRelay.ts";
+import * as TeamRelayHost from "../../../teamRelay/TeamRelayHost.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const SLACK_GET_STATUS_TOOL = "slack_get_status";
@@ -93,6 +94,7 @@ const dependencies = [
   ThreadManagementService.ThreadManagementService,
   BotThreads.BotThreads,
   TeamRelay.TeamRelay,
+  TeamRelayHost.TeamRelayHost,
   SignedHttpClient.SignedHttpClient,
   SqlClient.SqlClient,
 ];

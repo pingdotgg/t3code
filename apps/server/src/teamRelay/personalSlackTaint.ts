@@ -44,18 +44,25 @@ export const isPersonalSlackThreadOrAncestor = Effect.fn("PersonalSlackTaint.che
         readonly forked_thread_id: string | null;
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string | null;
+        readonly moved_from_thread_id: string | null;
       }>`
       SELECT
         CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.forkedFrom.threadId') END AS forked_thread_id,
         CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.parentThreadId') END AS parent_thread_id,
-        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END AS root_thread_id
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END AS root_thread_id,
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.movedFrom.threadId') END AS moved_from_thread_id
       FROM orchestration_v2_projection_threads
       WHERE thread_id = ${current}
       LIMIT 1
     `.pipe(NodeSqliteClient.readOnly);
       const row = links[0];
       if (!row) continue;
-      for (const next of [row.forked_thread_id, row.parent_thread_id, row.root_thread_id]) {
+      for (const next of [
+        row.forked_thread_id,
+        row.parent_thread_id,
+        row.root_thread_id,
+        row.moved_from_thread_id,
+      ]) {
         if (next && !visited.has(next)) queue.push(next);
       }
     }

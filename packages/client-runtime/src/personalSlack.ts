@@ -39,7 +39,7 @@ export function hasPersonalSlackSendScope(status: PersonalSlackStatus | null): b
 export function needsPersonalSlackScopeReconnect(status: PersonalSlackStatus | null): boolean {
   if (!status?.connected) return false;
   const scopes = status.scopes;
-  if (!scopes || scopes.length === 0) return false;
+  if (!scopes) return false;
   return PERSONAL_SLACK_REQUIRED_READ_SCOPES.some((scope) => !scopes.includes(scope));
 }
 

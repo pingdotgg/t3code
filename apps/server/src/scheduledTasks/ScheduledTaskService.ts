@@ -1,4 +1,6 @@
 import { BotSkillName } from "@t3tools/contracts/botSkills";
+import { BotAsker } from "@t3tools/contracts/bots";
+import * as BotThreads from "../bots/BotThreads.ts";
 import { GITHUB_SIGNATURE } from "../routineTriggers/githubTrigger.ts";
 import { matchGitHubDelivery } from "../routineTriggers/githubTrigger.ts";
 import { webhookScheduleOf } from "../routineTriggers/githubTrigger.ts";
@@ -127,6 +129,10 @@ import {
   dedupeError,
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
+
+const AUTOMATED_OWNER_ASKER_JSON = Schema.encodeSync(Schema.fromJsonString(BotAsker))(
+  BotThreads.AUTOMATED_OWNER_ASKER,
+);
 import { RoutineHooks, type RoutinePauseInput, type RoutineRunFinished } from "./RoutineHooks.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
@@ -2124,6 +2130,32 @@ export const layer = Layer.effect(
         const threadMode = scheduledTaskThreadMode(active);
 
         const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
+        // An ordinary scheduled task or webhook aimed at a bot's chat still runs without a person
+        // present, so record the automated owner asker before dispatching (even on active steer).
+        if (active.botId === undefined && boundThreadId !== null) {
+          const botRows = yield* sql<{ readonly bot_id: string }>`
+            SELECT bot_id FROM bot_conversation WHERE thread_id = ${boundThreadId} LIMIT 1
+          `.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly bot_id: string }>),
+          );
+          const targetBotId = botRows[0]?.bot_id;
+          if (targetBotId !== undefined) {
+            yield* sql`
+              INSERT OR IGNORE INTO bot_turn
+                (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
+              VALUES (${messageId}, ${targetBotId}, ${boundThreadId},
+                ${AUTOMATED_OWNER_ASKER_JSON}, NULL, ${startedAtIso})
+            `.pipe(
+              Effect.mapError((cause) =>
+                taskError("Could not record scheduled task bot turn.", {
+                  taskId: active.id,
+                  cause,
+                }),
+              ),
+            );
+          }
+        }
         // The orchestrator queues a steer-or-start prompt that would not join the running turn as is.
         const boundMode = scheduledTaskEffectiveSendMode(active);
 

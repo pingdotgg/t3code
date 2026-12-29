@@ -176,13 +176,14 @@ export const ownerGatewayTurn = (asker: BotAsker) =>
 
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
-  "creationSource" | "senderThreadId" | "linkedSender"
+  "creationSource" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
 >;
 
 export const isExternalMessage = (source: MessageSource) =>
   source.creationSource === "mcp" ||
   source.senderThreadId !== undefined ||
-  source.linkedSender !== undefined;
+  source.linkedSender !== undefined ||
+  source.scheduledTaskId !== undefined;
 
 export const UNFENCED_BOT_REFUSAL =
   "This provider cannot limit the bot's tools. Only the owner of a personal bot can use it. For team bots or other askers, choose a provider that enforces tool permissions.";
@@ -637,7 +638,9 @@ const make = Effect.gen(function* () {
     // Explicit bot replies and delegated tasks already have a row and keep it below.
     let asker: BotAsker;
     let proof: string | undefined;
-    if (source !== undefined && isExternalMessage(source)) {
+    if (source !== undefined && source.scheduledTaskId !== undefined) {
+      asker = AUTOMATED_OWNER_ASKER;
+    } else if (source !== undefined && isExternalMessage(source)) {
       asker = {
         channel: "agent",
         id: source.senderThreadId ?? messageId,

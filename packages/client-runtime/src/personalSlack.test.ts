@@ -37,6 +37,7 @@ describe("personalSlack shared client helpers", () => {
       routineBotIds: ["bot-1"],
     };
     expect(needsPersonalSlackScopeReconnect(legacy)).toBe(true);
+    expect(needsPersonalSlackScopeReconnect({ ...legacy, scopes: [] })).toBe(true);
     expect(hasPersonalSlackSearchScope(legacy)).toBe(false);
     expect(hasPersonalSlackSendScope(legacy)).toBe(false);
     expect(isPersonalSlackRoutineEnabled(legacy, "bot-1")).toBe(true);

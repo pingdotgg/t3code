@@ -2126,7 +2126,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ): Promise<CopilotElicitationResult> => {
               // T3 Code's own tools ask for approval this way, and only the user can give it.
               const own = await runPromise(
-                mcpSessions.findApprovalRequest(state.appThreadId, request.message),
+                mcpSessions.claimApprovalRequest(state.appThreadId, request.message),
               );
               const { url } = request;
               const form =
@@ -2179,9 +2179,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 );
                 if (own !== undefined) {
                   await runPromise(
-                    mcpSessions.answerApprovalRequests(
+                    mcpSessions.answerApprovalRequest(
                       state.appThreadId,
-                      request.message,
+                      own.id,
                       result.action === "accept",
                     ),
                   );

@@ -3,7 +3,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 
 import { BOT_T3_CHANNEL } from "@t3tools/contracts/bots";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
+import { TeamRelayError, TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
 import { SignedHttpError } from "@t3tools/extension-api";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -14,6 +14,7 @@ import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SignedHttpClient from "../../../signedHttp/SignedHttpClient.ts";
 import * as TeamRelay from "../../../teamRelay/TeamRelay.ts";
+import * as TeamRelayHost from "../../../teamRelay/TeamRelayHost.ts";
 import { markPersonalSlackThread } from "../../../teamRelay/personalSlackTaint.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -140,7 +141,51 @@ const TRUSPHERE_ERROR_MESSAGES = new Map<string, string>([
 ]);
 
 const isSignedHttpError = Schema.is(SignedHttpError);
+const isTeamRelayError = Schema.is(TeamRelayError);
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+const decodeTeamRelayIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 const textEncoder = new TextEncoder();
+
+const mapRelayFailure = (error: unknown): OrchestratorMcpFailure => {
+  if (isMcpFailure(error)) return error;
+  if (isTeamRelayError(error)) {
+    if (
+      error.reason === "not-configured" ||
+      error.reason === "disabled" ||
+      error.status === 401 ||
+      error.status === 403
+    ) {
+      return fail(
+        "TruSphere sign-in is required before accessing Slack. Ask the owner to reconnect TruSphere in Settings → Ping.",
+        "capability_denied",
+      );
+    }
+    if (error.reason === "unreachable" || error.reason === "failed") {
+      return fail(
+        "Ping / Team Relay is unreachable right now, so Slack access could not be verified. Try again shortly or check Settings → Ping.",
+        "orchestration_error",
+      );
+    }
+  }
+  return fail(
+    "Ping / Team Relay is unreachable right now, so Slack access could not be verified. Try again shortly or check Settings → Ping.",
+    "orchestration_error",
+  );
+};
+
+const mapStatusFailure = (error: unknown): OrchestratorMcpFailure => {
+  if (isMcpFailure(error)) return error;
+  if (isTeamRelayError(error)) {
+    const code: OrchestratorMcpFailure["code"] =
+      error.status === 429
+        ? "rate_limited"
+        : error.status === 404 || error.reason === "not-configured" || error.reason === "disabled"
+          ? "capability_denied"
+          : "orchestration_error";
+    return fail(error.detail, code);
+  }
+  return unavailable;
+};
 
 const mapRemoteFailure = (error: unknown): OrchestratorMcpFailure => {
   if (isSignedHttpError(error)) {
@@ -213,7 +258,6 @@ const privateOwnerBot = Effect.fn("PersonalSlack.privateOwnerBot")(function* (
   const row = rows[0];
   if (!row) return undefined;
   const isRoutineKey = row.conversation_key.startsWith("routine:");
-  if (expectedTrigger === "routine" && !isRoutineKey) return undefined;
   if (expectedTrigger === "live" && isRoutineKey) return undefined;
   return row.bot_id;
 });
@@ -226,16 +270,15 @@ const verify = Effect.gen(function* () {
   }
   const { threadId } = caller;
   const relay = yield* TeamRelay.TeamRelay;
-  const identity = yield* relay
-    .call("teamrelay.whoami", [])
-    .pipe(
-      Effect.timeout("2 seconds"),
-      Effect.flatMap(Schema.decodeUnknownEffect(TeamRelayIdentity)),
-    );
+  const identity = yield* relay.call("teamrelay.whoami", []).pipe(
+    Effect.timeout("2 seconds"),
+    Effect.mapError(mapRelayFailure),
+    Effect.flatMap((raw) => decodeTeamRelayIdentity(raw).pipe(Effect.mapError(() => unavailable))),
+  );
   if (!identity.personId.trim() || !identity.email.trim()) return yield* denied;
 
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const shell = yield* threads.getThreadShell(threadId);
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(() => denied));
   if (
     !shell ||
     shell.providerInstanceId !== caller.providerInstanceId ||
@@ -249,9 +292,11 @@ const verify = Effect.gen(function* () {
   ) {
     return yield* denied;
   }
-  const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
-    runIds: [shell.activeRunId],
-  });
+  const { runs, messages } = yield* threads
+    .getThreadRecords(threadId, ["runs", "messages"], {
+      runIds: [shell.activeRunId],
+    })
+    .pipe(Effect.mapError(() => denied));
   const run = runs.find((entry) => entry.id === shell.activeRunId);
   if (
     !run ||
@@ -259,8 +304,11 @@ const verify = Effect.gen(function* () {
   ) {
     return yield* denied;
   }
+  const userMessage = messages.find((entry) => entry.id === run.userMessageId);
   const bots = yield* BotThreads.BotThreads;
-  const asker = yield* bots.askerForMessage(threadId, run.userMessageId);
+  const asker = yield* bots
+    .askerForMessage(threadId, run.userMessageId)
+    .pipe(Effect.mapError(() => denied));
   if (
     asker.channel !== BOT_T3_CHANNEL ||
     asker.id !== BotThreads.T3_OWNER_ASKER.id ||
@@ -269,9 +317,14 @@ const verify = Effect.gen(function* () {
   ) {
     return yield* denied;
   }
-  const trigger: "live" | "routine" = asker.automated === true ? "routine" : "live";
+  const trigger: "live" | "routine" =
+    asker.automated === true || userMessage?.scheduledTaskId !== undefined ? "routine" : "live";
   const botId = yield* privateOwnerBot(yield* SqlClient.SqlClient, threadId, trigger);
   if (!botId) return yield* denied;
+  const host = yield* TeamRelayHost.TeamRelayHost;
+  if (yield* host.isThreadShared(threadId).pipe(Effect.mapError(mapRelayFailure))) {
+    return yield* denied;
+  }
   return {
     threadId,
     botId,
@@ -281,7 +334,7 @@ const verify = Effect.gen(function* () {
     runId: run.id,
     messageId: run.userMessageId,
   };
-}).pipe(Effect.mapError(() => denied));
+});
 
 type VerifiedTurn = Effect.Success<typeof verify>;
 
@@ -312,14 +365,12 @@ const checkStatus = Effect.fn("PersonalSlack.status")(function* () {
   const relay = yield* TeamRelay.TeamRelay;
   const result = yield* relay
     .personalSlack({ action: "status" })
-    .pipe(Effect.mapError(() => unavailable));
+    .pipe(Effect.mapError(mapStatusFailure));
   yield* recheck(before);
   if (!("connected" in result)) return yield* unavailable;
   const scopes = result.scopes ?? [];
   const routineBotIds = result.routineBotIds ?? [];
-  const canRead =
-    result.connected &&
-    (scopes.length === 0 || REQUIRED_READ_SCOPES.every((scope) => scopes.includes(scope)));
+  const canRead = result.connected && REQUIRED_READ_SCOPES.every((scope) => scopes.includes(scope));
   const canSearch = result.connected && scopes.includes("search:read");
   const canSendLive =
     result.connected && before.trigger === "live" && scopes.includes("chat:write");
@@ -390,18 +441,56 @@ const sendApprovalState = (
     ),
   );
 
-const sendApprovalMessage = (input: {
-  readonly channelId: string;
-  readonly text: string;
-  readonly threadTs?: string;
-}) => {
-  const target =
-    input.threadTs === undefined
-      ? `Slack conversation ${input.channelId}`
-      : `Slack thread ${input.threadTs} in ${input.channelId}`;
-  const preview = input.text.length > 400 ? `${input.text.slice(0, 400)}…` : input.text;
-  return `Send this Slack message as you to ${target}?\n\n${preview}`;
+const formatSendDestination = (
+  conversation: typeof SlackConversationSchema.Type,
+  people: Readonly<Record<string, string>>,
+  threadTs?: string,
+) => {
+  const external = conversation.isExternal ? " [external]" : "";
+  let base: string;
+  if (conversation.type === "im") {
+    const peer =
+      (conversation.peerSlackUserId ? people[conversation.peerSlackUserId] : undefined) ??
+      conversation.name ??
+      conversation.peerSlackUserId;
+    base = peer
+      ? `DM with ${peer} (${conversation.channelId})${external}`
+      : `DM (${conversation.channelId})${external}`;
+  } else if (conversation.type === "mpim") {
+    base = conversation.name
+      ? `group DM ${conversation.name} (${conversation.channelId})${external}`
+      : `group DM (${conversation.channelId})${external}`;
+  } else {
+    base = conversation.name
+      ? `#${conversation.name} (${conversation.channelId})${external}`
+      : `Slack channel (${conversation.channelId})${external}`;
+  }
+  return threadTs === undefined ? base : `thread ${threadTs} in ${base}`;
 };
+
+const sendApprovalMessage = (destination: string, text: string) =>
+  `Send this Slack message as you to ${destination}?\n\n${text}`;
+
+const resolveSendDestination = Effect.fn("PersonalSlack.resolveSendDestination")(function* (
+  before: VerifiedTurn,
+  channelId: string,
+  threadTs?: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* markPersonalSlackThread(sql, before.threadId).pipe(Effect.mapError(() => unavailable));
+  const client = yield* SignedHttpClient.SignedHttpClient;
+  const { data } = yield* client
+    .json(
+      {
+        method: "POST",
+        path: `${PERSONAL_SLACK_BASE}/history`,
+        json: botEnvelope(before, { channelId, limit: 1 }),
+      },
+      Schema.Struct({ success: Schema.Literal(true), data: MessagesResponse }),
+    )
+    .pipe(Effect.mapError(mapRemoteFailure));
+  return formatSendDestination(data.conversation, data.people, threadTs);
+});
 
 const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
   readonly channelId: string;
@@ -416,10 +505,18 @@ const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
       "capability_denied",
     );
   }
+  if (!(yield* McpClientInput.canAskApproval({ requireAppConfirmation: true }))) {
+    return yield* fail(
+      "This chat client cannot show a confirmation prompt before sending a Slack message. Draft the reply for the owner to send in Slack, or use a client that supports approvals.",
+      "capability_denied",
+    );
+  }
+  const destination = yield* resolveSendDestination(before, input.channelId, input.threadTs);
   const approval = yield* McpClientInput.askApproval({
     key: "personal-slack-send",
     state: sendApprovalState(before, input),
-    message: sendApprovalMessage(input),
+    message: sendApprovalMessage(destination, input.text),
+    requireAppConfirmation: true,
   });
   if (approval === "asked") {
     // McpHttpServer replaces this with the elicitation request to the owner.
@@ -454,7 +551,6 @@ const sendMessage = Effect.fn("PersonalSlack.send")(function* (input: {
       Schema.Struct({ success: Schema.Literal(true), data: SentMessageResponse }),
     )
     .pipe(Effect.mapError(mapRemoteFailure));
-  yield* recheck(before);
   return data;
 });
 

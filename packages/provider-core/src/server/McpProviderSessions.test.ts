@@ -384,6 +384,50 @@ describe("McpProviderSessions approval requests", () => {
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
+  it.effect(
+    "one answer approves only one waiting request even when two share the same message",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const first = yield* sessions.recordApprovalRequest(threadId, {
+          message: "Send message?",
+          state: "key-1",
+        });
+        const second = yield* sessions.recordApprovalRequest(threadId, {
+          message: "Send message?",
+          state: "key-2",
+        });
+
+        const owned = yield* sessions.claimApprovalRequest(threadId, "Send message?");
+        assert.strictEqual(owned?.id, first);
+        const secondOwned = yield* sessions.claimApprovalRequest(threadId, "Send message?");
+        assert.strictEqual(secondOwned?.id, second);
+        yield* sessions.answerApprovalRequest(threadId, owned!.id, true);
+
+        assert.deepInclude(yield* sessions.takeApprovalRequest(threadId, first), {
+          approved: true,
+          state: "key-1",
+        });
+        assert.notProperty(yield* sessions.takeApprovalRequest(threadId, second), "approved");
+
+        // Legacy message-keyed answerApprovalRequests also settles at most one waiting request.
+        const third = yield* sessions.recordApprovalRequest(threadId, {
+          message: "Send again?",
+          state: "key-3",
+        });
+        const fourth = yield* sessions.recordApprovalRequest(threadId, {
+          message: "Send again?",
+          state: "key-4",
+        });
+        yield* sessions.answerApprovalRequests(threadId, "Send again?", true);
+        assert.deepInclude(yield* sessions.takeApprovalRequest(threadId, third), {
+          approved: true,
+          state: "key-3",
+        });
+        assert.notProperty(yield* sessions.takeApprovalRequest(threadId, fourth), "approved");
+      }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
   it.effect("an answer does not outlive the thread's session", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;

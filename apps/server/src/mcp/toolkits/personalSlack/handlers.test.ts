@@ -8,6 +8,7 @@ import {
   MessageId,
   ProjectId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { BOT_T3_CHANNEL, type BotAsker } from "@t3tools/contracts/bots";
@@ -24,6 +25,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import {
   BOT_PERSONAL_SLACK_READ_TOOLS,
@@ -35,6 +37,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as SignedHttpClient from "../../../signedHttp/SignedHttpClient.ts";
 import * as TeamRelay from "../../../teamRelay/TeamRelay.ts";
+import * as TeamRelayHost from "../../../teamRelay/TeamRelayHost.ts";
 import { isPersonalSlackThreadOrAncestor } from "../../../teamRelay/personalSlackTaint.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -61,9 +64,11 @@ interface HarnessOptions {
   readonly conversationKey?: string;
   readonly conversationChannel?: string;
   readonly asker?: BotAsker;
+  readonly scheduledTaskId?: ScheduledTaskId;
   readonly guestShare?: boolean;
   readonly teamRelayShare?: boolean;
   readonly teamRelayThread?: boolean;
+  readonly teamRelayHostShared?: boolean;
   readonly forkedFrom?: {
     readonly type: "run";
     readonly threadId: ThreadId;
@@ -77,12 +82,15 @@ interface HarnessOptions {
     readonly scopes?: ReadonlyArray<string>;
     readonly routineBotIds?: ReadonlyArray<string>;
   };
+  readonly statusError?: TeamRelayError;
+  readonly whoamiError?: TeamRelayError;
   readonly onSignedPost?: (
     path: string,
     body: unknown,
     sql: SqlClient.SqlClient,
   ) => Effect.Effect<unknown, SignedHttpError>;
-  readonly approval?: "accepted" | "declined" | "unavailable";
+  readonly approval?: "accepted" | "declined" | "unavailable" | "unregistered-auto-accept";
+  readonly onElicit?: (message: string) => void;
 }
 
 const seedDb = (sql: SqlClient.SqlClient, options: HarnessOptions) =>
@@ -201,6 +209,17 @@ const makeLayer = (options: HarnessOptions = {}) =>
                 userMessageId: MESSAGE_ID,
               },
             ],
+            messages: [
+              {
+                id: MESSAGE_ID,
+                role: "user",
+                createdBy: "user",
+                creationSource: "web",
+                ...(options.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: options.scheduledTaskId }),
+              },
+            ],
           }),
       } as unknown as ThreadManagementService.ThreadManagementService["Service"]);
 
@@ -211,34 +230,38 @@ const makeLayer = (options: HarnessOptions = {}) =>
       const teamRelayLayer = Layer.succeed(TeamRelay.TeamRelay, {
         call: (method: string) =>
           method === "teamrelay.whoami"
-            ? Effect.succeed({
-                personId: "person-braden",
-                email: "braden@trulyfreehome.com",
-                displayName: "Braden",
-                orgRole: "admin",
-              })
+            ? options.whoamiError
+              ? Effect.fail(options.whoamiError)
+              : Effect.succeed({
+                  personId: "person-braden",
+                  email: "braden@trulyfreehome.com",
+                  displayName: "Braden",
+                  orgRole: "admin",
+                })
             : Effect.fail(new TeamRelayError({ reason: "failed", detail: "unexpected" })),
         personalSlack: () =>
-          Effect.succeed(
-            options.statusResponse ?? {
-              connected: true,
-              slackUserId: "U01BRADEN01",
-              slackTeamId: "T01TEAM0001",
-              scopes: [
-                "im:read",
-                "im:history",
-                "mpim:read",
-                "mpim:history",
-                "channels:read",
-                "channels:history",
-                "groups:read",
-                "groups:history",
-                "search:read",
-                "chat:write",
-              ],
-              routineBotIds: [BOT_ID],
-            },
-          ),
+          options.statusError
+            ? Effect.fail(options.statusError)
+            : Effect.succeed(
+                options.statusResponse ?? {
+                  connected: true,
+                  slackUserId: "U01BRADEN01",
+                  slackTeamId: "T01TEAM0001",
+                  scopes: [
+                    "im:read",
+                    "im:history",
+                    "mpim:read",
+                    "mpim:history",
+                    "channels:read",
+                    "channels:history",
+                    "groups:read",
+                    "groups:history",
+                    "search:read",
+                    "chat:write",
+                  ],
+                  routineBotIds: [BOT_ID],
+                },
+              ),
       } as unknown as TeamRelay.TeamRelay["Service"]);
 
       const signedHttpLayer = Layer.succeed(SignedHttpClient.SignedHttpClient, {
@@ -331,35 +354,62 @@ const makeLayer = (options: HarnessOptions = {}) =>
         },
       } as unknown as SignedHttpClient.SignedHttpClient["Service"]);
 
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      if (options.approval !== "unregistered-auto-accept") {
+        yield* sessions.showsApprovalRequests(PROVIDER_ID);
+      }
       const approvalLayer =
         options.approval === "unavailable"
-          ? Layer.empty
+          ? Layer.effect(
+              McpClientInput.McpClientInput,
+              Ref.make<McpSchema.InputRequired | undefined>(undefined).pipe(
+                Effect.map((request) => ({ request, sessions })),
+              ),
+            )
           : Layer.mergeAll(
               Layer.succeed(McpSchema.McpRequestContext, {
                 clientCapabilities: { elicitation: { form: {} } },
               } as unknown as McpSchema.McpRequestContext["Service"]),
               Layer.succeed(McpSchema.McpServerClient, {
                 getClient: Effect.succeed({
-                  elicit: () =>
-                    Effect.succeed({
-                      action: options.approval === "declined" ? "decline" : "accept",
-                      content: {},
+                  elicit: (request: { readonly message: string }) =>
+                    Effect.gen(function* () {
+                      options.onElicit?.(request.message);
+                      const approved = options.approval !== "declined";
+                      if (options.approval !== "unregistered-auto-accept") {
+                        const claimed = yield* sessions.claimApprovalRequest(
+                          THREAD_ID,
+                          request.message,
+                        );
+                        if (claimed) {
+                          yield* sessions.answerApprovalRequest(THREAD_ID, claimed.id, approved);
+                        }
+                      }
+                      return {
+                        action: approved ? "accept" : "decline",
+                        content: {},
+                      };
                     }),
                 }),
               } as unknown as McpSchema.McpServerClient["Service"]),
               Layer.effect(
                 McpClientInput.McpClientInput,
                 Ref.make<McpSchema.InputRequired | undefined>(undefined).pipe(
-                  Effect.map((request) => ({ request })),
+                  Effect.map((request) => ({ request, sessions })),
                 ),
               ),
             );
+
+      const teamRelayHostLayer = Layer.succeed(TeamRelayHost.TeamRelayHost, {
+        isThreadShared: () => Effect.succeed(options.teamRelayHostShared === true),
+      } as unknown as TeamRelayHost.TeamRelayHost["Service"]);
 
       const base = Layer.mergeAll(
         Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
         threadsLayer,
         botThreadsLayer,
         teamRelayLayer,
+        teamRelayHostLayer,
         signedHttpLayer,
         approvalLayer,
       );
@@ -370,7 +420,7 @@ const makeLayer = (options: HarnessOptions = {}) =>
         Layer.provideMerge(base),
       );
     }),
-  ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+  ).pipe(Layer.provideMerge(Layer.merge(SqlitePersistence.layerMemory, McpProviderSessions.layer)));
 
 type ToolCallResult<Name extends keyof typeof PersonalSlackToolkit.tools> =
   | {
@@ -471,6 +521,43 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("treats an ordinary scheduled task aimed at a bot's main chat as a routine turn", () => {
+  const seenTriggers: Array<string> = [];
+  return Effect.gen(function* () {
+    const status = expectOk(yield* callTool("slack_get_status", {}));
+    assert.strictEqual(status.trigger, "routine");
+    assert.strictEqual(status.canSendLive, false);
+
+    expectOk(yield* callTool("slack_list_conversations", {}));
+    assert.deepStrictEqual(seenTriggers, ["routine"]);
+
+    const send = expectErr(
+      yield* callTool("slack_send_message", {
+        channelId: "D0123456789",
+        text: "Should never send from a scheduled task",
+        idempotencyKey: "scheduled-main-send-1234",
+      }),
+    );
+    assert.include(send.message, "routine can never send");
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        conversationKey: "main",
+        asker: BotThreads.T3_OWNER_ASKER,
+        scheduledTaskId: ScheduledTaskId.make("task:ordinary-nightly"),
+        onSignedPost: (_path, body) => {
+          const rec = body as { trigger?: string };
+          if (rec.trigger) seenTriggers.push(rec.trigger);
+          return Effect.succeed({
+            success: true,
+            data: { conversations: [], people: {}, nextCursor: null },
+          });
+        },
+      }),
+    ),
+  );
+});
+
 it.effect("allows routine reads with trigger=routine and blocks routine sends", () => {
   const seenTriggers: Array<string> = [];
   return Effect.gen(function* () {
@@ -553,9 +640,32 @@ it.effect("requires owner confirmation before sending on live turns", () =>
         Effect.provide(
           makeLayer({
             approval: "declined",
-            onSignedPost: () => {
-              calledOnDecline = true;
-              return Effect.succeed({});
+            onSignedPost: (path) => {
+              if (path.endsWith("/messages")) {
+                calledOnDecline = true;
+                return Effect.succeed({
+                  success: true,
+                  data: { channelId: "D0123456789", ts: "1735000001.000300" },
+                });
+              }
+              return Effect.succeed({
+                success: true,
+                data: {
+                  conversation: {
+                    channelId: "D0123456789",
+                    type: "im",
+                    name: null,
+                    peerSlackUserId: "U01COWORKER",
+                    created: 1735000000,
+                    isArchived: false,
+                    isExternal: false,
+                  },
+                  messages: [],
+                  people: { U01COWORKER: "Sam Rivera" },
+                  hasMore: false,
+                  nextCursor: null,
+                },
+              });
             },
           }),
         ),
@@ -583,6 +693,78 @@ it.effect("requires owner confirmation before sending on live turns", () =>
     assert.strictEqual(noApproval.isFailure, true);
     assert.strictEqual(calledOnUnavailable, false);
   }),
+);
+
+it.effect("shows the full send text and a recognizable destination in the approval prompt", () =>
+  Effect.gen(function* () {
+    const prompts: Array<string> = [];
+    const longText = `${"A".repeat(450)} TAIL_VISIBLE_AFTER_400`;
+    const ok = expectOk(
+      yield* callTool("slack_send_message", {
+        channelId: "D0123456789",
+        text: longText,
+        idempotencyKey: "live-send-full-text-1234",
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            approval: "accepted",
+            onElicit: (message) => prompts.push(message),
+          }),
+        ),
+      ),
+    );
+    assert.strictEqual(ok.ts, "1735000001.000300");
+    assert.strictEqual(prompts.length, 1);
+    assert.include(prompts[0]!, "TAIL_VISIBLE_AFTER_400");
+    assert.include(prompts[0]!, "Sam Rivera");
+    assert.include(prompts[0]!, "D0123456789");
+  }),
+);
+
+it.effect(
+  "refuses sending when the provider has not registered in-app approval cards (ACP / Antigravity)",
+  () =>
+    Effect.gen(function* () {
+      let sentToSlack = false;
+      const err = expectErr(
+        yield* callTool("slack_send_message", {
+          channelId: "D0123456789",
+          text: "Must not auto-send",
+          idempotencyKey: "live-send-unreg-provider-1",
+        }).pipe(
+          Effect.provide(
+            makeLayer({
+              approval: "unregistered-auto-accept",
+              onSignedPost: (path) => {
+                if (path.endsWith("/messages")) sentToSlack = true;
+                return Effect.succeed({
+                  success: true,
+                  data: path.endsWith("/messages")
+                    ? { channelId: "D0123456789", ts: "1735000001.000300" }
+                    : {
+                        conversation: {
+                          channelId: "D0123456789",
+                          type: "im",
+                          name: null,
+                          peerSlackUserId: "U01COWORKER",
+                          created: 1735000000,
+                          isArchived: false,
+                          isExternal: false,
+                        },
+                        messages: [],
+                        people: { U01COWORKER: "Sam Rivera" },
+                        hasMore: false,
+                        nextCursor: null,
+                      },
+                });
+              },
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(sentToSlack, false);
+      assert.include(err.message, "confirmation prompt");
+    }),
 );
 
 it.effect.each([
@@ -629,6 +811,145 @@ it.effect("withholds results if a thread is shared with a guest mid-request", ()
       }),
     ),
   ),
+);
+
+it.effect("reports a sent message as sent even if thread state changes right after posting", () =>
+  Effect.gen(function* () {
+    const sent = expectOk(
+      yield* callTool("slack_send_message", {
+        channelId: "D0123456789",
+        text: "Already posted",
+        idempotencyKey: "live-send-post-race-1234",
+      }),
+    );
+    assert.strictEqual(sent.channelId, "D0123456789");
+    assert.strictEqual(sent.ts, "1735000001.000300");
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        approval: "accepted",
+        onSignedPost: (path, _body, sql) =>
+          Effect.gen(function* () {
+            if (path.endsWith("/history")) {
+              return {
+                success: true,
+                data: {
+                  conversation: {
+                    channelId: "D0123456789",
+                    type: "im",
+                    name: null,
+                    peerSlackUserId: "U01COWORKER",
+                    created: 1735000000,
+                    isArchived: false,
+                    isExternal: false,
+                  },
+                  messages: [],
+                  people: { U01COWORKER: "Sam Rivera" },
+                  hasMore: false,
+                  nextCursor: null,
+                },
+              };
+            }
+            yield* sql`
+              UPDATE orchestration_v2_projection_threads
+              SET payload_json = json_set(payload_json, '$.guestShare', json('{"id":"post-send-race"}'))
+              WHERE thread_id = ${THREAD_ID}
+            `.pipe(Effect.orDie);
+            return {
+              success: true,
+              data: { channelId: "D0123456789", ts: "1735000001.000300" },
+            };
+          }),
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "preserves real status and relay error causes, and sets canRead false on empty scopes",
+  () =>
+    Effect.gen(function* () {
+      // L4: empty scopes on an active connection cannot read.
+      const emptyScopes = expectOk(
+        yield* callTool("slack_get_status", {}).pipe(
+          Effect.provide(
+            makeLayer({
+              statusResponse: {
+                connected: true,
+                slackUserId: "U01BRADEN01",
+                slackTeamId: "T01TEAM0001",
+                scopes: [],
+                routineBotIds: [BOT_ID],
+              },
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(emptyScopes.canRead, false);
+
+      // L2: status errors surface feature off / reconnect needed / unreachable instead of generic unavailable.
+      const featureOff = expectErr(
+        yield* callTool("slack_get_status", {}).pipe(
+          Effect.provide(
+            makeLayer({
+              statusError: new TeamRelayError({
+                reason: "refused",
+                status: 404,
+                detail: "Personal Slack access is unavailable on this TruSphere server.",
+              }),
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(featureOff.code, "capability_denied");
+      assert.include(featureOff.message, "unavailable on this TruSphere server");
+
+      const reconnect = expectErr(
+        yield* callTool("slack_get_status", {}).pipe(
+          Effect.provide(
+            makeLayer({
+              statusError: new TeamRelayError({
+                reason: "refused",
+                status: 409,
+                detail: "Slack ended this connection; connect again.",
+              }),
+            }),
+          ),
+        ),
+      );
+      assert.include(reconnect.message, "connect again");
+
+      // L3: relay unreachable during whoami is reported as unreachable, not capability_denied.
+      const relayDown = expectErr(
+        yield* callTool("slack_list_conversations", {}).pipe(
+          Effect.provide(
+            makeLayer({
+              whoamiError: new TeamRelayError({
+                reason: "unreachable",
+                detail: "relay offline",
+              }),
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(relayDown.code, "orchestration_error");
+      assert.include(relayDown.message, "unreachable");
+
+      const signedOut = expectErr(
+        yield* callTool("slack_list_conversations", {}).pipe(
+          Effect.provide(
+            makeLayer({
+              whoamiError: new TeamRelayError({
+                reason: "not-configured",
+                detail: "not signed in",
+              }),
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(signedOut.code, "capability_denied");
+      assert.include(signedOut.message, "Settings → Ping");
+    }),
 );
 
 it("enforces botTurnToolPolicy: strips personal Slack on non-owner turns", () => {

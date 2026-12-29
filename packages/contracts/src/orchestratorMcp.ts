@@ -959,6 +959,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Set when a message has `context`, so an older receiver refuses instead of dropping it. */
   messageContext: Schema.optional(Schema.Boolean),
+  /** Set when the moved thread (or an ancestor) read personal Slack, so sharing stays blocked. */
+  personalSlackTainted: Schema.optional(Schema.Boolean),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
 });
