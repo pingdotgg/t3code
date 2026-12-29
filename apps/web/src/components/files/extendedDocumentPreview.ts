@@ -501,14 +501,17 @@ async function odfHtml(
   const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
   const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
   const continueNumbering = node.attrs["text:continue-numbering"];
+  // Word marks every sub-list as continued, so one counts on only from the lists under its own item.
+  const continuedSubList = continueNumbering === "true" && nextList[1] > 1;
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (continueNumbering === "true"
+    (continueNumbering === "true" && !continuedSubList
       ? styleKey
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const carried = continueNumbering === "false" ? undefined : list[3]?.[nextList[1]];
+  const carried =
+    continueNumbering === "false" ? undefined : list[continuedSubList ? 2 : 3]?.[nextList[1]];
   const subEnd = carried?.style === nextList[0] ? carried.last : undefined;
   const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =
