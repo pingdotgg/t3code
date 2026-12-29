@@ -157,6 +157,14 @@ function webPort(remote: string | undefined): string {
   }
 }
 
+export function promptLinkWebPort(identity: RepositoryIdentity): string {
+  return webPort(
+    identity.origin
+      ? (identity.origin.webUrl ?? identity.origin.remoteUrl)
+      : (identity.webUrl ?? identity.locator.remoteUrl),
+  );
+}
+
 /**
  * The repository's projects in the order given. Callers pass projects most recently active
  * first and open the first, so the user lands where they last worked.
@@ -178,11 +186,7 @@ export function findPromptLinkProjects<
     ) {
       return false;
     }
-    // A fork's resolved web URL can describe its upstream, not the origin we matched.
-    const remote = identity.origin
-      ? identity.origin.remoteUrl
-      : (identity.webUrl ?? identity.locator.remoteUrl);
-    return webPort(remote) === port;
+    return promptLinkWebPort(identity) === port;
   });
 }
 

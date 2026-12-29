@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { promptLinkSourceControl } from "@t3tools/client-runtime/prompt-links";
+import { promptLinkSourceControl, promptLinkWebPort } from "@t3tools/client-runtime/prompt-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -46,7 +46,11 @@ export function promptLinkRepositoryOf(
   const identity = project?.repositoryIdentity;
   if (identity == null) return null;
   const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
-  return promptLinkSourceControl.repository(`https://${key}`);
+  const port = promptLinkWebPort(identity);
+  const url = port ? key.replace("/", `:${port}/`) : key;
+  // An explicit 443 came from HTTP. HTTPS would normalize it away.
+  const scheme = port === "443" ? "http" : "https";
+  return promptLinkSourceControl.repository(`${scheme}://${url}`);
 }
 
 export function composerPromptLink(input: {

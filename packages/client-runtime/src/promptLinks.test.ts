@@ -295,6 +295,25 @@ describe("findPromptLinkProjects", () => {
     expect(matches("")).toEqual([]);
   });
 
+  it("matches SSH forks by the origin's own resolved web port", () => {
+    const host = "forgejo.example.com";
+    const path = "team/app";
+    const fork = {
+      ...identity(`${host}/upstream/app`),
+      webUrl: `https://${host}:3001/upstream/app`,
+      origin: {
+        canonicalKey: `${host}/${path}`,
+        remoteUrl: `git@${host}:${path}.git`,
+        webUrl: `https://${host}:3000/${path}`,
+      },
+    };
+    const projects = [{ repositoryIdentity: fork }];
+    const matches = (port: string) =>
+      findPromptLinkProjects(projects, { host, path, url: `https://${host}:${port}/${path}` });
+    expect(matches("3000")).toEqual(projects);
+    expect(matches("3001")).toEqual([]);
+  });
+
   it("keeps HTTP port 443 when the clone URL is upgraded to HTTPS", () => {
     const remoteUrl = "http://forgejo.example.com:443/team/app";
     const repository = promptLinkSourceControl.repository(remoteUrl);

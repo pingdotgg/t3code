@@ -419,6 +419,34 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect("resolves the web address of a fork's SSH origin independently", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped();
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@forgejo.example.com:team/app.git"]);
+      yield* git(cwd, [
+        "remote",
+        "add",
+        "upstream",
+        "https://forgejo.example.com:3001/upstream/app.git",
+      ]);
+      const resolver = yield* RepositoryIdentityResolver.make({
+        refine: (identity) =>
+          Effect.succeed({
+            ...identity,
+            webUrl:
+              identity.locator.remoteName === "origin"
+                ? "https://forgejo.example.com:3000/team/app"
+                : "https://forgejo.example.com:3001/upstream/app",
+          }),
+      });
+      const identity = yield* resolver.resolve(cwd);
+      expect(identity?.origin?.webUrl).toBe("https://forgejo.example.com:3000/team/app");
+      expect(identity?.webUrl).toBe("https://forgejo.example.com:3001/upstream/app");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect("uses the fork as the identity when gh repo set-default points at it", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

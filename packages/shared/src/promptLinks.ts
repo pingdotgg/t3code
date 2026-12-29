@@ -224,8 +224,10 @@ export function buildNewThreadLink(input: {
   const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
-    const { host, path, url: repositoryUrl } = input.repository;
-    url.searchParams.set("repo", host === SHORT_FORM_HOST ? path : repositoryUrl);
+    const { host, path, url: repositoryUrl, webPort } = input.repository;
+    // Keep the original HTTP port in the link even though cloning uses HTTPS.
+    if (webPort === "443") url.searchParams.set("repo", `http://${host}:443/${path}`);
+    else url.searchParams.set("repo", host === SHORT_FORM_HOST && !webPort ? path : repositoryUrl);
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);

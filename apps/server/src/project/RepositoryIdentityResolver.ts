@@ -608,6 +608,32 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
   });
 
+  // A fork's origin can use a different SSH login and web port than its upstream.
+  const refineProject = Effect.fnUntraced(function* (identity: RepositoryIdentity) {
+    const project = yield* refine(identity).pipe(Effect.orElseSucceed(() => identity));
+    const origin = project.origin;
+    if (
+      !origin?.remoteUrl ||
+      !project.rootPath ||
+      !isSshRemoteUrl(origin.remoteUrl) ||
+      origin.webUrl
+    ) {
+      return project;
+    }
+    const fork = buildRepositoryIdentity({
+      remoteName: "origin",
+      remoteUrl: origin.remoteUrl,
+      keyUrl: origin.remoteUrl,
+      originUrl: undefined,
+      originKeyUrl: undefined,
+      rootPath: project.rootPath,
+    });
+    const resolved = yield* refine(fork).pipe(Effect.orElseSucceed(() => fork));
+    return resolved.webUrl
+      ? { ...project, origin: { ...origin, webUrl: resolved.webUrl } }
+      : project;
+  });
+
   const repositoryIdentityCache = yield* Cache.makeWith(
     (cacheKey: RepositoryIdentityCacheKey) =>
       // Stamped before Git reads the files, so a write in between changes the next comparison.
@@ -616,7 +642,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.filterOrElse(
           (identity): identity is Unresolved => identity instanceof Unresolved,
-          (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
+          (identity) => refineProject(identity),
         ),
       ),
     { capacity: cacheCapacity, timeToLive },
