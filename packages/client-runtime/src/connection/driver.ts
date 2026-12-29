@@ -19,11 +19,13 @@ import type {
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  credentialConnectionId,
   movedServerRoutes,
   routeEntry,
   routeHttpBaseUrl,
@@ -403,6 +405,7 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -453,11 +456,31 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  /** The route on another known port, when this environment's server answers there. */
-  const findMovedServer = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
+  /** A bearer token works for anyone who receives it. The others are bound to this device's key. */
+  const sendsReusableToken = (route: ConnectionRoute) => {
+    const profile = Option.getOrNull(route.profile);
+    if (profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3-connect") {
+      return Effect.succeed(false);
+    }
+    return credentials.get(credentialConnectionId(connectionRouteId(route.target))).pipe(
+      Effect.map(Option.exists((credential) => credential._tag === "BearerConnectionCredential")),
+      Effect.orElseSucceed(() => true),
+    );
+  };
+
+  /**
+   * The route on another known port, when this environment's server answers there. Any program can
+   * answer with a copy of the public descriptor, so a reusable token stays on its saved port.
+   */
+  const findMovedServer = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+  ) {
     const elsewhere = movedServerRoutes(route);
-    if (elsewhere.length === 0) return Effect.succeedNone;
-    return Effect.raceAll(
+    if (elsewhere.length === 0 || (yield* sendsReusableToken(route))) {
+      return Option.none<ConnectionRoute>();
+    }
+    return yield* Effect.raceAll(
       elsewhere.map((moved) =>
         checkRoute(entry, moved, MOVED_SERVER_CHECK_TIMEOUT_MS).pipe(
           Effect.filterOrFail((check) => check === "answered"),
@@ -465,7 +488,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
     ).pipe(Effect.option);
-  };
+  });
 
   /** Prepares a route nothing has checked, or its moved server when the saved address is silent. */
   const prepareUnchecked = Effect.fnUntraced(function* (
@@ -490,8 +513,11 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (Option.isNone(moved)) return yield* Fiber.join(saved);
-    yield* Fiber.interrupt(saved);
-    return yield* resolver.prepare(routeEntry(entry, moved.value));
+    // The saved address may only be slow, so it is given up once the other one is ready.
+    return yield* resolver.prepare(routeEntry(entry, moved.value)).pipe(
+      Effect.tap(() => Fiber.interrupt(saved)),
+      Effect.catch((error) => Fiber.join(saved).pipe(Effect.mapError(() => error))),
+    );
   });
 
   const checkHost = (prepared: PreparedConnection) =>

@@ -1,6 +1,7 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -867,6 +868,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
 
       return Story.make({ name: "finds-server-on-backup-port", hosts: [box, otherMachine] })(
         Story.Client.registerBearer(box),
+        Auth.seedDirectDpop(box, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
         // A firewall drops requests to the old port, and another T3 Code has the backup port.
@@ -941,6 +943,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
               connectionId: "bearer:tailnet",
             })
           : Story.Client.registerRelay(box),
+        ...["bearer:lan", "bearer:tailnet"].map((connectionId) =>
+          Auth.seedDirectDpop(box, {
+            connectionId,
+            accessToken: "direct-token",
+            expiresInMs: 3_600_000,
+          }),
+        ),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
         Connection.setEndpoint(box, { origin: lan, httpSilent: true, failSocketOpen: true }),
@@ -960,6 +969,85 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect(
+    "[#19398] keeps a slow saved address when the server found on another port cannot be used",
+    () => {
+      const saved = "http://100.101.102.52:3773";
+      const moved = "http://100.101.102.52:23773";
+      const box = Story.Host.define("env-slow-saved-port", {
+        label: "Slow Saved Port",
+        httpBaseUrl: saved,
+        aliasOrigins: [moved],
+      });
+
+      return Story.make({ name: "keeps-slow-saved-address", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Auth.seedDirectDpop(box, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        // The saved address answers, but each answer takes longer than the search waits for.
+        Connection.setEndpoint(box, { origin: saved, httpDelay: "1100 millis" }),
+        Story.do("the other port answers but issues no ticket", (state) => {
+          state
+            .host(box)
+            .setHttpHandler("/api/auth/websocket-ticket/rpc", ({ url }) =>
+              Effect.succeed(
+                url.origin === moved
+                  ? new Response("unavailable", { status: 503 })
+                  : Response.json({ ticket: "slow-ticket", expiresAt: "2100-01-01T00:00:00.000Z" }),
+              ),
+            );
+        }),
+        Story.Client.restart(),
+        Connection.stepUntil(box, {
+          step: "500 millis",
+          maxSteps: 8,
+          preparedUrlIncludes: saved,
+          connected: true,
+        }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: saved },
+        }),
+        Story.do("the other port was tried", (state) => {
+          const paths = state
+            .host(box)
+            .httpRequests.filter((request) => request.url.startsWith(moved))
+            .map((request) => request.pathname);
+          expect(paths).toContain("/api/auth/websocket-ticket/rpc");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#19398] does not send a reusable token to another port", () => {
+    const saved = "http://100.101.102.53:3773";
+    const other = "http://100.101.102.53:23773";
+    const box = Story.Host.define("env-reusable-token", {
+      label: "Reusable Token",
+      httpBaseUrl: saved,
+      aliasOrigins: [other],
+    });
+
+    return Story.make({ name: "reusable-token-stays-on-saved-port", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+      // The other port answers with this server's public descriptor, which any program can copy.
+      Connection.setEndpoint(box, { origin: saved, httpSilent: true, failSocketOpen: true }),
+      Story.Host.dropSockets(box),
+      Story.advance("20 seconds"),
+      Story.do("the other port got no credential", (state) => {
+        const sent = state
+          .host(box)
+          .httpRequests.filter(
+            (request) => request.url.startsWith(other) && "authorization" in request.headers,
+          );
+        expect(sent).toEqual([]);
+      }),
+    );
+  });
 
   it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
