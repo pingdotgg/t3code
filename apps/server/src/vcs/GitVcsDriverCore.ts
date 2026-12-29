@@ -6382,7 +6382,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               for (const [file, entries] of saved) {
                 if (current.get(file) !== entries) {
                   recoveryIndex = backup;
-                  break;
+                  return;
+                }
+              }
+              // Only additions remain. A path missing from the saved index may have been
+              // staged for deletion, including the source of a rename.
+              if (head && current.size > saved.size) {
+                const deleted = yield* executeGit(
+                  "GitVcsDriver.commit.snapshotIndex",
+                  root,
+                  [
+                    ...diffCached,
+                    "--no-renames",
+                    "--diff-filter=D",
+                    "--name-only",
+                    "-z",
+                    head,
+                    "--",
+                  ],
+                  { env: { GIT_INDEX_FILE: backup }, maxOutputBytes: Number.POSITIVE_INFINITY },
+                );
+                if (splitNullSeparatedGitStdoutPaths(deleted).some((file) => current.has(file))) {
+                  recoveryIndex = backup;
                 }
               }
               return;

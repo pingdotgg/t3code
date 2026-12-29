@@ -11138,7 +11138,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         const spawner = ChildProcessSpawner.make((command) => {
           if (ChildProcess.isStandardCommand(command) && command.args.includes("add")) {
-            NodeChildProcess.execFileSync("git", ["add", "other.txt"], { cwd });
+            NodeChildProcess.execFileSync("git", ["add", "other.txt", "README.md"], { cwd });
           }
           return delegate.spawn(command);
         });
@@ -11147,7 +11147,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         const failed = yield* driver.commit(cwd, "All", "", { stage: {} }).pipe(Effect.flip);
         assert.equal(failed.operation, "GitVcsDriver.commit.addAll");
+        assert.notInclude(failed.detail, "GIT_INDEX_FILE");
         assert.equal(yield* git(cwd, ["show", ":other.txt"]), "concurrent");
+
+        // Re-adding a tracked file displaces a staged deletion, unlike adding a new file.
+        yield* git(cwd, ["rm", "--cached", "README.md"]);
+        yield* writeTextFile(cwd, "README.md", "re-added\n");
+        const displaced = yield* driver.commit(cwd, "All", "", { stage: {} }).pipe(Effect.flip);
+        assert.equal(displaced.operation, "GitVcsDriver.commit.addAll");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "re-added");
+        const backup = displaced.detail.split("GIT_INDEX_FILE set to ")[1];
+        assert.isDefined(backup);
+        assert.equal(
+          yield* git(cwd, ["diff", "--cached", "--name-status", "--", "README.md"], {
+            GIT_INDEX_FILE: backup,
+          }),
+          "D\tREADME.md",
+        );
       }),
     );
 
