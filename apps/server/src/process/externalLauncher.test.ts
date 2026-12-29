@@ -1780,6 +1780,51 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.each([
+  { platform: "darwin", install: "Applications/RSCode.app/Contents/Resources/app/bin/code" },
+  { platform: "linux", install: ".local/bin/rscode" },
+  { platform: "win32", install: "Programs/RSCode/bin/rscode.cmd" },
+] as const)("discovers and opens RSCode on $platform", ({ platform, install }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-rscode-editor-" });
+    const executable = path.join(home, install);
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "rscode");
+      yield* launcher.launchEditor({
+        editor: "rscode",
+        cwd: "/workspace with spaces/file.ts:12:4",
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform,
+          env: { HOME: home, LOCALAPPDATA: home, PATH: "", PATHEXT: ".CMD" },
+          path: withSystemBin(path, path.join(home, "system-bin")),
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
+    assert.ok(spawned);
+    if (platform === "win32") {
+      assert.include(spawned.command, executable);
+      assert.include(spawned.command, '^"--goto^" ^"/workspace^ with^ spaces/file.ts:12:4^"');
+      assert.equal(spawned.options.shell, true);
+    } else {
+      assert.equal(spawned.command, executable);
+      assert.deepEqual(spawned.args, ["--goto", "/workspace with spaces/file.ts:12:4"]);
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 // IDEA's installer puts bin on PATH; there `idea` resolves through PATHEXT to idea.bat, whose
 // per-line pipes open one console window each when it runs detached.
 it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PATH", () =>

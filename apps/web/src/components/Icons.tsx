@@ -406,6 +406,43 @@ export const VSCodium: Icon = (props) => {
   );
 };
 
+export const RSCodeIcon: Icon = (props) => {
+  const id = useId();
+  const gradientId = `${id}-rscode-gradient`;
+
+  return (
+    <svg {...props} fill="none" viewBox="0 0 1024 1024">
+      <defs>
+        <linearGradient
+          id={gradientId}
+          x1="0"
+          x2="0"
+          y1="0"
+          y2="1024"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#FF7038" />
+          <stop offset="1" stopColor="#FF5C1F" />
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1024" rx="224" fill={`url(#${gradientId})`} />
+      <rect
+        x="322"
+        y="172"
+        width="380"
+        height="680"
+        rx="120"
+        fill="#111111"
+        transform="skewX(-10) translate(90 0)"
+      />
+      <g fill="#ffffff" transform="skewX(-10) translate(90 0)">
+        <rect x="436" y="350" width="68" height="88" rx="14" />
+        <rect x="560" y="350" width="68" height="88" rx="14" />
+      </g>
+    </svg>
+  );
+};
+
 export const Zed: Icon = (props) => {
   const id = useId();
   const clipPathId = `${id}-zed-logo-a`;

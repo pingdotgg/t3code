@@ -10,6 +10,7 @@ import {
   FinderIcon,
   type Icon,
   KiroIcon,
+  RSCodeIcon,
   TraeIcon,
   VisualStudioCode,
   VisualStudioCodeInsiders,
@@ -68,6 +69,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: VSCodium,
       value: "vscodium",
+      kind: "brand",
+    },
+    {
+      Icon: RSCodeIcon,
+      value: "rscode",
       kind: "brand",
     },
     {
