@@ -108,6 +108,7 @@ describe("searchSettings", () => {
         "git-fetch-interval",
       ]);
     }
+    expect(ids("microphone shortcut")).toContain("dictation-shortcut-mode");
     expect(ids("recognition")).toEqual(
       expect.arrayContaining([
         "speech-translate-to-english",
