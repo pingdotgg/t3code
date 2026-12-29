@@ -470,7 +470,10 @@ function mcpServers(session: McpProviderSession.McpProviderSessionConfig): McpSe
       {
         type: "http",
         url: session.endpoint,
-        headers: { Authorization: session.authorizationHeader },
+        headers: {
+          Authorization: session.authorizationHeader,
+          [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred",
+        },
         tools: ["*"],
       },
     ],

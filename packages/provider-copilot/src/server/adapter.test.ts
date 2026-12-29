@@ -1,10 +1,11 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -22,6 +23,7 @@ import {
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
 import { copilotProviderModels } from "./models.ts";
+import { T3_MCP_SERVER } from "./requests.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
@@ -148,6 +150,30 @@ describe("CopilotAdapter", () => {
           assert.equal(terminal.status, "completed");
           assert.equal(terminal.providerThreadId, record.id);
           assert.isNotNull(adopted.currentProviderThread().nativeThreadRef);
+        }),
+      ),
+    );
+
+    it.effect("asks T3's MCP server for deferred tool exposure", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          const sessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("environment"),
+            threadId: thread.threadId,
+            providerSessionId: "session",
+            providerInstanceId: ProviderInstanceId.make("copilot-test"),
+            endpoint: "http://127.0.0.1:3773/mcp",
+            authorizationHeader: "Bearer session",
+            browserToolsAvailable: false,
+          });
+          yield* thread.turn("Hello");
+          const server = copilot.session.options.mcp?.servers?.[T3_MCP_SERVER] as
+            | { readonly headers?: Readonly<Record<string, string | undefined>> }
+            | undefined;
+          assert.isDefined(server);
+          assert.equal(server?.headers?.["t3-tool-exposure"], "deferred");
         }),
       ),
     );
