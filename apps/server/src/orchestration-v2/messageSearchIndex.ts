@@ -85,6 +85,45 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
 // type "’" and others type "'".
 const foldApostrophes = (text: string) => `replace(replace(${text}, '’', ''''), '‘', '''')`;
 
+// Letters the trigram index keeps and the message matcher reads as plain ones.
+const INDEX_KEPT_LETTERS: Readonly<Record<string, string>> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ħ: "h",
+  ı: "i",
+  ǿ: "o",
+  ǡ: "a",
+};
+const KEPT_LETTER = new RegExp(`[${Object.keys(INDEX_KEPT_LETTERS).join("")}]`, "g");
+
+/** A lowercase word as the plain copy in the index spells it: "søren" as "soren". */
+export const plainIndexSpelling = (word: string) =>
+  word.replace(KEPT_LETTER, (letter) => INDEX_KEPT_LETTERS[letter]!);
+
+// ı has the ASCII capital I, which is plain already.
+const STORED_KEPT_LETTERS = Object.entries(INDEX_KEPT_LETTERS).flatMap(([letter, plain]) =>
+  letter === "ı"
+    ? [[letter, plain]]
+    : [
+        [letter, plain],
+        [letter.toUpperCase(), plain],
+      ],
+);
+const holdsKeptLetter = (text: string) =>
+  `${text} GLOB '*[${STORED_KEPT_LETTERS.map(([letter]) => letter).join("")}]*'`;
+
+/**
+ * What the index stores for `text`: the text, then a plain copy when it holds a letter the index
+ * keeps, so "soren" finds "Søren" while "søren" still finds only that spelling.
+ */
+const withPlainCopy = (text: string) =>
+  `CASE WHEN ${holdsKeptLetter(text)} THEN ${text} || char(10) || ${STORED_KEPT_LETTERS.reduce(
+    (inner, [letter, plain]) => `replace(${inner}, '${letter}', '${plain}')`,
+    text,
+  )} ELSE ${text} END`;
+
 const readableText = (row: string) =>
   `COALESCE(${row}.search_text, json_extract(${row}.payload_json, '$.text'))`;
 
@@ -291,10 +330,6 @@ export const readableSearchText = (text: string) => decodeSearchText(text).store
 /** A message's text as it reads, for thread search. */
 export const plainSearchText = (text: string) => decodeSearchText(text).plain;
 
-/** What the index stores for a message, so a scan matches the folded query as the index does. */
-const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
-  sql.literal(foldApostrophes(readableText(row)));
-
 /**
  * The folded text without the separate accents the index drops, so a scan's substring
  * filters read "resume" in "re\u0301sume\u0301" as the index does.
@@ -320,11 +355,11 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
 export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
   sql.literal(foldApostrophes(`json_extract(${payload}, '$.text')`));
 
-// What the index stores: a message's readable text with apostrophes folded.
+// The message text the index is built from: its readable text with apostrophes folded.
 // Migrations 69 and 74 create the triggers before migration 81 adds
 // search_text, and `t3 doctor` can rebuild a database that has not migrated,
 // so those fall back to the stored text.
-const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
+const indexSourceText = Effect.fn("MessageSearchIndex.indexSourceText")(function* (
   sql: SqlClient.SqlClient,
 ) {
   const column = yield* sql`
@@ -332,8 +367,8 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
     WHERE name = 'search_text'
   `;
   return column.length > 0
-    ? (row: string) => foldedMessageSearchText(sql, row)
-    : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
+    ? (row: string) => foldApostrophes(readableText(row))
+    : (row: string) => foldApostrophes(`json_extract(${row}.payload_json, '$.text')`);
 });
 
 // Hiragana, Katakana, Han and Hangul letters, without the marks and punctuation in their blocks
@@ -383,7 +418,8 @@ const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(f
 export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
   function* (sql: SqlClient.SqlClient) {
     yield* dropMessageSearchTriggers(sql);
-    const text = yield* indexedText(sql);
+    const source = yield* indexSourceText(sql);
+    const text = (row: string) => sql.literal(withPlainCopy(source(row)));
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_insert
       AFTER INSERT ON orchestration_v2_projection_messages
@@ -406,7 +442,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
           old.streaming IS NOT new.streaming
           OR old.role IS NOT new.role
           OR NOT (json_valid(old.payload_json) AND json_valid(new.payload_json))
-          OR ${text("old")} IS NOT ${text("new")}
+          OR ${sql.literal(`${source("old")} IS NOT ${source("new")}`)}
           OR json_extract(old.payload_json, '$.createdBy')
             IS NOT json_extract(new.payload_json, '$.createdBy')
         )
@@ -577,22 +613,22 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
 export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const text = (yield* hasTable(sql, "orchestration_v2_message_search"))
-    ? yield* indexedText(sql)
+  const source = (yield* hasTable(sql, "orchestration_v2_message_search"))
+    ? yield* indexSourceText(sql)
     : null;
   const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
   // One transaction: an interrupt between clear and refill would leave an
   // empty index that nothing repairs, since search only checks the table exists.
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      if (text !== null) {
+      if (source !== null) {
         yield* sql`
           INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
           VALUES ('delete-all')
         `;
         yield* sql`
           INSERT INTO orchestration_v2_message_search (rowid, text)
-          SELECT messages.rowid, ${text("messages")}
+          SELECT messages.rowid, ${sql.literal(withPlainCopy(source("messages")))}
           FROM orchestration_v2_projection_messages AS messages
           WHERE ${indexedMessageCondition(sql)}
             AND json_extract(messages.payload_json, '$.text') IS NOT NULL
@@ -614,3 +650,18 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
     }),
   );
 });
+
+/** Adds the plain copy to the messages an index filled before it had one holds without it. */
+export const addPlainCopiesToMessageSearch = Effect.fn("MessageSearchIndex.addPlainCopies")(
+  function* (sql: SqlClient.SqlClient) {
+    if (!(yield* hasTable(sql, "orchestration_v2_message_search"))) return;
+    const text = (yield* indexSourceText(sql))("messages");
+    yield* sql`
+      INSERT OR REPLACE INTO orchestration_v2_message_search (rowid, text)
+      SELECT messages.rowid, ${sql.literal(withPlainCopy(text))}
+      FROM orchestration_v2_projection_messages AS messages
+      WHERE ${indexedMessageCondition(sql)}
+        AND ${sql.literal(holdsKeptLetter(text))}
+    `;
+  },
+);

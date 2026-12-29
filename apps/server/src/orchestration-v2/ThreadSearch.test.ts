@@ -795,12 +795,12 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["lodz 部署", "dien 部署"]) {
           assert.deepEqual(yield* threadIds(query), [strokes], query);
         }
-        // The index keeps strokes, so a stroked query must also ask for the plain spelling.
+        // The index keeps strokes, so either spelling must find the other.
         const plain = "Review the Soren account migration";
         const original = "Review the Søren account migration";
         yield* projections.apply(message(threadId, "plain-name", "user", plain));
         yield* projections.apply(message(strokes, "stroked-name", "user", original));
-        for (const query of ["Søren", '"Søren"', '"Søren account"']) {
+        for (const query of ["Søren", '"Søren account"', "Soren", '"Soren account"']) {
           const result = yield* search.search({ query });
           assert.sameMembers(
             result.matches.map((match) => match.snippet),
@@ -809,7 +809,12 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           );
         }
         yield* projections.apply(message(strokes, "mixed-names", "user", "Ask Søren about Lodz"));
-        for (const query of ["Søren Łódź", '"about Łódź"', '"Søren about Łódź"']) {
+        for (const query of [
+          "Søren Łódź",
+          '"Søren about Łódź"',
+          "Soren Łódź",
+          '"Soren about Lodz"',
+        ]) {
           assert.deepEqual(yield* threadIds(query), [strokes], query);
         }
         // Newer plain hits the matcher rejects must not crowd out the typed spelling.

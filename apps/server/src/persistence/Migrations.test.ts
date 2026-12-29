@@ -278,6 +278,41 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("adds plain spellings to the search index of settled messages", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 190 });
+      const insert = (id: string, payload: string) => sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES (${id}, 'thread', 'user', 0, '2026-12-01', '2026-12-01', ${payload})
+      `;
+      yield* insert("broken", "not json Ø");
+      yield* insert("stroked", '{"text":"ØRSTED and Søren"}');
+      yield* insert("plain", '{"text":"Ask Soren"}');
+      // What the index held before it stored a plain copy.
+      yield* sql`
+        INSERT OR REPLACE INTO orchestration_v2_message_search (rowid, text)
+        SELECT rowid, json_extract(payload_json, '$.text')
+        FROM orchestration_v2_projection_messages WHERE message_id = 'stroked'
+      `;
+      const find = (match: string) =>
+        sql<{ readonly id: string }>`
+          SELECT messages.message_id AS id
+          FROM orchestration_v2_message_search AS search
+          JOIN orchestration_v2_projection_messages AS messages ON messages.rowid = search.rowid
+          WHERE orchestration_v2_message_search MATCH ${match} ORDER BY id
+        `.pipe(Effect.map((rows) => rows.map((row) => row.id)));
+      assert.deepEqual(yield* find("soren"), ["plain"]);
+
+      yield* runMigrations({ toMigrationInclusive: 191 });
+
+      assert.deepEqual(yield* find("soren"), ["plain", "stroked"]);
+      assert.deepEqual(yield* find("orsted"), ["stroked"]);
+      assert.deepEqual(yield* find('"søren"'), ["stroked"]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
