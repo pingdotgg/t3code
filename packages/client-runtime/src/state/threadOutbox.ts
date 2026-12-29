@@ -139,7 +139,7 @@ export function resolveThreadOutboxFailureAction(input: {
 
 export type ThreadOutboxStage = "compact" | "runtime-mode" | "interaction-mode" | "branch";
 
-/** Derives a stable per-stage command ID so retries stay idempotent and explicit retry rotates all stages. */
+/** Derives a stable per-stage command ID so retries stay idempotent. */
 export function outboxStageCommandId(commandId: CommandId, stage: ThreadOutboxStage): CommandId {
   return CommandId.make(`${commandId}:${stage}`);
 }
@@ -298,6 +298,7 @@ export interface OutboxEntryBase extends OrderedOutboxMessage {
   readonly commandId: CommandId;
   readonly dispatchAttempted?: boolean | undefined;
   readonly compactBeforeSend?: boolean | undefined;
+  readonly compactCommandId?: CommandId | undefined;
   readonly failure?: string | undefined;
 }
 
@@ -546,8 +547,8 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     if (inFlightThreads.has(threadKey)) return;
     inFlightThreads.add(threadKey);
     toggle(inFlightIdsAtom, initialHead.messageId, true);
-    let shouldRedrain = false;
     const activeId = initialHead.messageId;
+    const readHead = () => registry.get(byThreadKeyAtom)[threadKey]?.[0];
     try {
       const run = async () => {
         if (host.load) {
@@ -558,11 +559,8 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
             return;
           }
         }
-        const head = registry.get(byThreadKeyAtom)[threadKey]?.[0];
-        if (!head || head.messageId !== initialHead.messageId) {
-          shouldRedrain = true;
-          return;
-        }
+        const head = readHead();
+        if (!head || head.messageId !== activeId) return;
         if (head.failure !== undefined || registry.get(heldAtom)[head.messageId]) return;
         const signal = host.removalSignal(head.environmentId);
         if (signal.aborted) return;
@@ -582,7 +580,6 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
             acceptedPendingCleanup.delete(head.messageId);
             attempts.delete(head.messageId);
             clearRetryTimer(head.messageId);
-            shouldRedrain = true;
           } catch {
             scheduleRetry(head.messageId);
           }
@@ -611,7 +608,6 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
               await removeHead();
               attempts.delete(head.messageId);
               clearRetryTimer(head.messageId);
-              shouldRedrain = true;
             } catch {
               scheduleRetry(head.messageId);
             }
@@ -643,16 +639,26 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
             return;
           }
           const reason = await host.formatFailure(error);
-          // A failed upload or settings change says nothing about a previous send's receipt.
-          const rejected =
+          // Only a definitive rejection invalidates a receipt, and only for that command.
+          const rejectedId =
             isDispatchError(error) &&
-            error.commandId === head.commandId &&
             error.commandType === "message.dispatch" &&
-            !isAtomCommandOutcomeUnknown(AsyncResult.fail(error));
+            !isAtomCommandOutcomeUnknown(AsyncResult.fail(error))
+              ? error.commandId
+              : undefined;
           try {
             await patchMessage(head.messageId, (m) => ({
               ...m,
-              ...(rejected ? { dispatchAttempted: undefined } : {}),
+              ...(rejectedId === m.commandId
+                ? { commandId: CommandId.make(host.randomUUID()), dispatchAttempted: undefined }
+                : {}),
+              ...(m.compactBeforeSend &&
+              rejectedId === (m.compactCommandId ?? outboxStageCommandId(m.commandId, "compact"))
+                ? {
+                    compactCommandId: CommandId.make(host.randomUUID()),
+                    compactMessageId: MessageId.make(host.randomUUID()),
+                  }
+                : {}),
               failure: reason,
             }));
             attempts.delete(head.messageId);
@@ -669,25 +675,24 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
         try {
           await removeHead();
           acceptedPendingCleanup.delete(head.messageId);
-          shouldRedrain = true;
         } catch {
           acceptedPendingCleanup.add(head.messageId);
           scheduleRetry(head.messageId);
         }
       };
       const ran = await withMessageLock(activeId, run);
-      if (ran === null) scheduleRetry(activeId, 5_000);
+      if (ran === null && readHead()?.messageId === activeId) scheduleRetry(activeId, 5_000);
     } finally {
       toggle(inFlightIdsAtom, activeId, false);
       inFlightThreads.delete(threadKey);
-      if (shouldRedrain) {
-        const nextHead = registry.get(byThreadKeyAtom)[threadKey]?.[0];
-        if (
-          nextHead &&
-          registry.get(readyHeadsAtom).some((c) => c.messageId === nextHead.messageId)
-        ) {
-          void deliverHead(nextHead);
-        }
+      // Another tab can advance the queue while this thread is waiting for the lock.
+      const nextHead = readHead();
+      if (
+        nextHead &&
+        nextHead.messageId !== activeId &&
+        registry.get(readyHeadsAtom).some((c) => c.messageId === nextHead.messageId)
+      ) {
+        void deliverHead(nextHead);
       }
     }
   };
@@ -778,27 +783,15 @@ export function createThreadOutboxController<T extends OutboxEntryBase>(
     }
   };
 
-  const prepareRetry = (entry: T) => ({
-    ...entry,
-    commandId: entry.dispatchAttempted ? entry.commandId : CommandId.make(host.randomUUID()),
-    ...(entry.compactBeforeSend
-      ? {
-          compactCommandId: CommandId.make(host.randomUUID()),
-          compactMessageId: MessageId.make(host.randomUUID()),
-        }
-      : {}),
-    failure: undefined,
-  });
-
   const retry = async (id: MessageId) =>
     (await mutate(id, (entry) =>
-      entry.failure === undefined ? undefined : prepareRetry(entry),
+      entry.failure === undefined ? undefined : { ...entry, failure: undefined },
     )) !== null;
 
   const update = async (id: MessageId, updater: (current: T) => T) =>
     (await mutate(id, (entry) => {
       if (entry.dispatchAttempted) return undefined;
-      return updater(entry.failure === undefined ? entry : prepareRetry(entry));
+      return updater(entry.failure === undefined ? entry : { ...entry, failure: undefined });
     })) !== null;
 
   const remove = (id: MessageId) => mutate(id, () => null);

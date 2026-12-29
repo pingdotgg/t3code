@@ -1621,8 +1621,12 @@ export const Composer = memo(function Composer(props: {
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     const sendCommandId = CommandId.make(randomUUID());
     const sendMessageId = MessageId.make(randomUUID());
-    const sendCompactCommandId = compactFirst ? CommandId.make(randomUUID()) : undefined;
-    const sendCompactMessageId = compactFirst ? MessageId.make(randomUUID()) : undefined;
+    let pendingCompaction = compactFirst
+      ? {
+          compactCommandId: CommandId.make(randomUUID()),
+          compactMessageId: MessageId.make(randomUUID()),
+        }
+      : undefined;
     const sendMeta = eligibleForOffline ? readOutboxMeta() : null;
     let dispatchAttempted = false;
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
@@ -1637,8 +1641,10 @@ export const Composer = memo(function Composer(props: {
       ...(compactFirst ? { compactFirst: true } : {}),
       commandId: sendCommandId,
       messageId: sendMessageId,
-      ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
-      ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
+      ...pendingCompaction,
+      onCompacted: () => {
+        pendingCompaction = undefined;
+      },
       modelSelection: picks.selection,
       ...(sendMeta?.runtimeMode !== undefined ? { runtimeMode: sendMeta.runtimeMode } : {}),
       ...(eligibleForOffline ? { resendAfterSocketLoss: false } : {}),
@@ -1668,13 +1674,7 @@ export const Composer = memo(function Composer(props: {
           ...(meta.runtimeMode !== undefined ? { runtimeMode: meta.runtimeMode } : {}),
           ...(meta.interactionMode ? { interactionMode: meta.interactionMode } : {}),
           dispatchMode: outboxDispatchMode(compactFirst, meta.running),
-          ...(compactFirst
-            ? {
-                compactBeforeSend: true,
-                ...(sendCompactCommandId ? { compactCommandId: sendCompactCommandId } : {}),
-                ...(sendCompactMessageId ? { compactMessageId: sendCompactMessageId } : {}),
-              }
-            : {}),
+          ...(pendingCompaction ? { compactBeforeSend: true, ...pendingCompaction } : {}),
           ...(freshContext ? { freshContext: true } : {}),
           createdAt: new Date().toISOString(),
         });

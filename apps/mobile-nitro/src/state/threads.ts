@@ -426,6 +426,7 @@ export function sendMessage(
     readonly messageId?: MessageId;
     readonly compactCommandId?: CommandId;
     readonly compactMessageId?: MessageId;
+    readonly onCompacted?: () => void;
     /** Disable transport-owned reconnect resend when the caller captures disconnects into the durable outbox. */
     readonly resendAfterSocketLoss?: boolean;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
@@ -505,7 +506,11 @@ export function sendMessage(
   return (
     compaction === null
       ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+      : compaction.then((result) => {
+          if (result._tag !== "Success") return result;
+          input.onCompacted?.();
+          return send();
+        })
   )
     .then((result) => {
       if (result._tag === "Success" && pick !== undefined) {

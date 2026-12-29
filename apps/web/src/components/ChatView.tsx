@@ -3129,6 +3129,13 @@ export default function ChatView(props: ChatViewProps) {
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
   const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
+  const offlineQueuedCount = useAtomValue(
+    webOutboxCountForThreadAtom(
+      isServerThread && activeThread
+        ? scopedThreadKey({ environmentId: activeThread.environmentId, threadId: activeThread.id })
+        : null,
+    ),
+  );
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =
@@ -3143,6 +3150,7 @@ export default function ChatView(props: ChatViewProps) {
     !nativeResumeCompactionDismissed &&
     !compactDisabled &&
     !hasHeldQueuedRuns &&
+    offlineQueuedCount === 0 &&
     multipleModelSelections === null
       ? resumeCompactionAvailableAtMs({
           provider: selectedProvider,
@@ -4008,13 +4016,6 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
-  const offlineQueuedCount = useAtomValue(
-    webOutboxCountForThreadAtom(
-      isServerThread && activeThread
-        ? scopedThreadKey({ environmentId: activeThread.environmentId, threadId: activeThread.id })
-        : null,
-    ),
-  );
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =

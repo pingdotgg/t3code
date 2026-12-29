@@ -728,6 +728,12 @@ describe("thread outbox", () => {
       readShellStatus: () => "live",
       readThreadExists: () => true,
       removalSignal: () => signal,
+      withMessageLock: async (id, run) => {
+        if (id !== "removed") return run();
+        // Another tab removes the head before the lock request settles.
+        ctrl.hydrate(registry.get(ctrl.messagesAtom).filter((m) => m.messageId !== id));
+        return null;
+      },
       persistUpsert: async (e) => {
         if (e.text === "edited") throw new Error("Disk full");
         return e;
@@ -756,6 +762,7 @@ describe("thread outbox", () => {
       const refB = registry.get(
         ctrl.messagesForThreadAtom(scopedThreadKey({ environmentId: envId, threadId: tB })),
       );
+      await ctrl.enqueue(entry("removed"));
       await ctrl.enqueue(entry("m2"));
       expect(
         registry.get(
