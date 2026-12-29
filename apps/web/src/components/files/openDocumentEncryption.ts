@@ -22,9 +22,12 @@ async function unpackPackage(archive: JSZip, bytes: ArrayBuffer) {
     if (isZipError(cause) && cause.code === "password-required") unsupported();
     throw cause;
   }
-  for (const name of Object.keys(archive.files)) archive.remove(name);
-  for (const [name, file] of Object.entries(inner.files))
-    if (!file.dir) archive.file(name, await file.async("uint8array"), { createFolders: false });
+  const innerManifest = await inner.file("META-INF/manifest.xml")?.async("uint8array");
+  if (innerManifest?.length) {
+    const xml = parseXml(officeXmlDecoder(innerManifest).decode(innerManifest));
+    if (find(xml, manifest + "encryption-data").length > 0) unsupported();
+  }
+  archive.files = inner.files;
 }
 
 function unsupported(): never {
@@ -45,15 +48,23 @@ function decode(value: string | undefined) {
 }
 
 async function inflate(compressed: Uint8Array<ArrayBuffer>, size: number) {
-  const stream = new Blob([compressed])
-    .stream()
-    .pipeThrough(new DecompressionStream("deflate-raw"));
-  const reader = stream.getReader();
+  let offset = 0;
+  const source = new ReadableStream<Uint8Array<ArrayBuffer>>(
+    {
+      pull(controller) {
+        if (offset >= compressed.byteLength) return controller.close();
+        controller.enqueue(compressed.subarray(offset, offset + 16_384));
+        offset += 16_384;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const reader = source.pipeThrough(new DecompressionStream("deflate-raw")).getReader();
   const output = new Uint8Array(size);
   let length = 0;
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch(() => invalid());
       if (done) break;
       if (length + value.length > size) invalid();
       output.set(value, length);
@@ -100,15 +111,16 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
       (!isArgon2 &&
         derivation !== "PBKDF2" &&
         derivation?.toLowerCase() !== manifestAlgorithm + "pbkdf2") ||
-      (startName &&
-        startName !== "SHA1" &&
+      (startName !== undefined &&
+        !/^sha-?(?:1|256)$/i.test(startName) &&
         startName !== "http://www.w3.org/2000/09/xmldsig#sha1" &&
         startName !== "http://www.w3.org/2000/09/xmldsig#sha256" &&
         startName !== "http://www.w3.org/2001/04/xmlenc#sha256") ||
-      ((!gcmBits || check !== undefined) &&
-        check !== "SHA1/1K" &&
-        check !== manifestAlgorithm + "sha1-1k" &&
-        check !== manifestAlgorithm + "sha256-1k")
+      (gcmBits
+        ? check !== undefined
+        : check !== "SHA1/1K" &&
+          check !== manifestAlgorithm + "sha1-1k" &&
+          check !== manifestAlgorithm + "sha256-1k")
     )
       unsupported();
     const keySize = key[manifest + "key-size"];
@@ -132,7 +144,7 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
         iv: decode(algorithm[manifest + "initialisation-vector"]),
         salt: decode(key[manifest + "salt"]),
         expected: check ? decode(encryption.attrs[manifest + "checksum"]) : new Uint8Array(),
-        startHash: startName?.endsWith("sha256") ? sha256 : sha1,
+        startHash: startName?.endsWith("256") ? sha256 : sha1,
         checksum: check?.endsWith("sha256-1k") ? sha256 : sha1,
       },
     ];
@@ -146,9 +158,9 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
     (sum, part) => sum + part.iterations * Math.ceil(part.keyBytes / 20),
     0,
   );
-  if (rounds > 4_000_000 || parts.some((part) => part.iterations > 1_000_000))
-    throw new PreviewError({ code: "office-decryption-limit" });
   if (
+    rounds > 4_000_000 ||
+    parts.some((part) => part.iterations > 1_000_000) ||
     parts.reduce((s, p) => s + (p.argon2 ? p.argon2.t * p.argon2.m : 0), 0) > 1_048_576 ||
     parts.some((p) => p.argon2 && (p.argon2.t > 16 || p.argon2.m > 131_072 || p.argon2.p > 8))
   )
@@ -173,21 +185,18 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
         : encrypted.length % 16 !== 0 || part.iv.length !== 16)
     )
       invalid();
-    if (encrypted.length > OFFICE_PREVIEW_MAX_BYTES)
-      throw new PreviewError({ code: "office-too-large-expanded" });
     const startKey = new Uint8Array(part.startHash(utf8));
-    let key = part.argon2
+    const key = part.argon2
       ? await argon2idAsync(startKey, part.salt, { ...part.argon2, dkLen: part.keyBytes })
-      : undefined;
-    key ??= subtle
-      ? new Uint8Array(
-          await subtle.deriveBits(
-            { name: "PBKDF2", hash: "SHA-1", salt: part.salt, iterations: part.iterations },
-            await subtle.importKey("raw", startKey, "PBKDF2", false, ["deriveBits"]),
-            part.keyBytes * 8,
-          ),
-        )
-      : pbkdf2(sha1, startKey, part.salt, { c: part.iterations, dkLen: part.keyBytes });
+      : subtle
+        ? new Uint8Array(
+            await subtle.deriveBits(
+              { name: "PBKDF2", hash: "SHA-1", salt: part.salt, iterations: part.iterations },
+              await subtle.importKey("raw", startKey, "PBKDF2", false, ["deriveBits"]),
+              part.keyBytes * 8,
+            ),
+          )
+        : pbkdf2(sha1, startKey, part.salt, { c: part.iterations, dkLen: part.keyBytes });
     if (part.isGcm) {
       let compressed: Uint8Array<ArrayBuffer>;
       try {
