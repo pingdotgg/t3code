@@ -115,7 +115,6 @@ export function BotComposer({
     speech: speechInput,
     disabled: disabled || sending,
     terminalOpen: false,
-    modelPickerOpen: false,
   });
 
   const voiceInputActive =
