@@ -717,10 +717,11 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (author.includes(needle)) return 50;
   const repository = foldPullRequestCompletionSearch(entry.repository);
   if (repository.includes(needle)) return 40;
+  const isOwnNumber = (term: string) => term.replace(/^#/u, "") === String(entry.number);
   const isVisible = (term: string) =>
-    term.replace(/^#/u, "") === String(entry.number) ||
-    [title, branch, author, repository].some((field) => field.includes(term));
-  if (terms.length > 1 && terms.every(isVisible)) return 35;
+    isOwnNumber(term) || [title, branch, author, repository].some((field) => field.includes(term));
+  // The numbered pull request goes above others that only mention its number.
+  if (terms.length > 1 && terms.every(isVisible)) return terms.some(isOwnNumber) ? 36 : 35;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }

@@ -121,14 +121,14 @@ describe("ranking what a search found", () => {
 
   it.each([
     ["welcome wizard", { title: "Add the welcome wizard" }],
-    ["#1 hubot", { author: { login: "hubot", name: null, avatarUrl: null } }],
+    ["#1 octocat", { title: "Update docs" }],
   ])(
     "puts the pull request whose row shows %j above one that merely mentions it",
     (query, shown) => {
       const visible = row({ number: 1, ...shown, updatedAt: "2026-07-01T00:00:00Z" });
       const mentioned = row({
         number: 2,
-        title: "Unrelated work",
+        title: "Follow-up to #1",
         updatedAt: "2026-08-01T00:00:00Z",
       });
       expect(
