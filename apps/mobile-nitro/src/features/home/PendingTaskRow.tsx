@@ -23,6 +23,7 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { themeRowStyles } from "./ThreadListRow.tsx";
 
@@ -39,6 +40,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
       destructive: true,
     });
     if (!confirmed) return false;
+    globalVoiceSession.cancel(task.draftKey);
     clearComposerDraft(task.draftKey);
     forgetNewChatTarget(task.draftKey);
     clearDraftAttachments(task.draftKey, task.environmentId);

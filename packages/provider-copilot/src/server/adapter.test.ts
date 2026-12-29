@@ -949,6 +949,38 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("keeps the time of a context reading through a /compact that reports none", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("session.usage_info", {
+                currentTokens: 195_000,
+                tokenLimit: 200_000,
+                messagesLength: 2,
+              });
+              session.say("Done");
+              session.idle();
+            },
+          });
+          const reading = () =>
+            harness
+              .events()
+              .flatMap((event) =>
+                event.type === "provider_turn.updated" ? [event.providerTurn.tokenUsage] : [],
+              )
+              .at(-1);
+          yield* thread.turn("Fill the context");
+          const measured = reading();
+          assert.equal(measured?.usedTokens, 195_000);
+          yield* TestClock.adjust("1 minute");
+          yield* thread.turn("/compact");
+          assert.deepEqual(reading(), measured);
+        }),
+      ),
+    );
+
     it.effect("reopens a thread after /init suppress without sending a model prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
