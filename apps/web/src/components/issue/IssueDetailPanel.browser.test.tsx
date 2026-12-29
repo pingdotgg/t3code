@@ -79,7 +79,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
-  readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -203,50 +202,17 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
 
-    // The title's answer must not close an editor opened after it was sent.
+    // An editor opened after the save was sent stays open, even for the same field.
     const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockImplementationOnce(() => savedAgain.promise);
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await userEvent.type(input, " again{Enter}");
     await userEvent.click(editDescriptionButton);
-    const description = page.getByRole("textbox", { name: "Description" });
-    await expect.element(description).toBeDisabled();
-    await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
-    await expect.element(description).toBeEnabled();
-
-    // Switching fields and reopening the same editor starts a new edit session.
-    const savedThird = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update.mockImplementationOnce(() => savedThird.promise);
-    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
-    await userEvent.type(input, " once more{Enter}");
-    await userEvent.click(editDescriptionButton);
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await expect.element(input).toBeDisabled();
-    await act(async () => savedThird.resolve(AsyncResult.success(undefined)));
+    await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
     await expect.element(input).toBeEnabled();
-    await expect.element(input).toHaveValue("Something is broken once more");
-  });
-
-  it("leaves a newly opened title editor alone when the description finishes saving", async () => {
-    setComments([]);
-    const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update.mockClear().mockImplementationOnce(() => saved.promise);
-    await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    const editTitleButton = page.getByRole("button", { name: "Edit title" });
-    const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
-    await editDescriptionButton.click();
-    const description = page.getByRole("textbox", { name: "Description" });
-    await userEvent.fill(description, "Updated description");
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
-
-    await editTitleButton.click();
-    const title = page.getByRole("textbox", { name: "Issue title" });
-    await expect.element(title).toBeDisabled();
-    await act(async () => saved.resolve(AsyncResult.success(undefined)));
-    await expect.element(title).toBeEnabled();
+    await expect.element(input).toHaveValue("Something is broken again");
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

@@ -484,7 +484,7 @@ export function IssueDetailPanel({
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
-  const [editing, setEditing] = useState<"title" | "body" | null>(null);
+  const [editing, setEditing] = useState<{ readonly field: "title" | "body" } | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
@@ -505,8 +505,6 @@ export function IssueDetailPanel({
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
-  const editSessionRef = useRef(0);
-  const editingRef = useRef<"title" | "body" | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -608,15 +606,7 @@ export function IssueDetailPanel({
     }
   };
 
-  const openEditing = (target: "title" | "body") => {
-    editSessionRef.current += 1;
-    editingRef.current = target;
-    setEditing(target);
-  };
-
   const cancelEditing = (target: "title" | "body") => {
-    editSessionRef.current += 1;
-    editingRef.current = null;
     flushSync(() => setEditing(null));
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
@@ -626,8 +616,7 @@ export function IssueDetailPanel({
   };
 
   const save = async (patch: { title?: string; body?: string }) => {
-    const saveSession = editSessionRef.current;
-    const previousTitle = detail.title;
+    const titleForm = titleFormRef.current;
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
@@ -643,22 +632,19 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    if (editSessionRef.current !== saveSession) {
-      if (patch.title !== undefined && editingRef.current === "title") {
-        const savedTitle = patch.title;
-        setTitleDraft((current) => (current === previousTitle ? savedTitle : current));
-      }
-      return;
+    // A title editor reopened during the save started from the title it replaced.
+    const savedTitle = patch.title;
+    if (savedTitle !== undefined) {
+      setTitleDraft((current) => (current === detail.title ? savedTitle : current));
     }
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
-    const titleForm = titleFormRef.current;
     const focusHeld = active === document.body || titleForm?.contains(active) === true;
-    if (patch.title !== undefined && titleForm !== null && focusHeld) cancelEditing("title");
-    else {
-      editSessionRef.current += 1;
-      editingRef.current = null;
-      setEditing(null);
+    if (titleForm !== null && titleFormRef.current === titleForm && focusHeld) {
+      cancelEditing("title");
+    } else {
+      // Every opening is a new object, so an editor opened during the save stays open.
+      setEditing((current) => (current === editing ? null : current));
     }
   };
 
@@ -803,7 +789,7 @@ export function IssueDetailPanel({
             </div>
           ) : null}
 
-          {editing === "title" ? (
+          {editing?.field === "title" ? (
             <form
               ref={titleFormRef}
               className="mt-1 flex items-center gap-2"
@@ -855,7 +841,7 @@ export function IssueDetailPanel({
                   aria-label={gt`Edit title`}
                   onClick={() => {
                     setTitleDraft(detail.title);
-                    openEditing("title");
+                    setEditing({ field: "title" });
                   }}
                 />
               ) : null}
@@ -892,18 +878,18 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            canEdit && editing !== "body" ? (
+            canEdit && editing?.field !== "body" ? (
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
-                onClick={() => openEditing("body")}
+                onClick={() => setEditing({ field: "body" })}
               />
             ) : null
           }
         >
           <div className="flex flex-col gap-2">
             <PullRequestMarkdownContext value={markdownContext}>
-              {editing === "body" ? (
+              {editing?.field === "body" ? (
                 <PullRequestMarkdownEditor
                   value={detail.body}
                   cwd={cwd}
