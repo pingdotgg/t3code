@@ -835,6 +835,25 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
+  it.effect("does not ask the host again while it is slow to redeem the relay's approval", () =>
+    learnedLan("slow-host-healthy-relay")(
+      ...connectRelay(),
+      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
+      Auth.setRelay(lanBox, { connectFault: { kind: "delay", delay: "8 seconds" } }),
+      Story.HttpAuth.setTokenExchange(lanBox, { stall: true }),
+      Auth.rememberCounts(lanBox),
+      Auth.startAttempt(lanBox, { as: "slow host", kind: "dpop" }),
+      Story.settle(),
+      Story.advance("8 seconds"),
+      Story.HttpAuth.awaitRequest(lanBox, "token"),
+      // Past the 15 seconds the relay gets to answer.
+      Story.advance("8 seconds"),
+      Auth.expectCounts(lanBox, { tokenExchangesDelta: 1 }),
+      Story.HttpAuth.setTokenExchange(lanBox, null),
+      Auth.expectAttempt("slow host", { sharedToken: { count: 1 } }),
+    ),
+  );
+
   it.effect("keeps the relay's late answer when the host can't renew", () => {
     const [stuck, older] = ["stuck", "older"].map((name) =>
       Story.Host.define(`env-late-${name}`, {

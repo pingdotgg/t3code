@@ -40,6 +40,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -149,6 +150,8 @@ const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 
 /** A token with the descriptor its mint read. A cached token has none. */
+type RelayAnswer = "approved" | ManagedRelay.ManagedRelayClientError;
+
 interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
@@ -427,7 +430,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
     environmentId: EnvironmentId,
     identity: ClientCapabilities.CloudSessionIdentity,
-    onRelayFailure: (failure: ManagedRelay.ManagedRelayClientError) => void,
+    onRelayAnswer: (answer: RelayAnswer) => Effect.Effect<void>,
   ) {
     yield* assertSession(identity);
     const clerkToken = yield* cloudSession.clerkToken.pipe(
@@ -451,7 +454,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
       })
       .pipe(
-        Effect.tapError((error) => Effect.sync(() => onRelayFailure(error))),
+        Effect.tapError(onRelayAnswer),
+        Effect.tap(() => onRelayAnswer("approved")),
         Effect.mapError(mapManagedRelayError),
       );
     if (connected.environmentId !== environmentId) {
@@ -470,9 +474,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       thumbprint: string,
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl: string | undefined,
-      onRelayFailure: (failure: ManagedRelay.ManagedRelayClientError) => void,
+      onRelayAnswer: (answer: RelayAnswer) => Effect.Effect<void>,
     ) {
-      const bootstrap = yield* obtainBootstrap(environmentId, identity, onRelayFailure);
+      const bootstrap = yield* obtainBootstrap(environmentId, identity, onRelayAnswer);
       // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
@@ -599,15 +603,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     directHttpBaseUrl: string | undefined,
     approved: Option.Option<TokenStore.RemoteDpopAccessToken>,
   ): Effect.fn.Return<IssuedDpopToken, ConnectionAttemptError, Scope.Scope> {
-    let relayFailure: ManagedRelay.ManagedRelayClientError | undefined;
+    const relayAnswer = yield* Ref.make<RelayAnswer | undefined>(undefined);
     const fromRelay = exchangeDpopToken(
       environmentId,
       thumbprint,
       identity,
       directHttpBaseUrl,
-      (failure) => {
-        relayFailure = failure;
-      },
+      (answer) => Ref.set(relayAnswer, answer),
     );
     if (Option.isNone(approved)) return yield* fromRelay;
     const renew = Effect.gen(function* () {
@@ -623,7 +625,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const relay = yield* Effect.forkScoped(fromRelay);
 
     let renewal: Fiber.Fiber<Option.Option<IssuedDpopToken>> | undefined;
-    if (Option.isNone(yield* Fiber.await(relay).pipe(Effect.timeoutOption(RELAY_PATIENCE_MS)))) {
+    const settled = yield* Fiber.await(relay).pipe(Effect.timeoutOption(RELAY_PATIENCE_MS));
+    // Once the relay has approved, the rest is up to the host, however long it takes.
+    if (Option.isNone(settled) && (yield* Ref.get(relayAnswer)) !== "approved") {
       renewal = yield* Effect.forkScoped(renew);
       const renewed = yield* Effect.raceFirst(
         Fiber.join(renewal),
@@ -631,8 +635,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       );
       if (Option.isSome(renewed)) return renewed.value;
     }
-    const answer = yield* Fiber.await(relay);
-    if (relayFailure !== undefined && ManagedRelay.isRelayRefusal(relayFailure)) {
+    const exit = yield* Fiber.await(relay);
+    const answer = yield* Ref.get(relayAnswer);
+    if (answer === undefined || answer === "approved") return yield* exit;
+    if (ManagedRelay.isRelayRefusal(answer)) {
       // An outage that follows a refusal must not bring the earlier approval back, and what a host
       // issued on another route meanwhile goes too. A newer token from the relay stays.
       yield* tokenLock.withPermits(1)(
@@ -642,11 +648,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           if (hostIssued !== undefined) yield* removeRejectedToken(environmentId, hostIssued);
         }),
       );
-    } else if (relayFailure !== undefined && ManagedRelay.isRelayOutage(relayFailure)) {
+    } else if (ManagedRelay.isRelayOutage(answer)) {
       const renewed = yield* renewal === undefined ? renew : Fiber.join(renewal);
       if (Option.isSome(renewed)) return renewed.value;
     }
-    return yield* answer;
+    return yield* exit;
   }, Effect.scoped);
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
