@@ -413,6 +413,31 @@ export const layer: Layer.Layer<
           Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
         );
 
+    const isEndedAfter = (
+      stored:
+        | {
+            readonly status: OrchestrationV2ExecutionNode["status"];
+            readonly completedAt: DateTime.Utc | null;
+          }
+        | null
+        | undefined,
+      takenAt: DateTime.Utc,
+    ) =>
+      stored != null &&
+      !isOrchestrationV2WorkActive(stored.status) &&
+      stored.completedAt !== null &&
+      DateTime.isGreaterThan(stored.completedAt, takenAt);
+
+    const nodeEndedAfterSnapshot = Effect.fn("ProviderEventIngestor.nodeEndedAfterSnapshot")(
+      function* (node: OrchestrationV2ExecutionNode) {
+        if (!isOrchestrationV2WorkActive(node.status) || node.startedAt === null) return false;
+        const stored = (yield* projections.getThreadRecords(node.threadId, ["nodes"], {
+          nodeIds: [node.id],
+        })).nodes[0];
+        return isEndedAfter(stored, node.startedAt);
+      },
+    );
+
     /** Stop and session release end stored work directly, without passing through the event stream. */
     const endedAfterSnapshot = Effect.fn("ProviderEventIngestor.endedAfterSnapshot")(function* (
       input: ProviderEventIngestInput,
@@ -432,16 +457,15 @@ export const layer: Layer.Layer<
         const stored = yield* storedProviderTurn(endedTurn.threadId, endedTurn.id);
         return stored?.status === "interrupted" && endedTurn.status !== "interrupted";
       }
+      if (event.type === "node.updated") return yield* nodeEndedAfterSnapshot(event.node);
       const snapshot =
         event.type === "subagent.updated"
           ? event.subagent
-          : event.type === "node.updated"
-            ? event.node
-            : event.type === "turn_item.updated"
-              ? event.turnItem
-              : event.type === "provider_turn.updated"
-                ? event.providerTurn
-                : undefined;
+          : event.type === "turn_item.updated"
+            ? event.turnItem
+            : event.type === "provider_turn.updated"
+              ? event.providerTurn
+              : undefined;
       if (snapshot === undefined || !isOrchestrationV2WorkActive(snapshot.status)) return false;
       const takenAt = "updatedAt" in snapshot ? snapshot.updatedAt : snapshot.startedAt;
       if (takenAt === null) return false;
@@ -450,24 +474,15 @@ export const layer: Layer.Layer<
           ? (yield* projections.getThreadRecords(event.subagent.threadId, ["subagents"], {
               subagentIds: [event.subagent.id],
             })).subagents[0]
-          : event.type === "node.updated"
-            ? (yield* projections.getThreadRecords(event.node.threadId, ["nodes"], {
-                nodeIds: [event.node.id],
-              })).nodes[0]
-            : event.type === "turn_item.updated"
-              ? yield* projections.getTurnItem({
-                  threadId: event.turnItem.threadId,
-                  itemId: event.turnItem.id,
-                })
-              : event.type === "provider_turn.updated"
-                ? yield* storedProviderTurn(event.threadId ?? input.threadId, event.providerTurn.id)
-                : undefined;
-      return (
-        stored != null &&
-        !isOrchestrationV2WorkActive(stored.status) &&
-        stored.completedAt !== null &&
-        DateTime.isGreaterThan(stored.completedAt, takenAt)
-      );
+          : event.type === "turn_item.updated"
+            ? yield* projections.getTurnItem({
+                threadId: event.turnItem.threadId,
+                itemId: event.turnItem.id,
+              })
+            : event.type === "provider_turn.updated"
+              ? yield* storedProviderTurn(event.threadId ?? input.threadId, event.providerTurn.id)
+              : undefined;
+      return isEndedAfter(stored, takenAt);
     });
 
     /** The root turn's `turn.terminal` ends its stored provider turn; adapters need not repeat it. */
@@ -1101,7 +1116,43 @@ export const layer: Layer.Layer<
               return ownerResult.storedEvents;
             }
             if (input.writeIfRunCurrent === undefined) {
-              const update = events[0];
+              const first = events[0];
+              const second = events[1];
+              if (
+                input.keepLaterEnd === true &&
+                input.event.type === "turn_item.updated" &&
+                input.event.toolNode !== undefined &&
+                events.length === 2 &&
+                first?.type === "node.updated" &&
+                second?.type === "turn-item.updated"
+              ) {
+                const storedNode = yield* eventSink
+                  .write({
+                    ...(compareAtCommit && { skipUnchangedNode: true }),
+                    onlyIf: nodeEndedAfterSnapshot(input.event.toolNode).pipe(
+                      Effect.map((ended) => !ended),
+                      Effect.orDie,
+                    ),
+                    ...(decodedEvents.has(first) && { decoded: true }),
+                    guardPendingRequestCancellations,
+                    ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                    events: [first],
+                  })
+                  .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+                const storedItem = yield* eventSink
+                  .write({
+                    onlyIf: endedAfterSnapshot(input).pipe(
+                      Effect.map((ended) => !ended),
+                      Effect.orDie,
+                    ),
+                    ...(decodedEvents.has(second) && { decoded: true }),
+                    guardPendingRequestCancellations,
+                    ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                    events: [second],
+                  })
+                  .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+                return [...storedNode, ...storedItem];
+              }
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
@@ -1117,9 +1168,9 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  update?.type === "turn-item.updated" &&
-                  update.payload.type === "user_message"
-                    ? { moveTurnItemToEnd: update.payload.id }
+                  first?.type === "turn-item.updated" &&
+                  first.payload.type === "user_message"
+                    ? { moveTurnItemToEnd: first.payload.id }
                     : {}),
                   events,
                 })
