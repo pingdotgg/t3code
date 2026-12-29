@@ -90,13 +90,16 @@ function submitKeys(input: {
       return;
     }
     if (event.key === "Escape" && input.onCancel) {
-      event.preventDefault();
+      // Stop propagation even when modified so the pull requests page does not leave on Escape.
       event.stopPropagation();
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
       input.onCancel();
+      return;
     }
     if (isCommentSubmitShortcut(event, input.value, input.pending, input.allowEmpty)) {
       event.preventDefault();
-      input.onSubmit();
+      if (!event.repeat) input.onSubmit();
     }
   };
 }
@@ -535,7 +538,7 @@ export function ReviewThreadCard({
                         onValueChange={setReply}
                         onKeyDown={submitKeys({
                           value: reply,
-                          pending,
+                          pending: pending || speech.preparing,
                           allowEmpty: speech.blocksSubmission,
                           onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
                           onCancel: () =>

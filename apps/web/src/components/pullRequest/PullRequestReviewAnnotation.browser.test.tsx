@@ -175,3 +175,67 @@ it("keeps a reply typed while the previous one was sending", async () => {
   expect(savedReplies()).toEqual([]);
   await expect.element(reply()).not.toBeInTheDocument();
 });
+
+it("keeps a review reply open on held or modified Escape and ignores repeated Cmd/Ctrl+Enter", async () => {
+  const onReply = vi.fn(async () => true);
+  await using screen = await render(
+    <ReviewThreadCard
+      thread={{ ...thread, id: "reply-key-guards" }}
+      workspaceRoot="/workspace"
+      canReply
+      canResolve={false}
+      canReact={false}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      completionScope={null}
+      pending={false}
+      onReply={onReply}
+      onLoadMore={async () => null}
+      canEditComment={() => false}
+      onEditComment={async () => false}
+      onToggleResolved={() => {}}
+      onReacted={() => {}}
+    />,
+  );
+  const heard: Array<{ key: string; consumed: boolean }> = [];
+  using _observer = {
+    [Symbol.dispose]: registerCommands(
+      {},
+      { observe: (event, consumed) => heard.push({ key: event.key, consumed }) },
+    ),
+  };
+  const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await reply().fill("Draft");
+
+  for (const keys of [
+    { key: "Escape", repeat: true },
+    { key: "Escape", shiftKey: true },
+    { key: "Escape", ctrlKey: true },
+    { key: "Escape", altKey: true },
+    { key: "Escape", metaKey: true },
+  ]) {
+    const label = JSON.stringify(keys);
+    const event = new KeyboardEvent("keydown", { ...keys, bubbles: true, cancelable: true });
+    await act(() => reply().element().dispatchEvent(event));
+    expect(event.defaultPrevented, label).toBe(false);
+    expect(heard, label).toEqual([]);
+    await expect.element(reply()).toHaveValue("Draft");
+  }
+
+  for (const keys of [
+    { key: "Enter", ctrlKey: true, repeat: true },
+    { key: "Enter", metaKey: true, repeat: true },
+  ]) {
+    const label = JSON.stringify(keys);
+    const event = new KeyboardEvent("keydown", { ...keys, bubbles: true, cancelable: true });
+    await act(() => reply().element().dispatchEvent(event));
+    expect(event.defaultPrevented, label).toBe(true);
+    await expect.element(reply()).toHaveValue("Draft");
+  }
+  expect(onReply).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onReply).toHaveBeenCalledExactlyOnceWith("Draft");
+  await expect.element(reply()).not.toBeInTheDocument();
+});
