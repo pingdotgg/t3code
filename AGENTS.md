@@ -150,6 +150,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Design pattern catalog (agent tools)       | [23_design-catalog.md](docs/internals/23_design-catalog.md)                                                                                                                                       |
 | OpenUI answers (generative UI in chat)     | [22_openui.md](docs/internals/22_openui.md)                                                                                                                                                       |
 | Mobile account & Team Relay tunnel         | [23_mobile-account.md](docs/internals/23_mobile-account.md)                                                                                                                                       |
+| Problem reports & the software factory     | [25_problem-reports.md](docs/internals/25_problem-reports.md)                                                                                                                                     |
 
 ## Taste
 

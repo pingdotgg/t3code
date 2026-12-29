@@ -1,0 +1,198 @@
+# Problem reports and the software factory
+
+Status: phase 0 design (2026-12-29). Phase 1 (pop-up, menu item, TruSphere intake) is built behind
+settings that are off by default. Phases 2–3 (trigger, factory) wait on the [open decisions](#open-decisions).
+
+Why it exists: the only blocking release check for The Hub is that auto-update installs and works
+on macOS and Windows. Everything else is caught in the field, so a problem a person hits must reach
+a fix fast. A crash or a "Report a problem" becomes a Work item in TruSphere, and a Software Factory
+bot on Braden's Mac picks it up, fixes it and ships a patch.
+
+```
+desktop main ──detects──▶ spool (logs/problem-reports/*.json)
+      │                          │
+      ▼                          ▼
+ dialog in the web UI ──Send──▶ server ProblemReportService ──signed POST──▶ TruSphere intake
+                                                                               │  (Work item in HUB,
+                                                                               │   comment on repeats)
+                                                                               ▼
+                                         phase 2: Work webhook ──▶ Software Factory bot (Braden's Mac)
+                                                                               │
+                                         phase 3: reproduce → failing test → fix → PR → merge
+                                                  → patch release gated on the auto-update check
+```
+
+## Boundaries
+
+- **Desktop main** detects crashes and hangs and writes a spool record. It never talks to TruSphere:
+  it holds no credentials, and after a main-process crash it is the thing that died.
+- **Web UI** shows the dialog and the menu item. It sends only the person's note and which spool
+  record (if any) the report is about.
+- **Server** (`ProblemReportService`) builds the report: app and OS facts, the scrubbed log
+  excerpts, the signature. It is the only sender, because it holds the TruSphere binding
+  (`KevBinding`, see [trusphere-relay-trust.md](../operations/trusphere-relay-trust.md)).
+- **TruSphere** (`POST /api/v1/trucode/problem-reports`) owns grouping, the Work item, comments and
+  attachments. It learns who reported from the binding, never from the body.
+- **Software Factory** (phase 2–3) is a personal bot on Braden's Mac. It reads Work items and
+  writes comments; it holds no special TruSphere access beyond Braden's own binding.
+
+## 1. Detection and the pop-up
+
+| Case                             | Detected by                                                                                       | When the dialog shows                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| Main window renderer dies        | `DesktopRendererHistory.mainRendererGone` (reasons `crashed`, `oom`, `killed`, `abnormal-exit`…)  | After the renderer reloads              |
+| Main window hangs                | `BrowserWindow` `unresponsive` with no `responsive` within 10 s                                   | When it responds again, or after reload |
+| Backend (server child) exits     | `DesktopBackendManager` unexpected exit                                                           | When the new backend is ready           |
+| Main process crash / forced quit | A session marker in `logs/problem-reports/` that a clean quit removes; found at the next launch   | First window after the next launch      |
+| Server event-loop stall          | Already recorded in `event-loop-stalls.ndjson`; included in every report, not a trigger by itself | —                                       |
+| Anything else                    | The person: **Help → Report a problem…** (desktop menu), command palette, Settings → Diagnostics  | At once                                 |
+
+- A detected problem is spooled first, then offered. Declining keeps nothing: **Don't send**
+  deletes the spool record. Closing the dialog leaves it for the next launch.
+- Each spool record is offered once per launch; at most one dialog shows at a time (newest first,
+  the rest listed as "N more").
+- **Mobile**: crash detection is desktop-only (Electron processes; [client parity](18_client-parity.md)
+  platform reason). The manual "Report a problem" is a server capability, so phase 1 also puts it in
+  Settings on web, `apps/mobile` and `apps/mobile-nitro`, reporting about the server they are
+  connected to. Native mobile crash capture is out of scope until mobile has its own crash reporter.
+- Electron native crash dumps (`crashReporter` minidumps) are out of scope: they hold raw memory.
+
+## 2. The report
+
+Built on the server at send time from the spool record and the log files in the server's `logs/`
+directory (the desktop's `stateDir/logs` is the same folder).
+
+```ts
+interface ProblemReport {
+  reportId: string; // UUID v7, made once when the report is created; idempotency key per report
+  kind: "crash" | "hang" | "backend-exit" | "unclean-exit" | "manual";
+  signature: string | null; // see below; null for manual reports
+  title: string; // ≤ 200 chars, built from fixed text, never from log content
+  occurredAt: string; // ISO time of the problem (or of sending, for manual)
+  app: { version: string; commit: string | null; channel: string };
+  os: { platform: "darwin" | "win32" | "linux"; release: string; arch: string };
+  crash: {
+    process: "main" | "renderer" | "backend";
+    reason: string | null; // Electron reason or exit signal, from a closed list
+    exitCode: number | null;
+    frames: string[]; // extractAppStackFrames: repo-relative file:line only
+  } | null;
+  note: string | null; // the person's note, scrubbed, ≤ 2000 chars
+  logs: { name: string; text: string }[]; // ≤ 800 KB together, NDJSON excerpts
+}
+```
+
+**Window**: the last 15 minutes before `occurredAt`.
+
+**What leaves the machine** is an allow-list, not a scrubbed copy:
+
+- `server.trace.ndjson`, `desktop.trace.ndjson`: per span only `name`, start time, `durationMs`,
+  the exit tag (`Success` / `Failure` / `Interrupt`), and for failures `scrubErrorTag` of the error
+  name plus `scrubFeedbackText(cause, 300)` (tokens, keys, emails, credential URLs, URL queries,
+  paths, long random runs and known private values gone). Attributes and span events are dropped
+  whole: they carry thread ids, paths, prompts and tool input.
+- `event-loop-stalls.ndjson`: numeric fields only.
+- `renderer-history.ndjson`: `event`, `surface`, `reason`, `exitCode`, memory numbers. `tabId` and
+  URLs dropped.
+- **Not sent**: `server-child.log` (free-text stdout), provider logs, the database, settings,
+  secrets, heap snapshots, thread or message text, file contents, terminal output.
+- The note goes through `scrubFeedbackText` with the same private values the feedback service uses
+  (home directory, user and host names, project paths and remotes).
+
+**Who reported** is the TruSphere person the server's binding belongs to, resolved by TruSphere.
+The report carries no name or email.
+
+**Signature** (groups repeats): SHA-256, first 32 hex chars, of
+`kind | process | reason | top 5 app frames without line numbers`. Two choices, stated on purpose:
+
+- Frames drop line numbers, so the same crash in two versions groups into one item (a comment
+  says which versions). Different functions still split.
+- A renderer `oom` or `crashed` with no JS stack has no frames, so all of them group by reason into
+  one item per reason. The factory treats that item as "many causes" and reads each comment's logs.
+
+## 3. TruSphere intake
+
+`POST /api/v1/trucode/problem-reports` — NIP-98 + `X-Kev-Binding` (`createTrucodeWorkAuth`, the
+other `/api/v1/trucode/*` routes' auth), JSON body = `ProblemReport` (≤ 1 MB, the auth's limit).
+
+- **Flag**: `trucode.problem_reports.enabled` per person; off → 503 `PROBLEM_REPORTS_DISABLED`.
+- **Project**: env `TRUCODE_PROBLEM_REPORTS_PROJECT` (The Hub's Work project key, `HUB`); unset →
+  503 `PROBLEM_REPORTS_NOT_CONFIGURED`. Configured, not hard-coded.
+- **Writer**: env `TRUCODE_PROBLEM_REPORTS_ACTOR` (a user id with write access to that project).
+  Reporters are not project members, so the item and comments are written as that actor and the
+  reporter is named in the text and in the table below.
+- **Table** `TrucodeProblemReport`: `reportId` (unique), `signature`, `workItemId`, `reporterUserId`,
+  `appVersion`, `kind`, `createdAt`.
+- **Per report** (at-least-once from The Hub): a `reportId` already stored answers the stored item
+  again (`created: false, duplicate: true`) and writes nothing.
+- **Grouping**: the newest row with the same signature whose Work item is not completed, cancelled
+  or archived gets a **comment** (version, OS, reporter, note, attachment link). Otherwise a **new
+  item** (type Bug, Backlog state, label `problem-report`, plus `crash` / `hang` / `manual`), so a
+  crash that comes back after its fix opens a new item. Manual reports never group.
+- **Logs**: one attachment per report, `report-<reportId>.ndjson`, on the item.
+- **Reply**: `{ success: true, data: { itemKey, itemUrl, created, duplicate } }`.
+- Logged: person, reportId, signature, item key, outcome. Never the body.
+
+## 4. The trigger (phase 2)
+
+- A Work webhook on project `HUB` (`work_create_webhook`, events item created + comment added,
+  label `problem-report`) posts to the Software Factory bot's webhook on Braden's Mac through The
+  Hub's existing bot webhook path (or, if the Mac is asleep, the bots inbox from #122 picks it up on
+  wake).
+- Delivery is at-least-once. The bot's idempotency key is `<itemKey>:<comment or item revision>`;
+  a key it has seen is acknowledged and skipped.
+- Each step writes one comment on the item: `received`, `reproducing`, `reproduced` / `could not
+  reproduce`, `test written` (commit), `PR` (link), `merged` (SHA), `released` (version), `failed`
+  (reason). A re-run reads the last step comment and resumes from there.
+
+## 5. The factory (phase 3)
+
+Reproduce from the logs and frames → failing test → fix → PR on `Truly-Free-Inc/t3code` → merge
+when checks pass → patch release gated only on the auto-update check (macOS and Windows) → update
+the item with PR, release and status. If it cannot reproduce or fix within its budget, it says so
+on the item, moves it to Triage and pings Braden.
+
+## External dependencies
+
+TruSphere Work (items, comments, attachments, webhooks), the Kev binding / relay trust, the
+release pipeline and its auto-update check, Braden's Mac being awake for the factory.
+
+## How we'll know it works
+
+- Unit: signature stability (same crash, two line numbers → one signature), allow-list projection
+  (a span with a token in its cause, a path in an attribute → neither leaves), note scrubbing,
+  spool lifecycle, per-report replay and grouping in TruSphere.
+- End to end on stage: force a renderer crash in a dev build (`process.crash()` from DevTools),
+  send, see `HUB-n` created; crash again, see a comment on the same item; send the same `reportId`
+  twice, see one comment.
+- In the field: every Work item labelled `problem-report` has a factory status comment within
+  10 minutes (phase 2).
+
+## Failure and re-run behaviour
+
+- **No binding / TruSphere down / flag off**: the dialog says why and keeps the spool record; the
+  next launch offers it again. Nothing is lost and nothing is sent twice (same `reportId`).
+- **Send retried after a timeout**: TruSphere replays by `reportId`.
+- **Two reporters, same crash, same moment**: the table's signature lookup runs in a transaction
+  with a row lock on the signature, so one item is created and the other comments.
+- **Webhook missed** (phase 2): the bot also sweeps open `problem-report` items without a step
+  comment every 30 minutes.
+- Numbers that don't reconcile (items without reports, reports without items) are reported to
+  Braden, not fixed silently.
+
+## Open decisions
+
+For Braden; nothing below is decided here.
+
+1. **Release approval.** May the factory publish a patch release with no human approval, or must it
+   ask first (and if so, ask whom, and how long to wait)?
+2. **Replies to users.** Do reporters see a reply or status (in The Hub, by Slack, by email), or is
+   the report one-way?
+3. **Log retention and access in TruSphere.** Phase 1's reversible default: logs are Work
+   attachments on the item, kept as long as the item, visible to `HUB` project members only. Should
+   they expire (e.g. 90 days) or be limited further?
+4. **Agent reach.** AGENTS.md wants every user capability reachable by an MCP tool. A
+   `report_problem` tool is model-facing text, which needs the mcp-tool-use evals, and those are not
+   to be run here. Phase 1 adds the service method but no tool. Add the tool (and run the evals) later?
+5. **Safeguards not in the brief**: rate limits on the intake, a preview of exactly what is sent
+   before Send, a size cap per person per day. None are built; say which, if any, you want.
