@@ -4054,35 +4054,109 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect(
-    "clears closesAfterRun on the shell once the user unsettles a thread during its turn",
+    "tracks closesAfterRun across pre-existing active override, deferred read decoding, unsettle, and agent steer",
     () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-        const threadId = ThreadId.make("runtime-layer-closes-after-run-unsettle");
-        const thread = yield* queueTestThread(threadId);
-        yield* thread.send("work", "user", true);
-        const result = yield* threadManagement.closeThread({
-          action: "settle",
-          threadId,
-          commandId: CommandId.make(`${threadId}:settle`),
-          byOwnAgent: true,
-        });
-        assert.deepEqual(result, { settlesWhenTurnEnds: true });
-        assert.equal((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun, true);
 
+        // 1. Pre-existing settledOverride === "active" does not hide a newer pending close,
+        //    and a readShellSnapshot captured before settlement still decodes with closesAfterRun.
+        const threadId = ThreadId.make("runtime-layer-closes-after-run-edges");
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("work-1", "user", true);
         yield* orchestrator.dispatch({
           type: "thread.unsettle",
-          commandId: CommandId.make(`${threadId}:unsettle`),
+          commandId: CommandId.make(`${threadId}:pre-unsettle`),
+          threadId,
+          reason: "user",
+        });
+        const firstClose = yield* threadManagement.closeThread({
+          action: "settle",
+          threadId,
+          commandId: CommandId.make(`${threadId}:settle-1`),
+          byOwnAgent: true,
+        });
+        assert.deepEqual(firstClose, { settlesWhenTurnEnds: true });
+        assert.equal((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun, true);
+        assert.equal(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+          true,
+        );
+
+        const decodeBeforeSettle = yield* threadManagement.readShellSnapshot({
+          threadIds: [threadId],
+        });
+        yield* thread.end("work-1", "completed");
+        yield* orchestrator
+          .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.settled" })
+          .pipe(Stream.runHead);
+        const decodedBeforeSettle = yield* decodeBeforeSettle;
+        assert.equal(decodedBeforeSettle.threads[0]?.closesAfterRun, true);
+        assert.isUndefined((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
+
+        // 2. An unsettle after closeThread immediately clears closesAfterRun.
+        yield* thread.send("work-2", "user", true);
+        yield* threadManagement.closeThread({
+          action: "settle",
+          threadId,
+          commandId: CommandId.make(`${threadId}:settle-2`),
+          byOwnAgent: true,
+        });
+        assert.equal((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun, true);
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${threadId}:post-unsettle`),
           threadId,
           reason: "user",
         });
         assert.isUndefined((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
-        yield* thread.end("work", "completed");
+        assert.isUndefined(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
+        yield* thread.end("work-2", "completed");
         assert.equal(
           (yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride,
           "active",
         );
+
+        // 3. A read steer (even without changing latestUserAuthoredMessageAt, e.g. from another agent)
+        //    clears closesAfterRun on both full shells and reduced awareness rows.
+        yield* thread.send("work-3", "user", true);
+        const run3 = yield* thread.runFor("work-3");
+        yield* threadManagement.closeThread({
+          action: "settle",
+          threadId,
+          commandId: CommandId.make(`${threadId}:settle-3`),
+          byOwnAgent: true,
+        });
+        assert.equal((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun, true);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            turnItemUpdatedEvent(
+              `${threadId}:agent-steer`,
+              makeTurnItem(threadId, TurnItemId.make(`${threadId}:agent-steer-item`), now, {
+                type: "user_message",
+                runId: run3.id,
+                createdBy: "agent",
+                creationSource: "mcp",
+                messageId: MessageId.make(`${threadId}:agent-steer-msg`),
+                inputIntent: "steer",
+                text: "Steered by peer agent",
+                attachments: [],
+                status: "completed",
+                completedAt: now,
+              }),
+            ),
+          ],
+        });
+        assert.isUndefined((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
+        assert.isUndefined(
+          (yield* threadManagement.getAgentAwarenessSnapshot(threadId)).threads[0]?.closesAfterRun,
+        );
+        yield* thread.end("work-3", "completed");
       }),
   );
 

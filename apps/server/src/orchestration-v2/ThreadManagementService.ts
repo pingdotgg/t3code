@@ -26,6 +26,7 @@ import {
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
@@ -793,88 +794,211 @@ const make = Effect.gen(function* () {
     );
   const layerScope = yield* Effect.scope;
   const pendingCloses = yield* FiberMap.make<string>();
-  const pendingCloseEntries = new Map<
-    ThreadId,
-    Map<
-      symbol,
-      {
-        readonly requestedAt: DateTime.Utc;
-        readonly baselineUserMessageAt: DateTime.Utc | null;
-      }
-    >
-  >();
+  interface PendingCloseEntry {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly requestedAt: DateTime.Utc;
+    readonly requestedSequence: number;
+    checkedThroughSequence: number;
+    readonly supersedingRunIds: Set<RunId>;
+    superseded: boolean;
+    closed: boolean;
+  }
+  const pendingCloseEntries = new Map<ThreadId, Map<symbol, PendingCloseEntry>>();
   const registerPendingClose = (
     threadId: ThreadId,
+    runId: RunId,
     requestedAt: DateTime.Utc,
-    baselineUserMessageAt: DateTime.Utc | null,
+    requestedSequence: number,
   ) => {
     const token = Symbol("pending-close");
+    const entry: PendingCloseEntry = {
+      threadId,
+      runId,
+      requestedAt,
+      requestedSequence,
+      checkedThroughSequence: requestedSequence,
+      supersedingRunIds: new Set(),
+      superseded: false,
+      closed: false,
+    };
     let entries = pendingCloseEntries.get(threadId);
     if (entries === undefined) {
       entries = new Map();
       pendingCloseEntries.set(threadId, entries);
     }
-    entries.set(token, { requestedAt, baselineUserMessageAt });
-    return () => {
+    entries.set(token, entry);
+    const release = () => {
+      if (!entry.closed) entry.superseded = true;
       const current = pendingCloseEntries.get(threadId);
       current?.delete(token);
       if (current !== undefined && current.size === 0) pendingCloseEntries.delete(threadId);
     };
+    return { entry, release } as const;
   };
-  const hasPendingCloseForShell = (shell: {
-    readonly id: ThreadId;
-    readonly archivedAt: DateTime.Utc | null;
-    readonly settledOverride: "settled" | "active" | null;
-    readonly latestUserAuthoredMessageAt?: DateTime.Utc | null | undefined;
-    readonly linkedPullRequest?: Parameters<typeof threadPullRequestsOf>[0]["linkedPullRequest"];
-    readonly pullRequests?: Parameters<typeof threadPullRequestsOf>[0]["pullRequests"];
-  }): boolean => {
-    const entries = pendingCloseEntries.get(shell.id);
-    if (entries === undefined || entries.size === 0) return false;
-    if (
-      shell.archivedAt !== null ||
-      shell.settledOverride === "settled" ||
-      shell.settledOverride === "active"
-    ) {
-      return false;
+  const capturePendingCloses = (
+    threadId?: ThreadId,
+  ): ReadonlyMap<ThreadId, ReadonlyArray<PendingCloseEntry>> | null => {
+    if (pendingCloseEntries.size === 0) return null;
+    if (threadId !== undefined) {
+      const entries = pendingCloseEntries.get(threadId);
+      if (entries === undefined || entries.size === 0) return null;
+      return new Map([[threadId, [...entries.values()]]]);
     }
-    const userMessageAt = shell.latestUserAuthoredMessageAt ?? null;
-    const pullRequests = threadPullRequestsOf(shell);
-    for (const entry of entries.values()) {
-      if (
-        userMessageAt !== null &&
-        (entry.baselineUserMessageAt !== null
-          ? DateTime.isGreaterThan(userMessageAt, entry.baselineUserMessageAt)
-          : DateTime.isGreaterThan(userMessageAt, entry.requestedAt))
-      ) {
-        continue;
-      }
-      if (
-        pullRequests.some(
-          (link) =>
-            link.watch !== undefined &&
-            !DateTime.isLessThan(DateTime.makeUnsafe(link.watch.startedAt), entry.requestedAt),
-        )
-      ) {
-        continue;
-      }
-      return true;
+    const captured = new Map<ThreadId, ReadonlyArray<PendingCloseEntry>>();
+    for (const [id, entries] of pendingCloseEntries) {
+      if (entries.size > 0) captured.set(id, [...entries.values()]);
     }
-    return false;
+    return captured.size === 0 ? null : captured;
   };
-  const withPendingClose = <
+  const applyPendingCloseEvent = (
+    entry: PendingCloseEntry,
+    event: OrchestrationV2DomainEvent,
+  ): void => {
+    switch (event.type) {
+      case "thread.unsettled":
+        if (event.payload.settledOverride === "active") entry.superseded = true;
+        return;
+      case "thread.pull-request-synced":
+        if (
+          threadPullRequestsOf(event.payload).some(
+            (link) =>
+              link.watch !== undefined &&
+              !DateTime.isLessThan(DateTime.makeUnsafe(link.watch.startedAt), entry.requestedAt),
+          )
+        ) {
+          entry.superseded = true;
+        }
+        return;
+      case "thread.pull-request-link-updated":
+        if (
+          event.payload.watch !== undefined &&
+          !DateTime.isLessThan(
+            DateTime.makeUnsafe(event.payload.watch.startedAt),
+            entry.requestedAt,
+          )
+        ) {
+          entry.superseded = true;
+        }
+        return;
+      case "turn-item.updated":
+        if (
+          event.payload.runId === entry.runId &&
+          event.payload.type === "user_message" &&
+          (event.payload.inputIntent === "steer" ||
+            event.payload.inputIntent === "promoted_queued_to_steer") &&
+          event.payload.completedAt !== null &&
+          !DateTime.isLessThan(DateTime.makeUnsafe(event.payload.completedAt), entry.requestedAt)
+        ) {
+          entry.superseded = true;
+        }
+        return;
+      case "message.updated":
+        if (
+          event.payload.role === "user" &&
+          event.payload.runId !== null &&
+          event.payload.runId !== entry.runId &&
+          event.payload.notification === undefined &&
+          event.payload.delegatedCompletion === undefined
+        ) {
+          entry.supersedingRunIds.add(event.payload.runId);
+        }
+        return;
+      case "run.updated":
+        if (event.payload.id === entry.runId) {
+          if (isTerminalRunStatus(event.payload.status) && event.payload.status !== "completed") {
+            entry.superseded = true;
+          }
+          return;
+        }
+        if (cancelledBeforeStart(event.payload)) {
+          entry.supersedingRunIds.delete(event.payload.id);
+          return;
+        }
+        if (
+          event.payload.status !== "queued" &&
+          isTerminalRunStatus(event.payload.status) &&
+          event.payload.status !== "completed"
+        ) {
+          entry.superseded = true;
+        }
+        return;
+      default:
+        return;
+    }
+  };
+  const syncPendingCloseEntry = Effect.fn("ThreadManagementService.syncPendingCloseEntry")(
+    function* (entry: PendingCloseEntry) {
+      if (entry.closed || entry.superseded) return;
+      const currentSequence = yield* orchestrator.getThreadEventSequence(entry.threadId);
+      if (currentSequence <= entry.checkedThroughSequence) return;
+      yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: entry.threadId,
+          afterSequence: entry.checkedThroughSequence,
+          throughSequence: currentSequence,
+        })
+        .pipe(
+          Stream.runForEach((stored) =>
+            Effect.sync(() => {
+              if (!entry.closed && !entry.superseded) {
+                applyPendingCloseEvent(entry, stored.event);
+              }
+            }),
+          ),
+        );
+      entry.checkedThroughSequence = Math.max(entry.checkedThroughSequence, currentSequence);
+    },
+  );
+  const decorateShellsWithPendingClose = <
     S extends {
       readonly id: ThreadId;
       readonly archivedAt: DateTime.Utc | null;
       readonly settledOverride: "settled" | "active" | null;
       readonly closesAfterRun?: true | undefined;
-      readonly latestUserAuthoredMessageAt?: DateTime.Utc | null | undefined;
-      readonly linkedPullRequest?: Parameters<typeof threadPullRequestsOf>[0]["linkedPullRequest"];
-      readonly pullRequests?: Parameters<typeof threadPullRequestsOf>[0]["pullRequests"];
     },
   >(
-    shell: S,
-  ): S => (hasPendingCloseForShell(shell) ? { ...shell, closesAfterRun: true as const } : shell);
+    shells: ReadonlyArray<S>,
+    captured: ReadonlyMap<ThreadId, ReadonlyArray<PendingCloseEntry>> | null,
+  ): Effect.Effect<ReadonlyArray<S>, Orchestrator.OrchestratorV2Error> => {
+    if (captured === null && pendingCloseEntries.size === 0) {
+      return Effect.succeed(shells);
+    }
+    return Effect.gen(function* () {
+      const matched = new Map<ThreadId, Array<PendingCloseEntry>>();
+      for (const shell of shells) {
+        if (shell.archivedAt !== null || shell.settledOverride === "settled") continue;
+        const fromCaptured = captured?.get(shell.id);
+        const fromLive = pendingCloseEntries.get(shell.id);
+        if (
+          (fromCaptured === undefined || fromCaptured.length === 0) &&
+          (fromLive === undefined || fromLive.size === 0)
+        ) {
+          continue;
+        }
+        const combined = new Set<PendingCloseEntry>(fromCaptured);
+        if (fromLive !== undefined) {
+          for (const entry of fromLive.values()) combined.add(entry);
+        }
+        matched.set(shell.id, [...combined]);
+      }
+      if (matched.size === 0) return shells;
+      const activeIds = new Set<ThreadId>();
+      for (const [threadId, entries] of matched) {
+        for (const entry of entries) {
+          yield* syncPendingCloseEntry(entry);
+          if (!entry.superseded && entry.supersedingRunIds.size === 0) {
+            activeIds.add(threadId);
+            break;
+          }
+        }
+      }
+      if (activeIds.size === 0) return shells;
+      return shells.map((shell) =>
+        activeIds.has(shell.id) ? { ...shell, closesAfterRun: true as const } : shell,
+      );
+    });
+  };
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2084,11 +2208,11 @@ const make = Effect.gen(function* () {
 
   const closeAfterRunWithRequest: (
     input: Parameters<ThreadManagementServiceShape["closeAfterRun"]>[0],
-    requestedAt: DateTime.Utc,
+    pending: PendingCloseEntry,
   ) => ReturnType<ThreadManagementServiceShape["closeAfterRun"]> = Effect.fn(
     "orchestrationV2.threadManagement.closeAfterRun",
-  )(function* (input, requestedAt) {
-    const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
+  )(function* (input, pending) {
+    const { requestedAt, requestedSequence } = pending;
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return;
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
@@ -2194,6 +2318,12 @@ const make = Effect.gen(function* () {
           requestedSequence,
         })
         .pipe(
+          Effect.tap((outcome) =>
+            Effect.sync(() => {
+              if (outcome === "applied") pending.closed = true;
+              else pending.superseded = true;
+            }),
+          ),
           Effect.as(true),
           // A notification can start between the projection read and the guarded dispatch.
           Effect.catchTags({
@@ -2239,15 +2369,14 @@ const make = Effect.gen(function* () {
     "orchestrationV2.threadManagement.closeAfterRun",
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
-    const shell = yield* orchestrator
-      .getThreadShell(input.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    const release = registerPendingClose(
+    const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
+    const { entry, release } = registerPendingClose(
       input.threadId,
+      input.runId,
       requestedAt,
-      shell?.latestUserAuthoredMessageAt ?? null,
+      requestedSequence,
     );
-    return yield* closeAfterRunWithRequest(input, requestedAt).pipe(
+    return yield* closeAfterRunWithRequest(input, entry).pipe(
       Effect.ensuring(Effect.sync(release)),
     );
   });
@@ -2258,10 +2387,12 @@ const make = Effect.gen(function* () {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
     if (shell != null && shell.activeRunId !== null) {
       const requestedAt = yield* DateTime.now;
-      const release = registerPendingClose(
+      const requestedSequence = yield* orchestrator.getThreadEventSequence(shell.id);
+      const { entry, release } = registerPendingClose(
         shell.id,
+        shell.activeRunId,
         requestedAt,
-        shell.latestUserAuthoredMessageAt ?? null,
+        requestedSequence,
       );
       // Whatever cancels this request also cancels an older one, so only the newest waits.
       yield* closeAfterRunWithRequest(
@@ -2271,7 +2402,7 @@ const make = Effect.gen(function* () {
           threadId: shell.id,
           runId: shell.activeRunId,
         },
-        requestedAt,
+        entry,
       ).pipe(
         Effect.ensuring(Effect.sync(release)),
         Effect.ignoreCause({ log: true }),
@@ -3072,57 +3203,42 @@ const make = Effect.gen(function* () {
     getThreadSnapshotWindow,
     getProjectThreadRecords,
     getAgentAwarenessSnapshot: Effect.fn("ThreadManagementService.getAgentAwarenessSnapshot")(
-      function (threadId, options) {
-        return orchestrator
-          .getAgentAwarenessSnapshot(threadId, options)
-          .pipe(
-            Effect.map((snapshot) =>
-              pendingCloseEntries.size === 0
-                ? snapshot
-                : { ...snapshot, threads: snapshot.threads.map(withPendingClose) },
-            ),
-          );
+      function* (threadId, options) {
+        const captured = capturePendingCloses(threadId);
+        const snapshot = yield* orchestrator.getAgentAwarenessSnapshot(threadId, options);
+        if (captured === null && pendingCloseEntries.size === 0) return snapshot;
+        const threads = yield* decorateShellsWithPendingClose(snapshot.threads, captured);
+        return threads === snapshot.threads ? snapshot : { ...snapshot, threads };
       },
     ),
-    getShellSnapshot: Effect.fn("ThreadManagementService.getShellSnapshot")(function (options) {
-      return orchestrator.getShellSnapshot(options).pipe(
-        Effect.map((snapshot) =>
-          pendingCloseEntries.size === 0
-            ? snapshot
-            : {
-                ...snapshot,
-                threads: snapshot.threads.map(withPendingClose),
-                archivedThreads: snapshot.archivedThreads.map(withPendingClose),
-              },
-        ),
-      );
+    getShellSnapshot: Effect.fn("ThreadManagementService.getShellSnapshot")(function* (options) {
+      const captured = capturePendingCloses();
+      const snapshot = yield* orchestrator.getShellSnapshot(options);
+      if (captured === null && pendingCloseEntries.size === 0) return snapshot;
+      const threads = yield* decorateShellsWithPendingClose(snapshot.threads, captured);
+      return threads === snapshot.threads ? snapshot : { ...snapshot, threads };
     }),
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     listActiveThreadPage: orchestrator.listActiveThreadPage,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
-    readShellSnapshot: Effect.fn("ThreadManagementService.readShellSnapshot")(function (options) {
-      return orchestrator.readShellSnapshot(options).pipe(
-        Effect.map((read) =>
-          read.pipe(
-            Effect.map((snapshot) =>
-              pendingCloseEntries.size === 0
-                ? snapshot
-                : {
-                    ...snapshot,
-                    threads: snapshot.threads.map(withPendingClose),
-                    archivedThreads: snapshot.archivedThreads.map(withPendingClose),
-                  },
-            ),
-          ),
-        ),
-      );
+    readShellSnapshot: Effect.fn("ThreadManagementService.readShellSnapshot")(function* (options) {
+      const captured = capturePendingCloses();
+      const read = yield* orchestrator.readShellSnapshot(options);
+      return Effect.gen(function* () {
+        const snapshot = yield* read;
+        if (captured === null && pendingCloseEntries.size === 0) return snapshot;
+        const threads = yield* decorateShellsWithPendingClose(snapshot.threads, captured);
+        return threads === snapshot.threads ? snapshot : { ...snapshot, threads };
+      });
     }),
-    getThreadShell: Effect.fn("ThreadManagementService.getThreadShell")(function (threadId) {
-      return orchestrator
-        .getThreadShell(threadId)
-        .pipe(Effect.map((shell) => (shell === null ? null : withPendingClose(shell))));
+    getThreadShell: Effect.fn("ThreadManagementService.getThreadShell")(function* (threadId) {
+      const captured = capturePendingCloses(threadId);
+      const shell = yield* orchestrator.getThreadShell(threadId);
+      if (shell === null || (captured === null && pendingCloseEntries.size === 0)) return shell;
+      const [decorated] = yield* decorateShellsWithPendingClose([shell], captured);
+      return decorated ?? shell;
     }),
     findAppOwnedTaskThreadId: orchestrator.findAppOwnedTaskThreadId,
     listAppOwnedChildThreadIds: Effect.fn("ThreadManagementService.listAppOwnedChildThreadIds")(

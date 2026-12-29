@@ -498,8 +498,8 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          state.raw.settledOverride === "settled" ||
-          state.raw.closesAfterRun === true ||
+          ((state.raw.settledOverride === "settled" || state.raw.closesAfterRun === true) &&
+            !hasUnseenPermissionDenial(state.thread)) ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });

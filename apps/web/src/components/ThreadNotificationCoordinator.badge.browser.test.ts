@@ -697,13 +697,15 @@ it("stays quiet when a thread settles itself as its turn ends", async () => {
       { id: "t-pending-close", title: "Closing thread" },
       { id: "t-settled", title: "Settled thread" },
       { id: "t-closing-failed", title: "Failed closing thread" },
+      { id: "t-closing-denied", title: "Denied closing thread" },
       { id: "t-normal", title: "Normal thread" },
     ),
   );
   app.start();
 
   // First snapshot: t-pending-close completed before thread.settled landed (marked closesAfterRun),
-  // t-settled completed already settled, t-closing-failed failed while closing, and t-normal completed normally (control).
+  // t-settled completed already settled, t-closing-failed failed while closing,
+  // t-closing-denied ended on a permission denial, and t-normal completed normally (control).
   const closingCompleted = toV2ThreadShell({
     ...thread,
     id: ThreadId.make("t-pending-close"),
@@ -746,6 +748,20 @@ it("stays quiet when a thread settles itself as its turn ends", async () => {
           }),
           closesAfterRun: true,
         },
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            id: ThreadId.make("t-closing-denied"),
+            title: "Denied closing thread",
+            latestTurn: {
+              turnId: "turn-denied",
+              state: "completed",
+              completedAt: "2026-09-13T07:05:00.000Z",
+            },
+          }),
+          closesAfterRun: true,
+          latestRunPermissionDenied: true,
+        },
         toV2ThreadShell({
           ...thread,
           id: ThreadId.make("t-normal"),
@@ -759,12 +775,13 @@ it("stays quiet when a thread settles itself as its turn ends", async () => {
       ],
     }),
   });
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
   expect(TestNotification.sent.map((n) => [n.title, n.options?.body])).toEqual([
     ["Thread failed", "Failed closing thread"],
+    ["Input needed", "Denied closing thread"],
     ["Thread completed", "Normal thread"],
   ]);
-  expect(state.sound).toHaveBeenCalledTimes(2);
+  expect(state.sound).toHaveBeenCalledTimes(3);
 
   // Follow-up snapshot: thread.settled arrives and closesAfterRun clears — still silent.
   state.shells.set("one", {
@@ -814,11 +831,12 @@ it("stays quiet when a thread settles itself as its turn ends", async () => {
       ],
     }),
   });
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
   expect(TestNotification.sent.map((n) => [n.title, n.options?.body])).toEqual([
     ["Thread failed", "Failed closing thread"],
+    ["Input needed", "Denied closing thread"],
     ["Thread completed", "Normal thread"],
     ["Thread completed", "Normal thread"],
   ]);
-  expect(state.sound).toHaveBeenCalledTimes(3);
+  expect(state.sound).toHaveBeenCalledTimes(4);
 });
