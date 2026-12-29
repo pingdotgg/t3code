@@ -1,9 +1,6 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -89,6 +86,7 @@ vi.mock("./threadOutbox.ts", () => ({
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
 vi.mock("./threads.ts", () => ({
+  projectHasThreadsAtom: () => () => projectHasThreads,
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
@@ -101,17 +99,15 @@ vi.mock("./threads.ts", () => ({
         : threadId === "picked"
           ? Atom.make({ modelSelection: lastUsed })
           : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
-  projectHasThreadsAtom: () => () => Atom.make(false),
   environmentProjects: {
     projectAtom: () =>
-      Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
+      Atom.make({ id: "project", title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
   },
 }));
 
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
-  defaultWorkspaceMode,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
@@ -133,6 +129,7 @@ const lastUsed = {
 };
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
+const projectHasThreads = Atom.make(false).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
@@ -250,6 +247,22 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
 });
 
+it("starts a new project's first thread in its folder and later ones in a worktree", async () => {
+  saved.config = {
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+    newProjectsRoot: "/projects",
+  };
+  updateNewChat({ workspaceMode: null });
+  await send();
+  appAtomRegistry.set(projectHasThreads, true);
+  await send();
+  expect(enqueueNewChat.mock.calls.map(([chat]) => chat.workspaceMode)).toEqual([
+    "local",
+    "worktree",
+  ]);
+  saved.config = null;
+});
+
 it("keeps the pull request chip for retry when the outbox could not be read", async () => {
   const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
   const chip = pullRequestComposerContext(
@@ -288,18 +301,6 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
-});
-
-it("starts a New project's first thread in its checkout when the default is a new worktree", () => {
-  const config = {
-    settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
-  } as unknown as ServerConfig;
-  const project = (id: ProjectId) =>
-    ({ id, workspaceRoot: "/code/pinball-stats" }) as EnvironmentProject;
-  const created = project(namedProjectId("1"));
-  expect(defaultWorkspaceMode(config, created, false)).toBe("local");
-  expect(defaultWorkspaceMode(config, created, true)).toBe("worktree");
-  expect(defaultWorkspaceMode(config, project(ProjectId.make("existing")), false)).toBe("worktree");
 });
 
 it("starts a new chat on the model and options the last one was sent with", async () => {

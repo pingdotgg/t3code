@@ -75,7 +75,7 @@ it("ignores composing keys in the search", async () => {
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
 });
 
-it("counts every match of a file, not only the rendered ones", async () => {
+it("counts and highlights every match of a file, not only the rendered ones", async () => {
   const matches = search.matches;
   search.matches = Array.from({ length: 150 }, (_, index) => ({
     path: "big.ts",
@@ -87,6 +87,16 @@ it("counts every match of a file, not only the rendered ones", async () => {
     await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
     await page.getByRole("combobox").fill("計画");
     await expect.element(page.getByText("150", { exact: true })).toBeVisible();
+
+    // Wrapping to the last match goes past the first rendered rows.
+    await userEvent.keyboard("{ArrowUp}");
+    const highlighted = page.getByRole("option", { name: "150 計画", selected: true });
+    await expect.element(highlighted).toBeVisible();
+    const input = page.getByRole("combobox");
+    await expect
+      .element(input)
+      .toHaveAttribute("aria-controls", page.getByRole("listbox").element().id);
+    await expect.element(input).toHaveAttribute("aria-activedescendant", highlighted.element().id);
   } finally {
     search.matches = matches;
   }
@@ -101,6 +111,9 @@ it("selects the first match again each time the results change", async () => {
     for (const query of ["計", "計画"]) {
       search.matches = [...matches];
       await input.fill(query);
+      const first = page.getByRole("option", { name: "1 計画", selected: true });
+      await expect.element(first).toBeVisible();
+      await expect.element(input).toHaveAttribute("aria-activedescendant", first.element().id);
       await userEvent.keyboard("{ArrowDown}{Enter}");
     }
     expect(openFile.mock.calls.map(([, path]) => path)).toEqual(["b.ts", "b.ts"]);

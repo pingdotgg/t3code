@@ -428,25 +428,35 @@ export function defaultNewThreadRuntimeMode(
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
-export function defaultWorkspaceMode(
-  config: ServerConfig | null,
-  project: EnvironmentProject | null,
-  projectHasThreads: boolean,
-): "local" | "worktree" {
-  return resolveNewThreadEnvMode({
-    projectId: project?.id ?? null,
-    // No t3.json is read here, so an unset mode resolves to the built-in one.
-    projectSettings: resolveProjectSettings(
-      config?.settings ?? DEFAULT_SERVER_SETTINGS,
-      project?.id ?? null,
-      project,
-      null,
-    ),
-    workspaceRoot: project?.workspaceRoot ?? null,
-    newProjectsRoot: config?.newProjectsRoot,
-    projectHasThreads,
-  });
-}
+/** Where a project's new thread runs unless the draft picks: its first may stay in a new folder. */
+export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((projectId: ProjectId) =>
+    Atom.make((get) => {
+      const config = get(serverEnvironment.configValueAtom(environmentId));
+      const project = get(environmentProjects.projectAtom({ environmentId, projectId }));
+      const projectSettings = resolveProjectSettings(
+        config?.settings ?? DEFAULT_SERVER_SETTINGS,
+        projectId,
+        project,
+        null,
+      );
+      const modeWhen = (projectHasThreads: boolean) =>
+        resolveNewThreadEnvMode({
+          projectId,
+          projectSettings,
+          workspaceRoot: project?.workspaceRoot ?? null,
+          newProjectsRoot: config?.newProjectsRoot,
+          projectHasThreads,
+        });
+      const first = modeWhen(false);
+      const later = modeWhen(true);
+      // Grouping every thread by project is only worth it when the answer depends on it.
+      return first !== later && get(projectHasThreadsAtom(environmentId)(projectId))
+        ? later
+        : first;
+    }).pipe(Atom.withLabel(`nitro:default-workspace-mode:${environmentId}:${projectId}`)),
+  ),
+);
 
 /**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
@@ -495,11 +505,7 @@ export async function startNewChat(input: {
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??
-      defaultWorkspaceMode(
-        config,
-        project,
-        appAtomRegistry.get(projectHasThreadsAtom(environmentId)(project.id)),
-      ))
+      appAtomRegistry.get(defaultWorkspaceModeAtom(environmentId)(project.id)))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;

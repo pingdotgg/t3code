@@ -16,24 +16,26 @@ import { useMessages } from "../../i18n/messages.ts";
 import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceModeAtom,
+  type NewChatDraft,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  projectHasThreadsAtom,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 
 const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:new-chat:none"),
 );
 
-const NO_THREADS = Atom.make(false).pipe(Atom.withLabel("nitro:new-chat:no-threads"));
+const NO_PROJECT_WORKSPACE_MODE = Atom.make("local" as const).pipe(
+  Atom.withLabel("nitro:new-chat:no-project-workspace-mode"),
+);
 
 /** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
 export const newChatTargetsAtom = Atom.make((get) =>
@@ -172,12 +174,12 @@ export function useNewChatContext(draft: NewChatDraft) {
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
-  const projectHasThreads = useAtomValue(
-    project === null ? NO_THREADS : projectHasThreadsAtom(project.environmentId)(project.id),
+  const defaultWorkspaceMode = useAtomValue(
+    project === null
+      ? NO_PROJECT_WORKSPACE_MODE
+      : defaultWorkspaceModeAtom(project.environmentId)(project.id),
   );
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project, projectHasThreads))
-    : "local";
+  const workspaceMode = canWorktree ? (draft.workspaceMode ?? defaultWorkspaceMode) : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =
