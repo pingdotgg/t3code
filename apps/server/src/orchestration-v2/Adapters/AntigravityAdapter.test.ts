@@ -2635,6 +2635,27 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    // regression: #68670 a steer sent into a blank tail was marked read and never answered
+    it.effect("leaves a steer unread when a blank reply tail ends the turn", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const steerId = MessageId.make("message-antigravity-blank-tail-steer");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.send(u.msg("A README introduces a project."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* turn.steer("FOLLOWUP: what is two plus two?", { messageId: steerId });
+        for (let tick = 0; tick < 32; tick += 1) {
+          yield* agy.send(u.msg(" \n".repeat(20)));
+          yield* TestClock.adjust("30 seconds");
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(steerEvents(agy.harness.events()), [[steerId, "pending", false]]);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     // regression: #51206 agy left the steer's session/prompt open after its final reply
     it.effect("completes a steered turn whose steer prompt stays open", () =>
       Effect.gen(function* () {
@@ -3964,6 +3985,50 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         );
         assert.deepEqual(pendingTaskIds(), []);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #68670 a blank tail must end the turn without costing a running command its grace
+  it.effect("keeps an earlier turn's running command alive through a blank reply tail", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-blank-tail-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          onFollowUpPrompt: ({ send }) => send(u.msg("On it.")).pipe(Effect.as(undefined)),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "assistant_message" &&
+          e.turnItem.text.includes("render once the fetch finishes"),
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text.includes("On it."),
+      );
+      for (let minute = 0; minute < 30; minute += 1) {
+        yield* agy.send(u.msg(" "));
+        yield* TestClock.adjust("1 minute");
+      }
+      // Past two timeouts since "On it.", inside the one main gives the last blank chunk.
+      yield* TestClock.adjust("10 seconds");
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.send(u.msg("Fetched."));
+      yield* agy.releaseSteer;
+      assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
