@@ -580,6 +580,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "mimo-v2.6-pro",
       });
+
+      // With built-in models still visible, a configured custom endpoint still prefers its custom model.
+      const withCustomEndpoint = yield* serverSettings.updateSettings({
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+            config: {},
+          },
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            environment: [
+              {
+                name: "ANTHROPIC_BASE_URL",
+                value: "https://gateway.example/anthropic",
+                sensitive: false,
+              },
+            ],
+            config: { customModels: ["mimo-v2.6-pro"] },
+          },
+        },
+        providerModelPreferences: {},
+      });
+      assert.deepEqual(withCustomEndpoint.textGenerationModelSelection, {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "mimo-v2.6-pro",
+      });
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

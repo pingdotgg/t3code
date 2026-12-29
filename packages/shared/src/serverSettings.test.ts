@@ -144,6 +144,66 @@ describe("fallbackTextGenerationModelSelection", () => {
         providerModelPreferences: hiddenPrefs,
       }),
     ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
+    // Configured custom endpoint env vars prefer custom models even without snapshots or hiddenModels.
+    expect(
+      fallbackTextGenerationModelSelection(
+        {
+          [claude]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              {
+                name: "ANTHROPIC_BASE_URL",
+                value: "https://gateway.example/anthropic",
+                sensitive: false,
+              },
+            ],
+            config: { customModels: ["mimo-v2.6-pro"] },
+          },
+        },
+        (instanceId) => instanceId === claude,
+        { defaultModelSelection: codexDefault },
+      ),
+    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
+    // Redacted custom endpoint env vars also count; explicit first-party URLs do not.
+    expect(
+      fallbackTextGenerationModelSelection(
+        {
+          [claude]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              {
+                name: "ANTHROPIC_BASE_URL",
+                value: "",
+                sensitive: true,
+                valueRedacted: true,
+              },
+            ],
+            config: { customModels: ["mimo-v2.6-pro"] },
+          },
+        },
+        (instanceId) => instanceId === claude,
+        { defaultModelSelection: codexDefault },
+      ),
+    ).toEqual({ instanceId: claude, model: "mimo-v2.6-pro" });
+    expect(
+      fallbackTextGenerationModelSelection(
+        {
+          [claude]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              {
+                name: "ANTHROPIC_BASE_URL",
+                value: "https://api.anthropic.com",
+                sensitive: false,
+              },
+            ],
+            config: { customModels: ["mimo-v2.6-pro"] },
+          },
+        },
+        (instanceId) => instanceId === claude,
+        { defaultModelSelection: codexDefault },
+      ),
+    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
   });
 });
 

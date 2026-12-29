@@ -70,6 +70,40 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
+const CUSTOM_ENDPOINT_ENV_BY_DRIVER: Partial<
+  Record<ProviderDriverKind, { readonly variable: string; readonly firstPartyHost: string }>
+> = {
+  [ProviderDriverKind.make("claudeAgent")]: {
+    variable: "ANTHROPIC_BASE_URL",
+    firstPartyHost: "api.anthropic.com",
+  },
+  [ProviderDriverKind.make("codex")]: {
+    variable: "OPENAI_BASE_URL",
+    firstPartyHost: "api.openai.com",
+  },
+};
+
+function hasConfiguredCustomEndpoint(
+  instance: ServerSettings["providerInstances"][ProviderInstanceId] | undefined,
+  driver: ProviderDriverKind,
+): boolean {
+  const spec = CUSTOM_ENDPOINT_ENV_BY_DRIVER[driver];
+  if (!spec || !instance?.environment?.length) return false;
+  let entry: NonNullable<typeof instance.environment>[number] | undefined;
+  for (const candidate of instance.environment) {
+    if (candidate.name === spec.variable) entry = candidate;
+  }
+  if (!entry) return false;
+  if (typeof entry.value !== "string" || entry.valueRedacted === true) return true;
+  const parsed = URL.parse(entry.value.trim());
+  return (
+    parsed !== null &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    parsed.hostname !== "" &&
+    parsed.hostname !== spec.firstPartyHost
+  );
+}
+
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
@@ -100,7 +134,9 @@ export function fallbackTextGenerationModelSelection(
       ) === true && !customEntries.some((entry) => entry.slug === driverDefault.model);
     if (
       customEntries.length > 0 &&
-      (options?.preferCustomModels?.(instanceId) === true || driverDefaultHidden)
+      (options?.preferCustomModels?.(instanceId) === true ||
+        hasConfiguredCustomEndpoint(instance, driver) ||
+        driverDefaultHidden)
     ) {
       const otherCustom = customEntries
         .filter((entry) => entry.slug !== threadCustom?.model)
