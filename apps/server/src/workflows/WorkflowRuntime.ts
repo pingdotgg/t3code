@@ -471,22 +471,22 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         return null;
       }
       const problem = `The workflow engine did not start: ${text(Cause.squash(built.cause))}`;
-      const unstarted = Workflows.unstarted(problem);
+      const refusing = Workflows.unstarted(problem);
       // What ran before comes back, so definitions that cannot start take nothing down.
       const restored = yield* build(previous);
       if (Exit.isSuccess(restored)) {
         running = previous;
         const service = Context.get(restored.value, Workflows.Workflows);
-        // With nothing to bring back, no workflow is registered whatever the files define.
+        // With nothing to bring back, no workflow is registered, though the files define some.
         yield* Deferred.succeed(
           next,
-          previous.length > 0
-            ? service
-            : { ...service, start: unstarted.start, resume: unstarted.resume },
+          previous.length === 0 && definitions.length > 0
+            ? { ...service, start: refusing.start, resume: refusing.resume }
+            : service,
         );
       } else {
         // Nobody may be left waiting on an engine that never came up.
-        yield* Deferred.succeed(next, unstarted);
+        yield* Deferred.succeed(next, refusing);
       }
       return problem;
     },
