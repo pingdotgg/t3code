@@ -3511,6 +3511,64 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("leaves no transcript copy behind when a fork is stopped after writing it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-fork-" });
+      const projectDir = NodePath.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        NodePath.join(projectDir, `${NATIVE_SESSION}.jsonl`),
+        `${encodeJsonString({
+          type: "user",
+          uuid: "aaaaaaaa-0000-4000-8000-000000000001",
+          parentUuid: null,
+          sessionId: NATIVE_SESSION,
+          cwd: "/workspace",
+          isSidechain: false,
+          timestamp: "2026-12-28T00:00:00.000Z",
+          message: { role: "user", content: "hello" },
+        })}\n`,
+      );
+      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
+          ClaudeAdapter.layerQueryRunner.pipe(
+            Layer.provide(PortScanner.layerTest),
+            Layer.provide(
+              Layer.succeed(
+                ProviderEventLoggers.ProviderEventLoggers,
+                ProviderEventLoggers.NoOpProviderEventLoggers,
+              ),
+            ),
+          ),
+        ),
+      );
+      let written = false;
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        query: {
+          // A worker stopped after writing the copy never reports its id.
+          onForkSession: (input) =>
+            realRunner.forkSession(input).pipe(
+              Effect.tap(() => Effect.sync(() => (written = true))),
+              Effect.andThen(Effect.interrupt),
+            ),
+        },
+      });
+
+      const exit = yield* Effect.exit(
+        h.runtime.forkThread({
+          sourceProviderThread: h.providerThread,
+          targetThreadId: ThreadId.make("thread-claude-fork-stopped"),
+        }),
+      );
+
+      assert.isTrue(Exit.isFailure(exit));
+      assert.isTrue(written);
+      assert.deepEqual(yield* fileSystem.readDirectory(projectDir), [`${NATIVE_SESSION}.jsonl`]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it("only accepts enqueues accounted for by the copy's own /compact or task notification", () => {
     const notification =
       "<task-notification>\n<task-id>bg</task-id>\n<status>stopped</status>\n</task-notification>";
