@@ -13,6 +13,10 @@ inputs:
     description: Arguments for `vp install`, such as filters. Empty installs the whole workspace.
     required: false
     default: ""
+  prefetched-pnpm-store:
+    description: Path of the current full pnpm store already restored by the caller
+    required: false
+    default: ""
   save-pnpm-store:
     description: Set to "false" when a concurrent job with the same install args saves the pnpm store
     required: false
@@ -90,8 +94,13 @@ runs:
       shell: bash
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
+        PREFETCHED_STORE: ${{ inputs.prefetched-pnpm-store }}
       run: |
-        echo "path=$(vp pm cache dir)" >> "$GITHUB_OUTPUT"
+        store=$(vp pm cache dir)
+        echo "path=$store" >> "$GITHUB_OUTPUT"
+        if [[ -n "$PREFETCHED_STORE" && "$store" == "$PREFETCHED_STORE" && -d "$store" ]]; then
+          echo "prefetched=true" >> "$GITHUB_OUTPUT"
+        fi
         metadata_dir="${pnpm_config_cache_dir:-$RUNNER_TEMP/pnpm-metadata}"
         echo "pnpm_config_cache_dir=$metadata_dir" >> "$GITHUB_ENV"
         echo "verified=$metadata_dir/lockfile-verified.jsonl" >> "$GITHUB_OUTPUT"
@@ -111,7 +120,7 @@ runs:
     # packages (server install: 38s restored, 25s without).
     - name: Restore pnpm store
       id: pnpm_cache
-      if: inputs.install == 'true' && runner.os != 'Windows'
+      if: inputs.install == 'true' && runner.os != 'Windows' && steps.pnpm_store.outputs.prefetched != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.path }}
@@ -160,7 +169,7 @@ runs:
       if: >-
         inputs.install == 'true' && inputs.save-pnpm-store == 'true' && runner.os != 'Windows' &&
         github.event_name != 'pull_request' &&
-        steps.pnpm_cache.outputs.cache-hit != 'true' &&
+        steps.pnpm_store.outputs.prefetched != 'true' && steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||
           steps.pnpm_cache.outputs.cache-matched-key != format('pnpm-full-v1-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json')))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

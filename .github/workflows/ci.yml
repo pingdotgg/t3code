@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# The Blacksmith Linux image's default for the pinned pnpm. If it changes,
+# setup-ci-deps falls back to the store path reported by vp.
+env:
+  CI_PNPM_STORE: /home/runner/.local/share/pnpm/store/v11
+
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,6 +30,7 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
+      pnpm_hash: ${{ steps.pnpm.outputs.hash }}
       build: ${{ steps.detect.outputs.build }}
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
@@ -36,13 +42,15 @@ jobs:
       ghostty: ${{ steps.detect.outputs.ghostty }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
-      # Only the package manifests the script reads to build the dependency graph.
+      # Read the dependency graph and the three files that key the full pnpm store.
       # Depth 2 brings the base commit the change is diffed against.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 2
           sparse-checkout: |
+            /package.json
+            /pnpm-lock.yaml
             /pnpm-workspace.yaml
             /.github/scripts/ci-changes.cjs
             /.github/actions/ci-changes/
@@ -51,6 +59,10 @@ jobs:
             /apps/mobile-nitro/Modules/*/package.json
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Compute pnpm cache key for downstream jobs
+        id: pnpm
+        run: echo "hash=${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}" >> "$GITHUB_OUTPUT"
 
       - name: Detect affected jobs
         id: detect
@@ -127,10 +139,47 @@ jobs:
           git init -q .
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           # A hung HTTPS fetch otherwise consumes the whole job without reaching the retries.
-          fetch() { timeout -k 5 45 git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
-          fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
+          fetch() { timeout -k 5 45 git fetch --no-tags --depth=1 "$@" origin "$GITHUB_SHA"; }
+          # The cache has no refs. Advertise the one commit in its depth-1 pack
+          # so GitHub can send a delta, still fetching the exact event SHA.
+          fetch_delta() {
+            local tip
+            [[ -s .git/shallow ]] && read -r tip < .git/shallow &&
+              [[ $tip =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$tip^{commit}" &&
+              fetch --negotiation-tip="$tip"
+          }
+          if ! fetch_delta; then
+            # A missing or incomplete restore must not prevent a clean fetch.
+            rm -f .git/shallow .git/objects/pack/pack-*.{pack,idx,rev}
+            fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
+          fi
           git sparse-checkout set --no-cone --stdin <<< "$SPARSE_PATTERNS"
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      # Lint always starts cold. Publish one fresh pack a day from main before
+      # running project code. No working tree, credentials, config or hooks.
+      - name: Pick today's Git cache key
+        if: &on_main github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: git_key
+        run: echo "key=ci-git-v1-$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Check for today's Git pack
+        if: *on_main
+        id: git_pack
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &git_pack_paths |
+            .git/objects/pack
+            .git/shallow
+          key: ${{ steps.git_key.outputs.key }}
+          lookup-only: true
+
+      - name: Save today's Git pack
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.git_pack.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *git_pack_paths
+          key: ${{ steps.git_key.outputs.key }}
 
       - name: Reject repository-owned PR assets
         run: |
@@ -217,6 +266,24 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
+      # A current full store also covers filtered installs. Try only the exact
+      # key here. The usual lookup, including older keys, still runs on a miss.
+      - &prefetch_pnpm
+        name: Restore pnpm store during checkout
+        id: prefetch_pnpm
+        background: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CI_PNPM_STORE }}
+          key: pnpm-full-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.pnpm_hash || 'unavailable' }}
+      - &restore_git_pack
+        name: Restore recent Git pack
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *git_pack_paths
+          key: ci-git-v1-latest
+          restore-keys: ci-git-v1-
+
       # The desktop build and its checks read no source from the apps excluded here. Their
       # manifests and vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
@@ -270,9 +337,17 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
+      - &wait_pnpm
+        name: Wait for pnpm store
+        wait: prefetch_pnpm
+
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          prefetched-pnpm-store: &prefetched_store >-
+            ${{ steps.prefetch_pnpm.outputs.cache-hit == 'true' &&
+              needs.changes.outputs.pnpm_hash == hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') &&
+              env.CI_PNPM_STORE || '' }}
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@t3tools/desktop... --filter=@t3tools/web... --filter=t3... --filter=@t3tools/scripts --filter=@t3tools/monorepo
           # Lint saves the full store, and this install restores that one.
@@ -438,6 +513,8 @@ jobs:
              contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/mobile ')))
             && '["packages","mobile"]' || '["packages"]') }}
     steps:
+      - *prefetch_pnpm
+      - *restore_git_pack
       - name: Checkout
         env:
           SPARSE_PATTERNS: |
@@ -475,9 +552,12 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
+      - *wait_pnpm
+
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          prefetched-pnpm-store: *prefetched_store
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # electron's install.js (run by ensure:electron) reads this cache before it
@@ -612,18 +692,22 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      - *prefetch_pnpm
+      - *restore_git_pack
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+        run: *shallow_checkout
+
+      - *wait_pnpm
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          prefetched-pnpm-store: *prefetched_store
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # The browser project runs React tests in headless Chromium. Same cache key as
@@ -691,12 +775,13 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      - *prefetch_pnpm
+      - *restore_git_pack
       # Server tests read no source from the apps excluded here. Their manifests and vendored
       # deps stay: ci-changes and the lockfile check need every workspace package.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/web/*
@@ -725,11 +810,14 @@ jobs:
             /evals/package.json
             !/infra/relay/*
             /infra/relay/package.json
-          sparse-checkout-cone-mode: false
+        run: *shallow_checkout
+
+      - *wait_pnpm
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          prefetched-pnpm-store: *prefetched_store
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
@@ -1003,18 +1091,22 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
+      - *prefetch_pnpm
+      - *restore_git_pack
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+        run: *shallow_checkout
+
+      - *wait_pnpm
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          prefetched-pnpm-store: *prefetched_store
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       - name: Exercise release-only workflow steps
