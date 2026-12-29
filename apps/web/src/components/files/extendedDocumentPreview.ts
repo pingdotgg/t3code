@@ -995,6 +995,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     underline: false,
     strike: false,
     caps: false,
+    smallCaps: false,
     script: null as "sup" | "sub" | null,
     uc: 1,
     font: 0,
@@ -1109,6 +1110,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.strike) span = `<s>${span}</s>`;
     // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
     if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
+    // Small caps would turn a Symbol font's μ into a capital Μ.
+    if (state.smallCaps && !symbolNamedFonts.has(state.font))
+      span = `<span data-rtf-small-caps>${span}</span>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1367,6 +1371,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "ulnone") state.underline = false;
       else if (word === "strike" || word === "striked") state.strike = arg !== 0;
       else if (word === "caps") state.caps = arg !== 0;
+      else if (word === "scaps") state.smallCaps = arg !== 0;
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
@@ -1401,6 +1406,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           underline: false,
           strike: false,
           caps: false,
+          smallCaps: false,
           script: null,
           font: defaultFont,
         };
