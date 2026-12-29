@@ -361,11 +361,11 @@ function findDiffReviewLineIndex(
     : findOnSide(selectedSide === "left" ? "right" : "left");
 }
 
-export function resolveDiffReviewPosition(
+function resolveDiffReviewLine(
   fileDiff: FileDiffMetadata,
   lineNumber: number,
   side: SelectionSide | undefined,
-): PullRequestReviewPosition | null {
+): DiffExcerptLine | null {
   const lineIndex = findDiffReviewLineIndex(fileDiff, lineNumber, side);
   if (lineIndex < 0) return null;
   const line = buildDiffReviewLines(fileDiff, !fileDiff.isPartial, {
@@ -381,6 +381,25 @@ export function resolveDiffReviewPosition(
   ) {
     return null;
   }
+  return line;
+}
+
+/** Whether the line is present in the diff, including expanded unchanged context. */
+export function hasDiffReviewLine(
+  fileDiff: FileDiffMetadata,
+  lineNumber: number,
+  side: SelectionSide | undefined,
+): boolean {
+  return resolveDiffReviewLine(fileDiff, lineNumber, side) !== null;
+}
+
+export function resolveDiffReviewPosition(
+  fileDiff: FileDiffMetadata,
+  lineNumber: number,
+  side: SelectionSide | undefined,
+): PullRequestReviewPosition | null {
+  const line = resolveDiffReviewLine(fileDiff, lineNumber, side);
+  if (line === null) return null;
 
   switch (line.change) {
     case "add":

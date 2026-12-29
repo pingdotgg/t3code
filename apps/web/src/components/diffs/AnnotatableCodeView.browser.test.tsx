@@ -1,4 +1,9 @@
-import type { CodeViewDiffItem, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
+import {
+  hydratePartialDiff,
+  type CodeViewDiffItem,
+  type FileDiffMetadata,
+  type SelectedLineRange,
+} from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import {
   clearUnsentLineComments,
@@ -246,5 +251,49 @@ describe("diff comment drafts", () => {
     } finally {
       secondContainer.remove();
     }
+  });
+
+  it("keeps commenting disabled while a saved draft on expanded unchanged context is visible", async () => {
+    using _drafts = setup({ start: 10, end: 10, side: "additions" });
+    const oldLines = Array.from({ length: 24 }, (_, index) => `line ${index + 1}\n`);
+    const newLines = oldLines.with(0, "changed 1\n").with(23, "changed 24\n");
+    const hydratedFile = () => {
+      const entry = file(
+        "expanded.ts",
+        1,
+        "change",
+        undefined,
+        [
+          "@@ -1,3 +1,3 @@",
+          "-line 1",
+          "+changed 1",
+          " line 2",
+          " line 3",
+          "@@ -22,3 +22,3 @@",
+          " line 22",
+          " line 23",
+          "-line 24",
+          "+changed 24",
+          "",
+        ].join("\n"),
+      );
+      hydratePartialDiff("merge", entry.fileDiff, {
+        oldFile: { name: "expanded.ts", contents: oldLines.join("") },
+        newFile: { name: "expanded.ts", contents: newLines.join("") },
+      });
+      return entry;
+    };
+    {
+      await using _screen = await render(view([hydratedFile()]), { container });
+      await click("Comment on expanded.ts");
+      await typeComment("Keep expanded draft");
+    }
+
+    await using _screen = await render(view([hydratedFile()], "reopened"), { container });
+    expect(editor().value).toBe("Keep expanded draft");
+    const beginButton = Array.from(container.querySelectorAll("button")).find(
+      (node) => node.textContent === "Comment on expanded.ts",
+    );
+    expect(beginButton?.disabled).toBe(true);
   });
 });

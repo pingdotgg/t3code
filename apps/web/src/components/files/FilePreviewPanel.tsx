@@ -1232,7 +1232,9 @@ function EditableFileSurface({
     if (hasOpenCommentForm) moveDraft(null);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind === "draft") moveDraft(withLines(entry, nextContents));
+        if (entry.kind === "draft" && entry.id === draft?.id) {
+          moveDraft(withLines(entry, nextContents));
+        }
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
@@ -1249,27 +1251,43 @@ function EditableFileSurface({
     }
   };
 
+  const currentContents = () =>
+    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
+
   const removeAnnotationEntry = (entryId: string) => {
     const isDraft = draft?.id === entryId;
     // Closing a box keeps the comment already added from it, in another view or before an undo.
     const isOpenBox = isDraft && hasOpenCommentForm;
-    const savedText = isOpenBox && reviewComments.find(({ id }) => id === entryId)?.text;
+    const savedComment = isOpenBox ? reviewComments.find(({ id }) => id === entryId) : undefined;
     if (!isOpenBox) removeReviewComment(composerDraftTarget, entryId);
     if (isDraft) setDraft(null);
     setSelectedRange(null);
+    const restored = savedComment
+      ? restoreFileCommentAnnotations([savedComment], relativePath, currentContents())[0]?.metadata
+          .entries[0]
+      : undefined;
     setLineAnnotations((current) => {
-      return current.flatMap((annotation) => {
-        const entries = annotation.metadata.entries.flatMap((entry) => {
-          if (entry.id !== entryId) return [entry];
-          return savedText ? [{ ...entry, kind: "comment" as const, text: savedText }] : [];
-        });
+      const withoutEntry = current.flatMap((annotation) => {
+        const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       });
+      if (!restored) return withoutEntry;
+      const sameLine = withoutEntry.find(
+        (annotation) => annotation.lineNumber === restored.endLine,
+      );
+      if (!sameLine) {
+        return [
+          ...withoutEntry,
+          { lineNumber: restored.endLine, metadata: { entries: [restored] } },
+        ];
+      }
+      return withoutEntry.map((annotation) =>
+        annotation === sameLine
+          ? { ...annotation, metadata: { entries: [...annotation.metadata.entries, restored] } }
+          : annotation,
+      );
     });
   };
-
-  const currentContents = () =>
-    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     moveDraft(null);

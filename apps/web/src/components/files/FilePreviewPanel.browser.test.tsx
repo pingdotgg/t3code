@@ -217,6 +217,10 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
+import {
+  clearUnsentLineComments,
+  readUnsentLineComment,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
@@ -1729,6 +1733,146 @@ describe("source file highlight quoting", () => {
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
+  });
+
+  it("restores the saved comment's validated range when cancelling a stale draft after it moved in another view", async () => {
+    using _settings = setup();
+    clearUnsentLineComments("");
+    using _cleanup = { [Symbol.dispose]: () => clearUnsentLineComments("") };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("moved-cancel-thread") };
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    const shifted = "// inserted 1\n// inserted 2\n" + original;
+    const renderFile = (contents: string) => {
+      state.file = {
+        relativePath: "src/moved.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/moved.ts", null, null, thread)}
+        </div>
+      );
+    };
+
+    await using screen = await render(renderFile(original));
+    const lineTwo = await vi.waitFor(() => {
+      const cell = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+      expect(cell).toBeTruthy();
+      return cell!;
+    });
+    await userEvent.click(lineTwo);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Keep this");
+
+    const draftScope = `${environmentId}:${thread.threadId}:undefined:${JSON.stringify(["/workspace", "src/moved.ts"])}`;
+    const draftId = (readUnsentLineComment(draftScope)?.anchor as { id: string } | undefined)?.id;
+    expect(draftId).toBeTruthy();
+
+    // Another view shifted the file down by two lines and submitted the same comment on L4.
+    useComposerDraftStore.getState().addReviewComment(
+      thread,
+      buildFileReviewComment({
+        id: draftId!,
+        filePath: "src/moved.ts",
+        startLine: 4,
+        endLine: 4,
+        text: "Submitted from another view",
+        contents: shifted,
+      }),
+    );
+    await screen.rerender(renderFile(shifted));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.element(screen.getByText("Submitted from another view")).toBeVisible();
+
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("// inserted 1");
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("x");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
+
+    const saved = useComposerDraftStore
+      .getState()
+      .getComposerDraft(thread)
+      ?.reviewComments.find((entry) => entry.id === draftId);
+    expect(saved).toMatchObject({
+      rangeLabel: "L4",
+      diff: "const two = 2;",
+      text: "Submitted from another view",
+    });
+  });
+
+  it("keeps the active draft's anchor after undoing an edit that predated cancelling an earlier draft", async () => {
+    using _settings = setup();
+    clearUnsentLineComments("");
+    using _cleanup = { [Symbol.dispose]: () => clearUnsentLineComments("") };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("undo-cancelled-draft-thread") };
+    const original = [
+      "const one = 1;",
+      "const two = 2;",
+      "const three = 3;",
+      "const four = 4;",
+    ].join("\n");
+    state.file = {
+      relativePath: "src/undo-draft.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+
+    {
+      await using screen = await render(
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/undo-draft.ts", null, null, thread)}
+        </div>,
+      );
+      const getShadow = () => screen.container.querySelector("diffs-container")!.shadowRoot!;
+      const editor = await vi.waitFor(() => {
+        const content = getShadow().querySelector<HTMLElement>(
+          '[data-content][contenteditable="true"]',
+        );
+        expect(content?.textContent).toContain("const four = 4;");
+        return content!;
+      });
+
+      // Open draft A on L2, insert a line at L1 so Pierre snapshots A in undo history, then cancel A.
+      await userEvent.click(getShadow().querySelector<HTMLElement>('[data-column-number="2"]')!);
+      await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Draft A");
+      await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+      await userEvent.keyboard("{End}{Enter}");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain("const one = 1;\n\n"));
+      await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+
+      // Open draft B on L5 ("const four = 4;") and undo the L1 newline edit.
+      await userEvent.click(getShadow().querySelector<HTMLElement>('[data-column-number="5"]')!);
+      await screen.getByRole("textbox", { name: "Comment on lines L5" }).fill("Keep draft B");
+      await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toBe(original));
+
+      expect(screen.container.querySelectorAll("textarea")).toHaveLength(1);
+      await expect
+        .element(screen.getByRole("textbox", { name: "Comment on lines L4" }))
+        .toHaveValue("Keep draft B");
+    }
+
+    await using reopened = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/undo-draft.ts", null, null, thread)}
+      </div>,
+    );
+    await expect
+      .element(reopened.getByRole("textbox", { name: "Comment on lines L4" }))
+      .toHaveValue("Keep draft B");
   });
 });
 

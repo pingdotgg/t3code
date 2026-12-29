@@ -121,6 +121,32 @@ describe("file comment annotations", () => {
       expected ? annotated(expected[0], expected[1]) : [],
     );
   });
+
+  it("does not resurrect a cancelled draft from undo history alongside an active draft", () => {
+    const editorAnnotations = [
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [{ id: "draft-a", kind: "draft" as const, startLine: 2, endLine: 2, text: "" }],
+        },
+      },
+    ];
+    const current = [
+      {
+        lineNumber: 4,
+        metadata: {
+          entries: [{ id: "draft-b", kind: "draft" as const, startLine: 4, endLine: 4, text: "" }],
+        },
+      },
+    ];
+    const editedText = {
+      charAt: (offset: number) => contents.charAt(offset),
+      positionAt: (offset: number) => ({ line: contents.slice(0, offset).split("\n").length - 1 }),
+    };
+    expect(remapFileCommentAnnotations(editorAnnotations, current, [], editedText)).toEqual(
+      current,
+    );
+  });
 });
 
 describe("resolveFilePreviewPath", () => {

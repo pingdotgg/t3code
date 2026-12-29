@@ -764,3 +764,59 @@ it("places the plus right after the file count while more diff pages remain", as
   await expect.element(screen.getByText("2+ files", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("0+ / 2+", { exact: true })).toBeVisible();
 });
+
+it("keeps a saved unsent comment when reopened after toggling Hide whitespace changes", async () => {
+  const { environmentId } = setup({ paged: false });
+  mocks.whitespaceOnly = true;
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    diffFilesCollapsed: false,
+    diffIgnoreWhitespace: false,
+  });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const commentable: PullRequestDetailView = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, inlineComment: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+  };
+  const renderTab = () => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={commentable}
+      detail={commentable}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />
+  );
+
+  {
+    const container = document.createElement("div");
+    container.style.cssText = "display: flex; flex-direction: column; height: 700px; width: 900px;";
+    await using screen = await render(renderTab(), { container });
+    await expect.element(screen.getByText("one()", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Hide whitespace changes" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+      .toBeVisible();
+    const header = screen.getByText("a.ts", { exact: true }).first();
+    await expect.element(header).toBeVisible();
+    const root = header.element().getRootNode() as ShadowRoot;
+    await userEvent.click(root.querySelector<HTMLElement>('[data-column-number="2"]')!);
+    await screen
+      .getByRole("textbox", { name: "Comment on lines a.ts:2" })
+      .fill("Keep across whitespace reopen");
+  }
+
+  const reopenedContainer = document.createElement("div");
+  reopenedContainer.style.cssText =
+    "display: flex; flex-direction: column; height: 700px; width: 900px;";
+  await using reopened = await render(renderTab(), { container: reopenedContainer });
+  await expect
+    .element(reopened.getByRole("textbox", { name: "Comment on lines a.ts:2" }))
+    .toHaveValue("Keep across whitespace reopen");
+});

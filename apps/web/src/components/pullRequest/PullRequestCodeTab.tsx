@@ -252,6 +252,7 @@ function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolea
 type DiffModel = {
   readonly parsedSlices: ReadonlyArray<RenderablePatch | null>;
   readonly loadedFiles: ReadonlyArray<Extract<RenderablePatch, { kind: "files" }>["files"][number]>;
+  readonly sourceFiles: ReadonlyMap<string, FileDiffMetadata>;
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
 };
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
@@ -275,25 +276,25 @@ function diffModel(
     // hash: a refreshed page reuses its cursor, so position alone would return a stale parse.
     return parseSlice(slice, `${keyPrefix}:${slice.cursor ?? "first"}:${hash}`, ignoreWhitespace);
   });
+  const sourceFiles = new Map<string, FileDiffMetadata>();
+  const sourceFileStats = new Map<string, ReturnType<typeof getDiffLineStat>>();
+  for (const parsed of parsedSlices) {
+    if (parsed?.kind !== "files") continue;
+    parsed.files.forEach((file, index) => {
+      const key = buildFileDiffRenderKey(file);
+      const sourceFile = parsed.sourceFiles[index] ?? file;
+      sourceFiles.set(key, sourceFile);
+      sourceFileStats.set(key, getDiffLineStat([sourceFile]));
+    });
+  }
   const model: DiffModel = {
     parsedSlices,
     loadedFiles: orderDiffFilesForReview(
       parsedSlices.flatMap((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
       resolveFileDiffPath,
     ),
-    sourceFileStats: new Map(
-      parsedSlices.flatMap((parsed) =>
-        parsed?.kind === "files"
-          ? parsed.files.map(
-              (file, index) =>
-                [
-                  buildFileDiffRenderKey(file),
-                  getDiffLineStat([parsed.sourceFiles[index] ?? file]),
-                ] as const,
-            )
-          : [],
-      ),
-    ),
+    sourceFiles,
+    sourceFileStats,
   };
   models.set(keyPrefix, model);
   return model;
@@ -750,6 +751,7 @@ function PullRequestCodeTab({
   const {
     parsedSlices,
     loadedFiles: pagedFiles,
+    sourceFiles,
     sourceFileStats,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
   const withheldResults = useAtomValue(
@@ -761,6 +763,7 @@ function PullRequestCodeTab({
   const withheldRefetching = withheldResults.some((result) => result.waiting);
   const withheldStatuses = new Map<string, WithheldFileStatus>();
   const withheldFiles = new Map<string, (typeof pagedFiles)[number]>();
+  const withheldSourceFiles = new Map<string, FileDiffMetadata>();
   const cutFiles = new Set<unknown>();
   withheldPaths.forEach((path, index) => {
     const result = withheldResults[index];
@@ -785,8 +788,12 @@ function PullRequestCodeTab({
       false,
     );
     const file = parsed?.kind === "files" ? parsed.files[0] : undefined;
+    const sourceFile = parsed?.kind === "files" ? (parsed.sourceFiles[0] ?? file) : undefined;
     if (file !== undefined && file.hunks.length > 0) {
       withheldFiles.set(path, file);
+      if (sourceFile !== undefined) {
+        withheldSourceFiles.set(buildFileDiffRenderKey(file), sourceFile);
+      }
       if (hasCutLines(data.patch)) cutFiles.add(file);
     } else withheldStatuses.set(path, "empty");
   });
@@ -851,12 +858,17 @@ function PullRequestCodeTab({
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - files.length;
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
+  const canonicalFile = (file: FileDiffMetadata) => {
+    const key = buildFileDiffRenderKey(file);
+    return sourceFiles.get(key) ?? withheldSourceFiles.get(key) ?? file;
+  };
   const draftFile =
     draft === null
       ? undefined
       : loadedFiles.find((file) => buildFileDiffIdentityKey(file) === draft.identityKey);
   const draftFileKey =
-    draftFile !== undefined && buildFileDiffContentVersion(draftFile) === draft?.fileVersion
+    draftFile !== undefined &&
+    buildFileDiffContentVersion(canonicalFile(draftFile)) === draft?.fileVersion
       ? buildFileDiffRenderKey(draftFile)
       : null;
   // A comment the user returned to stays hidden while its file waits for "Load diff".
@@ -1198,11 +1210,9 @@ function PullRequestCodeTab({
     // lost its first line there would be worse than one line.
     const path = resolveFileDiffPath(file);
     const previousPath = resolveFileDiffPreviousPath(file);
-    const sourceFile = parsedSlices
-      .flatMap((slice) => (slice?.kind === "files" ? slice.sourceFiles : []))
-      .find((candidate) => resolveFileDiffPath(candidate) === path);
+    const sourceFile = canonicalFile(file);
     const anchor =
-      (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
+      resolveDiffReviewAnchor(sourceFile, range, rangeComments) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
     if (anchor === null) {
       if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
@@ -1210,7 +1220,7 @@ function PullRequestCodeTab({
     }
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
-      fileVersion: buildFileDiffContentVersion(file),
+      fileVersion: buildFileDiffContentVersion(sourceFile),
       path,
       oldPath: previousPath === path ? null : previousPath,
       ...anchor,

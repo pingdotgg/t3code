@@ -28,6 +28,7 @@ import {
   buildReviewCommentRenderablePatch,
   diffReviewSelectionId,
   formatReviewCommentFence,
+  hasDiffReviewLine,
   relocateDiffReviewComment,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
@@ -223,6 +224,7 @@ describe("review comment context parsing", () => {
     expect(resolveDiffReviewPosition(fileDiff, 25, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 23, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 15, "deletions")).toBeNull();
+    expect(hasDiffReviewLine(fileDiff, 25, "additions")).toBe(false);
     // Expanding the file loads both sides whole, so the gaps around the hunks become lines
     // the viewer can select but the host will not anchor a comment to.
     hydratePartialDiff("merge", fileDiff, {
@@ -231,6 +233,9 @@ describe("review comment context parsing", () => {
     });
     expect(fileDiff.isPartial).toBe(false);
 
+    expect(hasDiffReviewLine(fileDiff, 25, "additions")).toBe(true);
+    expect(hasDiffReviewLine(fileDiff, 15, "deletions")).toBe(true);
+    expect(hasDiffReviewLine(fileDiff, 35, "deletions")).toBe(false);
     expect(resolveDiffReviewPosition(fileDiff, 1, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 25, "additions")).toBeNull();
     expect(resolveDiffReviewPosition(fileDiff, 39, "additions")).toBeNull();

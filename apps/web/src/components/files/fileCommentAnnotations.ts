@@ -111,7 +111,9 @@ export function remapFileCommentAnnotations(
     return first || hasDraft ? [{ lineNumber, metadata: { entries } }] : [];
   });
   const restored = editorAnnotations.flatMap(({ lineNumber, metadata }) => {
-    const entries = metadata.entries.filter((entry) => saved.has(entry.id));
+    const entries = metadata.entries.filter(
+      (entry) => entry.kind === "comment" && saved.has(entry.id),
+    );
     return entries.length > 0 ? [{ lineNumber, metadata: { entries } }] : [];
   });
   return [...mapped, ...restored];

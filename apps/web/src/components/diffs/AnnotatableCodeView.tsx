@@ -19,6 +19,7 @@ import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib
 import {
   buildDiffReviewComment,
   diffSelectionBottom,
+  hasDiffReviewLine,
   relocateDiffReviewComment,
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
@@ -291,13 +292,13 @@ export function AnnotatableCodeView({
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
+  const isDraftVisible = () =>
+    draftEntry !== null &&
+    draftFile !== undefined &&
+    !draftFile.collapsed &&
+    hasDiffReviewLine(draftFile.fileDiff, draftEntry.lineNumber, draftEntry.side);
   // A comment the user returned to can be out of sight, and must not keep other lines from one.
-  const canBeginComment =
-    draftEntry === null ||
-    (unsent.box.isSaved &&
-      (!draftFile ||
-        draftFile.collapsed ||
-        !resolveDiffReviewPosition(draftFile.fileDiff, draftEntry.lineNumber, draftEntry.side)));
+  const canBeginComment = draftEntry === null || (unsent.box.isSaved && !isDraftVisible());
   const commentsByFilePath =
     reviewComments.length === 0 ? null : new Map<string, Array<(typeof reviewComments)[number]>>();
   if (commentsByFilePath !== null) {
@@ -388,7 +389,7 @@ export function AnnotatableCodeView({
   const submitEntryStable = useStableCallback(submitEntry);
 
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
-    if (!range) return;
+    if (!range || (draftEntry !== null && (!unsent.box.isSaved || isDraftVisible()))) return;
     const item = context.item;
     const file = filesByKey.get(item.id);
     if (item.type !== "diff" || !file) return;
