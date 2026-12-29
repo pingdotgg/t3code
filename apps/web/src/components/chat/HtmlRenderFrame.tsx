@@ -19,6 +19,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type SyntheticEvent,
   type ToggleEvent,
 } from "react";
@@ -110,6 +111,7 @@ export function HtmlRenderFrame(props: {
   }
   const [box, setBox] = useState<HTMLDivElement | HTMLDialogElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const pressedBackdrop = useRef(false);
   const [zoom, setZoom] = useState(1);
   const [cardWidth, setCardWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const measureCard = (card: HTMLDivElement) => {
@@ -205,8 +207,14 @@ export function HtmlRenderFrame(props: {
                   // HTML does not allow tabindex on a <dialog>.
                   tabIndex: popoverSupported ? -1 : undefined,
                   onKeyDown: onBoxKeyDown,
+                  onPointerDown: (event: PointerEvent<HTMLElement>) => {
+                    pressedBackdrop.current = event.target === event.currentTarget;
+                  },
+                  // A drag from the card to the backdrop also clicks the box.
                   onClick: (event: MouseEvent<HTMLElement>) => {
-                    if (event.target === event.currentTarget) setExpanded(false);
+                    if (pressedBackdrop.current && event.target === event.currentTarget) {
+                      setExpanded(false);
+                    }
                   },
                 }
               : {})}
