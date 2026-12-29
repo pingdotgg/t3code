@@ -307,7 +307,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
-      const accountId = yield* relayAccountId(clerkToken);
+      const tokenAccountId = yield* relayAccountId(clerkToken);
+      const accountId = Option.isSome(tokenAccountId)
+        ? tokenAccountId
+        : Option.map(yield* session.identity, (identity) => identity.accountId);
       const previousAccountId = yield* Ref.get(activeAccountId);
       if (
         Option.isSome(previousAccountId) &&

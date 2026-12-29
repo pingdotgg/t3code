@@ -11,6 +11,7 @@ import {
   NAVIGATION_TAB_SETTINGS_LABELS,
   overflowNavigationTabs,
   type NavigationTab,
+  unavailableNavigationTabs,
 } from "../../navigation/navigationTabs.ts";
 import {
   type SelectedSplitDetail,
@@ -709,7 +710,10 @@ export function SettingsScreen() {
   const [query, setQuery] = useState("");
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
-    preferences.hiddenNavigationTabs,
+    unavailableNavigationTabs(
+      preferences.hiddenNavigationTabs,
+      preferences.accessibleNavigationTabs,
+    ),
   );
   const accountLabel = !accountLoaded
     ? m(msg("Checking"))

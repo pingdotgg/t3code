@@ -14,8 +14,14 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
-  it.each(["t3code://"])("ignores scheme-only URL %s", (url) => {
+  it.each(["t3code://", "truhub://", "trucode://"])("ignores scheme-only URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
+
+  it("ignores TruSphere OAuth return URLs handled by the browser auth session", () => {
+    expect(shouldHandleAppLink("truhub://auth/trusphere-return?code=abc&state=xyz", true)).toBe(
+      false,
+    );
   });
 
   it.each(["t3code://threads/env-1/thread-1", "t3code://pair?pairingUrl=x"])(

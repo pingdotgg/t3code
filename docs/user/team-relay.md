@@ -133,6 +133,12 @@ Run `trucode bot-connect slack BOT_ID --clear` or `trucode bot-connect gmail BOT
 
 ## Where it works
 
-Ping, sharing and Ping settings are on web and desktop, and Ping chat is also available in the mobile app.
+Sharing and Ping settings are on web and desktop. The mobile app has your conversations, bots, threads and computers.
+
+### On your phone
+
+Choose **Sign in with TruSphere** in the app. Your computers, threads, conversations and bots appear, as long as at least one of your computers is on and signed in to Ping. Signing out removes all of it from the phone.
+
+In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. Muted and pinned conversations, saved messages and reminders stay on that phone.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.

@@ -10,11 +10,15 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
   ConnectionTransientError,
+  RelayConnectionTarget,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { setRelayEnvironmentsHidden } from "../relay/managedRelayState.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createEnvironmentCatalogAtoms } from "./connections.ts";
 
@@ -96,6 +100,59 @@ describe("environment catalog atoms", () => {
           newSession(),
         ),
       ).not.toBe(first);
+    }),
+  );
+
+  it.effect("hides relay-only environments only when explicitly marked signed out", () =>
+    Effect.gen(function* () {
+      const relayId = EnvironmentId.make("relay-only");
+      const pairedId = EnvironmentId.make("paired-local");
+      const relayEntry: ConnectionCatalogEntry = {
+        target: new RelayConnectionTarget({ environmentId: relayId, label: "Relay Host" }),
+        profile: Option.none(),
+        enabled: true,
+      };
+      const pairedEntry: ConnectionCatalogEntry = {
+        target: new BearerConnectionTarget({
+          environmentId: pairedId,
+          label: "Local Host",
+          connectionId: "conn-local",
+        }),
+        profile: Option.none(),
+        enabled: true,
+      };
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(
+        new Map([
+          [relayId, relayEntry],
+          [pairedId, pairedEntry],
+        ]),
+      );
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const catalog = createEnvironmentCatalogAtoms(
+        Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+      );
+      const atoms = AtomRegistry.make();
+      const unmount = atoms.mount(catalog.catalogValueAtom);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unmount();
+          atoms.dispose();
+        }),
+      );
+      yield* Effect.yieldNow;
+
+      // Before account restore finishes (or in Clerk builds), relay entries stay visible.
+      expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([relayId, pairedId]);
+
+      setRelayEnvironmentsHidden(atoms, true);
+      expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([pairedId]);
+
+      setRelayEnvironmentsHidden(atoms, false);
+      expect([...atoms.get(catalog.catalogValueAtom).entries.keys()]).toEqual([relayId, pairedId]);
     }),
   );
 });

@@ -1091,6 +1091,17 @@ describe("TeamRelayChat", () => {
           expect((yield* chat.history({ conversation, before: NOW + 1 })).messages).toEqual([
             page.messages[0],
           ]);
+          // A thread older than the newest page loads by its first message, without its neighbours.
+          yield* chat.act({ _tag: "post", groupId, content: "unrelated" });
+          const thread = yield* chat.history({ conversation, threadRootId: rootId });
+          expect(thread.messages.map(({ id }) => id)).toEqual([rootId, replyTo, posted.eventId]);
+          expect(thread.messages[0]).toMatchObject({ replyCount: 2 });
+          expect(
+            (yield* chat.history({
+              conversation: { _tag: "group", groupId: "general" },
+              threadRootId: rootId,
+            })).messages,
+          ).toEqual([]);
           const live = yield* Queue.unbounded<unknown>();
           yield* chat.subscribe({ conversation }).pipe(
             Stream.runForEach((event) => Queue.offer(live, event)),

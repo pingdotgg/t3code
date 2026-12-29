@@ -1,16 +1,10 @@
-import * as Atom from "effect/reactivity/Atom";
 import { useNavigation } from "@react-navigation/native";
 
-import { rootNavigationRef } from "../../lib/rootNavigation";
 import { AccountView } from "../cloud/AccountView";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
+import { accountSheetPresentedAtom, openAccount } from "./account-sheet";
 
-/** Opens sign-in, or the account profile when signed in. Android shows it as a route. */
-export function openAccount() {
-  rootNavigationRef.navigate("SettingsAuth");
-}
-
-export const accountSheetPresentedAtom = Atom.make(false);
+export { accountSheetPresentedAtom, openAccount };
 
 export function AccountSheetHost() {
   return null;

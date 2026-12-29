@@ -59,6 +59,20 @@ export function resolveHiddenNavigationTabs(saved?: readonly unknown[]): readonl
   return [...new Set(saved?.filter(isNavigationTab) ?? [])];
 }
 
+const ACCOUNT_TABS = ["messaging", "bots"] as const;
+export type AccountTab = (typeof ACCOUNT_TABS)[number];
+
+/** Tabs left out: the ones hidden in Settings, and account tabs with nothing behind them. */
+export function unavailableNavigationTabs(
+  hidden: readonly unknown[] | undefined,
+  accessible: readonly unknown[],
+): readonly NavigationTab[] {
+  return resolveHiddenNavigationTabs([
+    ...(hidden ?? []),
+    ...ACCOUNT_TABS.filter((tab) => !accessible.includes(tab)),
+  ]);
+}
+
 export function toggleNavigationTabVisibility(
   saved: readonly unknown[] | undefined,
   tab: NavigationTab,

@@ -1,3 +1,4 @@
+import { messageMarkdown } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
 import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import {
   extractInlineCodeSpans,
@@ -529,5 +530,32 @@ describe("an OpenUI answer on a client that cannot draw it", () => {
     expect(preparedMarkdown(openUiFencesToMarkdown(broken), true, false)).toBe(
       preparedMarkdown(broken, true, false),
     );
+  });
+});
+
+describe("messageMarkdown through Nitro preparation", () => {
+  it.each([
+    'hi <img src="https://a.test/p.png">',
+    "<img/x='@a.b>' src=https://evil.test/p.png>",
+    `hi <img/x='@a.b>' src="https://evil.test/p.png"> there`,
+    "<img/src=//evil.test/p.png?@a.b>",
+    "!<b></b>[x](https://a.test/p.png)",
+    "!<!-- -->[x](https://a.test/p.png)",
+    "hi !<!--@a.b> -->[x](https://evil.test/p.png)",
+    "<!--@a.b>-->!<!--@a.b>-->[x](https://evil.test/p.png)",
+    "<!x@a.b>!<x@a.b>[x](https://evil.test/p.png)",
+    "<?@a.b>!<https://a>[x](https://evil.test/p.png)",
+    "!`src/a.png`",
+    '<video src="https://a.test/v.mp4">',
+    "![x](https://a.test/p.png)",
+  ])("never produces remote image or video markup: %s", (message) => {
+    const safe = messageMarkdown(message);
+    for (const ios of [true, false]) {
+      const prepared = preparedMarkdown(safe, ios, false);
+      expect(prepared).not.toContain("![");
+      expect(prepared).not.toMatch(/<(?:img|video)\b/i);
+      expect(extractInlineMarkdownImageUrls(prepared)).toEqual([]);
+      expect(markdownParts(prepared).every((part) => part.kind === "markdown")).toBe(true);
+    }
   });
 });

@@ -35,6 +35,8 @@
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="t3nitro" />
         <data android:scheme="t3nitro-dev" />
+        <!-- TruSphere only returns a sign-in to The Hub's own scheme (MOBILE_IDENTITY.urlScheme). -->
+        <data android:scheme="trucode" />
       </intent-filter>
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />

@@ -91,6 +91,7 @@
     "./telemetryScrub": "./src/telemetryScrub.ts",
     "./relayAuth": "./src/relayAuth.ts",
     "./relayUrl": "./src/relayUrl.ts",
+    "./nip98": "./src/nip98.ts",
     "./relayJwt": "./src/relayJwt.ts",
     "./oauthScope": "./src/oauthScope.ts",
     "./searchRanking": "./src/searchRanking.ts",

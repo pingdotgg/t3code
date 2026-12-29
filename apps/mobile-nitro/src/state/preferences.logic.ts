@@ -278,6 +278,8 @@ const Preferences = Schema.Struct({
   modelOptionMemory: ModelOptionMemory,
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
+  /** Account tabs (Ping, Bots) a computer has offered this person; the others stay hidden. */
+  accessibleNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
@@ -355,6 +357,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   modelOptionMemory: {},
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
+  accessibleNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
   threadRowLayoutSetAt: "",
@@ -566,6 +569,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
+    accessibleNavigationTabs: decodeNavigationTabs(record.accessibleNavigationTabs),
     threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
     threadRowLayoutSetAt: stringOr(

@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useAuth } from "@clerk/expo";
+import { useCloudAccount } from "../cloud/useCloudAccount";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Haptics from "expo-haptics";
 import {
@@ -28,7 +28,8 @@ import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
+import { hasCloudPublicConfig, isTeamRelayAccountBuild } from "../cloud/publicConfig";
+import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
 import {
   autoConnectReport,
@@ -77,7 +78,7 @@ type PairingFormProps = {
 };
 
 function CloudPairingForm(props: PairingFormProps) {
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn } = useCloudAccount();
   return (
     <PairingForm
       {...props}
@@ -229,13 +230,17 @@ function PairingForm({
 
   const signIn = showSignIn ? (
     <View className="gap-2">
-      <Button
-        fullWidth
-        tone="primary"
-        label={gt`Sign in to ${{ product: "T3 Connect" }}`}
-        disabled={account === "loading"}
-        onPress={openAccount}
-      />
+      {isTeamRelayAccountBuild() ? (
+        <TruSphereSignInButton fullWidth disabled={account === "loading"} onPress={openAccount} />
+      ) : (
+        <Button
+          fullWidth
+          tone="primary"
+          label={gt`Sign in to ${{ product: "T3 Connect" }}`}
+          disabled={account === "loading"}
+          onPress={openAccount}
+        />
+      )}
       <Text className="px-2 text-center text-sm leading-normal text-foreground-muted">
         {gt`Connect to all your computers automatically.`}
       </Text>

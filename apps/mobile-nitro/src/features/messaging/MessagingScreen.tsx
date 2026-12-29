@@ -2,11 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
+  messagingConversationLevel,
   messagingSections,
   otherPeople,
   type MessagingConversationRow,
   type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { sortRowsWithPinned } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -21,10 +23,12 @@ import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { flipSavedMessage, useMessagingPrefs } from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment, useMessagingEnvironmentId } from "./messagingState.ts";
 
 const SECTION_TITLES: Record<MessagingSectionId, string | Msg> = {
@@ -68,6 +72,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const prefs = useMessagingPrefs();
   const overviewResult = useAtomValue(
     teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
   );
@@ -150,11 +155,43 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
       ) : (
         sections.map((section) => (
           <GroupedSection key={section.id} title={m(SECTION_TITLES[section.id])}>
-            {section.rows.map((row) => (
-              <ConversationRow key={row.key} row={row} onOpen={() => open(row.key)} />
+            {sortRowsWithPinned(section.rows, prefs.pinnedConversations).map((row) => (
+              <ConversationRow
+                key={row.key}
+                row={row}
+                pinned={prefs.pinnedConversations.includes(row.key)}
+                muted={
+                  messagingConversationLevel({
+                    key: row.key,
+                    kind: row.kind,
+                    global: "dms-and-mentions",
+                    overrides: prefs.notifyOverrides,
+                  }) === "nothing"
+                }
+                onOpen={() => open(row.key)}
+              />
             ))}
           </GroupedSection>
         ))
+      )}
+      {prefs.savedMessages.length === 0 ? null : (
+        <GroupedSection
+          title={m(msg({ context: "Messaging list section, messages this person saved" })`Saved`)}
+        >
+          {prefs.savedMessages.map((saved) => (
+            <ContextMenu
+              key={saved.messageId}
+              items={[{ id: "remove", title: m(msg("Remove from saved")) }]}
+              onSelect={() => void flipSavedMessage(saved)}
+            >
+              <GroupedRow
+                title={saved.author}
+                subtitle={saved.excerpt || m(msg("Open the conversation"))}
+                onPress={() => open(saved.conversationKey)}
+              />
+            </ContextMenu>
+          ))}
+        </GroupedSection>
       )}
     </ScrollPage>
   );
@@ -162,11 +199,13 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
 
 function ConversationRow(props: {
   readonly row: MessagingConversationRow;
+  readonly pinned: boolean;
+  readonly muted: boolean;
   readonly onOpen: () => void;
 }) {
   const { row } = props;
   const m = useMessages();
-  const prefix = row.kind === "public" || row.kind === "private" ? "# " : "";
+  const prefix = `${props.pinned ? "📌 " : ""}${row.kind === "public" || row.kind === "private" ? "# " : ""}`;
   const detail =
     row.mentionCount > 0
       ? `@${row.mentionCount}`

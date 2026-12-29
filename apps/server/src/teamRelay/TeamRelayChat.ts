@@ -861,6 +861,24 @@ const make = Effect.gen(function* () {
       } satisfies TeamRelayChatHistory;
     }
     const groupId = input.conversation.groupId;
+    if (input.threadRootId !== undefined) {
+      const inGroup = { kinds: [KIND.chat], "#h": [groupId] };
+      const [root, replies] = yield* Effect.all(
+        [
+          s.connection.query([{ ...inGroup, ids: [input.threadRootId], limit: 1 }]),
+          s.connection.query([{ ...inGroup, "#e": [input.threadRootId], limit: PAGE, ...until }]),
+        ],
+        { concurrency: "unbounded" },
+      );
+      return {
+        messages: yield* s.messages.project(
+          [...root, ...[...replies].sort((a, b) => a.created_at - b.created_at)],
+          true,
+        ),
+        activity: [],
+        hasMore: replies.length >= PAGE,
+      } satisfies TeamRelayChatHistory;
+    }
     // Receipts only matter beside the newest messages, and only while this person shares theirs.
     const withReceipts =
       input.before === undefined && input.cursor === undefined && (yield* chatSettings).receipts;

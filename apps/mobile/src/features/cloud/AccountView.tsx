@@ -7,7 +7,9 @@ import {
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { isTeamRelayAccountBuild } from "./publicConfig";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
+import { TruSphereAccountView } from "./TruSphereAccountView";
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
@@ -20,6 +22,13 @@ const USER_PROFILE_CUSTOM_PAGES = [
 
 /** Sign-in or the profile. Signing in or out finishes its job, so it closes. */
 export function AccountView(props: { readonly onClose: () => void }) {
+  if (isTeamRelayAccountBuild()) {
+    return <TruSphereAccountView onClose={props.onClose} />;
+  }
+  return <ClerkAccountView onClose={props.onClose} />;
+}
+
+function ClerkAccountView(props: { readonly onClose: () => void }) {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   // Fixed once Clerk loads, so signing out closes the profile instead of flashing the
   // sign-in form, and signing in closes before onboarding presents its own sheet.

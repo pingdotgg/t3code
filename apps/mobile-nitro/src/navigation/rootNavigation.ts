@@ -26,6 +26,7 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
+import { handleTruSphereReturnUrl } from "../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
@@ -600,6 +601,24 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "conversation": {
+      const params = {
+        environmentId: EnvironmentId.make(link.environmentId),
+        conversationKey: link.conversationKey,
+        ...(link.thread ? { thread: link.thread } : {}),
+      };
+      showDetailInTab(
+        hasTab("MessagingTab") ? "MessagingTab" : "SettingsTab",
+        { name: "MessagingConversation", params },
+        [],
+        (route) =>
+          route.name === "MessagingConversation" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).conversationKey === link.conversationKey &&
+          routeParams(route).thread === link.thread,
+      );
+      return;
+    }
     case "settings": {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);
@@ -720,6 +739,7 @@ export function installAppLinks(): void {
   installed = true;
   const platform = t3Platform();
   platform.setOpenURLListener((url) => {
+    if (handleTruSphereReturnUrl(url)) return;
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);
   });
