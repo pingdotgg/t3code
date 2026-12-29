@@ -584,6 +584,8 @@ export function partitionThreads(input: {
   /** apps/web's sortActiveBySend: project folders order threads by their latest send. */
   readonly projectFolders?: boolean;
   readonly now: string;
+  /** apps/web's heldRow: a row being renamed stays in the section its rename began in. */
+  readonly held?: { readonly key: string; readonly section: SidebarSection } | null;
 }): SidebarPartition {
   const pinned: SidebarThread[] = [];
   const active: SidebarThread[] = [];
@@ -592,7 +594,9 @@ export function partitionThreads(input: {
   const settled: SidebarThread[] = [];
   for (const thread of input.threads) {
     if (!inProjectScope(input.projectScope, thread.groupProject)) continue;
-    if (isSnoozedNow(thread, input.now)) snoozed.push(thread);
+    if (input.held != null && input.held.key === threadKey(thread.ref)) {
+      ({ pinned, active, working, snoozed, settled })[input.held.section].push(thread);
+    } else if (isSnoozedNow(thread, input.now)) snoozed.push(thread);
     else if (thread.settled === true) settled.push(thread);
     else if (thread.pinned === true) pinned.push(thread);
     // A group stays in place while its members work, so its threads never wait in Working.

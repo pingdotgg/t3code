@@ -1,9 +1,5 @@
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { draftPromptPreview } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
 // apps/web counts these beside uploads; mentions, threads and skills read as part of the text.
 const COUNTED_CONTEXT_KINDS = new Set(["terminal", "preview-annotation", "review-comment"]);
@@ -16,14 +12,7 @@ export function unsentDraftSummary(draft: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): { readonly preview: string; readonly attachments: number } {
-  const preview =
-    assistantCitationsToPlainText(
-      composerFileLinksToPlainText(
-        replaceComposerContextReferences(draft.text, (reference) => reference.label),
-      ),
-    )
-      .trim()
-      .split("\n", 1)[0] ?? "";
+  const preview = draftPromptPreview(draft.text, (reference) => reference.label);
   const contexts = new Set(
     collectComposerContextReferences(draft.text)
       .filter((reference) => COUNTED_CONTEXT_KINDS.has(reference.kind))

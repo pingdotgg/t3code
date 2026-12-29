@@ -30,6 +30,7 @@ import {
   provider,
   replay,
   PULL_REQUESTS,
+  thread,
   WORKSPACE_FILES,
 } from "../testkit/FakeServer.ts";
 
@@ -156,6 +157,39 @@ it.effect("the @ menu keeps a model found by its provider past a space, as apps/
       yield* play.expect(HtmlLocator.role("option", { name: /^GPT-5/ })).toExist();
     }
   }).pipe(Effect.provide(playComposer())),
+);
+
+/** `@astra` over a thread titled "Trial attract demos", which only a typo matches, and `file`. */
+const typoMenu = (file: string) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("@astra"));
+    const name = file.slice(file.lastIndexOf("/") + 1);
+    yield* play.expect(HtmlLocator.role("option", { name: new RegExp(`^${name}`) })).toExist();
+    return { play, typoThread: HtmlLocator.role("option", { name: /Trial attract demos/ }) };
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        shell: {
+          threads: [
+            thread({ id: "thread-1", projectId: "proj-1" }),
+            thread({ id: "thread-attract", projectId: "proj-1", title: "Trial attract demos" }),
+          ],
+        },
+        workspace: { files: WORKSPACE_FILES, searches: { astra: [file] } },
+      }),
+    ),
+  );
+
+it.effect("the @ menu offers a thread found by a typo only when no result holds the text", () =>
+  Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const { play, typoThread } = yield* typoMenu("src/aStreamReader.ts");
+      yield* play.expect(typoThread).toExist();
+    }).pipe(Effect.scoped);
+    const { play, typoThread } = yield* typoMenu("src/astra/index.ts");
+    yield* play.expect(typoThread).toBeAbsent();
+  }),
 );
 
 it.effect(
@@ -367,6 +401,21 @@ it.effect("sending /usage-limits opens the provider's usage limits, which Dismis
 
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss usage limits" }));
     yield* play.expect(Locator.text("Usage limits", { exact: false })).toBeAbsent();
+  }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
+
+it.effect("Escape dismisses the usage limits card before it can stop the turn, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const card = Locator.text("Usage limits", { exact: false });
+    for (const from of ["prompt", "page"] as const) {
+      yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.expect(card).toExist();
+      if (from === "prompt") yield* play.keydown(HtmlLocator.label("Message"), "Escape");
+      else yield* play.press("Escape");
+      yield* play.expect(card).toBeAbsent();
+    }
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 

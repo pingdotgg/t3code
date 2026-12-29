@@ -39,6 +39,7 @@ import {
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { codeLanguageEntry } from "@t3tools/client-runtime/composer-editor/code-languages";
+import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -134,6 +135,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
@@ -446,6 +448,9 @@ import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.t
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RAW_AUDIO_HINT_TOAST_ID, recordingFile } from "./composer/voiceRawAudio.ts";
+import { attachRecordingToDraft } from "./composer/VoiceOwnerIndicator.ts";
+import { COMPOSER_FILE_PREVIEW_DIALOG_ID } from "./app/workspaceFocus.ts";
+import { PassFindToCode } from "./thread/FileLinkDialog.ts";
 import { readVoiceRecording, saveVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import {
@@ -1488,21 +1493,46 @@ class StartRawVoice extends Command.Service<StartRawVoice>()("t3/ComposerStartRa
   );
 }
 
-/** Ends a raw recording as the WAV it attaches, instead of transcribing it. */
+/**
+ * Ends a raw recording as the WAV it attaches, instead of transcribing it. A composer that leaves
+ * while the recording is read hands it to its own draft, as apps/web's attachStoredAudio.
+ */
 class StopRawVoice extends Command.Service<StopRawVoice>()("t3/ComposerStopRawVoice", {
-  args: {},
+  args: { key: Schema.NullOr(Schema.String), environmentId: EnvironmentId },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return () =>
+      const owners = yield* VoiceOwners;
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ key, environmentId }) =>
         Effect.gen(function* () {
-          const pcm = yield* api.voice.stopRecording;
-          if (pcm === null) return ComposerMessage.FoundVoiceOff();
-          const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
-          yield* Effect.sync(() => saveVoiceRecording(file));
-          return ComposerMessage.SucceededRawVoice({ file });
+          const read = yield* Effect.forkDetach(
+            Effect.gen(function* () {
+              const pcm = yield* api.voice.stopRecording;
+              if (pcm === null) return null;
+              const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
+              yield* Effect.sync(() => saveVoiceRecording(file));
+              return file;
+            }),
+          );
+          const file = yield* Fiber.join(read).pipe(
+            Effect.onInterrupt(() =>
+              Fiber.join(read).pipe(
+                Effect.flatMap((left) =>
+                  left === null || key === null
+                    ? Effect.void
+                    : attachRecordingToDraft(owners, api, uploads, key, environmentId, left),
+                ),
+                Effect.ignore,
+                Effect.forkDetach,
+              ),
+            ),
+          );
+          return file === null
+            ? ComposerMessage.FoundVoiceOff()
+            : ComposerMessage.SucceededRawVoice({ file });
         });
     }),
   );
@@ -3187,8 +3217,9 @@ const isPlainCtrlEnter = (press: KeyPressLike) =>
 /** The composer's part of apps/web's getShortcutContext, which the chat's other shortcuts read. */
 const composerShortcutValues = (model: ComposerView, props: ComposerProps): ShortcutValues => ({
   modelPickerOpen: model.panel === "model",
-  // apps/web's Escape stop waits for dictation and the composer's open panels to take Escape.
-  composerTakesEscape: dictating(model) || model.panel !== "none",
+  // apps/web's Escape stop waits for dictation, the composer's open panels and an opened usage
+  // limits card to take Escape.
+  composerTakesEscape: dictating(model) || model.panel !== "none" || model.usageLimits !== null,
   composerEmpty: composerShortcutEmpty({
     editingQueuedMessage: model.replacing !== null,
     pendingQuestion: props.pendingQuestion != null,
@@ -3239,6 +3270,15 @@ const shortcutScopeSubscriptions = (props: ComposerProps, values: ShortcutValues
 };
 
 /** Whether the composer acts on `command` now; others keep the browser's default. */
+/** The focused element's modal holds this composer's prompt. */
+const composerInModalOf = (active: Element | null, props: ComposerProps) => {
+  const modal = active?.closest('dialog[open],[role="dialog"][aria-modal="true"]');
+  const key = composerFocusKey(props);
+  return [...(modal?.querySelectorAll("[data-composer-key]") ?? [])].some(
+    (prompt) => prompt.getAttribute("data-composer-key") === key,
+  );
+};
+
 const handlesDocumentCommand = (
   command: string,
   model: Pick<ComposerModel, "panel" | "voice">,
@@ -3836,7 +3876,11 @@ function ComposerFooter(
     shortcut: dictationShortcut,
     // Another draft's recording dims this mic in place, so the footer keeps its width.
     disabled: voiceBlocked || model.voiceTarget !== "prompt" || model.voiceBusyElsewhere,
-    buttonClass: buttonClass({ variant: "ghost", size: "icon-sm" }),
+    // apps/web: as large as Send beside it; Stop reads as a secondary button.
+    buttonClass: buttonClass({
+      variant: micVoice === "recording" ? "secondary" : "ghost",
+      size: "icon-pill",
+    }),
     onStart: ComposerMessage.PressedVoice(),
     onStop: ComposerMessage.PressedFinishVoice(),
     onPrewarm: ComposerMessage.ReachedVoiceMic(),
@@ -4729,29 +4773,38 @@ function AttachmentPreviewDialog(
         resolve: m,
         children: [
           h.div.class("sr-only").children(Dialog.Title(h, dialog).children(target.name)),
-          h.div.class("flex h-[min(85vh,52rem)] min-h-0 flex-col overflow-hidden").children(
-            AttachmentPreview(h, {
-              key: id,
-              fallback: () => h.div.class("min-h-0 flex-1"),
-              props: {
-                attachment: target,
-                ...(props.environmentId === undefined
-                  ? {}
-                  : { environmentId: props.environmentId }),
-                theme,
-                origin: m(
-                  msg({ context: "where an attachment comes from: the unsent message" })`Draft`,
-                ),
-                removable: true,
-                closable: true,
-                ...(local !== undefined && local.startsWith("blob:") ? { localUrl: local } : {}),
-              },
-              onEmit: (event) =>
-                event._tag === "RequestedRemove"
-                  ? remove
-                  : ComposerMessage.ClosedAttachmentPreview(),
-            }),
-          ),
+          h.div
+            .attr("id", COMPOSER_FILE_PREVIEW_DIALOG_ID)
+            .class("flex h-[min(85vh,52rem)] min-h-0 flex-col overflow-hidden")
+            // apps/web: the app's Find key searches a previewed text file, as a chat link's does.
+            .onMount(
+              PassFindToCode({
+                keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+              }),
+            )
+            .children(
+              AttachmentPreview(h, {
+                key: id,
+                fallback: () => h.div.class("min-h-0 flex-1"),
+                props: {
+                  attachment: target,
+                  ...(props.environmentId === undefined
+                    ? {}
+                    : { environmentId: props.environmentId }),
+                  theme,
+                  origin: m(
+                    msg({ context: "where an attachment comes from: the unsent message" })`Draft`,
+                  ),
+                  removable: true,
+                  closable: true,
+                  ...(local !== undefined && local.startsWith("blob:") ? { localUrl: local } : {}),
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedRemove"
+                    ? remove
+                    : ComposerMessage.ClosedAttachmentPreview(),
+              }),
+            ),
         ],
       }),
   });
@@ -6986,6 +7039,15 @@ const pasteAttachLimit = (
         model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
       );
 
+/** apps/web: rich text after a divider or a closed code block starts on the next line. */
+const continuationBreak = ($: ComposerStep, text: string) =>
+  viewOf($).settings.richText &&
+  openQuestion($.model, $.props)?.question.initialAnswer === undefined &&
+  !/^\r?\n/.test(text) &&
+  endsWithDividerOrClosedCodeBlock($.model.draft)
+    ? "\n"
+    : "";
+
 /** apps/web's pasteTextAtEnd: a paste from outside the prompt goes at its end, folded when long. */
 const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean) => {
   if (text.length === 0) return $.model;
@@ -7010,7 +7072,7 @@ const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean)
     case "too-large-to-attach":
       return pasteTooLarge($, m, "attachment");
     case "inline": {
-      const next = $.model.draft + text;
+      const next = $.model.draft + continuationBreak($, text) + text;
       return writeDraft($, next, next.length, { placeCaret: true });
     }
   }
@@ -9097,7 +9159,9 @@ const voiceQuestionOf = (
 
 const finishVoice = ($: ComposerStep) =>
   $.evolve({ voice: "transcribing", voicePress: null, voiceStopQueued: false }).run(
-    $.model.voiceRaw ? StopRawVoice.make({}) : StopVoice.make({ key: storageKeyOf($.props) }),
+    $.model.voiceRaw
+      ? StopRawVoice.make({ key: storageKeyOf($.props), environmentId: $.props.environmentId })
+      : StopVoice.make({ key: storageKeyOf($.props) }),
   );
 
 /**
@@ -11530,7 +11594,10 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     DeletedStash: ($, { id }) => {
-      const step = $.run(RemoveStash.make({ id }));
+      // apps/web: the row after the deleted one takes the highlight, else the one before it.
+      const index = $.model.stash.findIndex((entry) => entry.id === id);
+      const neighbor = $.model.stash[index + 1] ?? $.model.stash[index - 1];
+      const step = $.evolve({ stashHighlight: neighbor?.id ?? null }).run(RemoveStash.make({ id }));
       // apps/web's deleteStashEntry: removing the last entry closes the drawer.
       return $.model.panel === "stash" && $.model.stash.every((entry) => entry.id === id)
         ? step.evolve({ panel: "none", stashHighlight: null })
@@ -12556,6 +12623,21 @@ export const ComposerNoDeps = ComposerDef.make({
                 return ComposerMessage.DismissedPanels();
               }
             }
+            // apps/web's closesOnEscape: the usage limits card the user opened goes before Stop.
+            if (
+              press.key === "Escape" &&
+              !press.modal &&
+              !press.editable &&
+              !press.shift &&
+              !press.alt &&
+              !press.meta &&
+              !press.ctrl &&
+              model.usageLimits !== null &&
+              !dictating(model) &&
+              !escapeTakenBeforeDictation(active)
+            ) {
+              return ComposerMessage.DismissedUsageLimits();
+            }
             const option = questionOptionForKey(press, model, props);
             if (option !== null) {
               return press.repeat
@@ -12587,6 +12669,9 @@ export const ComposerNoDeps = ComposerDef.make({
             if (command === "composer.stash" && press.modal) {
               return ComposerMessage.PressedStashShortcutBehindModal();
             }
+            // apps/web's isComposerBehindModal: no composer shortcut acts behind a modal, unless
+            // this composer sits in it, as a side chat in the narrow right panel does.
+            if (press.modal && !composerInModalOf(active, props)) return undefined;
             // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
             if (
               command === "composer.stash" &&
@@ -12991,6 +13076,9 @@ export const ComposerNoDeps = ComposerDef.make({
         }
         if (menuOpen) return ComposerMessage.DismissedMenu();
         if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
+        if (model.usageLimits !== null && !dictating(model) && !modKey && !p.shift && !p.alt) {
+          return ComposerMessage.DismissedUsageLimits();
+        }
         return undefined;
       }
       if (

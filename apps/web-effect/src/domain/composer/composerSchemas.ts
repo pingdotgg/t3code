@@ -243,6 +243,14 @@ export const ThreadMention = Schema.Struct({
 });
 export type ThreadMention = typeof ThreadMention.Type;
 
+/** A thread the `@` search found: a mention once picked. */
+export const ThreadSearchResult = Schema.Struct({
+  ...ThreadMention.fields,
+  /** Found only by allowing for a typo in the query. */
+  matchedByTypo: Schema.optional(Schema.Boolean),
+});
+export type ThreadSearchResult = typeof ThreadSearchResult.Type;
+
 /**
  * apps/web's draft `terminalContexts`, `previewAnnotations`, `threadContexts` and `replyTo`: the
  * context a draft's chips stand for, kept beside its text so a reload still sends it.

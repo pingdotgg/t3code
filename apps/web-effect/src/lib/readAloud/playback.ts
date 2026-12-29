@@ -33,6 +33,11 @@ async function loadSystemVoices() {
 }
 
 /** apps/web's system voices: the browser's speech synthesis, highlighted by its word boundaries. */
+// Chromium's Linux speech engine stays silent after a cancel while paused, fails when a piece ends
+// while paused, and skips the rest of the piece on resume. There a pause cancels the speech instead,
+// and playing speaks again from the current position (apps/web's readAloud).
+const pausesByCancelling = () => /Linux(?!; Android)/.test(navigator.userAgent);
+
 export async function systemPlayback(
   text: string,
   voice: string,
@@ -66,6 +71,11 @@ export async function systemPlayback(
       speechSynthesis.speak(utterance);
     },
   });
+  const silence = () => {
+    speech.interrupt();
+    speechSynthesis.cancel();
+    utterances.length = 0;
+  };
   let started = false;
   return {
     play: async () => {
@@ -74,11 +84,16 @@ export async function systemPlayback(
       started = true;
       speech.speak();
     },
-    pause: () => speechSynthesis.pause(),
+    pause: () => {
+      if (!pausesByCancelling()) {
+        speechSynthesis.pause();
+        return;
+      }
+      silence();
+      started = false;
+    },
     stop: () => {
-      speech.interrupt();
-      speechSynthesis.cancel();
-      utterances.length = 0;
+      silence();
       speech.finish();
     },
     finished: speech.finished,

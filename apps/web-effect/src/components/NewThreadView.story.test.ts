@@ -702,6 +702,55 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect(
+    "moving to another machine keeps the repository's folder there, as apps/web (#68072)",
+    () =>
+      Effect.gen(function* () {
+        const at = (
+          id: string,
+          environmentId: EnvironmentId,
+          rootPath: string,
+          folder: string,
+        ) => ({
+          ...project(id, `${rootPath}${folder}`),
+          environmentId,
+          repositoryIdentity: { ...sameRepository, rootPath },
+        });
+        const s = yield* Story.make(NewThreadViewNoDeps, {
+          ...props,
+          projects: [
+            at("app", LOCAL_ENVIRONMENT_ID, "/workspace/app", ""),
+            at("app-web", LOCAL_ENVIRONMENT_ID, "/workspace/app", "/apps/web"),
+            // The other machine lists the repository's root first.
+            at("remote-app", remoteEnvironmentId, "/srv/app", ""),
+            at("remote-web", remoteEnvironmentId, "/srv/app", "/apps/web"),
+          ],
+          environments: [
+            { environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" },
+            { environmentId: remoteEnvironmentId, label: "Build box" },
+          ],
+          initialProject: {
+            environmentId: LOCAL_ENVIRONMENT_ID,
+            projectId: ProjectId.make("app-web"),
+          },
+        });
+        s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+          .shared(AppClock, AFTER_RESET)
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .loaded("projectFile", null)
+          .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder);
+        s.send(NewThreadMessage.SelectedEnvironment({ environmentId: remoteEnvironmentId }))
+          .keepPending("catalog")
+          .keepPending("config")
+          .keepPending("repositories")
+          .keepPending("status");
+        assert.strictEqual(s.model.selectedProjectId, ProjectId.make("remote-web"));
+      }),
+  );
+
   it.effect("a draft naming saved API keys stays on their machine, as apps/web (#57906)", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, {

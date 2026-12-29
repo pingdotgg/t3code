@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -30,6 +31,8 @@ export class FakeMicrophone extends Context.Service<
     readonly interrupt: (interruption: MicrophoneInterruption) => void;
     /** How many recordings opened, stopped or not. */
     readonly opened: () => number;
+    /** Holds the next recording's stop, as a slow audio read, until the returned effect runs. */
+    readonly holdNextStop: () => Effect.Effect<void>;
     /** The input each recording opened, as the browser picks it from the saved order; null is the default input. */
     readonly openedDevices: () => ReadonlyArray<string | null>;
   }
@@ -44,6 +47,7 @@ export const layer = Layer.effectContext(
     const listeners = new Set<(samples: Float32Array, sampleRate: number) => void>();
     const interruptions = new Set<(interruption: MicrophoneInterruption) => void>();
     let opened = 0;
+    let heldStop: Deferred.Deferred<void> | null = null;
     const openedDevices: Array<string | null> = [];
     const microphone = Microphone.of({
       devices: Effect.sync(() => devices),
@@ -65,10 +69,18 @@ export const layer = Layer.effectContext(
           listeners.add(onSamples);
           interruptions.add(onInterrupted);
           return Effect.succeed({
-            stop: Effect.sync(() => {
-              listeners.delete(onSamples);
-              interruptions.delete(onInterrupted);
-            }),
+            stop: Effect.suspend(() => {
+              const held = heldStop;
+              heldStop = null;
+              return held === null ? Effect.void : Deferred.await(held);
+            }).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  listeners.delete(onSamples);
+                  interruptions.delete(onInterrupted);
+                }),
+              ),
+            ),
           });
         }),
     });
@@ -88,6 +100,11 @@ export const layer = Layer.effectContext(
         for (const listener of interruptions) listener(interruption);
       },
       opened: () => opened,
+      holdNextStop: () => {
+        const held = Deferred.makeUnsafe<void>();
+        heldStop = held;
+        return Deferred.succeed(held, undefined).pipe(Effect.asVoid);
+      },
       openedDevices: () => openedDevices,
     });
     return Context.make(Microphone, microphone).pipe(Context.add(FakeMicrophone, control));

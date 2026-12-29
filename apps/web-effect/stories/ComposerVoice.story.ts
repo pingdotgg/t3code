@@ -925,6 +925,29 @@ it.effect("a model that hears audio gets a recorded voice note attached, as apps
   }).pipe(Effect.provide(playComposerHearingAudio)),
 );
 
+it.effect("a voice note read after its composer left still joins that composer's draft", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    yield* recordRawAudio;
+    const microphone = yield* FakeMicrophone.FakeMicrophone;
+    const api = yield* ComposerApi.ComposerApi;
+    const release = yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
+      yield* speak;
+      const release = microphone.holdNextStop();
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      return release;
+    }).pipe(Effect.scoped);
+    // The composer is gone while the recording is read.
+    yield* release;
+    yield* TestClock.adjust("1 second");
+    const saved = Option.getOrNull(yield* api.loadDraft("local\u0000thread-1"));
+    assert.match(saved?.text ?? "", /\[Voice\]\(t3-context:/);
+    assert.lengthOf(saved?.attachments ?? [], 1);
+  }).pipe(Effect.provide(playComposerHearingAudio)),
+);
+
 it.effect(
   "the first press on a model that hears audio dictates and says raw audio exists, once",
   () =>

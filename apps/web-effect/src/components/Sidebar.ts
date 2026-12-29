@@ -1606,6 +1606,11 @@ export const SidebarNoDeps = SidebarDef.make({
     const advance = props.advanceRequest ?? null;
     const groupRequest = props.groupRequest ?? null;
     const threadMenuRequest = props.threadMenuRequest ?? null;
+    const renamingRef = model.renaming?.thread ?? null;
+    const shownVisitKey =
+      props.selectedThread != null
+        ? threadKey(props.selectedThread)
+        : (props.activeDraftKey ?? null);
     return [
       threadMenuRequest !== null &&
         Subscription.make(
@@ -1644,9 +1649,16 @@ export const SidebarNoDeps = SidebarDef.make({
             ),
           ),
         ),
-      // apps/web's recentThreadVisitsStore: each thread this window shows counts as a visit.
-      props.selectedThread != null &&
-        Subscription.make("recent-visit", threadKey(props.selectedThread), (key) =>
+      // apps/web: an archived, deleted or filtered-out row takes its rename along, or its editor
+      // would take focus when the row returns.
+      renamingRef !== null &&
+        !props.threads.some((thread) => sameThreadRef(thread.ref, renamingRef)) &&
+        Subscription.make("renaming-row-left", threadKey(renamingRef), () =>
+          Stream.succeed(SidebarMessage.PressedRenameKey({ key: "Escape" })),
+        ),
+      // apps/web's recentThreadVisitsStore: each thread or draft this window shows counts as a visit.
+      shownVisitKey !== null &&
+        Subscription.make("recent-visit", shownVisitKey, (key) =>
           Stream.make(SidebarMessage.VisitedThread({ key })),
         ),
       // apps/web's threadShortcutContext for the shown thread's panels.

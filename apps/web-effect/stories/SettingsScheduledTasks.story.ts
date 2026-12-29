@@ -329,7 +329,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const trigger = HtmlLocator.role("button", { name: "GPT-5.4" });
+      const trigger = HtmlLocator.role("button", { name: "Model: GPT-5.4" });
       yield* play.expect(trigger).toExist();
       yield* play.click(trigger);
       yield* play.expect(HtmlLocator.role("option", { name: "GPT-5, Codex" })).toExist();
@@ -393,8 +393,8 @@ it.effect(
 it.effect("a task bound to a thread shows the thread's model in its picker, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(HtmlLocator.role("button", { name: "GPT-5.5" })).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "GPT-5" })).toHaveCount(0);
+    yield* play.expect(HtmlLocator.role("button", { name: "Model: GPT-5.5" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Model: GPT-5" })).toHaveCount(0);
   }).pipe(
     Effect.provide(
       tasksApp(

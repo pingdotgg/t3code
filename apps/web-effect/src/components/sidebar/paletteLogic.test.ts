@@ -1,6 +1,7 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, describe, it } from "@effect/vitest";
+import { mSource } from "gt-i18n";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
@@ -10,6 +11,7 @@ import {
   NO_CAPABILITIES,
   type PaletteCapabilities,
   type PaletteInput,
+  threadStatusPill,
 } from "./paletteLogic.ts";
 import { sidebarThreadOf, type SidebarProject } from "./sidebarLogic.ts";
 
@@ -23,8 +25,8 @@ const project = (id: string, title: string, workspaceRoot: string): SidebarProje
   ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make(id) },
 });
 
-const thread = (title: string, projectId = "app") =>
-  sidebarThreadOf({
+const threadItem = (title: string, projectId = "app") =>
+  ({
     id: ThreadId.make(`thread-${title}`),
     environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: ProjectId.make(projectId),
@@ -39,7 +41,9 @@ const thread = (title: string, projectId = "app") =>
     latestMessagePreview: null,
     hasPendingApproval: false,
     lastError: null,
-  });
+  }) satisfies Parameters<typeof sidebarThreadOf>[0];
+
+const thread = (title: string, projectId = "app") => sidebarThreadOf(threadItem(title, projectId));
 
 const input = (overrides: Partial<PaletteInput> = {}): PaletteInput => ({
   activeThread: null,
@@ -223,6 +227,20 @@ describe("command palette rows", () => {
     assert.notInclude(rows(null, false), "Move to group");
     assert.includeMembers(rows(null, true), ["Move to group", "Remove from group"]);
     assert.deepStrictEqual(rows("thread:groups", true), ["Docs", "New group…"]);
+  });
+});
+
+describe("the palette's thread status", () => {
+  it.each([
+    [{ status: "preparing" }, "Setting up"],
+    [{ status: "running" }, "Working"],
+    [{ status: "running", goalActive: true }, "Goal"],
+    [{ status: "waiting" }, "Waiting"],
+    [{ status: "failed", lastError: "limit", lastErrorClass: "usage_limit" }, "Limited"],
+    [{ status: "failed", lastError: "boom" }, "Failed"],
+  ] as const)("says what the sidebar row says for %o, as apps/web (#67817)", (fields, label) => {
+    const row = sidebarThreadOf({ ...threadItem("Status"), ...fields });
+    assert.strictEqual(threadStatusPill(row, mSource)?.label, label);
   });
 });
 

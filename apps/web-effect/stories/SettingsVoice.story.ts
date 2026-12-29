@@ -193,7 +193,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
       yield* play.click(HtmlLocator.role("switch", { name: "Use a separate cleanup model" }));
       // Claude is no longer installed here, so the switch starts on Codex's first model.
-      yield* play.expect(HtmlLocator.role("button", { name: "GPT-5" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Cleanup model: GPT-5" })).toExist();
       const settings = (yield* PlayServers).primary.host.serverConfig.settings;
       assert.deepStrictEqual(settings.speechPostProcessingModelSelection, {
         instanceId: ProviderInstanceId.make("codex"),

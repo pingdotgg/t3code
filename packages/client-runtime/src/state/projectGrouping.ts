@@ -319,7 +319,12 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
  * machine's first member elsewhere. With `sameFolder`, for an unsent chat that may move there, an
  * open member at `project`'s folder of the repository comes before that first member.
  */
-export function selectGroupProjectPerEnvironment<TProject extends EnvironmentProject>(
+export function selectGroupProjectPerEnvironment<
+  TProject extends Pick<
+    EnvironmentProject,
+    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch" | "archivedAt"
+  >,
+>(
   project: TProject,
   projects: ReadonlyArray<TProject>,
   settings: ProjectGroupingSettings,

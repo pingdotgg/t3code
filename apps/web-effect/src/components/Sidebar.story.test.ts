@@ -327,6 +327,70 @@ describe("Sidebar", () => {
     assert.isNull(s.model.recentSwitcher);
   });
 
+  it("Ctrl+Tab returns to an unsent draft this window visited, until it is emptied, as apps/web", () => {
+    const key = "draft:draft-unsent";
+    const draftRoute = AppRoute.Draft({ params: { draftId: DraftId.make("draft-unsent") } });
+    const s = story()
+      .send(
+        SidebarMessage.FoundUnsentDrafts({
+          drafts: [{ key, preview: "Check the retry loop", attachments: 0 }],
+        }),
+      )
+      .send(SidebarMessage.VisitedThread({ key: threadKey(second!.ref) }))
+      .send(SidebarMessage.VisitedThread({ key }))
+      .send(SidebarMessage.VisitedThread({ key: threadKey(first!.ref) }));
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: false }))
+      .expectExact(Router.Push.make({ route: draftRoute }))
+      .resolve(Router.Push, "blocked");
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: true }));
+    assert.deepStrictEqual(s.model.recentSwitcher?.order, [
+      threadKey(first!.ref),
+      key,
+      threadKey(second!.ref),
+    ]);
+    s.send(SidebarMessage.CancelledRecentSwitcher());
+    // Emptied, it leaves the sidebar and the switcher.
+    s.send(SidebarMessage.FoundUnsentDrafts({ drafts: [] }));
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: false })).emitted(
+      SidebarEvents.SelectedThread({ thread: second!.ref }),
+    );
+  });
+
+  it("keeps a renamed row where its rename began, and ends the rename once the row leaves, as apps/web", () => {
+    const s = story({ ...props, workingShelf: true })
+      .send(SidebarMessage.PressedThreadKey({ thread: first!.ref, key: "F2", shift: false }))
+      .resolve(HtmlCommand.Focus, { found: true })
+      .resolve(HtmlCommand.Select, { found: true });
+    const sectionsOf = () =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived.partition;
+    assert.include(sectionsOf().active, first);
+    // The thread starts working: the Working shelf would take its row, and the typed title.
+    s.props((current) => ({
+      ...current,
+      threads: current.threads.map((row) =>
+        row.ref === first!.ref ? { ...row, status: "running" as const } : row,
+      ),
+    }));
+    assert.isNotNull(s.model.renaming);
+    assert.deepStrictEqual(
+      sectionsOf().active.map((row) => row.ref.threadId),
+      [first!.ref.threadId, second!.ref.threadId],
+    );
+    assert.lengthOf(sectionsOf().working, 0);
+    // Archived, the row leaves and its rename ends.
+    s.props((current) => ({
+      ...current,
+      threads: current.threads.filter((row) => row.ref !== first!.ref),
+    }));
+    const left = s.current.subscriptions().find((entry) => entry.includes("renaming-row-left"));
+    assert.isDefined(left);
+    s.subscription(left!, SidebarMessage.PressedRenameKey({ key: "Escape" }));
+    assert.isNull(s.model.renaming);
+  });
+
   it("opens the thread on its running terminal from the row's terminal badge", () => {
     story()
       .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))

@@ -6,6 +6,7 @@ import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Router from "effect/ui/Router";
 import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -112,6 +113,7 @@ import {
   restoreDraftSession,
 } from "./draftSessions.ts";
 import { RenameInput } from "./SidebarRows.ts";
+import { AppRoute } from "../../routes.ts";
 import {
   listedDrafts,
   sidebarTreeRows,
@@ -1126,12 +1128,23 @@ export const runUndo = SidebarDef.update(($) => {
     .run(...operationsRun(operations));
 });
 
+const SIDEBAR_SECTIONS = ["pinned", "active", "working", "snoozed", "settled"] as const;
+
 export const startRename = (ref: ScopedThreadRef) =>
   SidebarDef.update(($) => {
-    const thread = threadOf(ctxFor($).derived, ref);
+    const { derived } = ctxFor($);
+    const thread = threadOf(derived, ref);
     if (!thread) return $.model;
+    const section = SIDEBAR_SECTIONS.find((name) =>
+      derived.partition[name].some((row) => sameThreadRef(row.ref, ref)),
+    );
     return $.evolve({
-      renaming: { target: "thread", thread: ref, title: thread.title },
+      renaming: {
+        target: "thread",
+        thread: ref,
+        title: thread.title,
+        ...(section === undefined ? {} : { section }),
+      },
       menu: null,
     }).run(...focusRename());
   });
@@ -2843,22 +2856,48 @@ export const advanceFromThread = (seq: number, from: ScopedThreadRef, wrap: bool
 const recentOpenable = (props: SidebarProps) =>
   new Map(props.threads.map((thread) => [threadKey(thread.ref), thread]));
 
+/** apps/web: unsent draft sessions this window visited share the list, by their composer key. */
+const recentDrafts = (model: Pick<SidebarModel, "drafts">) =>
+  new Map(
+    model.drafts.flatMap((draft) =>
+      draftIdOfComposerKey(draft.key) === null ? [] : [[draft.key, draft] as const],
+    ),
+  );
+
 /**
  * apps/web's RecentThreadSwitcher readList: this window's visits, topped up by recent activity.
- * The first row is covered unless this window is on its thread.
+ * The first row is covered unless this window is on its thread or draft.
  */
-const recentListOf = (props: SidebarProps, visits: ReadonlyArray<string>, backwards: boolean) => {
+const recentListOf = (
+  props: SidebarProps,
+  model: Pick<SidebarModel, "drafts" | "recentVisits">,
+  backwards: boolean,
+) => {
   const threads = recentOpenable(props);
-  const { keys, ownCount } = recentThreadList(visits, new Set(threads.keys()), () =>
+  const openable = new Set([...threads.keys(), ...recentDrafts(model).keys()]);
+  const { keys, ownCount } = recentThreadList(model.recentVisits, openable, () =>
     [...threads].map(([key, thread]) => ({
       key,
       recentUse: Date.parse(threadActivityTimestamp(thread) ?? "") || 0,
     })),
   );
   const selected = props.selectedThread;
-  const covered = keys[0] === undefined || selected === null || keys[0] !== threadKey(selected);
+  const current = selected != null ? threadKey(selected) : (props.activeDraftKey ?? undefined);
+  const covered = keys[0] === undefined || keys[0] !== current;
   return { keys, options: { backwards, covered, ownCount } };
 };
+
+/** Opens a recent row's thread or draft; one archived, deleted or discarded meanwhile stays shut. */
+const openRecent = (key: string | null) =>
+  SidebarDef.update(($) => {
+    if (key === null) return $.model;
+    const thread = recentOpenable($.props).get(key);
+    if (thread !== undefined) return $.emit(SidebarEvents.SelectedThread({ thread: thread.ref }));
+    const draftId = recentDrafts($.model).has(key) ? draftIdOfComposerKey(key) : null;
+    return draftId === null
+      ? $.model
+      : $.run(Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop));
+  });
 
 export const visitedThread = (key: string) =>
   SidebarDef.update(($) =>
@@ -2871,15 +2910,9 @@ export const visitedThread = (key: string) =>
 export const pressedRecentThreads = (backwards: boolean, ctrl: boolean) =>
   SidebarDef.update(($) => {
     if ($.model.recentSwitcher !== null) return $.model;
-    const list = recentListOf($.props, $.model.recentVisits, backwards);
+    const list = recentListOf($.props, $.model, backwards);
     // Only Ctrl is held for the list; any other binding switches at once.
-    if (!ctrl) {
-      const target = tapTarget(list.keys, list.options);
-      const thread = target === null ? undefined : recentOpenable($.props).get(target);
-      return thread === undefined
-        ? $.model
-        : $.emit(SidebarEvents.SelectedThread({ thread: thread.ref }));
-    }
+    if (!ctrl) return $.combine(openRecent(tapTarget(list.keys, list.options)));
     const { state } = openSwitcher(list.keys, list.options);
     return state === null
       ? $.model
@@ -2894,16 +2927,14 @@ export const steppedRecentSwitcher = (event: SwitcherEvent) =>
     const open = $.model.recentSwitcher;
     if (open === null) return $.model;
     const result = updateSwitcher(open, event);
-    const next = $.evolve({
-      recentSwitcher:
-        result.state === null
-          ? null
-          : { ...result.state, order: [...result.state.order], now: open.now },
-    });
-    // A thread archived or deleted while the list was open is not opened.
-    const thread =
-      result.switchTo === null ? undefined : recentOpenable($.props).get(result.switchTo);
-    return thread === undefined
-      ? next
-      : next.emit(SidebarEvents.SelectedThread({ thread: thread.ref }));
+    return $.combine(
+      ($) =>
+        $.evolve({
+          recentSwitcher:
+            result.state === null
+              ? null
+              : { ...result.state, order: [...result.state.order], now: open.now },
+        }),
+      openRecent(result.switchTo),
+    );
   });

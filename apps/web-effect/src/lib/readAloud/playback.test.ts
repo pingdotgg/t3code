@@ -127,3 +127,30 @@ it("the first press reads with the chosen system voice once the browser loads it
   assert.strictEqual(listeners.size, 0);
   playback.stop();
 });
+
+it("on Linux a paused system voice cancels, and play reads again from where it was, as apps/web", async () => {
+  FakeUtterance.spoken = [];
+  vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+  const calls: Array<string> = [];
+  const speechSynthesis = {
+    getVoices: () => [],
+    speak: (utterance: FakeUtterance) => FakeUtterance.spoken.push(utterance),
+    resume: () => calls.push("resume"),
+    pause: () => calls.push("pause"),
+    cancel: () => calls.push("cancel"),
+  };
+  vi.stubGlobal("speechSynthesis", speechSynthesis);
+  vi.stubGlobal("window", { speechSynthesis });
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome" });
+  const playback = await systemPlayback("First sentence. Second one.", "", 1, "auto");
+  await playback.play();
+  FakeUtterance.spoken[0]?.onend?.();
+  playback.pause();
+  assert.include(calls, "cancel");
+  assert.notInclude(calls, "pause");
+  const before = FakeUtterance.spoken.length;
+  await playback.play();
+  assert.isAbove(FakeUtterance.spoken.length, before);
+  assert.strictEqual(FakeUtterance.spoken.at(-1)?.text.trim(), "Second one.");
+  playback.stop();
+});

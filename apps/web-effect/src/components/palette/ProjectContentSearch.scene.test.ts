@@ -89,6 +89,16 @@ it.effect(
         .toHaveText("3+ results in 2 files")
         .expect(HtmlLocator.role("group", { name: "src/a.ts" }))
         .toHaveText(/^a\.tssrc2/)
+        // apps/web: a screen reader hears the highlighted match in the named results list.
+        .expect(field)
+        .toHaveAttribute("aria-activedescendant", /^palette-item-/)
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("listbox", { name: "Search project contents" }),
+            Locator.attr("aria-selected", "true"),
+          ),
+        )
+        .toHaveCount(1)
         .expect(Locator.tag("mark"))
         .toHaveCount(3);
     }),

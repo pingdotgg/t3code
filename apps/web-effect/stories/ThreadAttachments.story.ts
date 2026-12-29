@@ -19,6 +19,7 @@ import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
 import { AppRoute } from "../src/routes.ts";
+import { editorValue } from "../testkit/ComposerHost.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
@@ -77,6 +78,32 @@ it.effect(
       });
       yield* play.expect(Locator.text("[more.txt](t3-context:", { exact: false })).toExist();
     }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
+);
+
+it.effect("a paste aimed at an unfocused composer button goes into the composer", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.fire(HtmlLocator.role("button", { name: "Attach files" }), "paste", {
+      text: "from the footer",
+      files: [],
+    });
+    assert.strictEqual(yield* editorValue, "from the footer");
+  }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
+);
+
+it.effect("a paste outside the composer after a divider or code block starts on a new line", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.fire(conversation, "paste", { text: "notes\n---", files: [] });
+    yield* play.fire(conversation, "paste", { text: "after", files: [] });
+    assert.strictEqual(yield* editorValue, "notes\n---\nafter");
+    // A deleted line in a diff is not a divider.
+    yield* play.fire(conversation, "paste", { text: "\n@@ -1 +1 @@\n---", files: [] });
+    yield* play.fire(conversation, "paste", { text: "x", files: [] });
+    assert.strictEqual(yield* editorValue, "notes\n---\nafter\n@@ -1 +1 @@\n---x");
+  }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
 );
 
 it.effect("Add to chat in a timeline image's preview stages it in the draft", () =>

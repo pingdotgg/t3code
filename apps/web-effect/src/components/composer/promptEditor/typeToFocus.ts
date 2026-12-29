@@ -11,7 +11,7 @@ const EDITABLE = [
   '[contenteditable="plaintext-only"]',
   '[role="textbox"]',
 ].join(",");
-const INTERACTIVE = [
+export const INTERACTIVE = [
   "button",
   "a[href]",
   "summary",

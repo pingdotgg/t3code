@@ -74,6 +74,7 @@ import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/envir
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
   deriveLogicalProjectKeyFromSettings,
+  selectGroupProjectPerEnvironment,
   deriveProjectGroupLabel,
   selectGroupDefaultProject,
   selectProjectGroupingSettings,
@@ -1221,6 +1222,16 @@ const extraModelsOf = (model: NewThreadModel, facts: EnvironmentFacts) =>
 const isScratch = (project: ProjectItem, scratchRoot: string | null) =>
   isScratchProject(project, scratchRoot);
 
+/** A project as the shared grouping reads it, keeping the item it came from. */
+const groupable = (project: ProjectItem) => ({
+  item: project,
+  environmentId: project.environmentId,
+  id: project.id,
+  workspaceRoot: project.workspaceRoot,
+  repositoryIdentity: project.repositoryIdentity ?? null,
+  archivedAt: project.archived === true ? "archived" : null,
+});
+
 const logicalKeyOf = (project: ProjectItem) =>
   deriveLogicalProjectKeyFromSettings(
     {
@@ -1335,16 +1346,17 @@ const projectEnvironments = (
 ): ReadonlyArray<EnvironmentOption> => {
   if (project === undefined) return [];
   const environments = labelledEnvironments(props.environments ?? []);
-  const key = scratchDraft ? null : logicalKeyOf(project);
+  // apps/web: an unsent chat moving machine keeps its folder of the repository there.
+  const members = scratchDraft
+    ? [groupable(project)]
+    : selectGroupProjectPerEnvironment(
+        groupable(project),
+        props.projects.map(groupable),
+        DEFAULT_PROJECT_GROUPING,
+        { sameFolder: true },
+      );
   const options = environments.flatMap((env): ReadonlyArray<EnvironmentOption> => {
-    const member =
-      env.environmentId === project.environmentId
-        ? project
-        : key === null
-          ? undefined
-          : props.projects.find(
-              (p) => p.environmentId === env.environmentId && logicalKeyOf(p) === key,
-            );
+    const member = members.find((entry) => entry.environmentId === env.environmentId)?.item;
     return member === undefined
       ? []
       : [

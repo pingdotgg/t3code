@@ -901,9 +901,15 @@ it.effect("a provider with several backends lists each as a section that opens i
     yield* play.click(HtmlLocator.role("button", { name: /^Auto/ }));
     yield* play.expect(Locator.text("1 model", { exact: false })).toExist();
     yield* play.expect(Locator.text("Signed out.", { exact: false })).toExist();
-    yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toBeAbsent();
+    const opus = HtmlLocator.role("option", { name: "Opus, fx, Bedrock" });
+    yield* play.expect(opus).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: /^Bedrock/ }));
-    yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toExist();
+    yield* play.expect(opus).toExist();
+    // apps/web: the heading names the sub-provider, so the row doesn't repeat it.
+    yield* play.expect(Locator.inside(opus, Locator.text("Bedrock"))).toBeAbsent();
+    // Found by a search, the row names its sub-provider on a line of its own.
+    yield* play.type(HtmlLocator.label("Search models"), "opus");
+    yield* play.expect(Locator.inside(opus, Locator.text("Bedrock"))).toExist();
   }).pipe(
     Effect.provide(
       composerApp({

@@ -93,6 +93,8 @@ export function ContentSearchResults<Msg>(
   h: Html.H<Msg>,
   input: {
     readonly matches: ReadonlyArray<ContentMatch>;
+    /** The listbox's accessible name. */
+    readonly label: string;
     readonly ids: ReadonlyArray<string>;
     readonly activeIndex: number;
     readonly shown: number;
@@ -124,6 +126,7 @@ export function ContentSearchResults<Msg>(
           ScrollArea.Viewport(h, scrollArea)
             .attr("id", "command-palette-results")
             .attr("role", "listbox")
+            .attr("aria-label", input.label)
             .class(ScrollArea.FADE)
             .children(
               h.div.class("py-2").children(

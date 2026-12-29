@@ -79,7 +79,7 @@ import type {
   ProjectMention,
   PullRequestMention,
   RuntimeModeValue,
-  ThreadMention,
+  ThreadSearchResult,
 } from "./composerSchemas.ts";
 
 export const DEFAULT_COMPOSER_PLACEHOLDER = msg("Ask anything. @ files, $ skills, / commands");
@@ -320,7 +320,7 @@ function searchSlashItems(
 
 interface MenuContext {
   readonly fileResults: ReadonlyArray<ProjectFileEntry>;
-  readonly threadResults: ReadonlyArray<ThreadMention>;
+  readonly threadResults: ReadonlyArray<ThreadSearchResult>;
   readonly projectResults: ReadonlyArray<ProjectMention>;
   /** The machines the `@` query matches (client-runtime's matchComposerEnvironmentItems). */
   readonly environmentResults: ReadonlyArray<ComposerEnvironmentItem>;
@@ -370,6 +370,7 @@ export function buildMenuItems(
             ? resolve(msg("Side chat"))
             : resolve(msg({ context: "noun, search result type" })`Thread`),
         threadId: thread.threadId,
+        matchedByTypo: thread.matchedByTypo === true,
       }));
     // The picker hides older models by default, so they don't fill the mention list's cap.
     const mentionable = context.modelOptions.filter((option) => option.isLegacy !== true);

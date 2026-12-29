@@ -306,6 +306,18 @@ it.effect("Mod+S leaves the draft alone while a dialog or context menu is open [
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect("composer shortcuts do nothing while a modal dialog is open, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const picker = HtmlLocator.role("button", { name: /^GPT-5/ });
+    yield* play.press("m", { meta: true, shift: true, modal: true });
+    yield* play.expectIgnored();
+    yield* play.expect(picker).toHaveAttribute("aria-expanded", "false");
+    yield* play.press("m", { meta: true, shift: true });
+    yield* play.expect(picker).toHaveAttribute("aria-expanded", "true");
+  }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("Mod+S typed in a field outside the composer leaves the draft alone [#46955]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -972,6 +984,31 @@ it.effect("deleting the last stashed prompt closes the drawer, as apps/web", () 
       .expect(HtmlLocator.role("button", { name: /^Restore stashed prompt/ }))
       .toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: /^Stashed prompts/ })).toBeAbsent();
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("deleting a stashed prompt keeps the next row highlighted, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    for (const idea of ["First idea", "Second idea", "Third idea"]) {
+      yield* play.mounted(MountPromptEditor, edited(idea));
+      yield* play.press("s", { meta: true });
+    }
+    yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 3. Open stash." }));
+    const prompt = HtmlLocator.label("Message");
+    const highlighted = (idea: string) =>
+      Locator.inside(
+        Locator.attr("data-highlighted"),
+        HtmlLocator.role("button", { name: `Restore stashed prompt: ${idea}` }),
+      );
+    yield* play.expect(highlighted("Third idea")).toExist();
+    yield* play.keydown(prompt, "ArrowDown");
+    yield* play.expect(highlighted("Second idea")).toExist();
+    yield* play.keydown(prompt, "Backspace", { meta: true });
+    yield* play.expect(highlighted("First idea")).toExist();
+    // The last row deleted hands the highlight to the one before it.
+    yield* play.keydown(prompt, "Backspace", { meta: true });
+    yield* play.expect(highlighted("Third idea")).toExist();
   }).pipe(Effect.provide(playComposer())),
 );
 
