@@ -504,6 +504,7 @@ const CLAUDE_BOOT_TIMEOUT = "5 minutes";
 // Claude can consume a subagent result before the launching turn ends, leaving
 // its notification with no native wake turn to answer the continuation.
 const CLAUDE_WAKE_TURN_START_DEADLINE = "2 minutes";
+const CLAUDE_UNOFFERED_ASKER_WAIT_MS = 5_000;
 // Claude Code flushes transcript writes every 100 ms, so a workflow member's
 // reply can land after the progress frame that settles it. Its transcript
 // stays the source of its answer this long after it settles.
@@ -10746,6 +10747,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return [true, new Map(current).set(input.taskId, subagent)] as const;
           });
           if (!accepted) return;
+          if (input.status === "running") yield* announceTurnChange;
           if (isReopen) workflowStops.delete(input.taskId);
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
           if (existingSubagent !== undefined && input.status !== "running") {
@@ -13107,6 +13109,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return [true, new Map(current).set(taskId, coordinator)] as const;
           });
           if (!accepted) return;
+          yield* announceTurnChange;
           yield* emitProviderEvent({
             type: "subagent.updated",
             driver: CLAUDE_PROVIDER,
@@ -13211,6 +13214,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (reopenedTerminalSubagent !== undefined) {
               // The replayed task_started finds the task running, so the old lifecycle's Stop goes here.
               workflowStops.delete(message.task_id);
+              yield* announceTurnChange;
               isResumedSubagentTaskStarted =
                 reopenedTerminalSubagent.runToolUseId === message.tool_use_id;
             }
@@ -16345,21 +16349,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return undefined;
         });
 
-        // Claude can start a turn on its own and ask before T3 opens the run that shows it. Asking in
-        // that run keeps its card, answer, plan and stop where every other turn has them.
+        // Claude can start a turn or background agent on its own and ask before T3 reads its
+        // start frame or opens the run that shows it. Asking in that run keeps its card, answer,
+        // plan and stop where every other turn has them.
         const askerOf = Effect.fnUntraced(
           function* (agentId: string | undefined, holder: "agent" | "turn", _signal: AbortSignal) {
-            let unoffered = false;
+            let unofferedDeadlineMs: number | undefined;
+            // Once an unregistered agent begins waiting while idle, keep it off unrelated follow-up turns.
+            let waitingForIdleAgent = false;
             while (true) {
               const changed = turnChange;
               const background =
                 holder === "turn" ? undefined : yield* backgroundAgentAsking(agentId);
               if (background !== undefined) return background;
               const turn = yield* Ref.get(activeTurn);
-              if (turn !== null && turn === announcedTurn) {
+              if (!waitingForIdleAgent && turn !== null && turn === announcedTurn) {
                 return { context: turn, subagent: undefined, name: undefined };
               }
-              if (turn === null) {
+              let waitDuration: Duration.Input = CLAUDE_WAKE_TURN_START_DEADLINE;
+              if (turn === null || waitingForIdleAgent) {
                 const live = yield* Ref.get(queryContext);
                 if (live === null || live.stopping) return undefined;
                 if (agentId !== undefined) {
@@ -16374,19 +16382,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                 }
                 const wake = (yield* Ref.get(requestedContinuations)).get(live.nativeThreadId);
-                // Claude's own request proves a wake, but T3 may not have read that wake's start.
-                // A cancelled wake never gets a run.
-                if (
-                  wake === undefined ? agentId !== undefined || unoffered : wake.retired !== null
-                ) {
-                  return undefined;
+                const activeWake = wake !== undefined && wake.retired === null;
+                if (!waitingForIdleAgent && activeWake) {
+                  unofferedDeadlineMs = undefined;
+                } else {
+                  // A retired root wake still denies turn-bound requests, but an independent
+                  // background agent gets the bounded registration grace window.
+                  if (
+                    agentId === undefined
+                      ? wake !== undefined && wake.retired !== null
+                      : holder === "turn"
+                  ) {
+                    return undefined;
+                  }
+                  if (agentId !== undefined) waitingForIdleAgent = true;
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  if (unofferedDeadlineMs === undefined) {
+                    unofferedDeadlineMs = nowMs + CLAUDE_UNOFFERED_ASKER_WAIT_MS;
+                  }
+                  const remainingMs = unofferedDeadlineMs - nowMs;
+                  if (remainingMs <= 0) return undefined;
+                  waitDuration = Duration.millis(remainingMs);
                 }
-                unoffered = wake === undefined;
+              } else {
+                unofferedDeadlineMs = undefined;
               }
-              yield* Deferred.await(changed).pipe(
-                Effect.timeoutOption(unoffered ? "5 seconds" : CLAUDE_WAKE_TURN_START_DEADLINE),
-              );
-              // The turn first replays what Claude sent before it, such as the start of this agent.
+              yield* Deferred.await(changed).pipe(Effect.timeoutOption(waitDuration));
+              // The turn or subagent first replays what Claude sent before it, such as task_started.
               yield* sdkMessageLock.withPermits(1)(Effect.void);
             }
           },

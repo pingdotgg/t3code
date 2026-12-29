@@ -12979,6 +12979,104 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { when: "while idle", startFollowUp: false },
+    { when: "even if a follow-up turn starts first", startFollowUp: true },
+  ] as const)(
+    "waits for a nested background subagent's task_started when its tool request arrives first ($when)",
+    ({ startFollowUp }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+        yield* h.startTurn("Audit in the background.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: "toolu-race-outer",
+            name: "Agent",
+            input: { description: "Outer", prompt: "Audit" },
+          }),
+          subagentStarted({ taskId: "task-race-outer", toolUseId: "toolu-race-outer" }),
+          F.result({ result: "Auditing in the background." }),
+        ]);
+        yield* h.awaitTerminal(1);
+
+        // Out-of-band canUseTool arrives before the nested subagent's task_started frame is processed.
+        const permission = yield* h.claude
+          .requestToolPermission({
+            toolName: "Bash",
+            toolInput: { command: "rm -f stale.log" },
+            toolUseID: "nested-race-command",
+            agentID: "task-race-nested",
+          })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1 millis");
+        assert.isUndefined(permission.pollUnsafe());
+
+        if (startFollowUp) {
+          yield* h.startTurn("Unrelated follow-up.", {
+            attemptId: RunAttemptId.make("attempt-follow-up"),
+          });
+          yield* TestClock.adjust("1 millis");
+          assert.isUndefined(permission.pollUnsafe());
+        }
+
+        yield* h.claude.emitAll([
+          F.assistantToolUse(
+            {
+              id: "toolu-race-nested",
+              name: "Agent",
+              input: { description: "Nested race", prompt: "Check" },
+            },
+            { parentToolUseId: "toolu-race-outer" },
+          ),
+          subagentStarted({
+            taskId: "task-race-nested",
+            toolUseId: "toolu-race-nested",
+            description: "Nested race",
+            spawnDepth: 2,
+          }),
+        ]);
+
+        const request = yield* Effect.raceFirst(
+          h.harness.awaitRequest(),
+          Fiber.join(permission).pipe(
+            Effect.map((refused) => assert.fail(JSON.stringify(refused))),
+          ),
+        );
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === request.id,
+        );
+        const node = h.harness
+          .eventsOf("node.updated")
+          .find((e) => e.node.id === request.nodeId)?.node;
+        const nested = h.harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.nativeTaskRef?.nativeId === "task-race-nested")?.subagent;
+        assert.isNull(request.providerTurnId);
+        assert.isNull(card.turnItem.runId);
+        assert.equal(node?.parentNodeId, nested?.id);
+        yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
+        assert.equal((yield* Fiber.join(permission))?.behavior, "allow");
+
+        if (!startFollowUp) {
+          // An unknown subagent that never registers stays pending during the grace window, then denies.
+          const unknown = yield* h.claude
+            .requestToolPermission({
+              toolName: "Bash",
+              toolInput: { command: "echo ghost" },
+              toolUseID: "unknown-agent-command",
+              agentID: "task-never-started",
+            })
+            .pipe(Effect.forkScoped);
+          yield* TestClock.adjust("1 second");
+          assert.isUndefined(unknown.pollUnsafe());
+          yield* TestClock.adjust("4 seconds");
+          const denied = yield* Fiber.join(unknown);
+          assert.equal(denied?.behavior, "deny");
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // Cancelling an approval ends the turn while Claude keeps its agents working.
   it.effect.each(["owner's turn", "follow-up"] as const)(
     "a cancelled %s neither drops a nested subagent nor leaves it running",
