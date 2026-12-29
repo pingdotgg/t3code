@@ -44,7 +44,7 @@ import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/th
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
+import { MenuChevron, MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { threadCardLines } from "../home/ThreadListRow.tsx";
@@ -540,7 +540,7 @@ export function ThreadRowsScreen() {
                           >
                             {tokenShortLabel(token, m)}
                           </Text>
-                          <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
+                          <MenuChevron />
                           <MenuOverlay
                             items={chipMenuItems(line, token, tokens)}
                             onSelect={(id) => handleChipAction(line, token, id)}
@@ -625,9 +625,7 @@ export function ThreadRowsScreen() {
                 <GroupedRow
                   title={title}
                   detail={swipeLabels[swipes[slot]]}
-                  accessory={
-                    <Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />
-                  }
+                  accessory={<MenuChevron />}
                 />
                 <MenuOverlay
                   accessibilityTitle={`${title}, ${swipeLabels[swipes[slot]]}`}
