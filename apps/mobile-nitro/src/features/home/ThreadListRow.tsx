@@ -1642,11 +1642,24 @@ function ThreadListRowView(props: ThreadRowData) {
   const live: ThreadCardLive = {
     titleWarning:
       warning && !selectionMode ? (
-        <Pressable accessibilityTitle={warning} onPress={openTitleActions} layout={{ padding: 3 }}>
-          <Text fontSize={12} color={theme.warningForeground} numberOfLines={1}>
-            {variant === "card" ? m(msg("Title generation failed.")) : "⚠︎ " + m(msg("Name"))}
+        <View layout={{ padding: 5 }}>
+          <Text
+            fontSize={12}
+            color={theme.warningForeground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          >
+            {variant === "card"
+              ? m(msg("Title generation failed."))
+              : "⚠︎ " + m(msg("Thread title"))}
           </Text>
-        </Pressable>
+          <MenuOverlay
+            items={[]}
+            onPress={openTitleActions}
+            onSelect={() => {}}
+            accessibilityTitle={warning}
+          />
+        </View>
       ) : null,
     hostPressure,
     onOpenPullRequest: (pr) => {

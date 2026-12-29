@@ -88,7 +88,7 @@ function failureMessage(output: string): string {
 function initialFailure(message: string) {
   const limit = USAGE_LIMIT.test(message);
   const reason = limit ? "usage-limit" : /\btimed out\b/iu.test(message) ? "timeout" : "other";
-  return { status: "failed", initialFailure: reason } as const;
+  return { initialFailure: reason } as const;
 }
 
 const make = Effect.gen(function* () {
@@ -125,7 +125,7 @@ const make = Effect.gen(function* () {
               },
             }
           : input.outcome.status === "failed"
-            ? { outcome: initialFailure(input.outcome.message) }
+            ? { outcome: { status: "failed", ...initialFailure(input.outcome.message) } }
             : {}),
       })
       .pipe(Effect.asVoid);

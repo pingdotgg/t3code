@@ -53,6 +53,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  PencilOffIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -1036,8 +1037,10 @@ function titleWarningButton(
   const button = <button type="button" className={className} aria-label={warning} onClick={open} />;
   return (
     <SharedTooltipTrigger label={warning} render={button}>
-      <CircleAlertIcon className="size-3.5 shrink-0" />
-      {m(msg("Name"))}
+      <PencilOffIcon className="size-3.5" />
+      <span className="hidden @[18rem]/thread-meta:inline">
+        {m(msg("Title generation failed."))}
+      </span>
     </SharedTooltipTrigger>
   );
 }
@@ -1895,6 +1898,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         // A kept line holds its height with nothing on it.
         "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
+        titleWarning && "@container/thread-meta",
         // Clipped across only: the line can be shorter than the badge's reach below the icon.
         LINE_BADGE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&
@@ -2279,9 +2283,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
-              {inlineWarning && titleWarning}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
+              {inlineWarning && titleWarning}
             </div>
             {sortable?.isDragging ? (
               dragDestination

@@ -2445,7 +2445,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         onPress={showTitleActions}
       >
         <Text className="text-xs text-warning-foreground" numberOfLines={1}>
-          {variant === "card" ? m(msg("Title generation failed.")) : "⚠︎ " + m(msg("Name"))}
+          {variant === "card" ? m(msg("Title generation failed.")) : "⚠︎ " + m(msg("Thread title"))}
         </Text>
       </Pressable>
     ) : null;
