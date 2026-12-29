@@ -252,6 +252,10 @@ const PROMPT_COMMANDS: ReadonlySet<string> = new Set(
   COPILOT_PROMPT_COMMANDS.map(({ name }) => name),
 );
 
+export type CopilotMcpServer = NonNullable<
+  Parameters<SdkSession["rpc"]["mcp"]["restartServer"]>[0]["config"]
+>;
+
 export interface CopilotAgent {
   readonly id: string;
   readonly displayName: string;
@@ -277,6 +281,8 @@ export interface CopilotSessionHandle {
     },
   ) => Promise<void>;
   readonly rename: (name: string) => Promise<void>;
+  /** Reconnects one server under `config`; the session and its background work go on. */
+  readonly restartMcpServer: (server: string, config: CopilotMcpServer) => Promise<void>;
   readonly mcpConnected: (server: string) => Promise<boolean>;
   /** The page to approve on, or undefined when the server took a sign-in Copilot already had. */
   readonly signInToMcp: (server: string) => Promise<string | undefined>;
@@ -630,6 +636,9 @@ function sessionHandle(
     },
     rename: async (name) => {
       await session.rpc.name.set({ name: Array.from(name).slice(0, MAX_NAME_LENGTH).join("") });
+    },
+    restartMcpServer: async (serverName, config) => {
+      await session.rpc.mcp.restartServer({ serverName, config });
     },
     mcpConnected: async (server) =>
       (await session.rpc.mcp.list()).servers.some(

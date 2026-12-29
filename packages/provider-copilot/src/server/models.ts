@@ -34,10 +34,10 @@ export const copilotModel = (selection: ModelSelection) =>
 /**
  * Copilot leaves its own tool search off for these models and lists every tool up front. Its
  * catalog does not say so; the `surface` of its `session.tool_baseline` event reads `none`.
- * The user's own models have ids like `provider/gemini-3-pro`.
+ * The user's own models have ids like `provider/gemini-3-pro`; only the last part names the model.
  */
 export const lacksToolSearch = (selection: ModelSelection) =>
-  /(?:^|\/)(?:gemini|mai)-/u.test(selection.model);
+  /(?:^|\/)(?:gemini|mai)-[^/]*$/u.test(selection.model);
 
 const contextTier = (selection: ModelSelection, model: CopilotModel | undefined) =>
   getModelSelectionStringOptionValue(selection, "contextWindow") ??

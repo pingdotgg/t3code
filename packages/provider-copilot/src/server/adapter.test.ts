@@ -785,10 +785,10 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("follows the thread's model when it holds T3 tools back", () =>
+    it.effect("changes which T3 tools are listed with the model, without ending the session", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { copilot, harness, thread } = yield* open({});
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
           yield* (yield* McpProviderSessions.McpProviderSessions).set({
             environmentId: EnvironmentId.make("environment:copilot-test"),
             threadId: harness.defaultThreadId,
@@ -798,26 +798,42 @@ describe("CopilotAdapter", () => {
             authorizationHeader: "Bearer test",
             browserToolsAvailable: false,
           });
-          const holdsBack = () => {
-            const { mcp, systemMessage } = copilot.session.options;
-            return {
-              header: JSON.stringify(mcp?.servers?.["t3-code"]).includes(MCP_TOOL_EXPOSURE_HEADER),
-              instructions: JSON.stringify(systemMessage).includes("`tool_search`"),
-            };
-          };
-          yield* thread.turn("Hello", { modelSelection: { ...MODEL, model: "claude-haiku-5.5" } });
-          assert.deepEqual(holdsBack(), { header: false, instructions: false });
-
-          yield* thread.turn("Hello", { modelSelection: { ...MODEL, model: "mai-code-2" } });
-          assert.deepEqual(holdsBack(), { header: true, instructions: true });
-
+          const turnOn = (model: string) =>
+            thread.turn("Hello", { modelSelection: { ...MODEL, model } });
+          yield* turnOn("gemini-gateway/claude-haiku-5.5");
           const { session } = copilot;
-          yield* thread.turn("Hello", {
-            modelSelection: { ...MODEL, model: "google/gemini-3-pro-preview" },
-          });
+          assert.notInclude(JSON.stringify(session.options.mcp), MCP_TOOL_EXPOSURE_HEADER);
+          const restarts = () =>
+            session.restartedServers.map((server) =>
+              JSON.stringify(server).includes(MCP_TOOL_EXPOSURE_HEADER),
+            );
+
+          copilot.onSend = (current, message) => current.reply(message, "Done");
+          yield* turnOn("mai-code-2");
+          yield* turnOn("google/gemini-3-pro-preview");
+          assert.deepEqual(restarts(), [true]);
+
+          const call = { toolCallId: "t3-1", toolName: "t3-code-t3_thread_wait" };
+          const asAgent = { agentId: "agent-1" };
+          const awaitCall = (status: string) =>
+            harness.awaitEventOf(
+              "turn_item.updated",
+              ({ turnItem }) => turnItem.type === "dynamic_tool" && turnItem.status === status,
+            );
+          session.emit("tool.execution_start", { ...call, mcpServerName: "t3-code" }, asAgent);
+          yield* awaitCall("running");
+          yield* turnOn("claude-haiku-5.5");
+          assert.deepEqual(restarts(), [true]);
+
+          session.emit("tool.execution_complete", { ...call, success: true }, asAgent);
+          yield* awaitCall("completed");
+          yield* turnOn("claude-haiku-5.5");
+          assert.deepEqual(restarts(), [true, false]);
+
+          copilot.refusesRestart = true;
+          assert.equal((yield* turnOn("mai-code-2")).terminal.status, "completed");
           assert.strictEqual(copilot.session, session);
-          yield* thread.rollback();
-          assert.strictEqual(copilot.session, session);
+          assert.isFalse(session.disconnected);
         }),
       ),
     );

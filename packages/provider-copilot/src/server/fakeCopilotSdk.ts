@@ -10,6 +10,7 @@ import {
   CopilotSdkError,
   type CopilotClientHandle,
   type CopilotEvent,
+  type CopilotMcpServer,
   type CopilotMessageOptions,
   type CopilotSessionHandle,
   type CopilotSessionOptions,
@@ -34,6 +35,7 @@ export class FakeCopilotSession {
   canCancelTask = true;
   readonly sessionId: string;
   readonly options: CopilotSessionOptions;
+  readonly restartedServers: Array<CopilotMcpServer> = [];
   private readonly runtime: FakeCopilotRuntime;
 
   constructor(
@@ -118,6 +120,11 @@ export class FakeCopilotSession {
       },
       switchModel: (model) => call(`switchModel:${model}`),
       rename: (name) => call(`rename:${name}`),
+      restartMcpServer: async (server, config) => {
+        this.restartedServers.push(config);
+        await call(`restartMcpServer:${server}`);
+        if (this.runtime.refusesRestart) throw new Error("Cannot reconnect.");
+      },
       mcpConnected: async () => false,
       signInToMcp: async () => undefined,
       events: async () => {
@@ -179,6 +186,7 @@ export class FakeCopilotRuntime {
   readonly saved = new Set<string>();
   dead = false;
   trustsProject = false;
+  refusesRestart = false;
   openElsewhere = false;
   readonly sessions: Array<FakeCopilotSession> = [];
   agents: ReadonlyArray<string> = [];
