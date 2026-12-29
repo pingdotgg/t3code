@@ -4,6 +4,7 @@ import * as NodeVM from "node:vm";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { THREAD_IN_USE_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -275,6 +276,8 @@ const scripted = Story.make({
   providers: { codex: { scriptOpenSession: true, scriptResumeThread: true } },
 });
 const retryDelays = [100, 200, 400, 800].map(Duration.millis);
+// A held conversation is retried for about a minute, as long as an idle provider takes to release it.
+const writerRetryDelays = [5, 10, 20, 30].map(Duration.seconds);
 
 const openError = (requiresSignIn = false) =>
   Story.fail(
@@ -504,7 +507,7 @@ describe("Regressions: Provider turn startup", () => {
       Story.call(Provider.openSession, { threadId: thread }),
       Story.succeed(Provider.openSession),
       held,
-      ...retryDelays.map((delay) => [Story.advance(delay), ...held]),
+      ...writerRetryDelays.map((delay) => [Story.advance(delay), ...held]),
       Story.runs(thread, ["completed", "failed"]),
       Story.projection(thread, ({ contextHandoffs, providerThreads, turnItems }) => {
         assert.deepEqual(
@@ -512,7 +515,9 @@ describe("Regressions: Provider turn startup", () => {
           [`native:codex:${thread}`],
         );
         assert.isEmpty(contextHandoffs);
-        assert.equal(turnItems.findLast((item) => item.type === "error")?.failure?.message, detail);
+        const failure = turnItems.findLast((item) => item.type === "error")?.failure;
+        assert.equal(failure?.message, detail);
+        assert.equal(failure?.code, THREAD_IN_USE_ERROR_CODE);
       }),
     );
   });

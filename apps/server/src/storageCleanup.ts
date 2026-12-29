@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
+import { resumesLimitedThreads } from "@t3tools/shared/usageLimits";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -195,7 +196,7 @@ function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings
 
 type LimitRecoverySettings = Pick<
   ServerSettings,
-  "autoResumeLimitedThreads" | "snoozeLimitedThreads"
+  "autoResumeLimitedThreads" | "fallbackToAvailableAccounts" | "snoozeLimitedThreads"
 >;
 
 export function storageCleanupThreadIdle(
@@ -263,7 +264,7 @@ function heldForLimitRecovery(
   // or that is too overdue to arm.
   if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
     return false;
-  return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
+  return resumesLimitedThreads(settings) || (settings.snoozeLimitedThreads && resetMs > now);
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
@@ -2289,7 +2290,7 @@ const make = Effect.gen(function* () {
           const currentSettings = yield* settingsService.getSettings;
           const current = resolveWorktreeCleanup(currentSettings, thread.projectId);
           return (
-            currentSettings.autoResumeLimitedThreads !== serverSettings.autoResumeLimitedThreads ||
+            resumesLimitedThreads(currentSettings) !== resumesLimitedThreads(serverSettings) ||
             currentSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
             Object.keys(settings).some(
               (key) =>

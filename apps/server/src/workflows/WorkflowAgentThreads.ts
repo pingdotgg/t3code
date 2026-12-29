@@ -222,6 +222,7 @@ const make = Effect.gen(function* () {
               ),
               ...models,
               projectId,
+              sameModelOnly: true,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection ?? undefined)
           : {

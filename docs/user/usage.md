@@ -59,6 +59,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
+- **One account at a time**: With several accounts of one provider, pick an account above its bars to see its plan, email and limits alone. Pick **All** for the combined view. Name your accounts in **Settings → Providers** to tell them apart. Accounts that share a name are numbered.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:
   - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
@@ -67,6 +68,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
+- **Continue on another account**: Turn on **Switch to an account with usage left** in **Settings → Threads** (off by default). When an account runs out, its threads continue on the account of the same provider with the most usage left. Work that stops on a limit keeps its model and resumes by itself within a few seconds. If an account cannot start, such as after an expired sign-in, T3 Code tries the next one. If every account is out, threads wait and resume on whichever resets first, even with **Resume after usage limits** off. You can still cancel this in a thread. New messages prefer the same model, then the other account's default model. Agent messages always keep the model. Steering stays on the active run. Scheduled and webhook tasks start on their saved account. Codex accounts keep the same conversation when they share a **Config folder**. See [Use multiple accounts](./providers-codex.md#use-multiple-accounts).
 
 ## Connect a CLIProxyAPI hub
 

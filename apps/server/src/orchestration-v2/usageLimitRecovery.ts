@@ -5,6 +5,22 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+/** A user's snooze keeps a thread still. One that recovery set only waits for the reset. */
+export function snoozedByUser(
+  thread: Pick<ProjectionStore.LimitRecoveryRow, "snoozedUntil" | "limitRecovery">,
+  nowMs: number,
+) {
+  if (thread.snoozedUntil == null) return false;
+  const snoozedUntilMs = DateTime.toEpochMillis(thread.snoozedUntil);
+  return (
+    snoozedUntilMs > nowMs &&
+    !(
+      thread.limitRecovery?.snooze === true &&
+      Date.parse(thread.limitRecovery.resetAt) === snoozedUntilMs
+    )
+  );
+}
+
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,

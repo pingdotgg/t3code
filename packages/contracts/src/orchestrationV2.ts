@@ -583,6 +583,8 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
 });
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
+/** Another client holds the provider's writer lock on the conversation. */
+export const THREAD_IN_USE_ERROR_CODE = "provider_thread_in_use";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
   "This thread's workspace folder no longer exists or is not a directory: ";

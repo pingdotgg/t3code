@@ -88,3 +88,31 @@ it.each([
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
+
+it("shows one subscription at a time, told apart when both have the same name", async () => {
+  const reset = "2026-01-03T00:00:00.000Z";
+  const providers = [claude("claudeAgent", 88, reset), claude("claudeAgent_2", 25, reset)];
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+  await page.viewport(1280, 720);
+  const segments = () => screen.getByRole("button", { name: /% left/ }).elements().length;
+  expect(segments()).toBe(2);
+  await screen.getByRole("button", { name: "Claude 2" }).click();
+  await expect.poll(segments).toBe(1);
+  await expect.element(screen.getByRole("button", { name: /75% left/ })).toBeInTheDocument();
+  await screen.getByRole("button", { name: "All" }).click();
+  await expect.poll(segments).toBe(2);
+});

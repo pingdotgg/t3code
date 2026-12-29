@@ -5,6 +5,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { collectLimitPools, type LimitAccount, type LimitPool } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -15,6 +16,7 @@ import type { M } from "gt-i18n";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import { providerClients } from "../providerClients.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
@@ -178,4 +180,52 @@ export async function refreshUsage({
       });
     }),
   );
+}
+
+const limitProviderLabel = (driver: LimitAccount["driver"]) =>
+  providerClients.get(driver)?.label ?? String(driver);
+
+/** What rows call the account: a hub account without a name goes by its email's initials. */
+function limitAccountName(account: LimitAccount): string {
+  const [local = "", domain = ""] = account.email?.split("@") ?? [];
+  const initials = `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
+  return account.displayName ?? (initials || limitProviderLabel(account.driver));
+}
+
+/** Numbers accounts of one provider that share a name, so pickers, bars and details agree. */
+export function distinctLimitAccounts(accounts: readonly LimitAccount[]): readonly LimitAccount[] {
+  return accounts.map((account) => {
+    const name = limitAccountName(account);
+    const sameName = accounts.filter(
+      (other) => other.driver === account.driver && limitAccountName(other) === name,
+    );
+    return sameName.length < 2
+      ? account
+      : { ...account, displayName: `${name} ${sameName.indexOf(account) + 1}` };
+  });
+}
+
+export const ALL_LIMIT_ACCOUNTS = "all";
+
+/**
+ * One provider's limits, narrowed to the picked account. `options` is empty when there is nothing
+ * to pick, and an account that disappears while picked, such as after signing out, shows them all.
+ */
+export function limitAccountView(input: {
+  readonly pool: LimitPool;
+  /** Every account in a stable order. The pool's own order follows the resets. */
+  readonly accounts: readonly LimitAccount[];
+  readonly picked: string;
+  readonly now: number;
+}) {
+  const accounts = input.accounts.filter((account) => account.driver === input.pool.driver);
+  const several = accounts.length > 1;
+  const account = several ? accounts.find(({ key }) => key === input.picked) : undefined;
+  return {
+    account,
+    pool: (account && collectLimitPools([account], input.now)[0]) ?? input.pool,
+    options: several
+      ? accounts.map((entry) => ({ key: entry.key, name: limitAccountName(entry) }))
+      : [],
+  };
 }

@@ -173,6 +173,7 @@ export function AutoSettleSettingsRows(props: {
   const writeToAll = (
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
+      fallbackToAvailableAccounts?: boolean;
       snoozeLimitedThreads?: boolean;
     },
   ) => props.write(patch);
@@ -207,6 +208,14 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
+          />
+          <SettingsSwitchRow
+            icon="person.2"
+            label={gt`Switch to an account with usage left`}
+            subtitle={gt`When an account runs out of usage, threads continue on another account of the same provider. If every account is out, they resume at the first reset.`}
+            value={uniformMobileSetting(displayTargets, "fallbackToAvailableAccounts")}
+            disabled={disabledFor("fallbackToAvailableAccounts")}
+            onValueChange={(value) => writeToAll({ fallbackToAvailableAccounts: value })}
           />
           <SettingsSwitchRow
             icon="clock"

@@ -2,6 +2,11 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  ALL_LIMIT_ACCOUNTS,
+  distinctLimitAccounts,
+  limitAccountView,
+} from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
@@ -33,6 +38,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -414,17 +420,75 @@ const EMPTY_PRESENTATIONS_ATOM = Atom.make<
   Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
 >(new Map());
 
+function AccountPicker(props: {
+  readonly options: ReturnType<typeof limitAccountView>["options"];
+  readonly provider: string;
+  readonly value: string;
+  readonly onChange: (accountKey: string) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { provider } = props;
+  const choices = [
+    { key: ALL_LIMIT_ACCOUNTS, name: m(msg({ context: "every account" })`All`) },
+    ...props.options,
+  ];
+  const current = choices.find((choice) => choice.key === props.value)?.name ?? "";
+  const label = m(msg`${{ provider }} account`);
+  return (
+    <View
+      layout={{ minHeight: 44, maxWidth: 160, flexDirection: "row", alignItems: "center", gap: 4 }}
+    >
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
+        {current}
+      </Text>
+      <Icon name="chevron.down" size={12} color={theme.tertiary} />
+      <MenuOverlay
+        accessibilityTitle={`${label}, ${current}`}
+        items={choices.map((choice) => ({
+          id: choice.key,
+          title: choice.name,
+          group: "",
+          on: choice.key === props.value,
+        }))}
+        onSelect={props.onChange}
+      />
+    </View>
+  );
+}
+
 const LimitPoolCard = memo(function LimitPoolCard(props: {
   readonly pool: LimitPool;
+  readonly accounts: readonly LimitAccount[];
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
 }) {
-  const { pool, now, environmentIds } = props;
+  const { now, environmentIds } = props;
+  const [picked, setPicked] = useState(ALL_LIMIT_ACCOUNTS);
+  const { account, pool, options } = limitAccountView({
+    pool: props.pool,
+    accounts: props.accounts,
+    picked,
+    now,
+  });
   const theme = useTheme();
   const colors = useProviderColors();
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
   const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  // The picker already names the account.
+  const subtitle = account
+    ? account.plan
+    : single?.displayName === label
+      ? undefined
+      : single?.displayName;
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
@@ -432,9 +496,9 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {label}
         </Text>
-        {single?.displayName && single.displayName !== label ? (
+        {subtitle ? (
           <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
-            {single.displayName}
+            {subtitle}
           </Text>
         ) : null}
       </View>
@@ -446,14 +510,28 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
     window,
     details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
   }));
-  const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+  // The row opens the account, so a picker needs a heading of its own.
+  const inlineHeading =
+    options.length === 0 && rows.length === 1 && rows[0]?.details?.label === null;
   return (
     <View layout={CARD_SLOT_LAYOUT}>
       <View
         layout={{ gap: 16, padding: 16 }}
         style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
       >
-        {inlineHeading ? null : <View layout={{ flexDirection: "row" }}>{heading}</View>}
+        {inlineHeading ? null : (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            {heading}
+            {options.length > 0 ? (
+              <AccountPicker
+                options={options}
+                provider={label}
+                value={account?.key ?? ALL_LIMIT_ACCOUNTS}
+                onChange={setPicked}
+              />
+            ) : null}
+          </View>
+        )}
         {rows.map(({ window, details }) => (
           <PoolWindowRow
             key={`${window.kind}:${window.id}`}
@@ -629,7 +707,8 @@ export function useUsageLimitBlocks(props: {
   return useMemo(() => {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
-    const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const accounts = distinctLimitAccounts(collectLimitAccounts(selected));
+    const pools = collectLimitPools(accounts, now);
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
@@ -676,7 +755,14 @@ export function useUsageLimitBlocks(props: {
       blocks.push({
         key: `limits:pool:${pool.driver}`,
         signature: JSON.stringify([pool, now, environmentIds]),
-        node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
+        node: (
+          <LimitPoolCard
+            pool={pool}
+            accounts={accounts}
+            now={now}
+            environmentIds={environmentIds}
+          />
+        ),
       });
     }
     for (const link of externalLinks) {

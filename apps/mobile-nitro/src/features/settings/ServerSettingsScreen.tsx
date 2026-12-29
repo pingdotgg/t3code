@@ -751,6 +751,15 @@ export function ServerSettingsScreen() {
                   ),
                 )}
                 {toggle(
+                  "fallbackToAvailableAccounts",
+                  m(msg("Switch to an account with usage left")),
+                  m(
+                    msg(
+                      "When an account runs out of usage, threads continue on another account of the same provider. If every account is out, they resume at the first reset.",
+                    ),
+                  ),
+                )}
+                {toggle(
                   "snoozeLimitedThreads",
                   m(msg("Snooze until limits reset")),
                   m(

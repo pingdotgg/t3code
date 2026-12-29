@@ -16,6 +16,11 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  ALL_LIMIT_ACCOUNTS,
+  distinctLimitAccounts,
+  limitAccountView,
+} from "@t3tools/client-runtime/state/usage";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -44,6 +49,8 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
@@ -800,23 +807,94 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
+/** Tabs beside the provider name, or a select where they do not fit, like the page header. */
+function AccountPicker({
+  accounts,
+  provider,
+  value,
+  onChange,
+}: {
+  readonly accounts: ReturnType<typeof limitAccountView>["options"];
+  readonly provider: string;
+  readonly value: string;
+  readonly onChange: (accountKey: string) => void;
+}) {
+  const gt = useGT();
+  const label = gt`${{ provider }} account`;
+  const options = [
+    { key: ALL_LIMIT_ACCOUNTS, name: gt({ context: "every account" })`All` },
+    ...accounts,
+  ];
+  return (
+    <>
+      <div className="ms-auto hidden min-w-0 overflow-x-auto @2xl/limits:block">
+        <ToggleGroup
+          aria-label={label}
+          variant="segmented"
+          value={[value]}
+          onValueChange={(next) => {
+            if (next[0]) onChange(next[0]);
+          }}
+        >
+          {options.map((option) => (
+            <Toggle key={option.key} value={option.key}>
+              <span dir="auto" className="max-w-32 truncate">
+                {option.name}
+              </span>
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </div>
+      <div className="ms-auto min-w-0 @2xl/limits:hidden">
+        <Select
+          value={value}
+          onValueChange={(next) => {
+            if (next) onChange(next);
+          }}
+        >
+          <SelectTrigger
+            aria-label={label}
+            size="compact"
+            variant="ghost"
+            className="w-auto min-w-0"
+          >
+            <SelectValue>{options.find((option) => option.key === value)?.name}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {options.map((option) => (
+              <SelectItem key={option.key} value={option.key}>
+                {option.name}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+    </>
+  );
+}
+
 function PoolSection({
-  pool,
+  pool: combined,
+  accounts,
   now,
   links,
 }: {
   readonly pool: LimitPool;
+  readonly accounts: readonly LimitAccount[];
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
+  const [picked, setPicked] = useState(ALL_LIMIT_ACCOUNTS);
+  const { account, pool, options } = limitAccountView({ pool: combined, accounts, picked, now });
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
+  const gt = useGT();
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-1">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+    <section className="@container/limits flex flex-col gap-3">
+      <div className="flex min-h-7 min-w-0 items-center gap-1">
+        <h2 className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
           <ProviderInstanceIcon
             driverKind={pool.driver}
             displayName={label}
@@ -829,6 +907,28 @@ function PoolSection({
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
+        {account ? (
+          <span className="ms-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            {account.plan ? <span className="shrink-0">{account.plan}</span> : null}
+            {account.email ? (
+              <RedactedSensitiveText
+                value={account.email}
+                ariaLabel={gt`Toggle account email visibility`}
+                revealTooltip={gt`Click to reveal email`}
+                hideTooltip={gt`Click to hide email`}
+                className="min-w-0 truncate"
+              />
+            ) : null}
+          </span>
+        ) : null}
+        {options.length > 0 ? (
+          <AccountPicker
+            accounts={options}
+            provider={label}
+            value={account?.key ?? ALL_LIMIT_ACCOUNTS}
+            onChange={setPicked}
+          />
+        ) : null}
       </div>
       {windows.map((window) => {
         const details =
@@ -860,7 +960,8 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const accounts = distinctLimitAccounts(collectLimitAccounts(presentations));
+  const pools = collectLimitPools(accounts, now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -882,6 +983,7 @@ export function UsageLimitsPooled({
           <Fragment key={pool.driver}>
             <PoolSection
               pool={pool}
+              accounts={accounts}
               now={now}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />

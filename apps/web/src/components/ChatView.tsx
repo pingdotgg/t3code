@@ -1069,16 +1069,27 @@ export default function ChatView(props: ChatViewProps) {
       resolveProjectDefaultProviderModelSelection(draftProviders, settings, draftThread.projectId))
     : null;
   const draftFallbackResetDeadlines = (() => {
-    if (!draftThread || !draftResolvedDefaultSelection || !settings.fallbackModelSelection) {
+    if (
+      !draftThread ||
+      !draftResolvedDefaultSelection ||
+      (!settings.fallbackModelSelection && !settings.fallbackToAvailableAccounts)
+    ) {
       return EMPTY_DEADLINES;
     }
     const deadlines: number[] = [];
-    for (const instanceId of [
-      draftResolvedDefaultSelection.instanceId,
-      settings.fallbackModelSelection.instanceId,
-    ]) {
-      const provider = draftProviders.find((entry) => entry.instanceId === instanceId);
-      for (const window of provider?.usageLimits?.windows ?? []) {
+    const defaultInstanceId = draftResolvedDefaultSelection.instanceId;
+    const defaultDriver = draftProviders.find(
+      (entry) => entry.instanceId === defaultInstanceId,
+    )?.driver;
+    for (const provider of draftProviders) {
+      if (
+        provider.instanceId !== defaultInstanceId &&
+        provider.instanceId !== settings.fallbackModelSelection?.instanceId &&
+        !(settings.fallbackToAvailableAccounts && provider.driver === defaultDriver)
+      ) {
+        continue;
+      }
+      for (const window of provider.usageLimits?.windows ?? []) {
         if ((window.usedPercent ?? 0) < 100 || !window.resetsAt) continue;
         const resetsAtMs = Date.parse(window.resetsAt);
         if (Number.isFinite(resetsAtMs)) deadlines.push(resetsAtMs);

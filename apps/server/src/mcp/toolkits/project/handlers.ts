@@ -562,6 +562,7 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
               ...models,
               projectId,
+              sameModelOnly: true,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection
           : null) ??

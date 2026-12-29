@@ -5,6 +5,11 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  ALL_LIMIT_ACCOUNTS,
+  distinctLimitAccounts,
+  limitAccountView,
+} from "@t3tools/client-runtime/state/usage";
+import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -13,6 +18,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
+  type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
@@ -31,6 +37,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -560,6 +567,148 @@ function PoolWindowRow({
   );
 }
 
+function AccountPicker({
+  options,
+  provider,
+  value,
+  onChange,
+}: {
+  readonly options: ReturnType<typeof limitAccountView>["options"];
+  readonly provider: string;
+  readonly value: string;
+  readonly onChange: (accountKey: string) => void;
+}) {
+  const gt = useGT();
+  const choices = [
+    { key: ALL_LIMIT_ACCOUNTS, name: gt({ context: "every account" })`All` },
+    ...options,
+  ];
+  const current = choices.find((choice) => choice.key === value)?.name ?? "";
+  const label = gt`${{ provider }} account`;
+  return (
+    <Menu
+      title={label}
+      actions={choices.map((choice) => ({
+        id: choice.key,
+        title: choice.name,
+        state: choice.key === value ? "on" : "off",
+      }))}
+      onPressAction={({ nativeEvent }) => onChange(nativeEvent.event)}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}, ${current}`}
+        className="min-h-[44px] max-w-40 flex-row items-center gap-1 active:opacity-60"
+      >
+        <Text numberOfLines={1} className="shrink text-sm font-t3-medium text-foreground-muted">
+          {current}
+        </Text>
+        <SymbolView
+          name="chevron.down"
+          size={12}
+          tintColorClassName="accent-chevron"
+          type="monochrome"
+        />
+      </Pressable>
+    </Menu>
+  );
+}
+
+function PoolCard({
+  pool: combined,
+  accounts,
+  color,
+  now,
+  environmentIds,
+  wide,
+}: {
+  readonly pool: LimitPool;
+  readonly accounts: readonly LimitAccount[];
+  readonly color: string;
+  readonly now: number;
+  readonly environmentIds: readonly string[] | null;
+  readonly wide: boolean;
+}) {
+  const [picked, setPicked] = useState(ALL_LIMIT_ACCOUNTS);
+  const {
+    account: pickedAccount,
+    pool,
+    options,
+  } = limitAccountView({ pool: combined, accounts, picked, now });
+  const gt = useGT();
+  const m = useMessages();
+  const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
+  const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const account = single && accountName(single, m);
+  // The picker already names the account.
+  const subtitle = pickedAccount ? pickedAccount.plan : account === provider ? undefined : account;
+  const count = single?.limits.resetCredits?.availableCount ?? 0;
+  const credits =
+    count > 0
+      ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
+      : undefined;
+  const accountLabel = [provider, account === provider ? null : account, credits]
+    .filter(Boolean)
+    .join(", ");
+  const heading = (
+    <View className="min-w-0 grow shrink flex-row items-center gap-2">
+      <ProviderIcon provider={pool.driver} size={20} />
+      <View className="min-w-0 flex-1">
+        <Text className="text-base font-t3-medium text-foreground">{provider}</Text>
+        {subtitle ? (
+          <Text numberOfLines={1} className="text-sm text-foreground-muted">
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      {count > 0 ? (
+        <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
+          <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
+          <Text className="text-sm font-t3-medium tabular-nums text-foreground">{count}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+  const rows = displayLimitWindows(pool).map((window) => ({
+    window,
+    details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
+  }));
+  // The row opens the account, so a picker needs a heading of its own.
+  const inlineHeading =
+    options.length === 0 && rows.length === 1 && rows[0]?.details?.label === null;
+  return (
+    <View className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4">
+      {inlineHeading ? null : (
+        <View className="flex-row items-center gap-3">
+          {heading}
+          {options.length > 0 ? (
+            <AccountPicker
+              options={options}
+              provider={provider}
+              value={pickedAccount?.key ?? ALL_LIMIT_ACCOUNTS}
+              onChange={setPicked}
+            />
+          ) : null}
+        </View>
+      )}
+      {rows.map(({ window, details }) => (
+        <PoolWindowRow
+          key={`${window.kind}:${window.id}`}
+          pool={window}
+          color={color}
+          now={now}
+          environmentIds={environmentIds}
+          heading={inlineHeading ? heading : null}
+          accountLabel={accountLabel}
+          label={details?.label}
+          description={details?.description}
+          wide={wide}
+        />
+      ))}
+    </View>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -580,7 +729,8 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const accounts = distinctLimitAccounts(collectLimitAccounts(selected));
+  const pools = collectLimitPools(accounts, now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -625,69 +775,17 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
-        const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-        const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
-        const account = single && accountName(single, m);
-        const count = single?.limits.resetCredits?.availableCount ?? 0;
-        const credits =
-          count > 0
-            ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
-            : undefined;
-        const accountLabel = [provider, account === provider ? null : account, credits]
-          .filter(Boolean)
-          .join(", ");
-        const heading = (
-          <View className="min-w-0 grow shrink flex-row items-center gap-2">
-            <ProviderIcon provider={pool.driver} size={20} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-base font-t3-medium text-foreground">{provider}</Text>
-              {account && account !== provider ? (
-                <Text numberOfLines={1} className="text-sm text-foreground-muted">
-                  {account}
-                </Text>
-              ) : null}
-            </View>
-            {count > 0 ? (
-              <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
-                <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
-                <Text className="text-sm font-t3-medium tabular-nums text-foreground">{count}</Text>
-              </View>
-            ) : null}
-          </View>
-        );
-        const rows = windows.map((window) => ({
-          window,
-          details:
-            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
-        }));
-        const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
-        return (
-          <View
-            key={pool.driver}
-            className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
-          >
-            {inlineHeading ? null : heading}
-            {rows.map(({ window, details }) => (
-              <PoolWindowRow
-                key={`${window.kind}:${window.id}`}
-                pool={window}
-                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                now={now}
-                environmentIds={
-                  selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                }
-                heading={inlineHeading ? heading : null}
-                accountLabel={accountLabel}
-                label={details?.label}
-                description={details?.description}
-                wide={wide}
-              />
-            ))}
-          </View>
-        );
-      })}
+      {pools.map((pool) => (
+        <PoolCard
+          key={pool.driver}
+          pool={pool}
+          accounts={accounts}
+          color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+          now={now}
+          environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+          wide={wide}
+        />
+      ))}
       {externalLinks.map((link) => (
         <View
           key={`${link.driver}:${link.url}`}
@@ -761,7 +859,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
+  const accounts = distinctLimitAccounts(collectLimitAccounts(selected));
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)

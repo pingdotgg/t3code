@@ -89,6 +89,15 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
     ),
   );
 
+// An idle provider can take a minute to release a conversation, so a held writer lock waits longer.
+function retryDelayMs(attempt: number, cause: Cause.Cause<OrchestrationEffectExecutionError>) {
+  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+  const waitingForWriter =
+    ProviderTurnStartService.isProviderTurnStartError(failure?.cause) &&
+    ProviderTurnStartService.isThreadInUseError(failure.cause.cause);
+  return Math.min(30_000, (waitingForWriter ? 5_000 : 100) * 2 ** Math.max(0, attempt - 1));
+}
+
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
@@ -1103,7 +1112,7 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs: retryDelayMs(effect.attemptCount, exit.cause),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
