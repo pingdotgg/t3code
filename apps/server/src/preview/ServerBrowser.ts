@@ -87,6 +87,7 @@ import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -637,6 +638,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const threadViewers = yield* ThreadViewers.ThreadViewers;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -3242,8 +3244,8 @@ const make = Effect.gen(function* () {
                       desktopChannel.awaitShown(
                         tab,
                         Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
-                        // The desktop answers only for itself; another client may still show the tab.
-                        manager.eventReaders() <= 1,
+                        // The desktop answers only for itself; a client with the thread open may still show the tab.
+                        !threadViewers.isOpen(tab.threadId),
                       ),
                     ),
                   );

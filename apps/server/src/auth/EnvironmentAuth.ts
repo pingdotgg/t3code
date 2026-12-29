@@ -133,7 +133,12 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  /** Signed in from a mobile app, not from a browser on a phone. */
+  readonly mobileApp?: true;
 }
+
+const isMobileApp = ({ browser, deviceType }: SessionStore.VerifiedSession["client"]) =>
+  browser === undefined && (deviceType === "mobile" || deviceType === "tablet");
 
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
@@ -918,6 +923,7 @@ export const make = Effect.gen(function* () {
         scopes: session.scopes,
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+        ...(isMobileApp(session.client) ? { mobileApp: true as const } : {}),
       })),
     );
 
@@ -1716,6 +1722,7 @@ export const make = Effect.gen(function* () {
             ...(session.proofKeyThumbprint
               ? { proofKeyThumbprint: session.proofKeyThumbprint }
               : {}),
+            ...(isMobileApp(session.client) ? { mobileApp: true as const } : {}),
             ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
           };
         }
