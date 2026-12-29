@@ -111,46 +111,54 @@ it.each(["resume", "draft", "question"] as const)(
 );
 
 it.each([
-  { send: "pointer", stop: "pointer", interrupts: 0 },
-  { send: "keyboard", stop: "pointer", interrupts: 1 },
-  { send: "pointer", stop: "keyboard", interrupts: 1 },
-])("only drops a Stop that repeats a pointer click on Send ($send, $stop)", async (row) => {
-  const props = setup();
-  const view = (hasSendableContent: boolean) => (
-    <form
-      style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
-      onSubmit={(event) => event.preventDefault()}
-    >
-      <ComposerPrimaryActions
-        {...props}
-        followUpBehavior="queue"
-        hasSendableContent={hasSendableContent}
-      />
-    </form>
-  );
-  await using screen = await render(view(true));
-  using _timers = fakeTimers();
-  const send = screen.getByRole("button", { name: "Queue message" }).element() as HTMLButtonElement;
-  const { x, y, width, height } = send.getBoundingClientRect();
-  const target = () => document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
-  // A browser reports a keyboard activation as a click with a detail of 0.
-  const click = (button: Element | null | undefined, input: string) =>
-    act(() =>
-      button?.dispatchEvent(
-        new MouseEvent("click", {
-          bubbles: true,
-          cancelable: true,
-          detail: input === "pointer" ? 1 : 0,
-        }),
+  { action: "Queue message", first: "pointer", stop: "pointer", interrupts: 0 },
+  { action: "Queue message", first: "keyboard", stop: "pointer", interrupts: 1 },
+  { action: "Queue message", first: "pointer", stop: "keyboard", interrupts: 1 },
+  { action: "Resume thread", first: "pointer", stop: "pointer", interrupts: 1 },
+])(
+  "only drops a Stop that repeats a pointer click on Send ($action, $first, $stop)",
+  async (row) => {
+    const props = setup();
+    const resumes = row.action === "Resume thread";
+    const view = (overrides: Partial<ComponentProps<typeof ComposerPrimaryActions>>) => (
+      <form
+        style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <ComposerPrimaryActions {...props} followUpBehavior="queue" {...overrides} />
+      </form>
+    );
+    await using screen = await render(
+      view(
+        resumes
+          ? { isRunning: false, canInterrupt: false, canResume: true, runId: "stopped" }
+          : { hasSendableContent: true, runId: "running" },
       ),
     );
-  await click(send, row.send);
-  expect(props.onSubmitMessage).toHaveBeenCalledTimes(1);
-  await screen.rerender(view(false));
-  await act(() => vi.advanceTimersByTime(150));
-  await click(target(), row.stop);
-  expect(props.onInterrupt).toHaveBeenCalledTimes(row.interrupts);
-});
+    using _timers = fakeTimers();
+    const send = screen.getByRole("button", { name: row.action }).element() as HTMLButtonElement;
+    const { x, y, width, height } = send.getBoundingClientRect();
+    const target = () =>
+      document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
+    // A browser reports a keyboard activation as a click with a detail of 0.
+    const click = (button: Element | null | undefined, input: string) =>
+      act(() =>
+        button?.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            detail: input === "pointer" ? 1 : 0,
+          }),
+        ),
+      );
+    await click(send, row.first);
+    expect(resumes ? props.onResume : props.onSubmitMessage).toHaveBeenCalledTimes(1);
+    await screen.rerender(view({ runId: resumes ? "resumed" : "running" }));
+    await act(() => vi.advanceTimersByTime(150));
+    await click(target(), row.stop);
+    expect(props.onInterrupt).toHaveBeenCalledTimes(row.interrupts);
+  },
+);
 
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
   const props = setup();

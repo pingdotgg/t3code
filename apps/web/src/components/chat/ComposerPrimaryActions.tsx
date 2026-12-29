@@ -171,7 +171,8 @@ function useStopPhase(input: {
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
   const noteSendClick: MouseEventHandler = (event) => {
-    if (isPointerClick(event)) sendClickedAtRef.current = performance.now();
+    // Without a run to stop, the click starts one, and Stop only appears once that run is up.
+    if (canInterrupt && isPointerClick(event)) sendClickedAtRef.current = performance.now();
   };
   return [stopPhase, clickStop, noteSendClick] as const;
 }
@@ -245,16 +246,15 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, clickStop, noteSendClick] = useStopPhase({
+  const [stopPhase, clickStop] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
     onInterrupt,
     stopRef,
   });
-  const guardRepeatClick: MouseEventHandler = (event) => {
+  const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
-    else noteSendClick(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -262,7 +262,7 @@ export function CollapsedComposerStopAction({
     isEditingQueuedMessage
   ) {
     return (
-      <span className="contents" onClickCapture={guardRepeatClick}>
+      <span className="contents" onClickCapture={guardLandedClick}>
         {children}
       </span>
     );
