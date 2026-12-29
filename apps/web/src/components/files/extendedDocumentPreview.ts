@@ -1091,7 +1091,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const decodeBytes = () => {
     if (!encodedLength) return;
     const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
-    run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
+    // In a \fcharset2 Symbol font each byte is a glyph number, not a letter.
+    if (symbolFonts.has(state.font) && symbolNamedFonts.has(state.font))
+      for (const byte of encoded.subarray(0, encodedLength))
+        run += escape(symbolGlyph(0xf000 + byte) ?? decoder.decode(Uint8Array.of(byte)));
+    else run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
   };
   const flush = () => {
@@ -1218,7 +1222,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (fallback === 0 && !/^uc?-?\d/.test(source.slice(i, i + 4))) flush();
       if (next === "\\" || next === "{" || next === "}") {
         i++;
-        emit(next);
+        emitByte(next.charCodeAt(0));
         continue;
       }
       if (next === "*") {
