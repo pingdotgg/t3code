@@ -295,7 +295,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               setResuming(false);
               // A usage limit holds the queue until the composer's Resume thread continues the run.
               if (result._tag === "Failure") {
-                if (!isAtomCommandInterrupted(result)) {
+                if (!isAtomCommandInterrupted(result) && navigation.isFocused()) {
                   const error = squashAtomCommandFailure(result);
                   Dialog.alert(
                     gt`Could not resume queue`,

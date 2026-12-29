@@ -1159,7 +1159,6 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
-    const resumeThreadIdentity = routeThreadIdentity;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1175,19 +1174,19 @@ function ThreadRouteContent(
       resumeQueue: resumeThreadQueue,
     });
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        const sameThread =
-          resumeThreadIdentity !== null && routeThreadIdentityRef.current === resumeThreadIdentity;
-        if (sameThread && isBackgroundWorkRefusal(error)) {
-          setActivity({ thread: resumeThreadIdentity, kind: "background" });
-        }
-        if (sameThread && navigation.isFocused()) {
-          Dialog.alert(
-            gt`Could not resume thread`,
-            errorDisplayMessage(error, m) ?? gt`Try again.`,
-          );
-        }
+      // This screen can switch threads in place, so focus alone does not show it is the same one.
+      if (
+        isAtomCommandInterrupted(result) ||
+        routeThreadIdentityRef.current !== routeThreadIdentity
+      ) {
+        return;
+      }
+      const error = squashAtomCommandFailure(result);
+      if (isBackgroundWorkRefusal(error)) {
+        setActivity({ thread: routeThreadIdentity, kind: "background" });
+      }
+      if (navigation.isFocused()) {
+        Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       }
       return;
     }
