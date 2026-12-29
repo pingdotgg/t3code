@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../lib/storage.ts";
+import { shownPanelWidth } from "./panel/panelWidth.ts";
 import { savedRightPanels } from "../../testkit/fixtures/RightPanel.ts";
 import { ChangeRightPanel } from "./panel/rightPanelStore.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
@@ -416,13 +417,72 @@ it("a shared panel width reads and saves apps/web's app-wide key, as apps/web (#
       .shared(RightPanelStore, emptyStore("rightPanel"))
       .keepPending("config")
       .keepPending("diffContext");
-    assert.strictEqual(s.current.model.width, 612);
+    assert.deepStrictEqual(s.current.model.width.stored, { width: 612, overshoot: 72 });
     s.send(DiffViewMessage.ResizedPanel({ width: 700 }));
     assert.deepInclude(pendingOf(s), {
       name: "PersistStoredValue",
       args: { key, value: "700" },
     });
     s.resolve(PersistStoredValue, Component.noop);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+// A 1400px window and row: the chat keeps 640px, so the soft cap is 760px; the hard cap is 70%.
+const wide = { viewportWidth: 1400, rowWidth: 1400 };
+const narrow = { viewportWidth: 1200, rowWidth: 1200 };
+
+const startWithStoredWidth = (raw: string | null) => {
+  const key = `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`;
+  vi.stubGlobal("window", {
+    localStorage: { getItem: (name: string) => (name === key && raw !== null ? raw : null) },
+  });
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext");
+  const saves = () =>
+    pendingOf(s)
+      .filter((command) => command.name === "PersistStoredValue")
+      .map((command) => (command.args as { value: string }).value);
+  const shown = () => shownPanelWidth(s.current.model.width);
+  return { s, key, saves, shown };
+};
+
+it("the right panel leaves the chat its room unless dragged into it, kept as overshoot, as apps/web (#67956)", () => {
+  try {
+    const { s, saves, shown } = startWithStoredWidth("900");
+    s.send(DiffViewMessage.MeasuredRoom({ room: wide }));
+    // A saved width past the chat's room shows at the soft cap.
+    assert.strictEqual(shown(), 760);
+    s.send(DiffViewMessage.ResizedPanel({ width: 700 }));
+    assert.deepStrictEqual(saves(), ["700"]);
+    s.resolve(PersistStoredValue, Component.noop);
+    // A drag past it is kept, written in apps/web's format.
+    s.send(DiffViewMessage.ResizedPanel({ width: 900 }));
+    assert.deepStrictEqual(saves(), ['{"width":900,"overshoot":140}']);
+    s.resolve(PersistStoredValue, Component.noop);
+    assert.strictEqual(shown(), 900);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a narrowed window's panel width stays when the window grows again, as apps/web (#67956)", () => {
+  try {
+    const { s, saves, shown } = startWithStoredWidth('{"width":900,"overshoot":140}');
+    s.send(DiffViewMessage.MeasuredRoom({ room: wide }));
+    assert.strictEqual(shown(), 900);
+    // Narrower, the soft cap is 560px; the overshoot still applies past it.
+    s.send(DiffViewMessage.MeasuredRoom({ room: narrow }));
+    assert.strictEqual(shown(), 700);
+    assert.deepStrictEqual(saves(), []);
+    // Wider again, the width on screen is saved first, so 900px does not come back.
+    s.send(DiffViewMessage.MeasuredRoom({ room: wide }));
+    assert.deepStrictEqual(saves(), ['{"width":700,"overshoot":140}']);
+    s.resolve(PersistStoredValue, Component.noop);
+    assert.strictEqual(shown(), 700);
   } finally {
     vi.unstubAllGlobals();
   }

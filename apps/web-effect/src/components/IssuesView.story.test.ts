@@ -8,6 +8,7 @@ import { issueListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { entryRef, issueFilterChoices, selectedOf } from "./issue/issueList.ts";
 import { issueRefKey } from "./issue/issueRef.ts";
 import { IssuesMessage, IssuesView } from "./IssuesView.ts";
+import { shownPanelWidth } from "./panel/panelWidth.ts";
 
 it.effect("each issue opened gets a panel tab, and closing the shown one shows its neighbour", () =>
   Effect.sync(() => {
@@ -97,4 +98,15 @@ it("label and people filters find a name typed without its accents, as apps/web 
     choices.map((actor) => actor.login),
     ["jose"],
   );
+});
+
+it("the issue panel's default width shrinks with the window but never grows with it, as apps/web (#67956)", () => {
+  const s = Story.start(IssuesView, { theme: "dark" });
+  s.keepPending("list");
+  s.send(IssuesMessage.MeasuredPanel({ room: { viewportWidth: 1000, rowWidth: 1000 } }));
+  assert.strictEqual(shownPanelWidth(s.model.panelWidth), 500);
+  s.send(IssuesMessage.MeasuredPanel({ room: { viewportWidth: 1600, rowWidth: 1600 } }));
+  assert.strictEqual(shownPanelWidth(s.model.panelWidth), 500);
+  // An unsaved default is not saved as the window grows.
+  assert.isNull(s.model.panelWidth.stored);
 });

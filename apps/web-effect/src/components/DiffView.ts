@@ -116,7 +116,18 @@ import {
   PanelAsk,
   PanelRequest,
 } from "./panel/panelRequest.ts";
-import { StoredPanelWidth } from "./panel/panelWidth.ts";
+import {
+  measuredPanelRoom,
+  PanelRoom,
+  PanelSizing,
+  panelBounds,
+  panelSizing,
+  resizedPanel,
+  sameStoredPanelWidth,
+  shownPanelWidth,
+  StoredPanelWidth,
+  TrackPanelRoom,
+} from "./panel/panelWidth.ts";
 import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
@@ -318,7 +329,7 @@ export const DiffViewModel = Schema.Struct({
   /** The app's Find on page for the preview in front, until that preview takes it. */
   previewFind: Schema.NullOr(Schema.Number),
   activeId: Schema.String,
-  width: Schema.Number,
+  width: PanelSizing,
   explorerOpen: Schema.Boolean,
   /** What the thread's chat publishes of apps/web's getShortcutContext. */
   shortcutContext: ShortcutValues,
@@ -439,7 +450,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ChangedFullscreen: { fullscreen: Schema.Boolean },
   ResizedPanel: { width: Schema.Number },
   /** The stored width, read again as the panel shows, its key changes or another window saves. */
-  ReadStoredWidth: { width: Schema.Number },
+  ReadStoredWidth: { stored: StoredPanelWidth },
+  MeasuredRoom: { room: PanelRoom },
   PressedClose: {},
   ReceivedPreviewToggle: { show: Schema.Boolean },
   ReceivedDiffToggle: { show: Schema.Boolean },
@@ -716,7 +728,6 @@ const DEFAULT_WIDTH = 540;
 const MIN_WIDTH = 360;
 const MAX_WIDTH = 3840;
 const MAX_WIDTH_FRACTION = 0.7;
-const CHAT_MIN_WIDTH = 360;
 
 const previewSurfaceId = (tabId: string) => `browser:${tabId}`;
 const previewSurface = (tabId: string): Surface => ({
@@ -1602,7 +1613,7 @@ export const DiffViewNoDeps = Html.component({
     const step = $.set({
       surfaces,
       activeId,
-      width: storedWidth($.props).readOr(DEFAULT_WIDTH),
+      width: panelSizing(storedWidth($.props).readOr(null), DEFAULT_WIDTH),
       explorerOpen: storedExplorerOpen.readOr(true),
       shortcutContext: {},
       addMenuOpen: false,
@@ -2061,8 +2072,19 @@ export const DiffViewNoDeps = Html.component({
           return $;
       }
     },
-    ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth($.props).save(width)),
-    ReadStoredWidth: ($, { width }) => (width === $.model.width ? $.model : $.evolve({ width })),
+    ResizedPanel: ($, { width }) => {
+      const sizing = resizedPanel($.model.width, width);
+      return $.evolve({ width: sizing }).run(storedWidth($.props).save(sizing.stored));
+    },
+    ReadStoredWidth: ($, { stored }) =>
+      sameStoredPanelWidth(stored, $.model.width.stored)
+        ? $.model
+        : $.evolve({ width: { ...$.model.width, stored } }),
+    MeasuredRoom: ($, { room }) => {
+      const { sizing, saved } = measuredPanelRoom($.model.width, room, DEFAULT_WIDTH);
+      const next = $.evolve({ width: sizing });
+      return saved ? next.run(storedWidth($.props).save(sizing.stored)) : next;
+    },
     PressedClose: ($) => $.emit(DiffViewEvents.RequestedClose()),
     ReceivedPreviewToggle: ($, { show }) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
@@ -2478,7 +2500,7 @@ export const DiffViewNoDeps = Html.component({
         Subscription.make("stored-width", widthKey(props), (key) => {
           const read = () =>
             DiffViewMessage.ReadStoredWidth({
-              width: storedJson(key, StoredPanelWidth).readOr(DEFAULT_WIDTH),
+              stored: storedJson(key, StoredPanelWidth).readOr(null),
             });
           return Stream.concat(Stream.sync(read), otherTabWrites(key).pipe(Stream.map(read)));
         }),
@@ -3612,6 +3634,7 @@ export const DiffViewNoDeps = Html.component({
     // inert, focus stays in it, and Escape or a press outside closes it. Inline, the same
     // `dialog` stays open in the row as a plain element, so every open tab keeps its nodes.
     const open = props.open !== false;
+    const shownWidth = shownPanelWidth(model.width);
     const modal = asSheet && props.detailsOpen !== true;
     const trapsWithDetails = asSheet && open && props.detailsOpen === true;
     const sheet = model.maximized
@@ -3632,7 +3655,10 @@ export const DiffViewNoDeps = Html.component({
       .attr("inert", open ? undefined : "")
       .attr("aria-hidden", open ? undefined : "true")
       .on("cancel", () => DiffViewMessage.PressedClose());
-    const trapped = trapsWithDetails ? panel.onMount(TrapSheetFocus({})) : panel;
+    const measured = panel.onMount(
+      TrackPanelRoom({}).pipe(Mount.map((room) => DiffViewMessage.MeasuredRoom({ room }))),
+    );
+    const trapped = trapsWithDetails ? measured.onMount(TrapSheetFocus({})) : measured;
     // `contents`: the wrapper takes no box, so the panel stays a flex item of the thread row.
     return h.div
       .class("contents")
@@ -3654,17 +3680,16 @@ export const DiffViewNoDeps = Html.component({
               : "pointer-events-none overflow-hidden border-l-0 max-[980px]:hidden",
           )
           // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
-          .style({ width: !open ? "0px" : model.maximized ? "100%" : `${model.width}px` })
+          .style({ width: !open ? "0px" : model.maximized ? "100%" : `${shownWidth}px` })
           .children(
             model.maximized
               ? null
               : ResizeHandle(h, {
                   edge: "left",
                   label: m(msg("Resize workspace panel")),
-                  value: model.width,
+                  value: shownWidth,
                   min: MIN_WIDTH,
-                  max: MAX_WIDTH,
-                  siblingMin: CHAT_MIN_WIDTH,
+                  max: Math.min(MAX_WIDTH, panelBounds(model.width).maxWidth),
                   maxFraction: MAX_WIDTH_FRACTION,
                   onResize: (width) => DiffViewMessage.ResizedPanel({ width }),
                 }),
