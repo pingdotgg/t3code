@@ -972,7 +972,9 @@ const SshCheckPanel = (
     ? m(msg("Checking environments…"))
     : results.length > 0
       ? failed > 0
-        ? m(msg`${{ failed }} of ${{ total: targets.length }} failed`)
+        ? m(
+            msg`${plural({ failed }, { other: gtPart`${{ failed }} of ${{ total: targets.length }} failed` })}`,
+          )
         : m(msg("Connection checks passed"))
       : m(msg("Check access before saving"));
   const single = targets.length === 1;

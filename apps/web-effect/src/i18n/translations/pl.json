@@ -6601,7 +6601,7 @@
   "14ea8ab4aea36766": [["count", "plural", { "few": [["count"], " sprawdzenia oczekują na działanie"], "many": [["count"], " sprawdzeń oczekuje na działanie"], "one": [["count"], " sprawdzenie oczekuje na działanie"], "other": [["count"], " sprawdzeń oczekuje na działanie"] }]],
   "1e4cf3ff5b623253": [["pending"], " z ", ["total"], " uruchomionych"],
   "6ec90227c1607200": "Wszystkie sprawdzenia zakończyły się powodzeniem",
-  "60da053abc3c4c8d": [["passed"], " z ", ["total"], " zakończonych powodzeniem"],
+  "60da053abc3c4c8d": [["passed"], " z ", ["total"], " ", ["passed", "plural", { "few": "zakończone", "one": "zakończone", "other": "zakończonych" }], " powodzeniem"],
   "9c002f3e347e2deb": "Szczegóły sprawdzeń są nieaktualne. Odśwież pull requesta, aby je zaktualizować.",
   "0b74a6dd72e244e7": "Wczytywanie sprawdzeń…",
   "5c8f142514066aa3": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",

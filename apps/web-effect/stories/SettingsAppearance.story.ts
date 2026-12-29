@@ -132,3 +132,19 @@ it.effect("creating a light theme keeps the dark theme in use, as apps/web (#667
     yield* play.expect(HtmlLocator.label("Use Grove theme, currently active")).toExist();
   }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
 );
+
+it.effect("duplicating a theme keeps its light and dark palettes, as apps/web (#67721)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The standard theme has no stored definition, so its copy takes its palettes another way.
+    for (const name of ["Grove", "T3 Code"]) {
+      yield* play.click(HtmlLocator.role("button", { name: `Duplicate ${name}` }));
+      const editor = HtmlLocator.role("dialog", { name: "Create theme" });
+      yield* play.click(
+        Locator.inside(editor, HtmlLocator.role("button", { name: "Create theme" })),
+      );
+      yield* play.expect(HtmlLocator.label(`Use ${name} copy light mode`)).toExist();
+      yield* play.expect(HtmlLocator.label(`Use ${name} copy dark mode`)).toExist();
+    }
+  }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
+);

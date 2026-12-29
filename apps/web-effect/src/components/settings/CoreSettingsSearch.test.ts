@@ -29,7 +29,7 @@ describe("settings search", () => {
     for (const id of ["usage-limits-show-used", "language", "time-format"]) assert.include(ids, id);
   });
 
-  it("finds every row under a heading, in English and the active language, as apps/web (#67188)", () => {
+  it("finds every row under a heading, in English and the active language, as apps/web (#67188, #67907)", () => {
     const german = ((message: string) =>
       mSource(message) === "Background activity"
         ? "Hintergrundaktivität"
@@ -55,5 +55,13 @@ describe("settings search", () => {
     for (const id of ["provider-update-checks", "continue-threads-after-server-update"])
       assert.include(ids("updates"), id);
     assert.include(ids("composer"), "skills-in-slash-menu");
+    for (const id of [
+      "speech-translate-to-english",
+      "speech-silence-filtering",
+      "remove-filler-words",
+      "speech-streaming",
+      "speech-hardware",
+    ])
+      assert.include(ids("recognition"), id);
   });
 });

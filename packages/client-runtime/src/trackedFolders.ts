@@ -3,7 +3,7 @@ import {
   hasTrailingPathSeparator,
   hasUnrepresentableProjectPathWhitespace,
   resolveProjectPathForDispatch,
-} from "@t3tools/client-runtime/state/projects";
+} from "./state/projects.ts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 

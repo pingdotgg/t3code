@@ -534,7 +534,7 @@ function ThemeCardView(h: CoreFormH, m: M, state: CoreThemeState, card: ThemeCar
           action(
             "duplicate",
             "ghost",
-            CoreFormMessage.PressedCreateTheme({ seedId: card.id }),
+            CoreFormMessage.PressedCreateTheme({ seedId: card.id, copyOf: label }),
             m(msg`Duplicate ${{ label }}`),
             m(msg("Duplicate theme")),
             "copy",

@@ -392,7 +392,7 @@ function GuideRail(h: Html.H<PullRequestGuideTabMessage>, model: Model, m: M) {
         .class(`text-xs tabular-nums ${MUTED} @max-[56rem]/guide:hidden`)
         .children(
           m(
-            msg`${plural({ total: stops.length }, { one: part`${{ reviewed: seen.size }} of ${{ total: stops.length }} read`, other: part`${{ reviewed: seen.size }} of ${{ total: stops.length }} read` })}`,
+            msg`${plural({ reviewed: seen.size }, { one: part`${{ reviewed: seen.size }} of ${{ total: stops.length }} read`, other: part`${{ reviewed: seen.size }} of ${{ total: stops.length }} read` })}`,
           ),
         ),
       h.ol.class("flex flex-col gap-0.5").children(

@@ -12,9 +12,13 @@ import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
-  hasTrailingPathSeparator,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
+import { projectPathWhitespaceMessage } from "@t3tools/client-runtime/operations/projects";
+import {
+  resolveTrackedFolderInput,
+  trackedFolderDisplayPath,
+} from "@t3tools/client-runtime/tracked-folders";
 import { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import { PROJECT_TRACKED_FOLDERS_MAX, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import {
@@ -23,13 +27,6 @@ import {
   type WorkspaceFolderState,
 } from "@t3tools/contracts/workspaceFolders";
 import { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import {
-  fileBasename,
-  isAbsolutePath,
-  normalizeProjectPathForDispatch,
-  workspaceRelativeFilePath,
-} from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -208,39 +205,6 @@ export const DataProjectRepositoriesEvents = UiSchema.TaggedEnum({
 const browsePlatform = (workspaceRoot: string) =>
   /^[a-zA-Z]:[\\/]|^\\\\/.test(workspaceRoot) ? "Win32" : "";
 
-/** Relative to the project folder when inside it, absolute otherwise. */
-const trackedFolderDisplayPath = (path: string, workspaceRoot: string) => {
-  const relative = workspaceRelativeFilePath(path, workspaceRoot);
-  return relative === null || relative === "." ? path : relative;
-};
-
-/**
- * apps/web's resolveTrackedFolderInput: the folder a typed path adds. A listing resolves `~/` and
- * names the directory exactly; without one, only an absolute path is safe to send.
- */
-function resolveTrackedFolderInput(input: {
-  readonly query: string;
-  readonly listedDirectoryPath: string | null;
-  readonly exactEntryPath: string | null;
-}): ProjectTrackedFolder | null {
-  const query = input.query.trim();
-  if (query.length === 0) return null;
-  const rawPath =
-    input.exactEntryPath ??
-    (hasTrailingPathSeparator(query) && input.listedDirectoryPath !== null
-      ? input.listedDirectoryPath
-      : isAbsolutePath(query)
-        ? query
-        : null);
-  if (rawPath === null) return null;
-  const path = normalizeProjectPathForDispatch(rawPath);
-  // `ProjectTrackedFolder.name` takes at most 128 characters.
-  const basename = fileBasename(path).trimStart();
-  const name = basename.slice(0, splitsSurrogatePair(basename, 128) ? 127 : 128).trimEnd();
-  if (path.length === 0 || name.length === 0) return null;
-  return { path, name };
-}
-
 const Model = Schema.Struct({
   /** The checkout the Add folder dialog adds to. */
   adding: Schema.NullOr(ProjectId),
@@ -321,8 +285,10 @@ export const DataProjectRepositories = Html.component({
           query: $.model.folderQuery,
           listedDirectoryPath: listing?.parentPath ?? null,
           exactEntryPath: exactEntry?.fullPath ?? null,
+          platform: browsePlatform(browse.member.workspaceRoot),
+          workspaceRoot: browse.member.workspaceRoot,
         });
-        if (folder === null) return $.model;
+        if (folder === null || folder === "ends-in-whitespace") return $.model;
         return $.evolve({ saving: true }).run(
           SaveFolder.make({
             ...memberRef($.props.members, memberId),
@@ -539,11 +505,19 @@ function AddFolderDialog(
     listing?.entries ?? [],
     browse?.path.filterQuery ?? "",
   );
-  const folder = resolveTrackedFolderInput({
-    query: model.folderQuery,
-    listedDirectoryPath: listing?.parentPath ?? null,
-    exactEntryPath: exactEntry?.fullPath ?? null,
-  });
+  const resolved =
+    browse === null
+      ? null
+      : resolveTrackedFolderInput({
+          query: model.folderQuery,
+          listedDirectoryPath: listing?.parentPath ?? null,
+          exactEntryPath: exactEntry?.fullPath ?? null,
+          platform: browsePlatform(browse.member.workspaceRoot),
+          workspaceRoot: browse.member.workspaceRoot,
+        });
+  // Saving trims the path, so a folder whose name ends in whitespace would add its sibling.
+  const endsInWhitespace = resolved === "ends-in-whitespace";
+  const folder = endsInWhitespace ? null : resolved;
   const parentPath = browse?.path.canBrowseUp ? browse.path.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const directoryPath = browse?.path.directoryPath ?? "";
@@ -615,23 +589,28 @@ function AddFolderDialog(
                           .children(entry.name),
                       ),
                   ),
-                  browseError !== null
+                  endsInWhitespace
                     ? h.p
                         .attr("role", "alert")
                         .class("px-2 py-1.5 text-sm text-muted-foreground")
-                        .children(m(browseError))
-                    : browseArgs && listing === null
+                        .children(m(projectPathWhitespaceMessage))
+                    : browseError !== null
                       ? h.p
-                          .attr("role", "status")
+                          .attr("role", "alert")
                           .class("px-2 py-1.5 text-sm text-muted-foreground")
-                          .children(m(msg("Loading folders…")))
-                      : hiddenCount > 0
+                          .children(m(browseError))
+                      : browseArgs && listing === null
                         ? h.p
-                            .class("px-2 py-1.5 text-xs text-muted-foreground")
-                            .children(
-                              m(msg`${{ hiddenCount }} more. Keep typing to narrow the list.`),
-                            )
-                        : null,
+                            .attr("role", "status")
+                            .class("px-2 py-1.5 text-sm text-muted-foreground")
+                            .children(m(msg("Loading folders…")))
+                        : hiddenCount > 0
+                          ? h.p
+                              .class("px-2 py-1.5 text-xs text-muted-foreground")
+                              .children(
+                                m(msg`${{ hiddenCount }} more. Keep typing to narrow the list.`),
+                              )
+                          : null,
                 ),
               ),
               Dialog.Footer(h).children(

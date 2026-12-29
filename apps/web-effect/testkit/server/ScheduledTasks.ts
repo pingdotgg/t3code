@@ -124,6 +124,8 @@ export const install = (ctx: ServerContext, options: ScheduledTasksOptions = {})
     upserts,
     runs,
     current: () => tasks,
+    /** Another client saves the task, and every subscriber receives the list again. */
+    saveElsewhere: (task: ScheduledTask) => change(task),
     /** A sender posts JSON to a webhook task's endpoint, which the server accepts and keeps. */
     receiveWebhook: (id: ScheduledTaskId, body: string) =>
       Effect.map(DateTime.now, (now) => {

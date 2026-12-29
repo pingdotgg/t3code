@@ -79,27 +79,44 @@ describe("CommandPalette", () => {
     }),
   );
 
-  it.effect("a picked folder whose name ends in a space doesn't add its sibling, as apps/web", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
-      s.send(
-        CommandPaletteMessage.PickedProjectFolder({
-          path: "/srv/demo /",
-          environmentId: LOCAL_ENVIRONMENT_ID,
-        }),
-      ).sent(
-        Toast.Owner,
-        Toast.add({
-          id: "palette-picked-folder",
-          variant: "error",
-          title: "Failed to add project",
-          description:
-            "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
-        }),
-      );
-      assert.strictEqual(s.pending.length, 0);
-    }),
+  it.effect(
+    "a picked or typed folder whose name ends in a space doesn't add its sibling, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(CommandPaletteNoDeps, props);
+        s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
+        s.send(
+          CommandPaletteMessage.PickedProjectFolder({
+            path: "/srv/demo /",
+            environmentId: LOCAL_ENVIRONMENT_ID,
+          }),
+        ).sent(
+          Toast.Owner,
+          Toast.add({
+            id: "palette-picked-folder",
+            variant: "error",
+            title: "Failed to add project",
+            description:
+              "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+          }),
+        );
+        assert.strictEqual(s.pending.length, 0);
+        // A typed path to it is refused too, not trimmed to the sibling.
+        s.send(
+          CommandPaletteMessage.ReceivedEnvironments({
+            environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true }],
+          }),
+        )
+          .send(CommandPaletteMessage.Ticked({ now: NOW }))
+          .send(CommandPaletteMessage.UpdatedQuery({ value: "/srv/demo /" }))
+          .loaded("browse", { parentPath: "/srv/demo ", entries: [] })
+          .send(CommandPaletteMessage.PressedEnter({ primaryModifier: true }));
+        assert.strictEqual(
+          s.model.error,
+          "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+        );
+        assert.strictEqual(s.pending.length, 0);
+      }),
   );
 
   it.effect("a workspace move that fails after leaving its thread is a toast", () =>

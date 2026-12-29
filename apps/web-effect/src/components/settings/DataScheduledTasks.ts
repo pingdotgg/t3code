@@ -11,13 +11,23 @@ import {
   webhookFilterDraftsChanged,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  rebaseScheduledTaskFields,
+  rebaseScheduledTaskSchedule,
+  type RebasedDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft-rebase";
+import {
+  scheduledRunAtDraft,
+  scheduleTimeZoneLabel,
+  toDateTimeLocalValue,
+} from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ScheduledTaskSendMode,
   ScheduledTaskThreadMode,
   scheduledTaskThreadMode,
+  scheduledTaskEffectiveIntervalMs,
   isWebhookDedupeTemplate,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ScheduledTask,
@@ -88,7 +98,8 @@ export const TaskDraft = Schema.Struct({
   timeOfDay: Schema.String,
   weekdays: Schema.Array(Schema.Number),
   runAt: Schema.String,
-  savedRunAt: Schema.String,
+  /** The stored run time and how the form first showed it, sent back while the field is unedited. */
+  savedRunAt: Schema.NullOr(Schema.Struct({ iso: Schema.String, local: Schema.String })),
   workspaceMode: WorkspaceMode,
   baseRef: Schema.String,
   startFromOrigin: Schema.Boolean,
@@ -133,12 +144,6 @@ export function weekdayShortLabel(day: number, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
     new Date(Date.UTC(2024, 0, 7 + day)),
   );
-}
-
-/** Formats a date as a `datetime-local` input value in the browser's time zone. */
-export function toDateTimeLocalValue(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /**
@@ -194,8 +199,7 @@ export function newTaskDraft(
     timeOfDay: "09:00",
     // apps/web starts a new task on weekdays.
     weekdays: [1, 2, 3, 4, 5],
-    runAt: "",
-    savedRunAt: "",
+    ...scheduledRunAtDraft(),
     workspaceMode: "worktree",
     baseRef: "",
     startFromOrigin: true,
@@ -251,14 +255,15 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
     savedScheduleType: schedule.type,
     intervalMinutes:
-      schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
+      schedule.type === "interval"
+        ? String(scheduledTaskEffectiveIntervalMs(schedule.everyMs) / 60_000)
+        : "15",
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     weekdays:
       schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
         ? [...schedule.weekdays]
         : [...ALL_WEEKDAYS],
-    runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
-    savedRunAt: schedule.type === "once" ? schedule.runAt : "",
+    ...scheduledRunAtDraft(schedule.type === "once" ? schedule.runAt : undefined),
     ...workspaceDraft(strategy),
     threadId: task.threadId,
     threadTitle,
@@ -292,6 +297,62 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
   };
 }
 
+/**
+ * apps/web's rebaseTaskDraft: a live update of the task being edited. What the user changed stays,
+ * the rest follows, and the fields a save compares against read the task as it is now.
+ */
+export function rebaseTaskDraft(
+  session: RebasedDraft<TaskDraft>,
+  task: ScheduledTask,
+): RebasedDraft<TaskDraft> {
+  const remote = taskToDraft(task);
+  const { base, draft } = rebaseScheduledTaskSchedule(
+    "scheduleMode",
+    [
+      ["timeOfDay"],
+      ["runAt", "savedRunAt"],
+      ["weekdays"],
+      ["intervalMinutes"],
+      ["signatureEnabled", "signatureHeader", "signatureEncoding", "signaturePrefix"],
+      ["maxDeliveryAgeMinutes"],
+      ["replayKey", "savedReplayKey"],
+      ["coalesceKey", "savedCoalesceKey"],
+      ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
+      ["filters", "savedFilters"],
+    ],
+    rebaseScheduledTaskFields(
+      {
+        fields: [
+          ["title"],
+          ["prompt"],
+          ["enabled"],
+          ["runtimeMode"],
+          ["interactionMode"],
+          ["sendMode"],
+          ["gateScript"],
+          ["modelInstanceId", "model", "modelOptions"],
+        ],
+        destination: ["projectId", "threadId", "threadTitle", "threadMode"],
+        workspace: ["workspaceMode", "baseRef", "startFromOrigin", "existingWorktreePath"],
+      },
+      session,
+      remote,
+    ),
+    remote,
+  );
+  return {
+    base,
+    draft: {
+      ...draft,
+      // A thread bound elsewhere during the edit is not the user's to drop.
+      savedThreadId: base.threadId,
+      savedSendMode: remote.sendMode,
+      savedScheduleType: base.scheduleMode === "fixed" ? "fixed_time" : base.scheduleMode,
+      hasStoredSecret: remote.hasStoredSecret,
+    },
+  };
+}
+
 export const defaultWebhookPrompt = DEFAULT_WEBHOOK_PROMPT;
 
 /** Why a draft can't be saved, as apps/web's toast titles and describes it. */
@@ -306,6 +367,7 @@ function scheduleProblems(draft: TaskDraft, resolve: M): ReadonlyArray<DraftProb
     { title: resolve(msg("Invalid run time")), description },
   ];
   if (draft.scheduleMode === "once") {
+    if (draft.savedRunAt?.local === draft.runAt) return [];
     const runAt = new Date(draft.runAt);
     if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
     // A time skipped by a daylight saving change parses to a different clock time.
@@ -353,15 +415,9 @@ function scheduleFromDraft(
 ): ScheduledTaskUpsertSchedule {
   switch (draft.scheduleMode) {
     case "once": {
-      const runAt = new Date(draft.runAt);
-      const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
-      return {
-        type: "once",
-        runAt:
-          saved !== null && toDateTimeLocalValue(saved) === draft.runAt
-            ? draft.savedRunAt
-            : runAt.toISOString(),
-      };
+      const saved = draft.savedRunAt;
+      if (saved?.local === draft.runAt) return { type: "once", runAt: saved.iso };
+      return { type: "once", runAt: new Date(draft.runAt).toISOString() };
     }
     case "interval":
       return { type: "interval", everyMs: Math.round(Number(draft.intervalMinutes) * 60_000) };
@@ -533,10 +589,11 @@ export function scheduleLabel(
     );
   }
   if (schedule.type === "interval") {
-    const minutes = schedule.everyMs / 60_000;
+    const everyMs = scheduledTaskEffectiveIntervalMs(schedule.everyMs);
+    const minutes = everyMs / 60_000;
     return Number.isInteger(minutes)
       ? resolve(msg`Every ${{ minutes }} min`)
-      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
+      : resolve(msg`Every ${{ seconds: Math.round(everyMs / 1000) }} sec`);
   }
   const weekdays = schedule.weekdays ?? [];
   const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);

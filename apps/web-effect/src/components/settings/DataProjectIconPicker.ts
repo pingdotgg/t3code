@@ -51,6 +51,8 @@ export const DataProjectIconPickerMessage = UiSchema.TaggedEnum({
   UpdatedIconQuery: { value: Schema.String },
   PickedLucideIcon: { name: Schema.String },
   PickedEmoji: { emoji: Schema.String },
+  /** Edit group embeds the picker in a form, which Enter in the search would submit. */
+  PressedEnterInSearch: {},
   UpdatedCustomEmoji: { value: Schema.String },
   UpdatedLetters: { value: Schema.String },
   PickedColor: { color: ProjectIconColor },
@@ -103,6 +105,7 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
     UpdatedIconQuery: ($, { value }) =>
       $.evolve({ draft: (draft) => ({ ...draft, query: value }) }),
     PickedLucideIcon: ($, { name }) => $.combine(drafted((draft) => ({ ...draft, name }))),
+    PressedEnterInSearch: ($) => $.model,
     PickedEmoji: ($, { emoji }) =>
       $.combine(drafted((draft) => ({ ...draft, emoji, pickedEmoji: emoji, customEmoji: "" }))),
     UpdatedCustomEmoji: ($, { value }) => {
@@ -197,7 +200,15 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
               .attr("type", "text")
               .attr("role", "searchbox")
               .attr("aria-label", m(msg("Search Lucide icons")))
-              .attr("placeholder", m(msg("Search all Lucide icons"))),
+              .attr("placeholder", m(msg("Search all Lucide icons")))
+              .on(
+                "keydown",
+                ({ key, composing }) =>
+                  key === "Enter" && !composing
+                    ? DataProjectIconPickerMessage.PressedEnterInSearch()
+                    : undefined,
+                { preventDefault: true },
+              ),
             h.div.class("h-64 overflow-y-auto").children(
               shown.length === 0
                 ? h.p
