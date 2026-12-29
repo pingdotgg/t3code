@@ -507,6 +507,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const phoneB = yield* pair("phone-b");
         expect(yield* serverAuth.revokeClientSession(phoneB, phoneA)).toBe(true);
         expect(yield* left).toEqual([phoneB]);
+        // A repeated revoke must not fall through to the phone that is left.
+        yield* serverAuth.revokeClientSession(admin.sessionId, phoneA);
+        expect(yield* left).toEqual([phoneB]);
         yield* pair("phone-a");
         expect(yield* serverAuth.revokeConnectDevice(thumbprint, "phone-a")).toBe(true);
         expect(yield* left).toEqual([phoneB]);

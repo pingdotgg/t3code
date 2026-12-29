@@ -154,7 +154,7 @@ export class AuthSessionRepository extends Context.Service<
     readonly getProofKeyThumbprint: (
       input: GetAuthSessionByIdInput,
     ) => Effect.Effect<Option.Option<string>, AuthSessionRepositoryError>;
-    /** The key a session is bound to, and whether live sessions of that key name several devices. */
+    /** The key and device of a session, and how many devices it and the key's live ones name. */
     readonly getDevice: (
       input: GetAuthSessionByIdInput,
     ) => Effect.Effect<Option.Option<AuthSessionDevice>, AuthSessionRepositoryError>;
@@ -428,7 +428,7 @@ export const make = Effect.gen(function* () {
             SELECT COUNT(DISTINCT other.client_device_id)
             FROM auth_sessions other
             WHERE other.proof_key_thumbprint = target.proof_key_thumbprint
-              AND other.revoked_at IS NULL
+              AND (other.revoked_at IS NULL OR other.session_id = target.session_id)
           ) AS "keyDevices"
         FROM auth_sessions target
         WHERE target.session_id = ${sessionId}
