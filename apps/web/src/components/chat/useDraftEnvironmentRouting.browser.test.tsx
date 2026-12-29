@@ -461,7 +461,7 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
-it.each(["manual", "attachments", "promoted"] as const)(
+it.each(["manual", "promoted"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
     const { a, draftId, input, store } = setup();
@@ -469,7 +469,6 @@ it.each(["manual", "attachments", "promoted"] as const)(
     const guardedInput = {
       ...input,
       automaticEnvironment: kind !== "manual",
-      composerHasAttachments: kind === "attachments",
       draftThread:
         kind === "promoted"
           ? {
@@ -484,6 +483,18 @@ it.each(["manual", "attachments", "promoted"] as const)(
     expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   },
 );
+
+it("re-checks the machine for attachments drafts when local bytes remain", async () => {
+  const { a, draftId, input, store } = setup();
+  const guardedInput = {
+    ...input,
+    composerHasAttachments: true,
+  };
+  await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(resources.refreshSelection).toHaveBeenCalled();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
 
 it("routes to a machine that reads the other attached threads through a link", async () => {
   const { a, b, draftId, input, store } = setup();
