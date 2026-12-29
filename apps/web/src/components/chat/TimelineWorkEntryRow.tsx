@@ -730,9 +730,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   );
   const handleRowToggle = () => {
     // Input can beat the first resize notification or the next one after a text or width change.
-    if (labelOnly && !expanded && !isLabelClipped(labelRef.current)) {
-      setLabelCutOff(false);
-      return;
+    if (labelOnly && !expanded) {
+      const clipped = isLabelClipped(labelRef.current);
+      setLabelCutOff(clipped);
+      if (!clipped) return;
     }
     toggleExpanded();
   };
