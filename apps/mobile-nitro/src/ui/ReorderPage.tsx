@@ -4,6 +4,7 @@ import {
   ListDataSource,
   type ListItem,
   type ListRenderers,
+  type ListReorderEvent,
   type RefreshControl,
   View,
 } from "nitro-ui-renderer";
@@ -78,7 +79,7 @@ export function ReorderPage(props: {
   readonly after: ReadonlyArray<PageBlock>;
   readonly rowHeight: number;
   readonly sectionGap: number;
-  readonly onMove: (from: number, to: number) => void;
+  readonly onMove: (key: string, by: number) => void;
   readonly refreshControl?: RefreshControl;
 }) {
   const theme = useTheme();
@@ -129,8 +130,9 @@ export function ReorderPage(props: {
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
         {...(canReorder
           ? {
-              onReorder: ({ from, to }: { readonly from: number; readonly to: number }) =>
-                props.onMove(from - props.before.length, to - props.before.length),
+              // The blocks around the rows can change during a drag, so only the distance counts.
+              onReorder: ({ item, from, to }: ListReorderEvent<Items>) =>
+                props.onMove(item.key, to - from),
             }
           : {})}
       />

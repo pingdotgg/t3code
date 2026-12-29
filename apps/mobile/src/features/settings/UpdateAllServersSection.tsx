@@ -8,6 +8,7 @@ import {
 import {
   findServerUpdates,
   type ServerUpdatePlanEntry,
+  serverUpdatesKey,
   serverUpdatesText,
   updatableMachine,
   updateServers,
@@ -30,25 +31,13 @@ import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope } from "../../state/session";
+import { environmentSession, sessionHasScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
 const RELEASE_LOOKUP_TIMEOUT_MS = 20_000;
-
-/** The versions of the servers that answer now: what a look for updates depends on. */
-const connectedVersionsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom).values()]
-    .flatMap(({ entry, connection, serverConfig }) =>
-      entry.enabled && connection.phase === "connected" && serverConfig !== null
-        ? [`${entry.target.environmentId}@${serverConfig.environment.serverVersion}`]
-        : [],
-    )
-    .sort()
-    .join("\n"),
-).pipe(Atom.withLabel("mobile:connected-server-versions"));
 
 /** Whether any server is updating, also when this page didn't start it. */
 const serverUpdatingAtom = Atom.make((get) =>
@@ -57,24 +46,28 @@ const serverUpdatingAtom = Atom.make((get) =>
   ),
 ).pipe(Atom.withLabel("mobile:server-updating"));
 
-function readMachines() {
-  return [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-    ([environmentId, presentation]) =>
-      updatableMachine(presentation, {
-        canMaintain: readEnvironmentScope(environmentId, AuthEnvironmentMaintainScope),
-        updateState: appAtomRegistry.get(serverEnvironment.updateStateAtom(environmentId)),
-      }),
-  );
-}
+const machinesAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) =>
+    updatableMachine(presentation, {
+      canMaintain: sessionHasScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthEnvironmentMaintainScope,
+      ),
+      updateState: get(serverEnvironment.updateStateAtom(environmentId)),
+    }),
+  ),
+).pipe(Atom.withLabel("mobile:updatable-machines"));
+const updatesKeyAtom = Atom.map(machinesAtom, serverUpdatesKey);
+const readMachines = () => appAtomRegistry.get(machinesAtom);
 
 const findUpdate = (version: string) =>
   findEnvironmentUpdate(version, AbortSignal.timeout(RELEASE_LOOKUP_TIMEOUT_MS));
 
 const NO_UPDATES: { readonly plan: ReadonlyArray<ServerUpdatePlanEntry> } = { plan: [] };
 
-/** Looks for updates while a page shows them, and again once a server connects or was updated. */
+/** Looks for updates while a page shows them, and again once a server could answer differently. */
 const serverUpdatesAtom = Atom.make((get) => {
-  get(connectedVersionsAtom);
+  get(updatesKeyAtom);
   return Effect.promise(() =>
     // A failed look says nothing here: the list only speaks up when a server is behind.
     findServerUpdates(readMachines(), { findUpdate, errorText: () => "" }),

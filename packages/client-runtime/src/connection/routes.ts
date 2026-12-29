@@ -529,6 +529,15 @@ export function isLearned(route: ConnectionRoute): boolean {
   return profile?._tag === "BearerConnectionProfile" && profile.learned === true;
 }
 
+/**
+ * The route whose address the user typed, and can change. One found through another route borrows
+ * that route's sign-in, and T3 Connect keeps its own routes current.
+ */
+export const typedAddressRoute = (entry: ConnectionCatalogEntry): ConnectionRoute | undefined =>
+  connectionRoutes(entry).find(
+    (route) => route.target._tag === "BearerConnectionTarget" && !isLearned(route),
+  );
+
 export function isRelayLearnedRoute(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
   return (

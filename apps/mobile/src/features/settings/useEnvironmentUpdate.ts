@@ -61,7 +61,8 @@ export function useEnvironmentUpdate(input: {
   const runCheck = () => {
     if (checkResult.waiting) return;
     setInstalled(null);
-    startCheck(async () => {
+    // The setter calls a function it is given, so the check is wrapped in one.
+    startCheck(() => async () => {
       const known = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))
         ?.environment.serverVersion;
       if (!outdated && known !== undefined) return known;
@@ -125,6 +126,7 @@ export function useEnvironmentUpdate(input: {
     view: environmentUpdateView(
       {
         config,
+        connected,
         outdated,
         check,
         checking: checkResult.waiting,

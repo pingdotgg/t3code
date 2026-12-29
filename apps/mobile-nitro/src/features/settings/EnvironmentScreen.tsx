@@ -131,7 +131,8 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
       m(msg`Could not rename ${{ environment: label }}`),
     );
     setSaving(false);
-    if (saved) setName(null);
+    // A name typed while this one was saved is kept.
+    if (saved) setName((current) => (current === renaming ? null : current));
   };
   const pickIcon = (kind: EnvironmentMachineKind) => {
     setPickingIcon(false);
@@ -560,8 +561,10 @@ function useRouteRows(
         },
       ];
     }),
-    move: (from: number, to: number) => {
-      if (from === to || to < 0 || to >= order.length) return;
+    move: (id: string, by: number) => {
+      const from = order.indexOf(id);
+      const to = from + by;
+      if (from === -1 || by === 0 || to < 0 || to >= order.length) return;
       const next = [...order];
       const [moved] = next.splice(from, 1);
       next.splice(to, 0, moved!);

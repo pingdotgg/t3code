@@ -136,7 +136,7 @@ export function SettingsEnvironmentsRouteScreen() {
             ) : undefined
           }
         >
-          {environments.length === 0 && available.length === 0 ? (
+          {environments.length === 0 && available.length === 0 && listError === null && !loading ? (
             <NoEnvironments onAdd={add} />
           ) : null}
           <UpdateAllServersSection />

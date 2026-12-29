@@ -180,6 +180,25 @@ export async function findServerUpdates(
   return { plan, issues };
 }
 
+/** Changes when `findServerUpdates` may answer differently, so a list knows when to look again. */
+export const serverUpdatesKey = (machines: ReadonlyArray<UpdatableMachine>): string =>
+  JSON.stringify(
+    machines.flatMap(({ environmentId, connected, canMaintain, serverConfig, updateState }) =>
+      connected && serverConfig !== null
+        ? [
+            [
+              environmentId,
+              serverConfig.environment.serverVersion,
+              canMaintain,
+              updateState.status === "running",
+              serverConfig.refusedUpdates ?? null,
+              serverConfig.managedPolicy ?? null,
+            ],
+          ]
+        : [],
+    ),
+  );
+
 /** The line over the list when servers are behind, or null. */
 export function serverUpdatesText(
   plan: ReadonlyArray<ServerUpdatePlanEntry>,

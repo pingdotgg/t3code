@@ -238,6 +238,7 @@ export interface EnvironmentUpdateView {
 export function environmentUpdateView(
   input: {
     readonly config: Pick<ServerConfig, "environment" | "managedPolicy" | "refusedUpdates"> | null;
+    readonly connected: boolean;
     /** A server too old for this app: it only answers for an update. */
     readonly outdated: boolean;
     readonly check: EnvironmentUpdateCheck | null;
@@ -262,7 +263,7 @@ export function environmentUpdateView(
       const { organization, supportUrl } = policy;
       return {
         title: resolve(msg`Managed by ${{ organization }}`),
-        text: denial ?? "",
+        text: [denial, input.accessNote, input.checkError].filter(Boolean).join("\n\n"),
         ...(supportUrl === undefined
           ? {}
           : { link: { title: resolve(msg`Get help from ${{ organization }}`), url: supportUrl } }),
@@ -297,6 +298,7 @@ export function environmentUpdateView(
             : resolve(msg("Downloading update…"));
       return { ...base, kind: "running", title };
     }
+    if (!input.connected && !outdated) return null;
     if (target === null) {
       if (!outdated) return null;
       return {
@@ -316,6 +318,7 @@ export function environmentUpdateView(
     const refusal = refusedUpdateReason(config, target);
     const blocked =
       refusal ??
+      (outdated ? null : input.accessNote) ??
       (outdated || (capabilities !== undefined && supportsServerUpdate(capabilities))
         ? null
         : capabilities?.serverSelfUpdate === "desktop-managed"

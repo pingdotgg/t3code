@@ -15,6 +15,7 @@ import {
   isRelayLearnedRoute,
   routeHttpBaseUrl,
   signsInThroughConnect,
+  typedAddressRoute,
 } from "@t3tools/client-runtime/connection";
 import { environmentDraftKey } from "@t3tools/client-runtime/environment-page";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -90,8 +91,7 @@ function Route(props: {
   const access = useEnvironmentAccess(environmentId, presentation);
   // Only the address someone typed can change; T3 Connect keeps the others current.
   const editable =
-    !hasRelayRoute(presentation.entry) &&
-    routes.find(({ target }) => target._tag === "BearerConnectionTarget") === route;
+    !hasRelayRoute(presentation.entry) && typedAddressRoute(presentation.entry) === route;
   const saved = routeHttpBaseUrl(route) ?? "";
   const [draft, setDraft] = useAtom(
     environmentDraftAtom(environmentDraftKey(environmentId, `address:${routeId}`)),

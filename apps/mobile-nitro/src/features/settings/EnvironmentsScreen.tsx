@@ -58,6 +58,9 @@ export function EnvironmentsScreen() {
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const available = useAtomValue(availableRelayEnvironmentsAtom);
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const accountHasRows =
+    signedIn && (available.length > 0 || discovery.refreshing || Option.isSome(discovery.error));
   const [refreshing, setRefreshing] = useState(false);
   const { pinned, others } = groupEnvironments(presentations, ({ entry }) => entry.pinned === true);
   const open = (environmentId: EnvironmentId) => navigation.push("Environment", { environmentId });
@@ -90,7 +93,7 @@ export function EnvironmentsScreen() {
         lazy
         {...(signedIn ? { refreshControl: { refreshing, onRefresh: refresh } } : {})}
       >
-        {presentations.length === 0 && !(signedIn && available.length > 0) ? (
+        {presentations.length === 0 && !accountHasRows ? (
           <NoEnvironments key="empty" onAdd={add} />
         ) : null}
         <UpdateAllServersSection key="update" />

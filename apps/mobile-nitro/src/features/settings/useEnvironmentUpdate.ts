@@ -154,7 +154,7 @@ export function useEnvironmentUpdate(input: {
 
   return {
     view: environmentUpdateView(
-      { config, outdated, check, checking, checkError, update, accessNote },
+      { config, connected, outdated, check, checking, checkError, update, accessNote },
       m,
     ),
     check: mayCheck ? () => void runCheck() : undefined,

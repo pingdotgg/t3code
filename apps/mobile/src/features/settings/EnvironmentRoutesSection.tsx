@@ -62,7 +62,9 @@ export function EnvironmentRoutesSection(props: {
   const order = shownPending ?? savedIds;
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const { fontScale } = useWindowDimensions();
-  const rowHeight = Math.max(56, Math.ceil(24 * fontScale) + 32);
+  // Large text puts a route's state under its name.
+  const lines = fontScale >= 1.5 ? 46 : 24;
+  const rowHeight = Math.max(56, Math.ceil(lines * fontScale) + 32);
   const [drag, setDrag] = useState<{ readonly place: Place; readonly translation: number } | null>(
     null,
   );

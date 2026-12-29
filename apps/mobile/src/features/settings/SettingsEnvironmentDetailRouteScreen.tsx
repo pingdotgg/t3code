@@ -127,7 +127,8 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
       gt`Could not rename ${{ environment: label }}`,
     );
     setSaving(false);
-    if (saved) setName(null);
+    // A name typed while this one was saved is kept.
+    if (saved) setName((current) => (current === renaming ? null : current));
   };
   const pickIcon = (kind: EnvironmentMachineKind) => {
     setPickingIcon(false);

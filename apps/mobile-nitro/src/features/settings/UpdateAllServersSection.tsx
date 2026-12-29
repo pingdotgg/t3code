@@ -9,6 +9,7 @@ import {
 import {
   findServerUpdates,
   type ServerUpdatePlanEntry,
+  serverUpdatesKey,
   serverUpdatesText,
   updatableMachine,
   updateServers,
@@ -25,7 +26,7 @@ import { useRef, useState } from "react";
 import { m, useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -34,18 +35,6 @@ import { confirmAlert } from "../../ui/uikit.ts";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
 import { showReason } from "./ProblemRow.tsx";
 
-/** The versions of the servers that answer now: what a look for updates depends on. */
-const connectedVersionsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom).values()]
-    .flatMap(({ entry, connection, serverConfig }) =>
-      entry.enabled && connection.phase === "connected" && serverConfig !== null
-        ? [`${entry.target.environmentId}@${serverConfig.environment.serverVersion}`]
-        : [],
-    )
-    .sort()
-    .join("\n"),
-).pipe(Atom.withLabel("nitro:connected-server-versions"));
-
 /** Whether any server is updating, also when this page didn't start it. */
 const serverUpdatingAtom = Atom.make((get) =>
   [...get(environmentCatalog.catalogValueAtom).entries.keys()].some(
@@ -53,15 +42,19 @@ const serverUpdatingAtom = Atom.make((get) =>
   ),
 ).pipe(Atom.withLabel("nitro:server-updating"));
 
-function readMachines() {
-  return [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-    ([environmentId, presentation]) =>
-      updatableMachine(presentation, {
-        canMaintain: readEnvironmentScope(environmentId, AuthEnvironmentMaintainScope),
-        updateState: appAtomRegistry.get(serverEnvironment.updateStateAtom(environmentId)),
-      }),
-  );
-}
+const machinesAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) =>
+    updatableMachine(presentation, {
+      canMaintain: sessionHasScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthEnvironmentMaintainScope,
+      ),
+      updateState: get(serverEnvironment.updateStateAtom(environmentId)),
+    }),
+  ),
+).pipe(Atom.withLabel("nitro:updatable-machines"));
+const updatesKeyAtom = Atom.map(machinesAtom, serverUpdatesKey);
+const readMachines = () => appAtomRegistry.get(machinesAtom);
 
 const errorText = (error: unknown) =>
   errorDisplayMessage(error, m) ?? m(msg("The action could not be completed. Try again."));
@@ -76,9 +69,9 @@ const findUpdate = async (version: string) => {
 
 const NO_UPDATES: { readonly plan: ReadonlyArray<ServerUpdatePlanEntry> } = { plan: [] };
 
-/** Looks for updates while a page shows them, and again once a server connects or was updated. */
+/** Looks for updates while a page shows them, and again once a server could answer differently. */
 const serverUpdatesAtom = Atom.make((get) => {
-  get(connectedVersionsAtom);
+  get(updatesKeyAtom);
   return Effect.promise(() => findServerUpdates(readMachines(), { findUpdate, errorText }));
 }).pipe(Atom.withLabel("nitro:server-updates"));
 
