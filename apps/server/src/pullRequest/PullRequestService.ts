@@ -1461,6 +1461,16 @@ const make = Effect.gen(function* () {
             }),
           );
         }
+        const rewritten = supported.find((candidate) => {
+          const identity = candidate.project.repositoryIdentity;
+          return (
+            identity?.locator.configuredHost === host &&
+            sourceControlDefinitions
+              .get(candidate.kind)
+              .isChangeRequestInRepository(identity, { host, repository, number: ref.number })
+          );
+        });
+        if (rewritten !== undefined) return Effect.succeed(rewritten);
         const referenceKey = `${host}/${repository}`.toLowerCase();
         const repositoryKey = sourceControlDefinitions.canonicalRepositoryKey(referenceKey);
         // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)

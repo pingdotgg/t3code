@@ -170,7 +170,13 @@ export const definition = defineSourceControl({
         }
       : null,
   isChangeRequestInRepository: (identity, link) =>
-    isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
+    isChangeRequestInProjectRepository(
+      "number" in link && identity.locator?.configuredHost === link.host
+        ? link.host
+        : projectChangeRequestHost(identity, KIND),
+      identity,
+      link,
+    ),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
   mediaUrl: gitHubMediaUrl,

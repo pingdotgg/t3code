@@ -269,7 +269,26 @@ function buildRepositoryOrigin(
   return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
 }
 
+function configuredHostBeforeRewrite(configuredUrl: string | undefined, remoteUrl: string) {
+  if (configuredUrl === undefined || configuredUrl === remoteUrl) return undefined;
+  const configured = URL.parse(configuredUrl);
+  const fetched = URL.parse(remoteUrl);
+  if (
+    configured?.protocol !== "https:" ||
+    fetched?.protocol !== "https:" ||
+    configured.port !== "" ||
+    fetched.port !== "" ||
+    configured.host === fetched.host ||
+    configured.pathname !== fetched.pathname ||
+    sourceControlDefinitions.findByPublicHost(fetched.hostname)
+  ) {
+    return undefined;
+  }
+  return configured.host;
+}
+
 function buildRepositoryIdentity(input: {
+  readonly configuredUrl: string | undefined;
   readonly remoteName: string;
   readonly remoteUrl: string;
   readonly keyUrl: string;
@@ -284,6 +303,7 @@ function buildRepositoryIdentity(input: {
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
   const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
+  const configuredHost = configuredHostBeforeRewrite(input.configuredUrl, input.remoteUrl);
 
   return {
     canonicalKey,
@@ -291,6 +311,7 @@ function buildRepositoryIdentity(input: {
       source: "git-remote",
       remoteName: input.remoteName,
       remoteUrl: input.remoteUrl,
+      ...(configuredHost && { configuredHost }),
     },
     rootPath: input.rootPath,
     ...(repositoryPath ? { displayName: repositoryPath } : {}),
@@ -476,10 +497,8 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     ? yield* runGit(["version"])
     : Option.none();
   const emptyClears = version._tag === "Some" && gitVersionAtLeast(version.value.stdout, 46);
-  const remotes = parseRemoteFetchUrls(
-    remoteResult.stdout,
-    parseConfiguredRemoteUrls(resolved, emptyClears),
-  );
+  const configuredUrls = parseConfiguredRemoteUrls(resolved, emptyClears);
+  const remotes = parseRemoteFetchUrls(remoteResult.stdout, configuredUrls);
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) {
     // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
@@ -497,6 +516,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
       : yield* sshResolvedRemoteUrl(originUrl);
   return buildRepositoryIdentity({
     ...remote,
+    configuredUrl: configuredUrls.get(remote.remoteName),
     keyUrl,
     originUrl,
     originKeyUrl,

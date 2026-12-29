@@ -157,6 +157,33 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect("keeps the configured host only when an HTTPS rewrite preserves the repository", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped();
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const source = "https://ghes.example.test/";
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", source + "acme/web.git"]);
+      yield* git(cwd, ["config", "url.https://proxy.example.test/.insteadOf", source]);
+      expect((yield* resolver.resolve(cwd))?.locator).toEqual({
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://proxy.example.test/acme/web.git",
+        configuredHost: "ghes.example.test",
+      });
+
+      yield* git(cwd, [
+        "config",
+        "url.https://proxy.example.test/other/.insteadOf",
+        source + "acme/",
+      ]);
+      const moved = yield* resolver.resolve(cwd, { refresh: true });
+      expect(moved?.locator.remoteUrl).toBe("https://proxy.example.test/other/web.git");
+      expect(moved?.locator.configuredHost).toBeUndefined();
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
   it.effect("returns the git top-level root path when resolving from a nested workspace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

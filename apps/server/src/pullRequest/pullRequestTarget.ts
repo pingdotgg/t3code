@@ -134,8 +134,16 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
         url: input.url,
       } satisfies ResolvedTarget;
     }
+    const identity = project?.repositoryIdentity;
+    const key = normalizeThreadPullRequestKey(parsed);
+    const host =
+      identity?.locator.configuredHost === key.host &&
+      sourceControlDefinitions.get(identity.provider).isChangeRequestInRepository(identity, parsed)
+        ? sourceControlDefinitions.changeRequestHost(identity, identity.provider)
+        : undefined;
     return {
-      ...normalizeThreadPullRequestKey(parsed),
+      ...key,
+      host: host ?? key.host,
       url: canonicalizeGitCafePullRequestUrl(input.url),
     } satisfies ResolvedTarget;
   }

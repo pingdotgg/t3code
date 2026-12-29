@@ -314,6 +314,7 @@ export const RepositoryIdentityLocator = Schema.Struct({
   source: Schema.Literal("git-remote"),
   remoteName: GitRefName,
   remoteUrl: TrimmedNonEmptyString,
+  configuredHost: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type RepositoryIdentityLocator = typeof RepositoryIdentityLocator.Type;
 

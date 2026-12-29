@@ -48,6 +48,7 @@ function project(input: {
   readonly provider?: string;
   readonly host?: string;
   readonly remoteUrl?: string;
+  readonly configuredHost?: string;
 }): OrchestrationProjectShell {
   const host = input.host ?? (input.provider === "gitlab" ? "gitlab.com" : "github.com");
   return {
@@ -62,6 +63,7 @@ function project(input: {
               source: "git-remote" as const,
               remoteName: "origin",
               remoteUrl: input.remoteUrl ?? `https://${host}/${input.repository}.git`,
+              ...(input.configuredHost && { configuredHost: input.configuredHost }),
             },
             provider: SourceControlProviderKind.make(input.provider ?? "github"),
             displayName: input.repository,
@@ -335,19 +337,25 @@ it.effect(
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
+    const projectId = ProjectId.make("p1");
     const service = yield* makeService({
       projects: [
         project({
-          id: "p1",
+          id: projectId,
           title: "enterprise",
           workspaceRoot: "/repo",
           repository: "team/project",
           provider: SourceControlProviderKind.make("unknown"),
           host: "code.example.test",
+          configuredHost: "ghes.example.test",
         }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestSummary: ({ host, number }) => {
+            assert.strictEqual(host, "code.example.test");
+            return Effect.succeed(changeRequest(number, "2026-07-05T00:00:00Z"));
+          },
           listChangeRequests: ({ host, repository }) => {
             assert.strictEqual(host, "code.example.test");
             assert.strictEqual(repository, "team/project");
@@ -384,15 +392,22 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
       result.entries.map(({ host, number }) => [host, number]),
       [["code.example.test", 42]],
     );
-    // Agents get the forge tools only where the host is one T3 reads.
-    assert.isTrue(yield* service.servesProject("p1" as ProjectId));
-    assert.isFalse(yield* service.servesProject("p2" as ProjectId));
-    // ...and those tools build PR URLs through the same refined forge.
-    const target = yield* resolveTarget(
-      { repository: "team/project", number: 42 },
-      yield* service.addressedProject("p1" as ProjectId),
-    );
+    assert.isTrue(yield* service.servesProject(projectId));
+    assert.isFalse(yield* service.servesProject(ProjectId.make("p2")));
+    const addressed = yield* service.addressedProject(projectId);
+    const target = yield* resolveTarget({ repository: "team/project", number: 42 }, addressed);
     assert.strictEqual(target.url, "https://code.example.test/team/project/pull/42");
+    const url = "https://ghes.example.test/team/project/pull/42";
+    assert.deepStrictEqual(yield* resolveTarget({ url }, addressed), { ...target, url });
+    const ref = {
+      projectId,
+      host: "ghes.example.test",
+      repository: "team/project",
+      number: 42,
+    };
+    assert.strictEqual((yield* service.summary(ref)).number, 42);
+    const other = yield* Effect.flip(service.summary({ ...ref, repository: "team/other" }));
+    assert.strictEqual(other._tag, "PullRequestUnavailableError");
   }),
 );
 
