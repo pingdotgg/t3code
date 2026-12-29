@@ -1305,6 +1305,7 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  /** Untraced: the lookup is part of its caller's span. */
   const activeCaptainRun = Effect.fnUntraced(function* (
     input: { readonly threadId: ThreadId; readonly commandId: CommandId },
     commandType: "captain_question.record" | "captain_status.record",
