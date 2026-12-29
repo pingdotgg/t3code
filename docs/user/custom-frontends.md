@@ -19,7 +19,7 @@ View → Use Custom Frontend… instead. If the app asks me to compare a
 fingerprint, send me the one from the Vite terminal and wait for me.
 ```
 
-**If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. If the app asks the user to compare a fingerprint, `t3 frontend use` waits for their answer. Run it in the background and send them the fingerprint from the server terminal. This happens for [Tailscale or LAN](#connect-over-tailscale-or-a-lan) addresses, and for a localhost address that another checkout used before.
+**If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. If the app asks the user to compare a fingerprint, `t3 frontend use` waits for their answer. Run it in the background and send them the fingerprint from the server terminal. This happens for [Tailscale or LAN](#connect-over-tailscale-or-a-lan) addresses, and when a different checkout now runs at your saved localhost address.
 
 ## Choose a frontend
 
