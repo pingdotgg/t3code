@@ -373,6 +373,7 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
       if (
         USED_WORKBENCH_COLORS.has(key) &&
         typeof color === "string" &&
+        color.trim().length > 0 &&
         color.length <= MAX_COLOR_VALUE_LENGTH
       ) {
         colors[key] = color;
@@ -411,8 +412,48 @@ function plistValue(element: Element): unknown {
   }
 }
 
+const TEXTMATE_THEME_COLORS = [
+  ["background", "editor.background"],
+  ["foreground", "editor.foreground"],
+  ["caret", "editorCursor.foreground"],
+  ["selection", "editor.selectionBackground"],
+] as const;
+
+function isTextMateThemeSource(path: string, source: string): boolean {
+  return (
+    /\.(?:tmtheme|plist)$/i.test(path) ||
+    /^<(?:(?:\?xml\b)|(?:!DOCTYPE\s+plist\b)|(?:plist\b))/i.test(source.trimStart())
+  );
+}
+
+function isUnscopedTextMateRule(rule: Record<string, unknown>): boolean {
+  const { scope } = rule;
+  if (scope === undefined || scope === null) return true;
+  if (typeof scope !== "string" && !Array.isArray(scope)) return false;
+  return [scope]
+    .flat()
+    .every(
+      (entry) =>
+        entry === undefined || (typeof entry === "string" && !entry.replaceAll(",", "").trim()),
+    );
+}
+
+function extractTextMateColors(tokenColors: ReadonlyArray<unknown>): Record<string, string> {
+  const colors: Record<string, string> = {};
+  for (const rule of tokenColors) {
+    if (!isRecord(rule) || !isUnscopedTextMateRule(rule) || !isRecord(rule.settings)) continue;
+    for (const [textMateKey, workbenchKey] of TEXTMATE_THEME_COLORS) {
+      const raw = rule.settings[textMateKey];
+      if (typeof raw !== "string" || raw.length > MAX_COLOR_VALUE_LENGTH) continue;
+      const trimmed = raw.trim();
+      if (trimmed) colors[workbenchKey] = trimmed;
+    }
+  }
+  return colors;
+}
+
 function parseTextMateTokenColors(source: string): unknown[] {
-  const document = new DOMParser().parseFromString(source, "application/xml");
+  const document = new DOMParser().parseFromString(source.trimStart(), "application/xml");
   const root = document.querySelector("parsererror")
     ? null
     : document.documentElement.tagName === "plist"
@@ -652,14 +693,26 @@ async function loadThemeObject(
   if (ancestors.has(path)) throw localizedError(resolve, msg("Theme includes contain a cycle."));
   const cached = cache.get(path);
   if (cached) return cached;
+  const cacheTextMateTheme = (tokenColors: unknown[]) => {
+    const themeObject = { colors: extractTextMateColors(tokenColors), tokenColors };
+    cache.set(path, themeObject);
+    return themeObject;
+  };
+  const cachedTextMate = textMateCache.get(path);
+  if (cachedTextMate) return cacheTextMateTheme(cachedTextMate);
   budget.files += 1;
   if (budget.files > MAX_RESOLVED_THEME_FILES) {
     throw localizedError(resolve, msg("That extension references too many theme files."));
   }
 
-  const value = sanitizeThemeObject(
-    parseJsoncObject(await readZipText(zip, path, path, resolve, signal), path, resolve),
-  );
+  const source = await readZipText(zip, path, path, resolve, signal);
+  if (isTextMateThemeSource(path, source)) {
+    const tokenColors = parseTextMateTokenColors(source);
+    textMateCache.set(path, tokenColors);
+    return cacheTextMateTheme(tokenColors);
+  }
+
+  const value = sanitizeThemeObject(parseJsoncObject(source, path, resolve));
   if (typeof value.tokenColors === "string") {
     const tokenColorsPath = normalizePackagePath(value.tokenColors, resolve, path);
     let tokenColors = textMateCache.get(tokenColorsPath);
@@ -674,20 +727,11 @@ async function loadThemeObject(
       textMateCache.set(tokenColorsPath, tokenColors);
     }
     value.tokenColors = tokenColors;
-    // VS Code turns a token file's unscoped rule into this file's editor foreground.
-    const defaultForeground = tokenColors.findLast(
-      (rule) => isRecord(rule) && !rule.scope && isRecord(rule.settings),
-    );
-    const foreground =
-      isRecord(defaultForeground) && isRecord(defaultForeground.settings)
-        ? defaultForeground.settings.foreground
-        : undefined;
-    if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
-      value.colors = {
-        ...(isRecord(value.colors) ? value.colors : {}),
-        "editor.foreground": foreground,
-      };
-    }
+    // Explicit JSON workbench colors take precedence over TextMate unscoped defaults.
+    value.colors = {
+      ...extractTextMateColors(tokenColors),
+      ...(isRecord(value.colors) ? value.colors : {}),
+    };
   }
   if (typeof value.include !== "string") {
     cache.set(path, value);
