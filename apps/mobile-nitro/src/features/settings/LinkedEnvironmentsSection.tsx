@@ -61,7 +61,7 @@ function LinkedEnvironments({ environmentId, environmentLabel }: SectionProps) {
   const known = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
-  const [forgetting, setForgetting] = useState<EnvironmentId | null>(null);
+  const [forgetting, setForgetting] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const now = DateTime.makeUnsafe(useSecondClock(true, startOfMinute));
   const focused = useIsFocused();
   const foreground = useAppForeground();
@@ -90,14 +90,14 @@ function LinkedEnvironments({ environmentId, environmentLabel }: SectionProps) {
       destructive: true,
     });
     if (!confirmed) return;
-    setForgetting(link.environmentId);
+    setForgetting((ids) => new Set(ids).add(link.environmentId));
     const unlinked = await runAtomCommand(
       appAtomRegistry,
       peerLinkEnvironment.unlink,
       { environmentId, input: { environmentId: link.environmentId } },
       { reportFailure: false },
     );
-    setForgetting(null);
+    setForgetting((ids) => new Set([...ids].filter((id) => id !== link.environmentId)));
     if (unlinked._tag === "Success") {
       if (unlinked.value.removed && unlinked.value.endedThere !== true) {
         alert(
@@ -159,7 +159,7 @@ function LinkedEnvironments({ environmentId, environmentLabel }: SectionProps) {
             subtitle={status}
             subtitleLines={1}
             {...(healthy ? {} : { subtitleColor: theme.danger })}
-            disabled={forgetting === link.environmentId}
+            disabled={forgetting.has(link.environmentId)}
             chevron
             onPress={() => void open(link, status)}
           />

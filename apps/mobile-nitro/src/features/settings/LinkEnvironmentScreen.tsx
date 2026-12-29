@@ -300,7 +300,8 @@ export function LinkEnvironmentScreen() {
               onChange={(code) => {
                 pairingCode.current = { key: target.key, code };
                 setCodedFor(code.trim() === "" ? null : target.key);
-                setError(null);
+                // Machines found meanwhile must not take the form away from this one.
+                update({ choice: selected });
               }}
             />
           </GroupedSection>
