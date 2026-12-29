@@ -35,6 +35,20 @@ it("reads media the renderer cannot fetch through the desktop main process", asy
   }
 });
 
+it("skips canvas re-encoding for PNG bytes served with a generic MIME type", async () => {
+  using fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(new Uint8Array(PNG_BYTES), {
+      headers: { "content-type": "application/octet-stream" },
+    }),
+  );
+
+  const png = await readMediaPng("https://example.com/raw-image");
+
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(png.type).toBe("image/png");
+  expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
+});
+
 it("decodes data URL escapes as raw bytes and keeps malformed ones literal", async () => {
   const blob = await readMediaBlob("data:text/plain,%89a%2%zzé%4%41");
 

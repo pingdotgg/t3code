@@ -1,6 +1,7 @@
 import { type M, getMessages, msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { base64Bytes } from "~/lib/base64";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
@@ -110,6 +111,12 @@ export async function downloadMedia(src: string, name: string): Promise<void> {
 export async function readMediaPng(src: string): Promise<Blob> {
   const blob = await readMediaBlob(src);
   if (blob.type.split(";", 1)[0] === "image/png") return blob;
+  if (
+    blob.size >= 8 &&
+    imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer())) === "image/png"
+  ) {
+    return new Blob([blob], { type: "image/png" });
+  }
 
   const url = URL.createObjectURL(blob);
   const image = new Image();

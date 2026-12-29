@@ -26,6 +26,7 @@ import {
 import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { BrowserWindow, app, type Session, nativeImage, shell, webContents } from "electron";
@@ -54,7 +55,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
+import { writeClipboardPng, writeClipboardPngFile } from "../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -3721,14 +3722,43 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     artifactPath: string,
   ) {
     const resolvedPath = yield* resolveArtifactPath(artifactPath);
-    const image = yield* attempt(
-      { operation: "copyArtifactToClipboard.load", artifactPath: resolvedPath },
-      () => nativeImage.createFromPath(resolvedPath),
+    const copiedDirect = yield* writeClipboardPngFile(resolvedPath, {
+      platform: hostPlatform,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PreviewOperationError({
+            operation: "copyArtifactToClipboard.write",
+            artifactPath: resolvedPath,
+            cause,
+          }),
+      ),
     );
-    if (image.isEmpty()) {
-      return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
+    if (copiedDirect) return;
+    const bytes = yield* fileSystem.readFile(resolvedPath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PreviewOperationError({
+            operation: "copyArtifactToClipboard.load",
+            artifactPath: resolvedPath,
+            cause,
+          }),
+      ),
+    );
+    let png: Uint8Array;
+    if (imageMimeTypeFromBytes(bytes) === "image/png") {
+      png = bytes;
+    } else {
+      const image = yield* attempt(
+        { operation: "copyArtifactToClipboard.load", artifactPath: resolvedPath },
+        () => nativeImage.createFromBuffer(Buffer.from(bytes)),
+      );
+      if (image.isEmpty()) {
+        return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
+      }
+      png = image.toPNG();
     }
-    yield* writeClipboardPng(image.toPNG()).pipe(
+    yield* writeClipboardPng(png, { platform: hostPlatform }).pipe(
       Effect.mapError(
         (cause) =>
           new PreviewOperationError({
