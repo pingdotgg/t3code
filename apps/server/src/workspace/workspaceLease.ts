@@ -62,15 +62,16 @@ const leaseKey = (cwd: string) =>
     return key;
   });
 
+/** One key for every spelling of a workspace path, whether or not the folder exists. */
+export const workspaceKey = (cwd: string) =>
+  Effect.zipWith(HostProcess.isWindows, leaseKey(cwd), (isWindows, key) =>
+    isWindows ? key.toLowerCase() : key,
+  );
+
 const withCanonicalKey = <A, E, R>(
   cwd: string,
   run: (key: string) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  HostProcess.isWindows.pipe(
-    Effect.flatMap((isWindows) =>
-      leaseKey(cwd).pipe(Effect.flatMap((key) => run(isWindows ? key.toLowerCase() : key))),
-    ),
-  );
+): Effect.Effect<A, E, R> => Effect.flatMap(workspaceKey(cwd), run);
 
 const makeKeyedLease = () => {
   const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
