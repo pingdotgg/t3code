@@ -516,6 +516,53 @@ it.effect("discards only a directory git wrote to", () =>
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect.each([
+  ["clears what a failed checkout left", "Cloning into 't3code'...", []],
+  [
+    "keeps a folder git refused as not empty",
+    "fatal: destination path 't3code' already exists and is not an empty directory.",
+    [".git", "work.txt"],
+  ],
+] as const)("a failed clone %s", ([, stderrLine, remaining]) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-leftover-" });
+    const destinationPath = path.join(parent, "t3code");
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      yield* Effect.flip(service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath }));
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              Effect.gen(function* () {
+                yield* fs
+                  .makeDirectory(path.join(destinationPath, ".git"), { recursive: true })
+                  .pipe(Effect.orDie);
+                yield* fs
+                  .writeFileString(path.join(destinationPath, "work.txt"), "content")
+                  .pipe(Effect.orDie);
+                yield* input.progress?.onStderrLine?.(stderrLine) ?? Effect.void;
+                return yield* new GitCommandError({
+                  operation: input.operation,
+                  command: "git",
+                  cwd: input.cwd,
+                  detail: "Git command exited with a non-zero status.",
+                  exitCode: 1,
+                });
+              }),
+          },
+        }),
+      ),
+    );
+
+    assert.deepStrictEqual((yield* fs.readDirectory(destinationPath)).toSorted(), [...remaining]);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("redacts query tokens and userinfo containing '@' from reported URLs", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

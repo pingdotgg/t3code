@@ -433,7 +433,11 @@ export const make = Effect.gen(function* () {
     // Git mixes progress and diagnostics on stderr; retain non-progress tail lines for failure details.
     const stderrTail: Array<string> = [];
     let filterPercent: number | null = null;
+    // Git prints this only after it accepted the folder as missing or empty, never for its own
+    // "not an empty directory" refusal, so from here on what the folder holds is this clone's.
+    let ownsDestination = false;
     const onStderrLine = (line: string) => {
+      if (line.startsWith("Cloning into")) ownsDestination = true;
       const parsed = parseGitCloneProgressLine(line);
       if (parsed && isGitFilterProgressLine(line)) filterPercent = parsed.percent;
       if (parsed) return onProgress ? onProgress(parsed) : Effect.void;
@@ -475,6 +479,11 @@ export const make = Effect.gen(function* () {
                   : "The repository could not be cloned.",
               cause,
             }),
+        ),
+        // A failed checkout, hook or LFS download leaves the repository behind, which would make
+        // every retry find a folder that is not empty. Clear it while the clone still owns it.
+        Effect.tapError(() =>
+          ownsDestination ? discardClone(destinationPath).pipe(Effect.ignore) : Effect.void,
         ),
       );
     const watchedClone = onProgress
