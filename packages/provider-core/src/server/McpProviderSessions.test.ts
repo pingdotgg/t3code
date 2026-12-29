@@ -212,6 +212,59 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
     });
     yield* sessions.reportStartup(a, instance, shared, null);
     assert.deepEqual(yield* sessions.startupFailures, []);
+
+    // 4) user -> local recovered on a different thread in project-a clears unloaded project-a waiters
+    // while preserving unloaded waiters from project-b.
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: b,
+      providerSessionId: ThreadId.make("b-reopen"),
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-b"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(
+      a,
+      instance,
+      shared,
+      { canDisable: true },
+      { everyProject: true },
+    );
+    yield* sessions.reportStartup(
+      b,
+      instance,
+      shared,
+      { canDisable: true },
+      { everyProject: true },
+    );
+    yield* sessions.clear(a);
+    yield* sessions.clear(b);
+    // project-b's unloaded waiter keeps the global row when a2 recovers locally in project-a.
+    yield* sessions.reportStartup(a2, instance, shared, null);
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ name: n, definedBy, projectId }) => [
+        n,
+        definedBy,
+        projectId,
+      ]),
+      [[shared, "agent", null]],
+    );
+    // Once a different thread in project-b also recovers locally, no waiters remain.
+    const b2 = ThreadId.make("b2");
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env"),
+      threadId: b2,
+      providerSessionId: b2,
+      providerInstanceId: instance,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project-b"), servers: new Set() },
+    });
+    yield* sessions.reportStartup(b2, instance, shared, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

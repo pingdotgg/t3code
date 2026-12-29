@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolicy";
 import type { McpStartupFailure } from "@t3tools/contracts/server";
@@ -120,6 +120,7 @@ export interface StartupReportOptions {
 interface WaitingThread {
   readonly status: StartupStatus;
   readonly load: Readonly<StartupLoad> | undefined;
+  readonly projectId: ProjectId | null;
 }
 
 interface WaitingThreads {
@@ -454,18 +455,50 @@ const make = Effect.gen(function* () {
                     return [entry];
                   const otherWaiting = waitingThreads.get(entry);
                   if (otherWaiting === undefined) return [entry];
-                  const hadThread = otherWaiting.threads.delete(threadId);
-                  // Same project, other scope: stale unless its thread is still loaded (worktrees can differ).
-                  if (!hadThread && entry.projectId !== sessionProjectId) return [entry];
-                  const otherShownStays =
-                    otherWaiting.shownBy !== threadId &&
+                  let pruned = otherWaiting.threads.delete(threadId);
+                  // Same project, other scope: drop unloaded waiters from this project only,
+                  // preserving loaded threads and waiters from other projects.
+                  if (sessionProjectId !== null) {
+                    for (const [waiterId, waiter] of otherWaiting.threads) {
+                      if (
+                        waiter.projectId === sessionProjectId &&
+                        !isLoaded(waiterId, otherWaiting, instanceId, sessions)
+                      ) {
+                        otherWaiting.threads.delete(waiterId);
+                        pruned = true;
+                      }
+                    }
+                  }
+                  if (!pruned) return [entry];
+                  if (
                     otherWaiting.shownBy !== undefined &&
-                    isLoaded(otherWaiting.shownBy, otherWaiting, instanceId, sessions);
-                  if (otherShownStays) return [entry];
-                  const updated = shownFailure(entry, otherWaiting, sessions);
-                  if (updated !== entry) changed = true;
-                  return updated === undefined ? [] : [updated];
+                    otherWaiting.threads.has(otherWaiting.shownBy)
+                  )
+                    return [entry];
+                  let shown: StartupStatus | undefined;
+                  for (const [waiterId, { status: waiterStatus }] of otherWaiting.threads) {
+                    if (waiterStatus.signIn !== undefined || shown?.signIn === undefined) {
+                      shown = waiterStatus;
+                      otherWaiting.shownBy = waiterId;
+                    }
+                  }
+                  if (shown === undefined) {
+                    changed = true;
+                    return [];
+                  }
+                  if (sameStatus(entry, shown)) return [entry];
+                  const updated: StartupFailure = {
+                    instanceId: entry.instanceId,
+                    name: entry.name,
+                    definedBy: entry.definedBy,
+                    projectId: entry.projectId,
+                    ...shown,
+                  };
+                  waitingThreads.set(updated, otherWaiting);
+                  changed = true;
+                  return [updated];
                 });
+          const unchanged = changed ? Option.some(cleaned) : Option.none();
           const index = cleaned.findIndex(
             (entry) =>
               entry.instanceId === instanceId &&
@@ -474,9 +507,7 @@ const make = Effect.gen(function* () {
               entry.projectId === projectId,
           );
           const row = cleaned[index];
-          if (row === undefined && status === null) {
-            return changed ? Option.some(cleaned) : Option.none();
-          }
+          if (row === undefined && status === null) return unchanged;
           const waiting: WaitingThreads = (row && waitingThreads.get(row)) ?? {
             threads: new Map(),
           };
@@ -489,14 +520,16 @@ const make = Effect.gen(function* () {
           const previous = waiting.threads.get(threadId);
           if (status === null) {
             waiting.threads.delete(threadId);
-            if (shownStays) return changed ? Option.some(cleaned) : Option.none();
-          } else if (previous?.load === load && sameStatus(previous?.status, status)) {
-            if (shownStays || waiting.shownBy === threadId) {
-              return changed ? Option.some(cleaned) : Option.none();
-            }
+            if (shownStays) return unchanged;
+          } else if (
+            previous?.load === load &&
+            previous?.projectId === sessionProjectId &&
+            sameStatus(previous?.status, status)
+          ) {
+            if (shownStays || waiting.shownBy === threadId) return unchanged;
           } else {
             waiting.threads.delete(threadId);
-            waiting.threads.set(threadId, { status, load });
+            waiting.threads.set(threadId, { status, load, projectId: sessionProjectId });
           }
           const next = shownFailure(
             row ?? { instanceId, name, definedBy, projectId },
@@ -504,7 +537,7 @@ const make = Effect.gen(function* () {
             sessions,
             threadId,
           );
-          if (next === row) return changed ? Option.some(cleaned) : Option.none();
+          if (next === row) return unchanged;
           if (next === undefined) return Option.some(cleaned.toSpliced(index, 1));
           return Option.some(row === undefined ? [...cleaned, next] : cleaned.with(index, next));
         });
