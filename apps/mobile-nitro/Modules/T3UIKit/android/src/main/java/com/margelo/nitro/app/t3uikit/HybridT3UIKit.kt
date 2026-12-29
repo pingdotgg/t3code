@@ -1521,6 +1521,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val pill = voicePillView?.takeIf { it.parent === decor } ?: LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(36)
         elevation = dp(6).toFloat()
         background = GradientDrawable().apply {
           setColor(bg)
@@ -1530,7 +1531,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
         val params = FrameLayout.LayoutParams(
           ViewGroup.LayoutParams.WRAP_CONTENT,
-          dp(36),
+          ViewGroup.LayoutParams.WRAP_CONTENT,
           Gravity.END or Gravity.BOTTOM,
         )
         decor.addView(this, params)
@@ -1548,6 +1549,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       pill.setPadding(dp(10), 0, dp(8), 0)
       val isRecording = phase == "recording"
       val isError = phase == "error"
+      val waitingForExport = phase == "waitingForExport"
 
       // The pill's buttons draw Pierre glyphs, like the rest of the native chrome.
       fun pillButton(icon: String, tint: Int, description: String, onPress: () -> Unit) = ImageView(activity).apply {
@@ -1564,8 +1566,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
         setTextColor(if (isError) danger else fg)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        maxWidth = dp(180)
-        isSingleLine = true
+        maxWidth = dp(if (waitingForExport) 240 else 180)
+        isSingleLine = !waitingForExport
       }
       pill.addView(titleView)
 

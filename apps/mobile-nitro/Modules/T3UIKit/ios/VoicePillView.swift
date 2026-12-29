@@ -1,8 +1,6 @@
 internal import NitroModules
 internal import UIKit
 
-/// Floating right-edge dictation pill above tabs, navigation bars, and sheets (matching RN's
-/// `GlobalVoiceInputControl`). Lazily created only when dictation continues away from its composer.
 @MainActor
 final class VoicePillView: UIVisualEffectView {
   private static weak var current: VoicePillView?
@@ -238,6 +236,7 @@ final class VoicePillView: UIVisualEffectView {
     let isRecording = phase == "recording"
     let isError = phase == "error"
     let isBusy = !isRecording && !isError
+    let waitingForExport = phase == "waitingForExport"
 
     collapsedDot.isHidden = !isRecording
     collapsedTimeLabel.isHidden = !isRecording
@@ -246,7 +245,9 @@ final class VoicePillView: UIVisualEffectView {
     collapsedSpinner.isHidden = !isBusy
     if isBusy { collapsedSpinner.startAnimating() } else { collapsedSpinner.stopAnimating() }
 
-    titleButton.setTitle(isError ? statusLabel : label, for: .normal)
+    titleButton.isUserInteractionEnabled = !waitingForExport
+    titleButton.titleLabel?.numberOfLines = waitingForExport ? 2 : 1
+    titleButton.setTitle(isError || waitingForExport ? statusLabel : label, for: .normal)
     titleButton.setTitleColor(isError ? .systemRed : .label, for: .normal)
     expandedTimeLabel.text = elapsedText
     expandedTimeLabel.isHidden = !isRecording
@@ -256,6 +257,7 @@ final class VoicePillView: UIVisualEffectView {
     if isBusy { expandedSpinner.startAnimating() } else { expandedSpinner.stopAnimating() }
 
     collapsedContainer.accessibilityLabel = "\(statusLabel), \(label)"
+    if waitingForExport { setExpanded(true) }
   }
 
   private func setExpanded(_ next: Bool) {
