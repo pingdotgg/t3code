@@ -27,6 +27,7 @@ import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
 import { getMessages, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -179,13 +180,8 @@ export function LinkedEnvironmentsSettings({
             />
           ))}
           {links.data.links.length > shown ? (
-            <div className={ITEM_ROW_CLASSNAME}>
-              <Button
-                size="sm"
-                variant="outline"
-                className="w-full"
-                onClick={() => setShown(shown + LINKS_PER_PAGE)}
-              >
+            <div className={cn(ITEM_ROW_CLASSNAME, "grid")}>
+              <Button size="sm" variant="outline" onClick={() => setShown(shown + LINKS_PER_PAGE)}>
                 {gt`${plural(
                   { count: links.data.links.length - shown },
                   {
