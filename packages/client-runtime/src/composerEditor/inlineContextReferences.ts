@@ -61,16 +61,13 @@ export function draftPromptPreview(
   prompt: string,
   labelFor: Parameters<typeof replaceComposerContextReferences>[1],
 ): string {
-  return (
+  const firstLine =
     assistantCitationsToPlainText(
-      composerModelMentionsToPlainText(
-        composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
-        (_source, { model }) => model,
-      ),
+      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
     )
       .trim()
-      .split("\n", 1)[0] ?? ""
-  );
+      .split("\n", 1)[0] ?? "";
+  return composerModelMentionsToPlainText(firstLine, (_source, { model }) => model);
 }
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
