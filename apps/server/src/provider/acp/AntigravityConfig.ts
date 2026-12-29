@@ -171,3 +171,15 @@ export const antigravityExpandsSkillsConfigHome = (version: string | null | unde
     parsed !== undefined && compareAntigravityVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0
   );
 };
+
+// `agy` 1.5.28 locks MCP OAuth refreshes on the resolved token file; older runtimes race on it.
+const MCP_OAUTH_LOCKED_REFRESH_RELEASE = [1, 5, 28] as const;
+
+/** False for an unknown version, so an unverified runtime cannot spend the user's refresh tokens. */
+export const antigravityLocksMcpOAuthRefresh = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return (
+    parsed !== undefined &&
+    compareAntigravityVersions(parsed, MCP_OAUTH_LOCKED_REFRESH_RELEASE) >= 0
+  );
+};

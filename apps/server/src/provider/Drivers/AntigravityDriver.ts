@@ -1,6 +1,9 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+} from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { type ProviderInstallState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -50,6 +53,7 @@ import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionT
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   antigravityExpandsSkillsConfigHome,
+  antigravityLocksMcpOAuthRefresh,
   antigravityModelOptions,
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
@@ -71,6 +75,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  inspectAntigravityMcpOAuthLink,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -765,6 +770,11 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    // The CLI's sign-ins belong to the default account; added instances keep their own. File symlinks
+    // need elevation or Developer Mode on Windows.
+    const sharesCliMcpOAuth =
+      instanceId === defaultInstanceIdForDriver(DRIVER) && hostPlatform !== "win32";
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
     ): Effect.fn.Return<
@@ -797,6 +807,13 @@ export const AntigravityDriver: ProviderDriver<
         const identity = observeVersion
           ? yield* externalExecutableIdentity(executable.executablePath)
           : undefined;
+        const mcpOAuthLink = sharesCliMcpOAuth
+          ? yield* inspectAntigravityMcpOAuthLink({ profileDirectory, userHome }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.forkChild,
+            )
+          : undefined;
         const version = (yield* runtime.initialize()).agentInfo?.version;
         const refused = yield* runtimeIncompatibility(executable, version);
         // An unversioned or late handshake cannot supersede a known version.
@@ -806,6 +823,11 @@ export const AntigravityDriver: ProviderDriver<
         }
         if (refused) {
           return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
+        }
+        // agy reads its MCP sign-ins after `initialize`. Only the handshake knows the version behind a
+        // custom path or launcher.
+        if (mcpOAuthLink) {
+          yield* (yield* Fiber.join(mcpOAuthLink))(antigravityLocksMcpOAuthRefresh(version));
         }
         return yield* runtime.start();
       });

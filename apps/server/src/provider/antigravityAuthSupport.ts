@@ -570,6 +570,47 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   }
 });
 
+/**
+ * Shares the agy CLI's MCP sign-ins with the profile. Only a symlink works: refresh tokens rotate and
+ * agy replaces the file on each refresh, so a copy or a hard link would leave one side signed out.
+ *
+ * Returns the step that adds or retires the link, which waits for the disk only when that changes.
+ */
+export const inspectAntigravityMcpOAuthLink = Effect.fn("inspectAntigravityMcpOAuthLink")(
+  function* (input: { readonly profileDirectory: string; readonly userHome: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fileName = "mcp_oauth_tokens.json";
+    // The "/./" marks the link as T3's, so a link the user made to the same file is never retired.
+    const target = `${path.join(input.userHome, ".gemini", "antigravity-cli")}/./${fileName}`;
+    const parentDir = path.join(input.profileDirectory, "antigravity-acp");
+    const link = path.join(parentDir, fileName);
+    const warn = (error: PlatformError.PlatformError) =>
+      Effect.logWarning("Antigravity MCP sign-ins are not linked into the profile.", {
+        link,
+        target,
+        error,
+      });
+    const state = yield* Effect.gen(function* () {
+      const existing = yield* fs.readLink(link).pipe(Effect.option);
+      if (Option.isSome(existing)) {
+        return existing.value === target ? ("linked" as const) : ("unmanaged" as const);
+      }
+      if (!(yield* fs.exists(target))) return "unmanaged" as const;
+      if ((yield* isSymlink(fs, parentDir)) || (yield* fs.exists(link))) {
+        return "unmanaged" as const;
+      }
+      return "linkable" as const;
+    }).pipe(Effect.catch((error) => warn(error).pipe(Effect.as("unmanaged" as const))));
+
+    return (enabled: boolean): Effect.Effect<void> => {
+      if (state === "linked" && !enabled) return fs.remove(link).pipe(Effect.catch(warn));
+      if (state === "linkable" && enabled) return fs.symlink(target, link).pipe(Effect.catch(warn));
+      return Effect.void;
+    };
+  },
+);
+
 /** Copies refresh each launch; the recorded copy keeps edited files untouched, and clears the retired skills.json record once handled. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
   function* (input: {
