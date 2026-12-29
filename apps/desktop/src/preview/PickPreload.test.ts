@@ -1,7 +1,12 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type {
+  DesktopPreviewAnnotationVoiceConfig,
+  PreviewAnnotationPayload,
+} from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_VOICE_EVENT_CHANNEL,
+  ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -17,7 +22,12 @@ vi.mock("electron", () => ({
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
     },
-    off: () => {},
+    off: (channel: string, listener: (...args: unknown[]) => void) => {
+      ipcListeners.set(
+        channel,
+        (ipcListeners.get(channel) ?? []).filter((entry) => entry !== listener),
+      );
+    },
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
     },
@@ -27,7 +37,7 @@ vi.mock("electron", () => ({
 
 vi.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
 
-const startAnnotation = (): ShadowRoot => {
+const startAnnotation = (voice?: DesktopPreviewAnnotationVoiceConfig): ShadowRoot => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -45,7 +55,8 @@ const startAnnotation = (): ShadowRoot => {
     }
   }
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
-  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
+  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
+    listener({}, undefined, false, voice);
   const shadowRoot = attachShadow.mock.results[0]?.value;
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
   return shadowRoot;
@@ -179,6 +190,88 @@ it("ignores modified or held Escape without tearing down the overlay", () => {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBeNull();
   expect(ipcSend.calls).toContainEqual([ELEMENT_PICKED_CHANNEL, null]);
+});
+
+it("relays modified Escape to discard active voice dictation while ignoring repeats", () => {
+  ipcSend.calls.length = 0;
+  using _getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  using listeners = vi.spyOn(window, "addEventListener");
+  startAnnotation({ sessionId: "voice-1", shortcuts: [] });
+  const onKeyDown = listeners.mock.calls.find(([type]) => type === "keydown")?.[1];
+  if (typeof onKeyDown !== "function") throw new Error("keydown listener not found");
+
+  for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
+    listener(
+      {},
+      {
+        tabId: "tab-1",
+        sessionId: "voice-1",
+        available: true,
+        phase: "recording",
+        status: null,
+        errorAction: null,
+        preview: null,
+        level: 0,
+        shortcutLabel: null,
+        freezesEditor: true,
+        blocksSubmission: true,
+        draft: null,
+      },
+    );
+  }
+  ipcSend.calls.length = 0;
+
+  const makeTrustedEscape = (repeat: boolean) => {
+    const preventDefault = vi.fn();
+    const stopImmediatePropagation = vi.fn();
+    return {
+      event: {
+        type: "keydown",
+        isTrusted: true,
+        isComposing: false,
+        keyCode: 27,
+        key: "Escape",
+        code: "Escape",
+        metaKey: true,
+        ctrlKey: false,
+        shiftKey: true,
+        altKey: false,
+        repeat,
+        preventDefault,
+        stopImmediatePropagation,
+      } as unknown as KeyboardEvent,
+      preventDefault,
+      stopImmediatePropagation,
+    };
+  };
+
+  const first = makeTrustedEscape(false);
+  onKeyDown.call(window, first.event);
+  expect(first.preventDefault).toHaveBeenCalledOnce();
+  expect(first.stopImmediatePropagation).toHaveBeenCalledOnce();
+  expect(ipcSend.calls).toContainEqual([
+    ANNOTATION_VOICE_EVENT_CHANNEL,
+    expect.objectContaining({
+      sessionId: "voice-1",
+      action: "key",
+      keyboard: expect.objectContaining({
+        type: "keydown",
+        key: "Escape",
+        metaKey: true,
+        shiftKey: true,
+        repeat: false,
+      }),
+    }),
+  ]);
+
+  ipcSend.calls.length = 0;
+  const repeated = makeTrustedEscape(true);
+  onKeyDown.call(window, repeated.event);
+  expect(repeated.preventDefault).toHaveBeenCalledOnce();
+  expect(repeated.stopImmediatePropagation).toHaveBeenCalledOnce();
+  expect(ipcSend.calls.some(([channel]) => channel === ANNOTATION_VOICE_EVENT_CHANNEL)).toBe(false);
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
