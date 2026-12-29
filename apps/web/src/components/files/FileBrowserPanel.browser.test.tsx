@@ -191,6 +191,11 @@ describe("FileBrowserPanel", () => {
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
+
+    // The tree cancels drags during a search, so no dragend follows; clicks must still open files.
+    onOpenFile.mockClear();
+    row.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
   });
 
   it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {
