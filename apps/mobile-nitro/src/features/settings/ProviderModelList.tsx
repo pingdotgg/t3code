@@ -26,7 +26,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
-import { Note } from "./controls.tsx";
+import { Note, PickedCircle } from "./controls.tsx";
 
 type Place = RowPlace<ListedModel>;
 
@@ -240,8 +240,8 @@ function ModelRowContent(props: ModelListProps & { readonly place: Place }) {
           disabled ? null : (
             <Icon name="chevron.right" size={16} color={theme.chevron} />
           )
-        ) : hidden ? null : (
-          <Icon name="checkmark" size={17} color={theme.primaryText} />
+        ) : (
+          <PickedCircle picked={!hidden} />
         )}
       </View>
     </Pressable>

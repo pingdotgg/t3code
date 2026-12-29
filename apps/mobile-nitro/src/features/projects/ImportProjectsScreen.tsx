@@ -34,11 +34,10 @@ import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
-import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "../settings/controls.tsx";
+import { PickedCircle, Note, SETTINGS_SECTION_GAP, SettingsPage } from "../settings/controls.tsx";
 import { ProblemRow, showReason } from "../settings/ProblemRow.tsx";
 
 const NO_ROWS = { failed: [], repositories: [], folders: [] };
@@ -120,11 +119,7 @@ function ImportRow(props: {
           }
           subtitleLines={1}
           {...(row.isNew ? {} : { detail: m(msg("Added")) })}
-          accessory={
-            <View layout={{ width: 20, alignItems: "center" }}>
-              {row.picked ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : null}
-            </View>
-          }
+          accessory={<PickedCircle picked={row.picked} />}
           disabled={props.disabled}
           onPress={props.onPress}
         />

@@ -56,7 +56,7 @@ import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { themeFor, useTheme } from "../../ui/theme.ts";
-import { ChoiceRow, Note, ToggleRow, useSettingsJump } from "./controls.tsx";
+import { ChoiceMenuRow, Note, ToggleRow, useSettingsJump } from "./controls.tsx";
 import { AddThemeCard, CustomThemeMenu } from "./CustomThemes.tsx";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
 
@@ -725,15 +725,16 @@ export function AppearanceScreen() {
           </GroupedSection>
 
           <View key="tool-calls" layout={{ gap: 8 }}>
-            <GroupedSection title={m(msg("Tool calls in chat"))}>
-              {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
-                <ChoiceRow
-                  key={option.value}
-                  title={m(option.label)}
-                  selected={preferences.toolCallVisibility === option.value}
-                  onPress={() => void savePreferences({ toolCallVisibility: option.value })}
-                />
-              ))}
+            <GroupedSection>
+              <ChoiceMenuRow
+                label={m(msg("Tool calls in chat"))}
+                options={TOOL_CALL_VISIBILITY_OPTIONS.map(({ value, label }) => ({
+                  id: value,
+                  title: label,
+                }))}
+                selected={preferences.toolCallVisibility}
+                onSelect={(toolCallVisibility) => void savePreferences({ toolCallVisibility })}
+              />
             </GroupedSection>
             <Note>
               {m(

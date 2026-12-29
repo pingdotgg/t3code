@@ -58,6 +58,20 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
 - A route opened from the inspector sheet must wait for the sheet to close, through
   `InspectorSheetContext`. Presenting over a closing sheet races its dismissal on iOS.
 
+## Choice controls in the Nitro client
+
+What decides the control is the kind of choice, not the page it is on:
+
+- **On or off** is a switch.
+- **One from a short, fixed set** is a `ChoiceMenuRow`: the row shows the current value and its menu
+  explains the options.
+- **One from a list that is long, grows, or needs a search** (languages, branches, threads,
+  environments) is a list with a checkmark, usually on a page or sheet the row opens.
+- **One the user has to see to choose** (color swatches, access levels with an explanation each) is a
+  checkmark list on the page.
+- **Several** is a list with circles (`ChoiceRow` with `multiple`), never a menu, which closes on the
+  first pick. A plain checkmark says only one can be picked.
+
 ## Bottom insets in the Nitro client
 
 `apps/mobile-nitro` draws its own tab bars, so the system safe area alone cannot place anything at

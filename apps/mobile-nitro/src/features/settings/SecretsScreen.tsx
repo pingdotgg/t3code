@@ -312,6 +312,7 @@ export function SecretProviderScreen() {
             {listed.map(({ environment: { environmentId, label }, picked, saved, blocked }) => (
               <ChoiceRow
                 key={environmentId}
+                multiple
                 title={label}
                 icon={symbolOf(environmentId)}
                 {...(saved
