@@ -100,9 +100,11 @@ import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
 import {
+  makeMessage,
   makeRun,
   makeThread,
   makeTurnItem,
+  messageUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -4263,8 +4265,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "blank", text: "blank", settled: false },
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
+    { name: "running", text: "chip", settled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
+    "retitles a voice-only thread on its first reply or at turn completion ($name)",
     ({ name, text, settled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4359,17 +4362,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Effect.forkChild,
           );
         const now = yield* DateTime.now;
+        const running = name === "running";
+        const response = makeMessage(threadId, MessageId.make(`${threadId}-reply`), now, {
+          runId: run.id,
+          text: "I'll trace why the export drops the last column.",
+        });
         yield* eventSink.write({
-          commandId: CommandId.make(`runtime-layer-voice-title-${name}-completed`),
+          commandId: CommandId.make(`runtime-layer-voice-title-${name}-response`),
           events: [
-            {
-              id: EventId.make(`runtime-layer-voice-title-${name}-completed`),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-            },
+            runEvent(
+              `${threadId}-run`,
+              "run.updated",
+              {
+                ...run,
+                status: running ? "running" : "completed",
+                startedAt: now,
+                completedAt: running ? null : now,
+              },
+              now,
+            ),
+            ...(running ? [messageUpdatedEvent(`${threadId}-reply`, response)] : []),
           ],
         });
         yield* Fiber.join(retitled);

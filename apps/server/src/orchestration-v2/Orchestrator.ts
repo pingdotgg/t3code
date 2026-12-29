@@ -4467,26 +4467,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
-  // alone. Once the first reply shows what was asked, title the thread again from the conversation.
+  const onlyRecordings = (files: ReadonlyArray<ChatAttachment>) =>
+    files.length > 0 && files.every((file) => voiceMessageDuration(file) !== null);
+
+  // The title model cannot hear the recording, but a progress message can already name the task.
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
+    trigger: "reply" | "completion" = "completion",
   ) {
-    if (run.status !== "completed" || run.ordinal !== 1) return;
-    const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
-    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
-    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
+    if (run.ordinal !== 1 || (trigger === "completion" && run.status !== "completed")) return;
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
       messageIds: [run.userMessageId],
     });
     const message = messages[0];
-    if (
-      message === undefined ||
-      message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
-    )
-      return;
+    if (message === undefined || !onlyRecordings(message.attachments)) return;
     // The composer puts an inline chip for each recording in the text; only those count as empty.
     const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
     const voiceChips = new Set(
@@ -4506,6 +4501,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
       return;
+    // Both triggers share an outbox id unless the first reply failed to produce a title.
+    const id = `command:voice-thread-title:${run.id}`;
+    const last = thread.lastTitleRegeneration;
+    const retry = trigger === "completion" && last?.requestId === id && last.status !== "renamed";
+    const commandId = CommandId.make(retry ? `${id}:completed` : id);
+    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
+    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -4524,6 +4526,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       [effect],
     );
   });
+
+  const voiceTitleWaits = yield* FiberSet.make();
+  const titleOnFirstReply = (run: OrchestrationV2Run, afterSequence: number) =>
+    eventSink.stream({ threadId: run.threadId, afterSequence }).pipe(
+      Stream.takeWhile(
+        ({ event }) =>
+          event.type !== "thread.deleted" &&
+          !(
+            event.type === "run.updated" &&
+            event.payload.id === run.id &&
+            delegatedTaskTerminalStatus(event.payload.status) !== null
+          ),
+      ),
+      Stream.filter(
+        ({ event }) =>
+          event.type === "message.updated" &&
+          event.payload.runId === run.id &&
+          event.payload.role === "assistant" &&
+          !event.payload.streaming &&
+          event.payload.text.trim().length > 0,
+      ),
+      Stream.runHead,
+      Effect.flatMap((reply) =>
+        Option.isSome(reply)
+          ? threadDispatch.withLock(run.threadId, retitleVoiceThread(run.threadId, run, "reply"))
+          : Effect.void,
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to title a voice thread from its first reply", {
+          runId: run.id,
+          cause,
+        }),
+      ),
+      withoutParentSpan,
+      FiberSet.run(voiceTitleWaits),
+    );
 
   // A steer still pending after its run ended was never read: the provider marks one it read
   // completed, and one Stop dropped cancelled. It runs next, in its place among waiting messages.
@@ -20955,6 +20993,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         receiptThreadId: committed.receipt.threadId,
         commandThreadId: commandThreadId(command),
       });
+    }
+    if (
+      (command.type === "message.dispatch" && onlyRecordings(command.attachments)) ||
+      (command.type === "thread.create" &&
+        onlyRecordings(command.initialMessage?.attachments ?? []))
+    ) {
+      for (const { event, sequence } of committed.storedEvents) {
+        if (event.type === "run.created" && event.payload.ordinal === 1) {
+          yield* titleOnFirstReply(event.payload, sequence);
+        }
+      }
     }
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
