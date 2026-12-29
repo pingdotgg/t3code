@@ -8,6 +8,7 @@ import {
   ExternalBrowserWsClientMessage,
   type ExternalBrowserWsServerMessage,
 } from "@t3tools/contracts/externalBrowser";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -27,6 +28,7 @@ import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
 import { PageEngine } from "./PageEngine.ts";
+import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import { pageShim } from "./pageShim.ts";
@@ -929,6 +931,19 @@ it.effect("turning the local network off closes a tab that was still opening", (
 
     // Opened while the environment could reach this network, so it has no rules to keep.
     assert.deepStrictEqual(worker.browser.tabs(), []);
+
+    // What the user changes while the environment pairs again stays as they left it.
+    const environmentId = EnvironmentId.make("env-work");
+    const again = yield* worker.popup
+      .PairFromLink({ link: `${SERVER}/pair#token=slow` })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(worker.slow.asked);
+    yield* worker.popup.SetLocalNetwork({ environmentId, allowed: true });
+    yield* worker.popup.SetEnvironmentEnabled({ environmentId, enabled: false });
+    yield* Deferred.succeed(worker.slow.answer, undefined);
+    yield* Fiber.join(again);
+    const { environments } = yield* now(worker);
+    assert.deepInclude(environments[0], { localNetwork: true, enabled: false });
   }),
 );
 
@@ -1056,6 +1071,92 @@ it("a script run without the debugger answers its last statement's value, and ru
   }
 });
 
+it.effect(
+  "an agent reads only what documents of its own site logged and loaded, on its own time",
+  () =>
+    Effect.gen(function* () {
+      const { api } = makeFakeBrowser();
+      const onEvent = makeEvent<[unknown, string, unknown]>();
+      const tabId = 100;
+      const [app, login] = ["https://app.example", "https://login.example"];
+      const services = yield* Layer.build(
+        PageEngineCdp.layer(api, {
+          attach: () => Promise.resolve(),
+          detach: () => Promise.resolve(),
+          sendCommand: () => Promise.resolve({ frameTree: { frame: { url: `${app}/` } } }),
+          onEvent,
+          onDetach: makeEvent<[unknown, string]>(),
+        }),
+      );
+      const engine = Context.get(services, PageEngine);
+      yield* TestClock.adjust("1 minute");
+      yield* engine.adopt(tabId);
+      yield* settle;
+
+      let id = 0;
+      const fire = (method: string, params: object) => onEvent.fire({ tabId }, method, params);
+      /** A request of the document at `document`, through each address in turn. */
+      const load = (document: string, ...urls: ReadonlyArray<string>) => {
+        const requestId = `request-${++id}`;
+        urls.forEach((url, hop) => {
+          const own = document === "" ? url : document;
+          fire("Network.requestWillBeSent", {
+            requestId,
+            documentURL: own,
+            request: { url, method: "GET" },
+            wallTime: 90,
+            timestamp: 1,
+            ...(hop === 0 ? {} : { redirectResponse: { status: 302 } }),
+          });
+        });
+        fire("Network.responseReceived", { requestId, response: { status: 200 }, timestamp: 2 });
+        return requestId;
+      };
+      const context = (contextId: number, origin: string) =>
+        fire("Runtime.executionContextCreated", { context: { id: contextId, origin } });
+      const print = (executionContextId: number | undefined, value: string) =>
+        fire("Runtime.consoleAPICalled", {
+          type: "log",
+          args: [{ value }],
+          timestamp: 90_000,
+          ...(executionContextId === undefined ? {} : { executionContextId }),
+        });
+      const read = (origin: string) =>
+        Effect.gen(function* () {
+          yield* settle;
+          const { consoleEntries, networkEntries } = yield* engine.diagnostics({ tabId, origin });
+          return [consoleEntries.map(({ text }) => text), networkEntries.map(({ url }) => url)];
+        });
+
+      context(1, app);
+      context(2, login);
+      print(1, "app");
+      print(2, "frame of another site");
+      print(undefined, "of nobody");
+      load(`${app}/`, `${app}/api`);
+      load(`${login}/frame`, `${login}/frame?token=1`);
+      // The tab's own load goes by way of the login, and a request of the page is sent on there.
+      load("", `${app}/account`, `${login}/authorize?state=2`, `${app}/home`);
+      load(`${app}/`, `${app}/image`, `${login}/authorize?state=3`);
+      fire("Log.entryAdded", { entry: { text: "whose?", timestamp: 90_000 } });
+      fire("Log.entryAdded", { entry: { text: "login's", url: `${login}/x`, timestamp: 90_000 } });
+      const kept = [["app"], [`${app}/api`, `${app}/account`, `${app}/home`, `${app}/image`]];
+      assert.deepStrictEqual(yield* read(app), kept);
+
+      // The user signs in, back to the agent's own site, with a code in the address.
+      yield* engine.prepare(tabId, true);
+      load("", `${app}/callback?code=4`);
+      print(1, "typed by the user");
+      yield* settle;
+      yield* TestClock.adjust("1 minute");
+      yield* engine.prepare(tabId, false);
+      // What the browser says late, or again on attaching, is of the user's time all the same.
+      print(1, "typed by the user");
+      load("", `${app}/callback?code=5`);
+      assert.deepStrictEqual(yield* read(app), kept);
+    }),
+);
+
 it.effect("a capture of what a window shows is dropped unless the tab was in front all along", () =>
   Effect.gen(function* () {
     const { api } = makeFakeBrowser();
@@ -1141,6 +1242,13 @@ it("an agent tab's dialogs never block it: each gets the answer the agent set, o
     assert.strictEqual(host.prompt("Name?", "x"), "Ada");
     assert.strictEqual(nativeConfirm.mock.calls.length, 0);
     // The user holding the tab sees the browser's own dialogs.
+    pageShim({ kind: "install", native: true });
+    // oxlint-disable-next-line effecttsgo/global-console -- what the shim records is the page's console
+    console.log("theirs");
+    pageShim({ kind: "install", native: false });
+    assert.deepInclude(pageShim({ kind: "diagnostics", origin: "https://example.com" }), {
+      consoleEntries: [],
+    });
     pageShim({ kind: "install", native: true });
     assert.isTrue(host.confirm("Yours?"));
     assert.strictEqual(nativeConfirm.mock.calls.length, 1);

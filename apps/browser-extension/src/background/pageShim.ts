@@ -15,8 +15,11 @@ export interface ShimDialog {
 }
 
 export type ShimCommand =
-  /** `native`: the user has the tab, and the page's dialogs are the browser's own. */
-  | { readonly kind: "install"; readonly native: boolean }
+  /**
+   * `native`: the user has the tab, so the page's dialogs are the browser's own and nothing is
+   * recorded. `sinceMs`: when they last gave it back; what the page loaded before is left out.
+   */
+  | { readonly kind: "install"; readonly native: boolean; readonly sinceMs?: number }
   | { readonly kind: "remove" }
   | { readonly kind: "dialog" }
   | { readonly kind: "answer"; readonly accept: boolean; readonly promptText?: string }
@@ -47,6 +50,7 @@ export function pageShim(command: ShimCommand): ShimResult {
   interface State {
     inert: boolean;
     native: boolean;
+    sinceMs: number;
     armed: ShimAnswer | undefined;
     readonly dialogs: Array<ShimDialog>;
     readonly console: Array<object>;
@@ -89,6 +93,7 @@ export function pageShim(command: ShimCommand): ShimResult {
     case "install":
       if (existing !== undefined) {
         existing.native = command.native;
+        existing.sinceMs = Math.max(existing.sinceMs, command.sinceMs ?? 0);
         return { installed: false };
       }
   }
@@ -96,6 +101,7 @@ export function pageShim(command: ShimCommand): ShimResult {
   const state: State = {
     inert: false,
     native: command.native,
+    sinceMs: command.sinceMs ?? 0,
     armed: undefined,
     dialogs: [],
     console: [],
@@ -105,6 +111,7 @@ export function pageShim(command: ShimCommand): ShimResult {
   Object.defineProperty(host, KEY, { value: state, configurable: true, enumerable: false });
 
   const push = (buffer: Array<object>, entry: object) => {
+    if (state.native) return;
     buffer.push(entry);
     if (buffer.length > LIMIT) buffer.splice(0, buffer.length - LIMIT);
   };
@@ -261,6 +268,7 @@ export function pageShim(command: ShimCommand): ShimResult {
     const observer = new PerformanceObserver((list) => {
       if (state.inert) return;
       for (const entry of list.getEntries() as Array<PerformanceResourceTiming>) {
+        if (performance.timeOrigin + entry.startTime < state.sinceMs) continue;
         const status = entry.responseStatus;
         push(state.network, {
           url: urlOf(entry.name),
