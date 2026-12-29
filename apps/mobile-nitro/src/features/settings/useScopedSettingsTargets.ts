@@ -4,7 +4,7 @@ import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentsWithScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { saveSettingsWrites } from "./saveSettingsWrites.ts";
@@ -17,6 +17,7 @@ import {
 export function useScopedSettingsTargets() {
   const m = useMessages();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
+  const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const checkouts =
     selectedProjectKey === null
       ? null
@@ -27,7 +28,7 @@ export function useScopedSettingsTargets() {
   const targets = resolveMobileSettingsTargets(selectedTargets, checkouts);
   const access: SettingAccess = {
     checkouts,
-    canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    canWrite: (environmentId) => writable.has(environmentId),
   };
   const availability = (keys: ReadonlyArray<string>) =>
     settingAvailability(targets, keys, access, m);
