@@ -786,7 +786,7 @@ const SETTINGS_ROWS = [
     id: "speech-correction-word",
     title: msg("Correction cue"),
     to: "/settings/voice",
-    searchTerms: [msg("speech voice cleanup sorry scratch that fix mistake")],
+    searchTerms: [msg("Cleanup"), msg("speech voice cleanup sorry scratch that fix mistake")],
   },
   {
     id: "speech-silence-filtering",
