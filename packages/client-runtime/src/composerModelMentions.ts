@@ -77,7 +77,7 @@ export interface ComposerModelMentionOccurrence {
 const INSTANCE_ID = "([a-zA-Z][a-zA-Z0-9_-]*)";
 // A curly quote that opens a mention ends it too, as a straight one does. Elsewhere it may belong to a custom slug.
 const MODEL_MENTION_PATTERN = new RegExp(
-  `(?<![^\\s,(["'])model:${INSTANCE_ID}\\/([^\\s,"']+)` +
+  `(?<![^\\s,(["'\\u200E\\u200F])model:${INSTANCE_ID}\\/([^\\s,"']+)` +
     `|(?<=“)model:${INSTANCE_ID}\\/([^\\s,"'”]+)` +
     `|(?<=‘)model:${INSTANCE_ID}\\/([^\\s,"'’]+)`,
   "gu",
