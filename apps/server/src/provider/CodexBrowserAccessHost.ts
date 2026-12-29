@@ -80,8 +80,8 @@ export const makeCodexBrowserAccessHost = Effect.fn("CodexBrowserAccessHost.make
       server.listen(endpoint, () => resume(Effect.void));
     }),
     () =>
-      Effect.sync(() => {
-        server.close();
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void));
         for (const socket of sockets) socket.destroy();
       }),
   );
