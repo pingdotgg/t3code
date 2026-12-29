@@ -3,6 +3,12 @@ import WidgetKit
 
 private let agentActivityStaleAfterSeconds: TimeInterval = 10 * 60
 
+private func parseIsoDate(_ value: String) -> Date? {
+  let fractional = ISO8601DateFormatter()
+  fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+}
+
 struct AgentActivityEntry: TimelineEntry {
   let date: Date
   let payload: AgentActivityPayload?
@@ -47,8 +53,10 @@ struct AgentActivityTimelineProvider: TimelineProvider {
       return
     }
 
-    let staleAt = payload.staleAt.map { Date(timeIntervalSince1970: $0 / 1000) }
-      ?? now.addingTimeInterval(agentActivityStaleAfterSeconds)
+    let staleAt =
+      payload.staleAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+      ?? (payload.updatedAt.flatMap(parseIsoDate) ?? now)
+        .addingTimeInterval(agentActivityStaleAfterSeconds)
     var stalePayload = payload
     stalePayload.attentionCount = 0
     stalePayload.activities = AgentPhaseStyle.staleRows(

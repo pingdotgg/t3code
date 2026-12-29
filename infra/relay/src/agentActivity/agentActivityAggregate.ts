@@ -142,10 +142,10 @@ export function refreshAggregateCounts(
   queued: RelayAgentActivityAggregateState,
   states: ReadonlyArray<RelayAgentActivityState>,
   nowMs: number,
-): RelayAgentActivityAggregateState {
+): RelayAgentActivityAggregateState | null {
   if (queued.activeCount === 0) return queued;
   const current = makeAggregateState({ activeStates: states, terminalState: null, nowMs });
-  if (!current?.activeCount) return queued;
+  if (!current?.activeCount) return null;
   const { activeCount, attentionCount } = current;
   return { ...queued, activeCount, ...(attentionCount === undefined ? {} : { attentionCount }) };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { makeAggregateState, refreshAggregateCounts } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
   attentionTransitionRows,
@@ -222,15 +222,15 @@ describe("shared agent activity policy", () => {
 
   it("counts waiting agents beyond the preview, and fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
     const longTitle = '🤖漢字"\\'.repeat(30);
-    const summary = aggregate(
-      Array.from({ length: 8 }, (_, i) => ({
-        ...state,
-        threadId: ThreadId.make(`thread-${i}`),
-        phase: "waiting_for_input",
-        threadTitle: longTitle,
-        projectTitle: longTitle,
-      })),
-    );
+    const waitingStates = Array.from({ length: 8 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`thread-${i}`),
+      phase: "waiting_for_input" as const,
+      threadTitle: longTitle,
+      projectTitle: longTitle,
+    }));
+    const summary = aggregate(waitingStates);
+    expect(refreshAggregateCounts(summary, waitingStates, 24 * 60 * 60_000 + 1)).toBeNull();
     const data = fitFcmData({
       ...androidActivityData(summary),
       t3_kind: "agent_activity",
