@@ -1,5 +1,5 @@
 import { useMessages, msg } from "gt-react";
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
 
@@ -31,6 +31,27 @@ export function ThemeEditorHost() {
   const { theme, setTheme, setThemeHalf, themeHalves, refreshTheme } = useTheme();
   const editingTheme = useThemeDefinition(session?.editingThemeId);
   const seedTheme = useThemeDefinition(session?.seedThemeId);
+  const previousSession = useRef(session);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore focus after the host unmounts
+  useEffect(() => {
+    const closedSession = previousSession.current;
+    previousSession.current = session;
+    if (session || !closedSession) return;
+
+    const opener = closedSession.opener;
+    const active = document.activeElement;
+    if (
+      !opener?.isConnected ||
+      ("disabled" in opener && opener.disabled) ||
+      opener.closest("[hidden]") ||
+      opener.getClientRects().length === 0 ||
+      active !== document.body
+    ) {
+      return;
+    }
+    opener.focus({ preventScroll: true });
+  }, [session]);
 
   const handleSaved = (
     savedTheme: ThemeDefinition,
