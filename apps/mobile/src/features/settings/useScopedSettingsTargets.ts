@@ -4,7 +4,7 @@ import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { readEnvironmentScope } from "../../state/session";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
   planMobileScopedSettingsPatch,
@@ -18,6 +18,7 @@ export function useScopedSettingsTargets() {
   const m = useMessages();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const writeSettings = useSettingsWriter();
+  const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const checkouts =
     selectedProjectKey === null
       ? null
@@ -28,7 +29,7 @@ export function useScopedSettingsTargets() {
   const targets = resolveMobileSettingsTargets(selectedTargets, checkouts);
   const access: SettingAccess = {
     checkouts,
-    canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    canWrite: (environmentId) => writable.has(environmentId),
   };
   const availability = (keys: ReadonlyArray<string>) =>
     settingAvailability(targets, keys, access, m);
