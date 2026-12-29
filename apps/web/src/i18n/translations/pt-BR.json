@@ -12242,6 +12242,7 @@
   "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
   "4e35f20768655e8d": "A sessão do ambiente expirou.",
   "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
+  "ef7fd711edae9753": "A chave de segurança deste dispositivo mudou desde o pareamento, então o login salvo não funciona mais. Pareie-o novamente com um novo link de pareamento do ambiente.",
   "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
   "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "34bb5bc6948a02bf": ["Não foi possível carregar a atividade ", ["term", "select", { "cr": "da solicitação de alteração", "mr": "do merge request", "other": "do pull request" }]],

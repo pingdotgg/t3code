@@ -225,6 +225,20 @@ describe("presentConnectionDiagnosis", () => {
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
     expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
 
+    const keyChanged = mapRemoteDpopEnvironmentError(
+      new EnvironmentAuthInvalidError({
+        code: "auth_invalid",
+        reason: "invalid_credential",
+        dpopFailureReason: "key_mismatch",
+        traceId: "trace-key",
+      }),
+      "direct",
+    );
+    expect(keyChanged.detail).toContain("security key changed");
+    expect(diagnose(backoff(keyChanged), "direct")?.steps).toEqual([
+      expect.stringContaining("Pair it again with a new pairing link"),
+    ]);
+
     const proofRejectedViaRelay = diagnose(
       backoff(
         mapRemoteDpopEnvironmentError(

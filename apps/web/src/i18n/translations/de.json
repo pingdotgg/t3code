@@ -12534,6 +12534,7 @@
   "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
   "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
   "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
+  "ef7fd711edae9753": "Der Sicherheitsschlüssel dieses Geräts hat sich seit dem Koppeln geändert, daher funktioniert die gespeicherte Anmeldung nicht mehr. Kopple es erneut mit einem neuen Kopplungslink aus der Umgebung.",
   "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
   "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "34bb5bc6948a02bf": ["Aktivität für ", ["term", "select", { "cr": "Änderungsanfrage", "mr": "Merge Request", "other": "Pull Request" }], " konnte nicht geladen werden"],

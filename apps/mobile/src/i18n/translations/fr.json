@@ -7299,6 +7299,7 @@
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",
   "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
+  "ef7fd711edae9753": "La clé de sécurité de cet appareil a changé depuis son appairage, sa connexion enregistrée ne fonctionne donc plus. Appairez-le à nouveau avec un nouveau lien d'appairage de l'environnement.",
   "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "efe351f7ec99eea8": "Impossible de lire cette réponse.",

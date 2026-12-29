@@ -13064,6 +13064,7 @@
   "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
   "4e35f20768655e8d": "Sesja środowiska wygasła.",
   "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
+  "ef7fd711edae9753": "Klucz bezpieczeństwa tego urządzenia zmienił się od czasu parowania, więc zapisane logowanie już nie działa. Sparuj je ponownie za pomocą nowego linku parowania ze środowiska.",
   "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
   "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "34bb5bc6948a02bf": ["Nie udało się wczytać aktywności ", ["term", "select", { "cr": "zgłoszenia zmian", "mr": "merge requesta", "other": "pull requesta" }]],

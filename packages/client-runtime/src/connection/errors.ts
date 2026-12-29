@@ -267,6 +267,20 @@ function mapEnvironmentAuthInvalidError(
       failureCause: "session_revoked",
     });
   }
+  // A saved token stays bound to the key this device paired with, so a retry cannot help.
+  if (via === "direct" && error.dpopFailureReason === "key_mismatch") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(
+        msg(
+          "This device's security key changed since it was paired, so its saved sign-in no longer works. Pair it again with a new pairing link from the environment.",
+        ),
+      ),
+      traceId: error.traceId,
+      hop: "server",
+      via,
+    });
+  }
   const failureCause =
     error.dpopFailureReason === "time_window"
       ? ("clock_skew" as const)

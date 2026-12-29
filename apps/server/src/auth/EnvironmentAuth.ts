@@ -793,6 +793,9 @@ const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) 
   const credentialFailureReason = sessionCredentialFailureReason(cause);
   return new ServerAuthInvalidCredentialError({
     ...(credentialFailureReason === undefined ? {} : { credentialFailureReason }),
+    ...(cause._tag === "SessionTokenKeyMismatchError"
+      ? { dpopFailureReason: "key_mismatch" as const }
+      : {}),
     cause,
   });
 };

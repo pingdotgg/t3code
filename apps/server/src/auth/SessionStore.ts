@@ -141,7 +141,18 @@ export class SessionTokenNotRenewableError extends Schema.TaggedError<SessionTok
   },
 ) {
   override get message(): string {
-    return "Session token cannot be renewed with this key.";
+    return "Session token cannot be renewed.";
+  }
+}
+
+export class SessionTokenKeyMismatchError extends Schema.TaggedError<SessionTokenKeyMismatchError>()(
+  "SessionTokenKeyMismatchError",
+  {
+    sessionId: AuthSessionId,
+  },
+) {
+  override get message(): string {
+    return "Session token is bound to a different key.";
   }
 }
 
@@ -255,6 +266,7 @@ export const SessionCredentialInvalidError = Schema.Union([
   UnknownSessionTokenError,
   SessionTokenRevokedError,
   SessionTokenNotRenewableError,
+  SessionTokenKeyMismatchError,
   InvalidSessionExpirationClaimError,
   MalformedWebSocketTokenError,
   InvalidWebSocketTokenSignatureError,
@@ -1010,8 +1022,11 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
       // The token's own expiry is ignored here: the session row's expiry is the renewal window.
-      if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
+      if (claims.rnw !== 1) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+      }
+      if (claims.jkt !== input.proofKeyThumbprint) {
+        return yield* new SessionTokenKeyMismatchError({ sessionId: claims.sid });
       }
       const row = yield* authSessions
         .getById({ sessionId: claims.sid })

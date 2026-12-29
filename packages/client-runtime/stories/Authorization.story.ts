@@ -114,7 +114,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.setHostFault(lan, {
           wsTicket: {
             status: 401,
-            dpopFailureReason: "key_mismatch",
+            dpopFailureReason: "request_mismatch",
             traceId: "trace-dpop_proof_rejected",
             once: true,
           },

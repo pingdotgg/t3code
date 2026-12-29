@@ -387,7 +387,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             )
             .pipe(Effect.flip);
         const wrongKey = yield* refused(renewed.access_token, other.thumbprint);
-        expect(wrongKey._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(wrongKey).toMatchObject({
+          _tag: "ServerAuthInvalidCredentialError",
+          dpopFailureReason: "key_mismatch",
+        });
         expect(wrongKey).not.toHaveProperty("credentialFailureReason");
         // Bearer and T3 Connect sessions keep their fixed lifetimes, so unlinking still cuts off.
         const bearer = yield* pair();
@@ -407,6 +410,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const nonRenewableConnect = yield* refused(connected.access_token, key.thumbprint);
         expect(nonRenewableConnect._tag).toBe("ServerAuthInvalidCredentialError");
         expect(nonRenewableConnect).not.toHaveProperty("credentialFailureReason");
+        expect(nonRenewableConnect).not.toHaveProperty("dpopFailureReason");
 
         // Inside the renewed window, so only the revocation can refuse it.
         expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);

@@ -12024,6 +12024,7 @@
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",
   "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
+  "ef7fd711edae9753": "Den här enhetens säkerhetsnyckel har ändrats sedan den parkopplades, så den sparade inloggningen fungerar inte längre. Parkoppla den igen med en ny parkopplingslänk från miljön.",
   "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
   "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "34bb5bc6948a02bf": ["Kunde inte läsa in aktivitet för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }]],
