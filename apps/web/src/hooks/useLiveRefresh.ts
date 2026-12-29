@@ -166,10 +166,13 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
+    // Returning through the main window also counts for a pop-out in view beside it.
+    window.addEventListener("focus", onArrival);
     view.addEventListener("focus", onArrival);
     const stopWatchingView = subscribePageInView(onVisibilityChange, view);
     return () => {
       clearInterval(timer);
+      window.removeEventListener("focus", onArrival);
       view.removeEventListener("focus", onArrival);
       stopWatchingView();
       stopWatchingInteraction();

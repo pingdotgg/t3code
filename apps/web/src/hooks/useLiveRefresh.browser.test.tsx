@@ -93,6 +93,10 @@ describe("useLiveRefresh", () => {
       await act(() => void document.dispatchEvent(new Event("pointermove")));
       await act(() => vi.advanceTimersByTime(5 * 60_000));
       expect(refresh).toHaveBeenCalledTimes(4);
+
+      await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
+      await act(() => void window.dispatchEvent(new Event("focus")));
+      expect(refresh).toHaveBeenCalledTimes(5);
     } finally {
       popout.close();
     }
