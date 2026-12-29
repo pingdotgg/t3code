@@ -73,6 +73,8 @@ it.each([
   ["gh pr merge --squash&&echo 99", "any"],
   ["gh pr merge 19&&gh pr merge 20", [19, 20]],
   ["# don't touch\ngh pr merge 42", [42]],
+  [`# don't touch\nbash -c "gh pr merge 42"`, [42]],
+  ['echo "gh pr merge 42"', []],
   ['az repos pr update --description "Line 1\nLine 2" --id 19 --status completed', [19]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);

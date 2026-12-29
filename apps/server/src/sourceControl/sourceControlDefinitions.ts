@@ -30,7 +30,6 @@ function isShellWrapperPrefix(prefix: string): boolean {
   let word: string | undefined;
   let end = -1;
   let skipRedirectTarget = false;
-  let inComment = false;
   const flush = () => {
     if (word === undefined) return;
     const current = word;
@@ -41,26 +40,20 @@ function isShellWrapperPrefix(prefix: string): boolean {
     }
     words.push(current);
   };
-  for (const {
-    0: fragment,
-    1: lineContinuation,
-    2: redirection,
-    3: separator,
-    4: ansiSingle,
-    5: double,
-    6: single,
-    7: bare,
-    index,
-  } of prefix.matchAll(SHELL_TOKEN)) {
-    if (inComment) {
-      if (separator === "\n") {
-        inComment = false;
-        words = [];
-        skipRedirectTarget = false;
-        end = -1;
-      }
-      continue;
-    }
+  const tokenRe = new RegExp(SHELL_TOKEN.source, SHELL_TOKEN.flags);
+  let token: RegExpExecArray | null;
+  while ((token = tokenRe.exec(prefix)) !== null) {
+    const {
+      0: fragment,
+      1: lineContinuation,
+      2: redirection,
+      3: separator,
+      4: ansiSingle,
+      5: double,
+      6: single,
+      7: bare,
+      index,
+    } = token;
     if (lineContinuation !== undefined) {
       if (index === end) end = index + fragment.length;
       continue;
@@ -81,8 +74,13 @@ function isShellWrapperPrefix(prefix: string): boolean {
     const continues = index === end;
     if (!continues) {
       flush();
-      if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) {
-        inComment = true;
+      if (bare !== undefined && bare.startsWith("#")) {
+        const newline = prefix.indexOf("\n", index + 1);
+        if (newline === -1) return false;
+        tokenRe.lastIndex = newline + 1;
+        words = [];
+        skipRedirectTarget = false;
+        end = -1;
         continue;
       }
       word = "";
@@ -94,7 +92,7 @@ function isShellWrapperPrefix(prefix: string): boolean {
     else if (bare !== undefined) word += bare.replace(/\\([\s\S])/gu, "$1");
   }
   flush();
-  if (inComment || skipRedirectTarget) return false;
+  if (skipRedirectTarget) return false;
   let idx = 0;
   while (idx < words.length && ENV_ASSIGNMENT.test(words[idx]!)) idx++;
   if (idx < words.length && ENV_BINARY.test(words[idx]!)) {
@@ -308,12 +306,16 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
+  let rejected = false;
   for (const { kind, changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = sliceMatchedCommand(command, match.index);
-      if (args === null) continue;
+      if (args === null) {
+        rejected = true;
+        continue;
+      }
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let word: string | undefined;
@@ -383,5 +385,5 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
       named.add(Number(target));
     }
   }
-  return named.size === 0 ? "any" : named;
+  return named.size === 0 && !rejected ? "any" : named;
 }
