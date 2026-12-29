@@ -2,8 +2,8 @@ import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { plainTypedText } from "@t3tools/client-runtime/typed-text";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { isReturnKeyEdit, plainTypedText } from "@t3tools/client-runtime/typed-text";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -409,15 +409,20 @@ export function FieldRow(props: {
   readonly onRemove?: () => void;
   /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
   readonly takesEdit?: (previous: string, next: string) => boolean;
+  /** Return was pressed. Only for a single-line field that is not secret. */
+  readonly onSubmit?: () => void;
+  /** Receives a function that puts the cursor here. */
+  readonly focusRef?: RefObject<(() => void) | null>;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const focus = useRef<(() => void) | null>(null);
+  const ownFocus = useRef<(() => void) | null>(null);
+  const focus = props.focusRef ?? ownFocus;
   const autoFocus = props.autoFocus === true;
   useLayoutEffect(() => {
     if (autoFocus) focus.current?.();
-  }, [autoFocus]);
+  }, [autoFocus, focus]);
   const { label } = props;
   const multiline = props.multiline === true;
   const disabled = props.disabled === true;
@@ -444,12 +449,19 @@ export function FieldRow(props: {
         multiline={multiline}
         verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(disabled || props.verbatim === true
+        {...(disabled || props.verbatim === true || props.onSubmit !== undefined
           ? {
-              onBeforeTextChange: (edit) =>
-                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
+              onBeforeTextChange: (edit) => {
+                if (disabled) return edit.text;
+                if (!multiline && isReturnKeyEdit(edit.text, edit.proposedText)) {
+                  props.onSubmit?.();
+                  return edit.text;
+                }
+                if (props.verbatim !== true) return edit.proposedText;
+                return props.takesEdit?.(edit.text, edit.proposedText) === true
                   ? edit.text
-                  : plainTypedText(edit.text, edit.proposedText),
+                  : plainTypedText(edit.text, edit.proposedText);
+              },
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}

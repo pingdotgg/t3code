@@ -2517,16 +2517,22 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -3,4 +3,6 @@
+@@ -1,7 +1,9 @@
+ package com.margelo.nitro.renderer
+ 
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
-@@ -32,3 +34,15 @@
+ import com.margelo.nitro.core.Callback
+@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
+   }
+ 
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2542,6 +2548,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.k
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -3770,7 +3777,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..ee4ecb37501b0b11003693fb340ca4a7ce03f29c 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,6 +1,5 @@
@@ -3780,7 +3787,16 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
  import android.text.InputType
  import android.view.Gravity
  import android.view.inputmethod.InputMethodManager
-@@ -67,6 +66,14 @@ private constructor(
+@@ -40,6 +39,8 @@ private constructor(
+       }
+     }
+     editor.onNativeChange = ::didChange
++    // Return adds no text on one line, so it is offered as a newline, the way UITextField does.
++    if (!multiline) editor.onReturn = { editor.decideEdit?.invoke(text, text + "\n") }
+   }
+ 
+   override val text: String
+@@ -67,6 +68,14 @@ private constructor(
        contentSizeChanged()
      }
  
@@ -3795,7 +3811,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
    override val isFocused: Boolean
      get() = editor.hasFocus()
  
-@@ -162,7 +169,6 @@ private constructor(
+@@ -162,7 +171,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)
@@ -3825,10 +3841,10 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..cdfe8909774489a2c2ecf18a805f57ded53d36c1 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-@@ -1,6 +1,8 @@
+@@ -1,22 +1,44 @@
  package com.margelo.nitro.renderer
  
  import android.content.Context
@@ -3837,7 +3853,10 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
  import android.text.Editable
  import android.text.Selection
  import android.text.SpannableStringBuilder
-@@ -10,6 +12,23 @@ import android.view.inputmethod.EditorInfo
+ import android.text.TextWatcher
++import android.view.KeyEvent
+ import android.view.inputmethod.BaseInputConnection
+ import android.view.inputmethod.EditorInfo
  import android.view.inputmethod.InputConnection
  import android.widget.EditText
  import android.widget.TextView
@@ -3861,7 +3880,8 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
  
  internal class NativeTextInputView(context: Context) : EditText(context) {
    var decideEdit: ((String, String) -> String)? = null
-@@ -17,6 +36,7 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+   var onNativeChange: (() -> Unit)? = null
++  var onReturn: (() -> Unit)? = null
    var applyingText = false
    private var mutationDepth = 0
    private var compositionStart: String? = null
@@ -3869,7 +3889,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
  
    init {
      val factory =
-@@ -34,6 +54,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+@@ -34,6 +56,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
          override fun afterTextChanged(s: Editable?) = changed()
        }
      )
@@ -3924,6 +3944,26 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
    }
  
    val markedRange: TextRange?
+@@ -104,6 +174,19 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+     }
+   }
+ 
++  override fun onEditorAction(actionCode: Int) {
++    onReturn?.invoke()
++    super.onEditorAction(actionCode)
++  }
++
++  // On key up: a key up in a field focused on key down would move focus past that field.
++  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++    val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
++    val fromEditorAction = (event.flags and KeyEvent.FLAG_EDITOR_ACTION) != 0
++    if (isReturn && event.hasNoModifiers() && !fromEditorAction) onReturn?.invoke()
++    return super.onKeyUp(keyCode, event)
++  }
++
+   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+     val connection = super.onCreateInputConnection(outAttrs) ?: return null
+     return TextInputConnection(connection, this)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt b/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
 index 1fdd6db1f29c8de284a8b6a234690ba7922e2989..63141b2e9c039e45c2d4406aa65458eb96c9c33d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
@@ -7473,7 +7513,7 @@ index d44d3f763202b060c5a53898610f5d56f80f4ff4..000baa40e3306d4c0e0ebde2f1cbc449
 +  },
  })
 diff --git a/src/components/TextInput/TextInputProps.ts b/src/components/TextInput/TextInputProps.ts
-index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..db3187fe44ec0dcd67a129af0ccd5b48a7e4cedb 100644
+index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..1370b87ad3d3cf0062bb934453724448f6280892 100644
 --- a/src/components/TextInput/TextInputProps.ts
 +++ b/src/components/TextInput/TextInputProps.ts
 @@ -10,6 +10,8 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
@@ -7485,6 +7525,14 @@ index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..db3187fe44ec0dcd67a129af0ccd5b48
    /** Reports native text or marked-text changes, including provisional keyboard input. */
    onTextChanged?: (change: TextInputChange) => void
    /** Reports native selection or marked-text changes, including changes without a text edit. */
+@@ -19,6 +21,7 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
+   /**
+    * Returns the accepted text synchronously: proposedText accepts, text rejects,
+    * and another string transforms. Omission accepts native edits.
++   * Without multiline, Return proposes a newline that is never inserted.
+    * Provisional composition is left untouched; the completed text is evaluated on confirmation.
+    * Programmatic setText calls bypass this callback. Do not mutate the input inside it.
+    */
 diff --git a/src/components/View.ts b/src/components/View.ts
 index 3a1dff45ef8eff8859fcd5bfb534b8e36ba716d5..424a201c8b3c5b00a1bd030318ab943c53653bb8 100644
 --- a/src/components/View.ts

@@ -30,3 +30,16 @@ export function plainTypedText(previous: string, next: string): string {
         : undefined;
   return plain === undefined ? next : next.slice(0, start) + plain + next.slice(next.length - end);
 }
+
+/** Whether an edit is the Return key: one newline typed at the cursor or over the selection. */
+export function isReturnKeyEdit(previous: string, next: string): boolean {
+  const index = next.indexOf("\n");
+  if (index === -1) return false;
+  const before = next.slice(0, index);
+  const after = next.slice(index + 1);
+  return (
+    before.length + after.length <= previous.length &&
+    previous.startsWith(before) &&
+    previous.endsWith(after)
+  );
+}

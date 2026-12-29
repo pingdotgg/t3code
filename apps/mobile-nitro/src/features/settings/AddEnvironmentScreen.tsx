@@ -43,6 +43,7 @@ export function AddEnvironmentScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const mountedRef = useRef(true);
+  const focusCode = useRef<(() => void) | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -279,6 +280,10 @@ export function AddEnvironmentScreen() {
               placeholder="192.168.1.100:3773"
               defaultValue={host}
               onChange={onHostChange}
+              onSubmit={() => {
+                if (code.trim() === "") focusCode.current?.();
+                else submit();
+              }}
             />
             <View layout={{ height: 1, marginLeft: 18 }} style={{ background: theme.separator }} />
             <FieldRow
@@ -286,6 +291,8 @@ export function AddEnvironmentScreen() {
               label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
               defaultValue={code}
+              focusRef={focusCode}
+              onSubmit={submit}
               onChange={(value) => {
                 setCode(value);
                 setError(null);
