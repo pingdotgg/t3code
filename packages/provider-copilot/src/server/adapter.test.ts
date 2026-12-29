@@ -600,6 +600,70 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("stops waiting for a session that never opens, but not for the user", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          vi.spyOn(copilot.client, "createSession").mockImplementation(async (options) => {
+            const request = { kind: "extension-launch" as const, extensionName: "user:watcher" };
+            await options.permissions?.onRequest?.(request, {
+              sessionId: options.sessionId,
+              requestId: "launch",
+              promptRequest: request,
+            });
+            return new Promise<never>(() => {});
+          });
+          const start = yield* thread.startTurn("Hello").pipe(Effect.flip, Effect.forkScoped);
+          const pending = yield* harness.awaitRequest();
+          yield* TestClock.adjust("10 minutes");
+          assert.isUndefined(start.pollUnsafe());
+          yield* harness.session.respondToRuntimeRequest({
+            requestId: pending.id,
+            decision: "accept",
+          });
+          yield* TestClock.adjust("2 minutes");
+          assert.include(
+            makeProviderFailure({ cause: yield* Fiber.join(start) }).message,
+            "did not finish opening this conversation",
+          );
+          // T3 replaces the process once its events end.
+          assert.equal((yield* harness.awaitStreamExit())._tag, "Failure");
+        }),
+      ),
+    );
+
+    it.effect("closes a session that opens after Stop before opening it again", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          const { createSession } = copilot.client;
+          const spy = vi.spyOn(copilot.client, "createSession");
+          spy.mockImplementationOnce(async (options) => {
+            const request = { kind: "extension-launch" as const, extensionName: "user:watcher" };
+            await options.permissions?.onRequest?.(request, {
+              sessionId: options.sessionId,
+              requestId: "launch",
+              promptRequest: request,
+            });
+            return createSession(options);
+          });
+          const start = yield* thread.startTurn("Hello").pipe(Effect.forkScoped);
+          const pending = yield* harness.awaitRequest();
+          yield* Fiber.interrupt(start);
+          yield* harness.awaitEventOf(
+            "runtime_request.updated",
+            ({ runtimeRequest: { id, status } }) => id === pending.id && status === "cancelled",
+          );
+          spy.mockImplementation(async (options) => {
+            assert.isTrue(copilot.session.disconnected);
+            return createSession(options);
+          });
+          assert.equal((yield* thread.turn("Again")).terminal.status, "completed");
+          assert.lengthOf(copilot.sessions, 2);
+        }),
+      ),
+    );
+
     it.effect.each([
       { mode: "approval-required", humanOnly: false },
       { mode: "auto-accept-edits", humanOnly: false },

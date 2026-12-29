@@ -569,6 +569,17 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- A provider can ask before a turn exists and hold the job that opens its session
+            -- until the answer arrives, so the answer cannot queue behind that job.
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND active.effect_type != 'runtime-request.respond'
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+                WHERE request.runtime_request_id = json_extract(candidate.payload_json, '$.requestId')
+                  AND request.provider_turn_id IS NULL
+              )
+            )
         )
       `;
 

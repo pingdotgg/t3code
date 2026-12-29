@@ -176,7 +176,7 @@ export function makeCopilotProjection(options: {
         id: input.id,
         threadId: lane.threadId,
         runId: lane.runId,
-        parentNodeId: lane.rootNodeId,
+        parentNodeId: lane.rootNodeId === input.id ? null : lane.rootNodeId,
         rootNodeId: lane.rootNodeId,
         kind: input.kind,
         status: input.status,
