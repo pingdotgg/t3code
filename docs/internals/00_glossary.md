@@ -22,7 +22,7 @@ Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong 
 | ----------------------- | --------------------------------------------------------------------------------------------------------- |
 | Command                 | A request to change domain state. Accepting it means intent committed, not that side effects finished.    |
 | Event                   | A persisted fact produced by a command.                                                                   |
-| Orchestrator            | The service that serializes commands and decides their events from current state, without I/O.            |
+| Orchestrator            | The service that serializes commands and decides their events from current state.                         |
 | Projection / read model | A persisted view of current state, committed in the same transaction as the events that change it.        |
 | Command receipt         | A durable record of a command's result, used to make retries idempotent.                                  |
 | Outbox effect           | Side-effect intent committed with the events, such as starting a provider turn or capturing a checkpoint. |

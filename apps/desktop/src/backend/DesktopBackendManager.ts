@@ -315,7 +315,7 @@ interface BackendManagerState {
   readonly config: Option.Option<DesktopBackendStartConfig>;
   readonly active: Option.Option<ActiveBackendRun>;
   readonly restartAttempt: number;
-  readonly preflightFailureAttempt: number;
+  readonly preflightFailureAttempt: number | "fallback";
   readonly restartFiber: Option.Option<Fiber.Fiber<void, never>>;
   readonly nextRunId: number;
 }
@@ -934,17 +934,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             .exists(config.value.entryPath)
             .pipe(Effect.orElseSucceed(() => false));
 
-          const resetFatalPreflightCounter =
-            !current.desiredRunning && current.preflightFailureAttempt > 0;
           yield* cancelRestart;
           yield* SubscriptionRef.update(state, (latest) => ({
             ...latest,
             desiredRunning: true,
             ready: false,
             config: Option.some(config.value),
-            preflightFailureAttempt: resetFatalPreflightCounter
-              ? 0
-              : latest.preflightFailureAttempt,
           }));
 
           const preflightFailure = config.value.preflightFailure;
@@ -959,15 +954,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               yield* scheduleRestart(reason);
               return;
             }
-            const attemptLimit = retryLimit ?? MAX_PREFLIGHT_FAILURE_ATTEMPTS;
-            const attempt = yield* SubscriptionRef.modify(state, (latest) => {
-              const next = latest.preflightFailureAttempt + 1;
-              return [next, { ...latest, preflightFailureAttempt: next }] as const;
-            });
-            if (attempt > attemptLimit) {
+            // The limit can shrink between attempts without a fallback having run.
+            const previous = current.desiredRunning ? current.preflightFailureAttempt : 0;
+            if (previous === "fallback") {
               yield* logInstanceError("backend preflight still failing after fallback; stopping", {
                 reason,
-                attempt,
               });
               yield* SubscriptionRef.update(state, (latest) => ({
                 ...latest,
@@ -976,7 +967,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               }));
               return;
             }
-            if (attempt === attemptLimit) {
+            const attempt = previous + 1;
+            const exhausted = attempt >= (retryLimit ?? MAX_PREFLIGHT_FAILURE_ATTEMPTS);
+            yield* SubscriptionRef.update(state, (latest) => ({
+              ...latest,
+              preflightFailureAttempt: exhausted ? ("fallback" as const) : attempt,
+            }));
+            if (exhausted) {
               yield* logInstanceError(
                 "backend preflight failed repeatedly; surfacing and falling back",
                 { reason, attempt },
@@ -1032,7 +1029,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ) {
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
-            yield* mutex.withPermits(1)(
+            const refusedOwnedHome = yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
                   yield* SubscriptionRef.modify(
@@ -1108,27 +1105,27 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       ...latest,
                       desiredRunning: false,
                     }));
-                    if (stateDirOwned) {
-                      yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(
-                        Effect.ignore,
-                      );
-                    } else {
-                      yield* logInstanceError("backend refused incompatible database", { reason });
-                      yield* reportStartupFailure(
-                        m(
-                          msg(
-                            "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
-                          ),
+                    if (stateDirOwned) return true;
+                    yield* logInstanceError("backend refused incompatible database", { reason });
+                    yield* reportStartupFailure(
+                      m(
+                        msg(
+                          "This version of T3 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
                         ),
-                        "incompatible-database",
-                      );
-                    }
-                    return;
+                      ),
+                      "incompatible-database",
+                    );
+                    return false;
                   }
                   yield* scheduleRestart(reason, exitCode);
                 }
+                return false;
               }),
             );
+            // Outside the lock: this waits for the user's answer, and quitting needs the lock to stop.
+            if (refusedOwnedHome) {
+              yield* (spec.onStateDirOwned?.(config.value) ?? Effect.void).pipe(Effect.ignore);
+            }
           });
 
           const program = runBackendProcess({

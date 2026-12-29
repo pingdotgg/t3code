@@ -3,7 +3,9 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  pinnedQueuedEditModel,
   resolveQueuedEditExit,
+  withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -36,7 +38,7 @@ import {
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -51,7 +53,10 @@ import {
   clearDraftAttachments,
   type DraftAttachment,
   draftAttachmentKeysAtom,
+  draftImportsPending,
+  draftPastePending,
   moveDraftAttachments,
+  moveDraftImports,
   readDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -80,6 +85,8 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  setComposerModelSelection,
+  selectThreadModel,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -262,6 +269,8 @@ export interface QueuedRunEdit {
   readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
+  /** Picked while editing; the thread's own model stays as it is. */
+  readonly pickedModel?: ModelSelection;
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
@@ -369,18 +378,27 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const threadDraft = readComposerDraft(key);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const pasting = draftPastePending(editKey);
+  const modelChanged =
+    edit.pickedModel !== undefined && !modelSelectionsEqual(edit.pickedModel, edit.modelSelection);
+  const threadDraftEmpty =
+    isEmptyComposerDraft(threadDraft) &&
+    readDraftAttachments(key).length === 0 &&
+    !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0,
+    editChanged:
+      modelChanged || draft.text !== edit.originalText || attachments.length > 0 || pasting,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0) &&
-      isEmptyComposerDraft(threadDraft) &&
-      readDraftAttachments(key).length === 0,
+      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
   });
   if (exit !== "kept") {
+    // An open picker is no change yet, but what the user picks in it should still arrive.
+    if (exit === "clean" && threadDraftEmpty) moveDraftImports(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
     return;
   }
+  if (edit.pickedModel) setComposerModelSelection(ref, edit.pickedModel);
   setComposerDraftText(editKey, recoveredText);
   moveComposerDraft(editKey, key);
   moveDraftAttachments(editKey, key, ref.environmentId);
@@ -412,6 +430,7 @@ export function installMovedThreadDrafts(): () => void {
       if (
         !isEmptyComposerDraft(destination) ||
         readDraftAttachments(toKey).length > 0 ||
+        draftImportsPending(toKey) ||
         readPendingReviewComments(to).length > 0
       ) {
         return;
@@ -474,6 +493,14 @@ export function endQueuedRunEdit(ref: ThreadRef) {
   queuedRunEdits.end(threadKey(ref));
 }
 
+/** Sets the model the composer's text runs with: the open queued edit's, else the thread's. */
+export function selectComposerModel(ref: ThreadRef, modelSelection: ModelSelection) {
+  if (isQueuedRunEditSaving(ref)) return;
+  const key = threadKey(ref);
+  if (queuedRunEdits.get(key) === null) selectThreadModel(ref, modelSelection);
+  else queuedRunEdits.update(key, (edit) => ({ ...edit, pickedModel: modelSelection }));
+}
+
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
   if (isQueuedRunEditSaving(ref)) return;
@@ -529,21 +556,22 @@ export async function saveQueuedRunEdit(
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
   const attachments = [...keptAttachments, ...uploaded.references];
-  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
+  // The composer sends the mentions its text still names, so only attachment records come from here.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
-      !("attachmentId" in record) ||
+      "attachmentId" in record &&
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const recordsChanged =
     addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
+  const modelSelection = pinnedQueuedEditModel(edit);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
       text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
-      ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
+      ...(modelSelection ? { modelSelection } : {}),
       edit: {
         messageId: edit.messageId,
         attachments,
@@ -551,13 +579,13 @@ export async function saveQueuedRunEdit(
           ? {
               context: {
                 version: 1,
-                records: [
+                records: withoutRemovedScreenshots([
                   ...new Map(
                     [...keptRecords, ...addedRecords].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),
-                ],
+                ]),
               },
             }
           : {}),
