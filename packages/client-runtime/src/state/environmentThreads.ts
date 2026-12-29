@@ -251,6 +251,30 @@ export interface ThreadResumeCache {
   deletedAt?: number | undefined;
 }
 
+/**
+ * Moves the resume snapshot of a thread nobody reads up to a page the store accepted, so a
+ * return within the idle TTL opens as current as the saved copy. Expanded history stays: the
+ * page would drop the earlier turns the user loaded.
+ */
+function advanceResume(resume: ThreadResumeCache, page: OrchestrationV2ThreadDetailSnapshot) {
+  const held = resume.snapshot;
+  if (held === undefined || held.state.history.expanded) return;
+  if (held.eventLogId === page.eventLogId && held.sequence >= page.snapshotSequence) return;
+  resume.snapshot = {
+    state: {
+      ...held.state,
+      data: Option.some(page.projection),
+      error: Option.none(),
+      history: historyMetaFromSnapshot(page),
+      sequence: page.snapshotSequence,
+    },
+    sequence: page.snapshotSequence,
+    eventLogId: page.eventLogId,
+    persisted: true,
+    acceptsBoundedSnapshots: true,
+  };
+}
+
 function matchesThreadSnapshot(
   current: ThreadResumeSnapshot,
   projection: OrchestrationV2ThreadProjection | null,
@@ -321,13 +345,14 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
 
 /**
- * Fetches the latest page of a thread this client holds no state for and saves it. It never
- * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
- * `unheld` turns false once a reader takes the thread or its environment is removed.
+ * Fetches the latest page of a thread nobody is reading, saves it, and returns it if it was
+ * written. It never subscribes: the server counts a subscriber as a viewer and keeps the
+ * provider session loaded. `unread` turns false once a reader takes the thread, the thread is
+ * deleted, or its environment is removed.
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
-  unheld: () => boolean,
+  unread: () => boolean,
   services: {
     readonly cache: Persistence.EnvironmentCacheStore["Service"];
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
@@ -343,7 +368,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     Effect.map((waited) => Option.flatten(Option.flatten(waited))),
   );
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
+  if (Option.isNone(session) || Option.isNone(prepared) || !unread()) return;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
@@ -355,17 +380,19 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   if (result._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
-  yield* services.cache.saveThreadIfNewer(
-    supervisor.target.environmentId,
-    snapshotToPersist(
-      result.snapshot.snapshotSequence,
-      result.snapshot.eventLogId,
-      result.snapshot.projection,
-      history,
-      true,
-    ),
-    unheld,
+  const page = snapshotToPersist(
+    result.snapshot.snapshotSequence,
+    result.snapshot.eventLogId,
+    result.snapshot.projection,
+    history,
+    true,
   );
+  const saved = yield* services.cache.saveThreadIfNewer(
+    supervisor.target.environmentId,
+    page,
+    unread,
+  );
+  return saved ? page : undefined;
 });
 
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
@@ -2007,10 +2034,10 @@ export class EnvironmentThreads extends Context.Service<
     /** Asks the server about the open thread's pending background items and settles them. */
     readonly reconcilePendingWork: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
-     * Saves the latest page of a thread this client holds no state for, so opening it paints
-     * from the saved copy. A thread someone reads, or left within the resume TTL, is skipped:
-     * its resume snapshot seeds the next open, not the saved copy, and that reader saves
-     * without a sequence check when it leaves. Failures are logged.
+     * Saves the latest page of a thread nobody is reading, and moves a resume snapshot left
+     * within the TTL up to it, so the next open paints the finished turn even offline. A thread
+     * someone reads is skipped: that reader saves without a sequence check when it leaves.
+     * Failures are logged.
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
@@ -2159,18 +2186,28 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
-      // A resume entry outlives its readers by the idle TTL, so it covers both.
-      const unheld = () =>
-        activeResumes.get(ref.environmentId)?.has(key) !== true &&
-        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+      const resume = () => activeResumes.get(ref.environmentId)?.get(key);
+      const unread = () => {
+        const held = resume();
+        return (
+          !activeStateKeys.has(key) &&
+          held?.deletedAt === undefined &&
+          held?.snapshot?.state.status !== "deleted" &&
+          SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId)
+        );
+      };
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unheld()) return;
+      if (Option.isNone(historyController) || !unread()) return;
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, unread, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
+          Effect.map((page) => {
+            const held = resume();
+            if (page !== undefined && held !== undefined && unread()) advanceResume(held, page);
+          }),
           Effect.catch((error) =>
             Effect.logWarning("Could not save the thread's latest page.").pipe(
               Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
