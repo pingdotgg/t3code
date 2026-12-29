@@ -11555,7 +11555,10 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     DeletedStash: ($, { id }) => {
-      const step = $.run(RemoveStash.make({ id }));
+      // apps/web: the row after the deleted one takes the highlight, else the one before it.
+      const index = $.model.stash.findIndex((entry) => entry.id === id);
+      const neighbor = $.model.stash[index + 1] ?? $.model.stash[index - 1];
+      const step = $.evolve({ stashHighlight: neighbor?.id ?? null }).run(RemoveStash.make({ id }));
       // apps/web's deleteStashEntry: removing the last entry closes the drawer.
       return $.model.panel === "stash" && $.model.stash.every((entry) => entry.id === id)
         ? step.evolve({ panel: "none", stashHighlight: null })

@@ -975,6 +975,31 @@ it.effect("deleting the last stashed prompt closes the drawer, as apps/web", () 
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect("deleting a stashed prompt keeps the next row highlighted, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    for (const idea of ["First idea", "Second idea", "Third idea"]) {
+      yield* play.mounted(MountPromptEditor, edited(idea));
+      yield* play.press("s", { meta: true });
+    }
+    yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 3. Open stash." }));
+    const prompt = HtmlLocator.label("Message");
+    const highlighted = (idea: string) =>
+      Locator.inside(
+        Locator.attr("data-highlighted"),
+        HtmlLocator.role("button", { name: `Restore stashed prompt: ${idea}` }),
+      );
+    yield* play.expect(highlighted("Third idea")).toExist();
+    yield* play.keydown(prompt, "ArrowDown");
+    yield* play.expect(highlighted("Second idea")).toExist();
+    yield* play.keydown(prompt, "Backspace", { meta: true });
+    yield* play.expect(highlighted("First idea")).toExist();
+    // The last row deleted hands the highlight to the one before it.
+    yield* play.keydown(prompt, "Backspace", { meta: true });
+    yield* play.expect(highlighted("Third idea")).toExist();
+  }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("every thread's composer shows the one stash, and closes it once emptied elsewhere", () =>
   Effect.gen(function* () {
     // apps/web keeps one stash store: a thread left in the background reads it as it changes.
