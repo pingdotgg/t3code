@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -448,6 +449,14 @@ it.effect("a one-time gate skip replaces an older run's pending result", () =>
             pending_outcome_message_id = 'message-old'
         WHERE task_id = ${task.id}
       `;
+      const skipped = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) =>
+          tasks.some((candidate) => candidate.id === task.id && candidate.nextRunAt === null),
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.forkChild,
+      );
       yield* TestClock.setTime(Date.parse("2026-11-01T08:01:10.000Z"));
       const polled = yield* Effect.flatten(Ref.get(runDueWork)).pipe(Effect.forkChild);
       yield* Deferred.await(gateStarted);
@@ -459,9 +468,10 @@ it.effect("a one-time gate skip replaces an older run's pending result", () =>
         WHERE task_id = ${task.id}
       `;
       yield* Deferred.succeed(finishGate, undefined);
+      const { tasks } = yield* Fiber.join(skipped);
       yield* Fiber.join(polled);
-      const [skipped] = (yield* service.list()).tasks;
-      expect(skipped).toMatchObject({
+      const skippedTask = tasks.find((candidate) => candidate.id === task.id);
+      expect(skippedTask).toMatchObject({
         nextRunAt: null,
         lastRunStatus: "failed",
         lastRunError: "The gate script did not pass; the one-time run was skipped.",
