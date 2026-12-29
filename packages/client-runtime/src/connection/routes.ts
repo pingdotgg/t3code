@@ -34,7 +34,7 @@ export type ConnectionRouteKind =
   | "public"
   | "ssh";
 
-const RELAY_ROUTE_ID = "relay";
+export const RELAY_ROUTE_ID = "relay";
 
 export function connectionRouteId(target: ConnectionTarget): string {
   switch (target._tag) {
