@@ -1,10 +1,15 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  parseMcpToolExposureMode,
+} from "@t3tools/provider-core/server/mcpSession";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -752,6 +757,30 @@ describe("CopilotAdapter", () => {
           session.tasks = [];
           yield* thread.rollback();
           assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect("asks T3 to load optional tools on demand for a Gemini model", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          yield* (yield* McpProviderSessions.McpProviderSessions).set({
+            environmentId: EnvironmentId.make("environment:copilot-test"),
+            threadId: harness.defaultThreadId,
+            providerSessionId: "mcp-session",
+            providerInstanceId: MODEL.instanceId,
+            endpoint: "http://127.0.0.1:3773/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+          });
+          yield* thread.turn("Hello", {
+            modelSelection: { ...MODEL, model: "gemini-4-carbon" },
+          });
+          const server = copilot.session.options.mcp?.servers?.["t3-code"];
+          assert.isTrue(server !== undefined && "headers" in server);
+          const headers = (server as { headers?: Record<string, string> }).headers;
+          assert.isDefined(parseMcpToolExposureMode(headers?.[MCP_TOOL_EXPOSURE_HEADER]));
         }),
       ),
     );
