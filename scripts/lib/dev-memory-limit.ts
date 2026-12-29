@@ -45,7 +45,8 @@ const readProcessTreeBytes = Effect.fn("DevRunner.readProcessTreeBytes")(functio
   const read = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
   const entries = yield* fs.readDirectory("/proc").pipe(Effect.orElseSucceed(() => []));
   const children = new Map<number, number[]>();
-  for (const pid of entries.filter((entry) => /^\d+$/.test(entry))) {
+  // A PID reused during the scan can make the root its own descendant, which would loop.
+  for (const pid of entries.filter((entry) => /^\d+$/.test(entry) && Number(entry) !== rootPid)) {
     const ppid = parseProcStatParentPid(yield* read(`/proc/${pid}/stat`));
     if (ppid === undefined) continue;
     const siblings = children.get(ppid);
