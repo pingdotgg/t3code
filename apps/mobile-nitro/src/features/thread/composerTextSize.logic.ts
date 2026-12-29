@@ -14,7 +14,7 @@ export function nextComposerTextSize(
   metrics: {
     readonly lineHeight: number;
     readonly minMeasurableWidth: number;
-    readonly expandedSuggestionHeight?: number;
+    readonly expandedForSuggestion?: boolean;
   },
 ): ComposerTextSize {
   const { width, height, viewWidth } = measured;
@@ -26,15 +26,13 @@ export function nextComposerTextSize(
   // A draft that fits the inline slot again collapses; measuring against that slot keeps the
   // wider row from bouncing it back and forth. A line break can expand the draft before the slot
   // was ever measured: then one line collapses, and the slot's own measure decides from there.
-  const minimum = metrics.expandedSuggestionHeight ?? 0;
-  const next = size.expanded
+  const measuredExpanded = size.expanded || metrics.expandedForSuggestion;
+  const next = measuredExpanded
     ? {
-        height: Math.max(height, minimum),
+        height,
         expanded:
           draft !== "" &&
-          (minimum > 0 ||
-            multiline ||
-            (size.inlineWidth > 0 && (width === 0 || width > size.inlineWidth - 8))),
+          (multiline || (size.inlineWidth > 0 && (width === 0 || width > size.inlineWidth - 8))),
         inlineWidth: size.inlineWidth,
       }
     : {

@@ -1658,15 +1658,23 @@ export const Composer = memo(function Composer(props: {
       ? (props.run?.promptSuggestion?.text ?? null)
       : null;
   const offeredPromptSuggestion = draft === "" ? promptSuggestion : null;
-  const expandedSuggestionHeight = useRef(0);
-  // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
+  const [suggestionSize, setSuggestionSize] = useState<{
+    text: string;
+    height: number;
+    expanded: boolean;
+  } | null>(null);
+  // Native won't report the same draft size again when the suggestion goes away.
+  const suggestion = suggestionSize?.text === promptSuggestion ? suggestionSize : null;
+  const expandedForSuggestion = suggestion?.expanded === true;
+  const expanded = expandedForSuggestion || (draft !== "" && textSize.expanded);
+  const textHeight =
+    draft === ""
+      ? (suggestion?.height ?? LINE_HEIGHT)
+      : Math.max(textSize.height, expandedForSuggestion ? suggestion.height : 0);
   const suggestionHint = m(msg("Space to use"));
   // A new offer is sized from a native measure before it draws. The editor's own report lands
   // frames later, so the offer would wrap in the one-row composer, then grow and shrink.
   useLayoutEffect(() => {
-    // Keep the space the user started typing in until this suggestion goes away.
-    if (promptSuggestion === null) expandedSuggestionHeight.current = 0;
     const handle = editor.current;
     const row = pillRow.current;
     if (offeredPromptSuggestion === null || handle === null || row === null) return;
@@ -1685,22 +1693,18 @@ export const Composer = memo(function Composer(props: {
           suggestionHint,
           row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
         );
-    expandedSuggestionHeight.current = fitsInline ? 0 : measured.height;
-    setTextSize((size) =>
-      size.height === measured.height && size.expanded === !fitsInline
-        ? size
-        : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
-    );
-  }, [promptSuggestion, offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
+    setSuggestionSize({
+      text: offeredPromptSuggestion,
+      height: measured.height,
+      expanded: !fitsInline,
+    });
+  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const editorHeight = Math.min(
-    MAX_INPUT_HEIGHT,
-    Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
-  );
-  const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
+  const editorHeight = Math.min(MAX_INPUT_HEIGHT, Math.max(BUTTON, textHeight + 2 * TEXT_INSET));
+  const editorScrolls = textHeight + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
@@ -2220,7 +2224,6 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
-                  const minimum = expandedSuggestionHeight.current;
                   setTextSize((size) =>
                     nextComposerTextSize(
                       size,
@@ -2229,7 +2232,7 @@ export const Composer = memo(function Composer(props: {
                       {
                         lineHeight: LINE_HEIGHT,
                         minMeasurableWidth: MIN_MEASURABLE_WIDTH,
-                        expandedSuggestionHeight: minimum,
+                        expandedForSuggestion,
                       },
                     ),
                   );
