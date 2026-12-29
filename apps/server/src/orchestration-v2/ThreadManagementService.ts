@@ -787,6 +787,8 @@ interface CloseRequest {
   readonly runId: RunId;
   readonly requestedAt: DateTime.Utc;
   readonly requestedSequence: number;
+  /** False while something cancels the request. The closing fiber keeps it, so reads only look it up. */
+  holds: boolean;
 }
 
 const make = Effect.gen(function* () {
@@ -804,7 +806,8 @@ const make = Effect.gen(function* () {
   const layerScope = yield* Effect.scope;
   const pendingCloses = yield* FiberMap.make<string>();
   // The newest request per thread: whatever cancels it also cancels an older one.
-  const closeRequests = new Map<ThreadId, CloseRequest>();
+  // Replaced, never mutated, so a read can keep the requests that were open when it began.
+  let closeRequests: ReadonlyMap<ThreadId, CloseRequest> = new Map();
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2111,6 +2114,50 @@ const make = Effect.gen(function* () {
     return { state: "ready", sequence, latestRunId: latest.id } as const;
   });
 
+  /** Re-checks a request on each event that can cancel or restore it. */
+  const trackCloseRequest = Effect.fn("ThreadManagementService.trackCloseRequest")(
+    function* (request: CloseRequest) {
+      yield* Stream.mergeAll(
+        (
+          [
+            "thread.unsettled",
+            "thread.pull-request-synced",
+            "thread.pull-request-link-updated",
+            "run.created",
+            "run.updated",
+            "turn-item.updated",
+          ] as const
+        ).map((eventType) =>
+          orchestrator.streamStoredEventsFrom({
+            threadId: request.threadId,
+            afterSequence: request.requestedSequence,
+            eventType,
+          }),
+        ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type !== "turn-item.updated" || event.payload.type === "user_message",
+        ),
+        Stream.runForEach(() =>
+          Effect.map(evaluateCloseRequest(request), ({ state }) => {
+            request.holds = state !== "cancelled";
+          }),
+        ),
+      );
+    },
+    // An unmarked thread only alerts as usual, so a failed check must not stop the close.
+    (effect, request) =>
+      Effect.catchCause(effect, (cause) => {
+        request.holds = false;
+        return Effect.logWarning("failed to track a pending thread close", {
+          threadId: request.threadId,
+          cause,
+        });
+      }),
+  );
+
   const closeAfterRun: ThreadManagementServiceShape["closeAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.closeAfterRun",
   )(function* (input) {
@@ -2122,14 +2169,21 @@ const make = Effect.gen(function* () {
       runId: input.runId,
       requestedAt,
       requestedSequence,
+      holds: true,
     };
     yield* Effect.acquireRelease(
-      Effect.sync(() => closeRequests.set(input.threadId, request)),
+      Effect.sync(() => {
+        closeRequests = new Map(closeRequests).set(input.threadId, request);
+      }),
       () =>
         Effect.sync(() => {
-          if (closeRequests.get(input.threadId) === request) closeRequests.delete(input.threadId);
+          if (closeRequests.get(input.threadId) !== request) return;
+          const remaining = new Map(closeRequests);
+          remaining.delete(input.threadId);
+          closeRequests = remaining;
         }),
     );
+    yield* Effect.forkScoped(trackCloseRequest(request));
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return;
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
@@ -2151,7 +2205,10 @@ const make = Effect.gen(function* () {
           requestedSequence,
         })
         .pipe(
-          Effect.as(true),
+          Effect.map((outcome) => {
+            request.holds = outcome === "applied";
+            return true;
+          }),
           // A notification can start between the projection read and the guarded dispatch.
           Effect.catchTags({
             OrchestratorDispatchError: () => Effect.succeed(false),
@@ -2219,64 +2276,20 @@ const make = Effect.gen(function* () {
     return { sequence: result.sequence };
   });
 
-  const closeRequestHolds = (request: CloseRequest) =>
-    evaluateCloseRequest(request).pipe(
-      Effect.map(({ state }) => state !== "cancelled"),
-      // An unmarked thread only alerts as usual, so a failed check must not fail the read.
-      Effect.tapError((cause) =>
-        Effect.logWarning("failed to check a pending thread close", {
-          threadId: request.threadId,
-          cause,
-        }),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-
   /** Marks completed threads whose close is about to land, so no client announces them first. */
-  const markClosingThreads = Effect.fnUntraced(function* <
-    S extends Pick<
-      OrchestrationV2ThreadShell,
-      "id" | "status" | "archivedAt" | "settledOverride" | "closesAfterRun"
-    >,
-  >(threads: ReadonlyArray<S>, requests: ReadonlyMap<ThreadId, CloseRequest>) {
-    const closing = new Set<ThreadId>();
-    for (const thread of threads) {
-      const request = requests.get(thread.id);
-      if (
-        request !== undefined &&
-        thread.status === "completed" &&
-        thread.archivedAt === null &&
-        thread.settledOverride !== "settled" &&
-        (yield* closeRequestHolds(request))
-      )
-        closing.add(thread.id);
-    }
-    return closing.size === 0
+  const markClosingThreads = <
+    S extends Pick<OrchestrationV2ThreadShell, "id" | "status" | "closesAfterRun">,
+  >(
+    threads: ReadonlyArray<S>,
+    requests: ReadonlyMap<ThreadId, CloseRequest>,
+  ): ReadonlyArray<S> =>
+    requests.size === 0
       ? threads
       : threads.map((thread) =>
-          closing.has(thread.id) ? { ...thread, closesAfterRun: true as const } : thread,
+          thread.status === "completed" && requests.get(thread.id)?.holds === true
+            ? { ...thread, closesAfterRun: true as const }
+            : thread,
         );
-  });
-
-  /** Takes the requests before the read: a close that lands during it has left the map by the end. */
-  const withCloseRequests = <A, E, R>(
-    read: Effect.Effect<A, E, R>,
-    mark: (value: A, requests: ReadonlyMap<ThreadId, CloseRequest>) => Effect.Effect<A, E, R>,
-  ) =>
-    Effect.suspend(() => {
-      if (closeRequests.size === 0) return read;
-      const requests = new Map(closeRequests);
-      return Effect.flatMap(read, (value) => mark(value, requests));
-    });
-
-  const markClosingSnapshot = (
-    snapshot: OrchestrationV2ThreadShellSnapshot,
-    requests: ReadonlyMap<ThreadId, CloseRequest>,
-  ) =>
-    Effect.map(markClosingThreads(snapshot.threads, requests), (threads) => ({
-      ...snapshot,
-      threads,
-    }));
 
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
@@ -3059,17 +3072,22 @@ const make = Effect.gen(function* () {
     getThreadTranscript,
     getThreadSnapshotWindow,
     getProjectThreadRecords,
+    // Each read takes the requests before it starts: a close that lands during it has left them.
     getAgentAwarenessSnapshot: Effect.fn("ThreadManagementService.getAgentAwarenessSnapshot")(
       function (threadId, options) {
-        return withCloseRequests(
+        const requests = closeRequests;
+        return Effect.map(
           orchestrator.getAgentAwarenessSnapshot(threadId, options),
-          (snapshot, requests) =>
-            Effect.map(markClosingThreads(snapshot.threads, requests), (threads) => ({ threads })),
+          ({ threads }) => ({ threads: markClosingThreads(threads, requests) }),
         );
       },
     ),
     getShellSnapshot: Effect.fn("ThreadManagementService.getShellSnapshot")(function (options) {
-      return withCloseRequests(orchestrator.getShellSnapshot(options), markClosingSnapshot);
+      const requests = closeRequests;
+      return Effect.map(orchestrator.getShellSnapshot(options), (snapshot) => ({
+        ...snapshot,
+        threads: markClosingThreads(snapshot.threads, requests),
+      }));
     }),
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
     countThreads: orchestrator.countThreads,
@@ -3077,17 +3095,19 @@ const make = Effect.gen(function* () {
     listActiveThreadPage: orchestrator.listActiveThreadPage,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
     readShellSnapshot: Effect.fn("ThreadManagementService.readShellSnapshot")(function (options) {
-      return withCloseRequests(orchestrator.readShellSnapshot(options), (decode, requests) =>
-        Effect.succeed(
-          Effect.flatMap(decode, (snapshot) => markClosingSnapshot(snapshot, requests)),
-        ),
+      const requests = closeRequests;
+      return Effect.map(
+        orchestrator.readShellSnapshot(options),
+        Effect.map((snapshot) => ({
+          ...snapshot,
+          threads: markClosingThreads(snapshot.threads, requests),
+        })),
       );
     }),
     getThreadShell: Effect.fn("ThreadManagementService.getThreadShell")(function (threadId) {
-      return withCloseRequests(orchestrator.getThreadShell(threadId), (shell, requests) =>
-        shell === null
-          ? Effect.succeed(null)
-          : Effect.map(markClosingThreads([shell], requests), ([marked]) => marked ?? shell),
+      const requests = closeRequests;
+      return Effect.map(orchestrator.getThreadShell(threadId), (shell) =>
+        shell === null ? null : (markClosingThreads([shell], requests)[0] ?? shell),
       );
     }),
     findAppOwnedTaskThreadId: orchestrator.findAppOwnedTaskThreadId,

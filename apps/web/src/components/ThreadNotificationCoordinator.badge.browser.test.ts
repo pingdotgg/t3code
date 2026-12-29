@@ -689,7 +689,7 @@ it.each(["macOS notification", "toast"])(
   },
 );
 
-it("stays quiet when a thread settles itself as its turn ends", async () => {
+it("stays quiet about a thread its own agent closed, not one settled for another reason", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
   const completed = (
@@ -708,25 +708,28 @@ it("stays quiet when a thread settles itself as its turn ends", async () => {
   const show = (...threads: ReadonlyArray<ReturnType<typeof completed>>) =>
     state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
   const sent = () => TestNotification.sent.map((n) => [n.title, n.options?.body]);
-  state.shells.set(
-    "one",
-    shell(
-      { id: "closing", title: "closing" },
-      { id: "settled", title: "settled" },
-      { id: "denied", title: "denied" },
-      { id: "normal", title: "normal" },
-    ),
+  const running = shell(
+    { id: "closing", title: "closing" },
+    { id: "self-settled", title: "self-settled" },
+    { id: "auto-settled", title: "auto-settled" },
+    { id: "denied", title: "denied" },
+    { id: "normal", title: "normal" },
   );
+  state.shells.set("one", running);
   app.start();
+  // The turns end while disconnected, so the first completed row can already be settled.
+  state.shells.set("one", { ...running, status: "cached" });
 
   show(
     completed("closing", { closesAfterRun: true }),
-    completed("settled", { settledOverride: "settled" }),
+    completed("self-settled", { settledOverride: "settled", closesAfterRun: true }),
+    completed("auto-settled", { settledOverride: "settled" }),
     completed("denied", { closesAfterRun: true, latestRunPermissionDenied: true }),
     completed("normal"),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
   expect(sent()).toEqual([
+    ["Thread completed", "auto-settled"],
     ["Input needed", "denied"],
     ["Thread completed", "normal"],
   ]);
@@ -736,7 +739,7 @@ it("stays quiet when a thread settles itself as its turn ends", async () => {
     completed("closing", { settledOverride: "active" }),
     completed("normal", {}, "2026-09-13T07:06:00.000Z"),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
-  expect(sent()[2]).toEqual(["Thread completed", "normal"]);
-  expect(state.sound).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
+  expect(sent()[3]).toEqual(["Thread completed", "normal"]);
+  expect(state.sound).toHaveBeenCalledTimes(4);
 });

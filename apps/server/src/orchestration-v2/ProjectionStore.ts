@@ -317,6 +317,14 @@ export type ProjectionSettlementCandidate = Pick<
     readonly hasUnseenPermissionDenial?: boolean;
   };
 
+/** A new run and an unsettle both clear the override, so the mark covers only the run that asked. */
+const selfSettledMark = (
+  thread: Pick<OrchestrationV2AppThread, "settledOverride" | "settledByOwnAgent">,
+) =>
+  thread.settledOverride === "settled" && thread.settledByOwnAgent === true
+    ? { closesAfterRun: true as const }
+    : {};
+
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.toEpochMillis(value);
 
@@ -2795,6 +2803,7 @@ export function threadShellFromProjection(
     updatedAt: projection.thread.updatedAt,
     archivedAt: projection.thread.archivedAt,
     settledOverride: projection.thread.settledOverride,
+    ...selfSettledMark(projection.thread),
     settledAt: projection.thread.settledAt,
     unsettledAt: projection.thread.unsettledAt ?? null,
     snoozedUntil: projection.thread.snoozedUntil ?? null,
@@ -3084,6 +3093,7 @@ function shellFromState(input: {
     updatedAt: input.state.updatedAt,
     archivedAt: input.state.thread.archivedAt,
     settledOverride: input.state.thread.settledOverride,
+    ...selfSettledMark(input.state.thread),
     settledAt: input.state.thread.settledAt,
     unsettledAt: input.state.thread.unsettledAt ?? null,
     snoozedUntil: input.state.thread.snoozedUntil ?? null,
@@ -14841,6 +14851,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : { delegatedFrom: state.thread.delegatedFrom }),
               modelSelection: state.thread.modelSelection,
               settledOverride: state.thread.settledOverride,
+              ...selfSettledMark(state.thread),
               updatedAt: state.updatedAt,
               status: state.latestRunStatus,
               activityRunStatus: state.activityRunStatus,

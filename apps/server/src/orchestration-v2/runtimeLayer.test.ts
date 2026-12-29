@@ -4009,6 +4009,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         } else {
           assert.equal(projection.thread.settledOverride, "settled");
           assert.isNull(sideChat.archivedAt);
+          // A client that reconnects now still has to tell this from an automatic settle.
+          assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
         }
       }),
   );
