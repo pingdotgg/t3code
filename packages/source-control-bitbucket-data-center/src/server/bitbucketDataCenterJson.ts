@@ -480,8 +480,9 @@ export function toConversation(input: {
       continue;
     }
     const { comment } = activity;
-    if (!comment || activity.commentAction === "DELETED" || seen.has(comment.id)) continue;
+    if (!comment || seen.has(comment.id)) continue;
     seen.add(comment.id);
+    if (activity.commentAction === "DELETED") continue;
     const anchor = comment.anchor ?? activity.commentAnchor;
     const thread = {
       id: String(comment.id),
