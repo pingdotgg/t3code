@@ -5,8 +5,10 @@ import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
+  Activity,
   createContext,
   memo,
+  startTransition,
   type ReactNode,
   useContext,
   useEffect,
@@ -16,6 +18,7 @@ import {
 } from "react";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { OpenPopupRegistration } from "../ui/open-popups";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -167,6 +170,32 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const [preparation, setPreparation] = useState<
+    | "idle"
+    | "done"
+    | {
+        instanceId: ProviderInstanceId;
+        model: string;
+        options: typeof props.modelOptionsByInstance;
+        environmentId: EnvironmentId | null;
+        lockedProvider: ProviderDriverKind | null;
+      }
+  >("idle");
+  const preparing = typeof preparation === "object";
+  if (docked && isMenuOpen && preparation !== "done") {
+    setPreparation("done");
+  } else if (
+    preparing &&
+    (props.disabled ||
+      !docked ||
+      preparation.environmentId !== props.environmentId ||
+      preparation.lockedProvider !== props.lockedProvider ||
+      preparation.instanceId !== props.activeInstanceId ||
+      preparation.model !== props.model ||
+      preparation.options !== props.modelOptionsByInstance)
+  ) {
+    setPreparation("idle");
+  }
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -325,7 +354,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     <ModelPickerContent
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
-      workspaceCwd={props.workspaceCwd ?? null}
+      // Reading the workspace refresh atom can start a scan even before effects mount.
+      workspaceCwd={preparing ? null : (props.workspaceCwd ?? null)}
       activeInstanceId={activeInstanceId}
       model={props.model}
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}
@@ -387,6 +417,30 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
     >
       <PopoverTrigger
+        onPointerEnter={(event) => {
+          if (
+            docked &&
+            !isMenuOpen &&
+            !props.disabled &&
+            preparation === "idle" &&
+            event.buttons === 0 &&
+            event.pointerType === "mouse"
+          ) {
+            const {
+              activeInstanceId: instanceId,
+              model,
+              modelOptionsByInstance: options,
+              environmentId,
+              lockedProvider,
+            } = props;
+            startTransition(() =>
+              setPreparation({ instanceId, model, options, environmentId, lockedProvider }),
+            );
+          }
+        }}
+        onPointerLeave={() => {
+          if (docked && preparation !== "done") setPreparation("idle");
+        }}
         onPointerDown={(event) => {
           openedOnPress.current =
             docked &&
@@ -517,7 +571,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         aria-label={gt`Choose model`}
         ref={(popup) => {
           popupRef.current = popup;
-          const unlock = lockBackgroundScroll(popup);
+          const unlock = preparing ? undefined : lockBackgroundScroll(popup);
           return () => {
             popupRef.current = null;
             unlock?.();
@@ -532,33 +586,43 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           : {})}
         className="before:hidden"
         padding="none"
+        keepMounted={docked && (preparing || isMenuOpen)}
         instant={docked}
         touchBackdrop
       >
         {props.effortColumn ? (
-          <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-            <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
-              {/* One fixed height, so a model with more options never resizes the popup. Short
+          // Hidden Activity builds the first list without mounting the picker’s keyboard listeners.
+          <Activity mode={preparing ? "hidden" : "visible"}>
+            {isMenuOpen && <OpenPopupRegistration />}
+            <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+              <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
+                {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}
-              <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
-                {picker}
-                <div
-                  data-model-picker-effort
-                  className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
-                  onKeyDown={(event) => {
-                    if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
-                      return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  {props.effortColumn}
+                <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
+                  {picker}
+                  <div
+                    data-model-picker-effort
+                    className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "ArrowLeft" ||
+                        event.altKey ||
+                        event.ctrlKey ||
+                        event.metaKey
+                      )
+                        return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    {props.effortColumn}
+                  </div>
                 </div>
+                {props.footer}
               </div>
-              {props.footer}
-            </div>
-          </DockedPickerContext>
+            </DockedPickerContext>
+          </Activity>
         ) : (
           picker
         )}
