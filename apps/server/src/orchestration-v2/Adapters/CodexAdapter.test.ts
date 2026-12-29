@@ -3440,46 +3440,104 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         return input.filter((item) => item.type === "localAudio").length;
       });
 
+  // A phone recording is far smaller on disk than decoded, so its duration has to count.
+  const compressedRecording = Effect.fnUntraced(function* (
+    attachmentsDir: string,
+    id: string,
+    seconds: number,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const mvhd = Buffer.alloc(100);
+    mvhd.writeUInt32BE(1_000, 12);
+    mvhd.writeUInt32BE(seconds * 1_000, 16);
+    const movie = box("mvhd", mvhd.toString("latin1")) + track("soun");
+    const bytes = Buffer.from(
+      box("ftyp", "M4A \0\0\0\0") +
+        box("mdat") +
+        // `box` writes one-byte lengths, so size this one by hand.
+        "\0\0\0" +
+        String.fromCharCode(8 + movie.length) +
+        "moov" +
+        movie,
+      "latin1",
+    );
+    const clip = {
+      type: "file" as const,
+      id,
+      name: `${id}.m4a`,
+      mimeType: "audio/mp4",
+      sizeBytes: bytes.length,
+    };
+    yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment: clip })!, bytes);
+    return clip;
+  });
+
   // regression: #68019 Codex resends earlier clips with every turn, and only a provider named
   // "OpenAI" drops old ones to fit. 18 minutes decode to 49.4 MiB and 402 seconds to 18.4 MiB.
   it.effect.each([
-    { name: "custom provider", provider: "Gateway", compacts: false, native: [1, 0] },
-    { name: "after a compaction", provider: "Gateway", compacts: true, native: [1, 1] },
-    { name: "OpenAI provider", provider: "OpenAI", compacts: false, native: [1, 1] },
+    { name: "custom provider", provider: "Gateway", between: "nothing", native: [1, 0] },
+    {
+      name: "phone recordings",
+      provider: "Gateway",
+      between: "nothing",
+      m4a: true,
+      native: [1, 0],
+    },
+    { name: "after an unload", provider: "Gateway", between: "unload", native: [1, 0] },
+    { name: "after a compaction", provider: "Gateway", between: "compaction", native: [1, 1] },
+    { name: "OpenAI provider", provider: "OpenAI", between: "unload", native: [1, 1] },
   ])(
     "counts audio from earlier turns toward the decoded budget ($name)",
-    ({ provider, compacts, native }) =>
+    ({ name, provider, between, m4a, native }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
-        const { thread, controller } = yield* openCodexHarness({
-          scenario: `codex-retained-audio-${provider}-${compacts}`,
+        const record = m4a ? compressedRecording : recording;
+        const turns: Array<Record<string, unknown>> = [];
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `codex-retained-audio-${name.replaceAll(" ", "-")}`,
           attachmentsDir,
           models: audioModels,
           client: {
             onRequest: (method, _params, _controller, fallback) =>
-              method === "config/read" ? Effect.succeed(routedThrough(provider)) : fallback(),
-            onTurnStart: ({ threadId, turnId, controller }) =>
+              method === "config/read"
+                ? Effect.succeed(routedThrough(provider))
+                : method === "thread/turns/list"
+                  ? Effect.succeed({ data: turns.toReversed(), nextCursor: null })
+                  : fallback(),
+            onTurnStart: ({ threadId, turnId, params, controller }) =>
               Effect.gen(function* () {
-                if (compacts) {
-                  yield* controller.emitItem({
-                    phase: "completed",
-                    threadId,
-                    turnId,
-                    item: { type: "contextCompaction", id: `compaction-${turnId}` },
-                  });
+                const { input } = params as { readonly input: ReadonlyArray<unknown> };
+                const items = [
+                  { type: "userMessage", id: `user-${turnId}`, content: input },
+                  ...(between === "compaction"
+                    ? [{ type: "contextCompaction", id: `compaction-${turnId}` }]
+                    : []),
+                ];
+                turns.push({ id: turnId, status: "completed", items });
+                for (const item of items) {
+                  yield* controller.emitItem({ phase: "completed", threadId, turnId, item });
                 }
                 yield* controller.completeTurn({ threadId, turnId });
               }),
           },
         });
         yield* thread.turn("", {
-          attachments: [yield* recording(attachmentsDir, "voice-earlier", 1_080)],
+          attachments: [yield* record(attachmentsDir, "voice-earlier", 1_080)],
         });
+        if (between === "unload") {
+          yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+          yield* thread.resume();
+        }
         yield* thread.turn("", {
-          attachments: [yield* recording(attachmentsDir, "voice-later", 402)],
+          attachments: [yield* record(attachmentsDir, "voice-later", 402)],
         });
         assert.deepEqual(nativeAudioCounts(controller.requests(), "turn/start"), native);
+        // Only a thread resumed on a provider that does not trim reads its history.
+        assert.lengthOf(
+          controller.requests().filter((request) => request.method === "thread/turns/list"),
+          between === "unload" && provider !== "OpenAI" ? 1 : 0,
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

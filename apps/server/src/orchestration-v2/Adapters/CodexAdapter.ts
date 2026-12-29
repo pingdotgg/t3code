@@ -172,8 +172,7 @@ import {
 import {
   codexAudioExtensions,
   codexDecodedAudioBudget,
-  codexDecodedAudioBytes,
-  isCodexAudio,
+  codexAudioBytes,
 } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
@@ -3106,16 +3105,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             hasT3Mcp: boolean;
             trimsAudio: boolean;
             /**
-             * Decoded size of the clips this load sent and Codex resends with every turn. Audio
-             * from before the load is not counted; a rejection it causes recovers on the next turn.
+             * Decoded size of the clips Codex resends with every turn. Unknown for a thread
+             * resumed with earlier history, until a send with audio needs it.
              */
-            audioBytes: number;
+            audioBytes: number | undefined;
           }
         >();
         const sentAudioBytes = new WeakMap<ReadonlyArray<CodexSchema.V2UserInput>, number>();
         const recordSentAudio = (id: string, input: ReadonlyArray<CodexSchema.V2UserInput>) => {
           const loaded = loadedConfig.get(id);
-          if (loaded !== undefined) loaded.audioBytes += sentAudioBytes.get(input) ?? 0;
+          if (loaded?.audioBytes !== undefined) loaded.audioBytes += sentAudioBytes.get(input) ?? 0;
         };
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
@@ -3124,6 +3123,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
+          // A thread this load started has no earlier audio.
+          started = false,
         ) => {
           beginMcpStartupLoad(id);
           const previous = loadedConfig.get(id);
@@ -3133,7 +3134,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
             trimsAudio: previous?.trimsAudio ?? names.trimsAudio,
-            audioBytes: previous?.audioBytes ?? 0,
+            audioBytes: previous !== undefined ? previous.audioBytes : started ? 0 : undefined,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -5121,23 +5122,74 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           function* (path: string, extension: string, remainingEncodedBytes: number) {
             const file = yield* fileSystem.open(path);
             const size = Number((yield* file.stat).size);
-            if (!(yield* isCodexAudio(file, extension, size))) return undefined;
-            return {
+            const decoded = yield* codexAudioBytes(
+              file,
+              extension,
               size,
-              decoded:
-                size > remainingEncodedBytes
-                  ? size
-                  : yield* codexDecodedAudioBytes(file, extension, size),
-            };
+              size <= remainingEncodedBytes,
+            );
+            return decoded === undefined ? undefined : { size, decoded };
           },
           Effect.scoped,
           Effect.orElseSucceed(() => undefined),
         );
 
+        // Only a send with audio, on a provider that does not trim, to a thread whose earlier
+        // audio this load has not seen reads the history. Failing leaves it unknown.
+        const readRetainedAudioBytes = Effect.fn("CodexAdapter.readRetainedAudioBytes")(
+          function* (threadId: string) {
+            let total = 0;
+            let cursor: string | null = null;
+            do {
+              const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
+                "thread/turns/list",
+                // The summary view leaves out compactions and steered messages.
+                { threadId, cursor, limit: 20, sortDirection: "desc", itemsView: "full" },
+              );
+              for (const item of page.data.flatMap((turn) => turn.items.toReversed())) {
+                // Compaction drops the audio before it.
+                if (item.type === "contextCompaction") return total;
+                if (item.type !== "userMessage") continue;
+                for (const part of item.content) {
+                  if (part.type !== "localAudio") continue;
+                  total +=
+                    (yield* nativeAudioBytes(
+                      part.path,
+                      attachmentFileExtension(part.path),
+                      codexEncodedAudioBudget,
+                    ))?.decoded ?? 0;
+                  if (total > codexDecodedAudioBudget) return total;
+                }
+              }
+              cursor = page.nextCursor ?? null;
+            } while (cursor !== null);
+            return total;
+          },
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+
+        /**
+         * Sends a message's clips as paths when they and the audio its loaded thread already
+         * holds exceed Codex's limit.
+         */
+        const fitRetainedAudio = Effect.fnUntraced(function* (
+          threadId: string,
+          input: ReadonlyArray<CodexSchema.V2UserInput>,
+        ) {
+          const bytes = sentAudioBytes.get(input);
+          const loaded = loadedConfig.get(threadId);
+          if (bytes === undefined || loaded?.trimsAudio !== false) return input;
+          loaded.audioBytes ??= yield* readRetainedAudioBytes(threadId);
+          return (loaded.audioBytes ?? 0) + bytes > codexDecodedAudioBudget
+            ? input.filter((item) => item.type !== "localAudio")
+            : input;
+        });
+
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
-          nativeThreadId: string | null | undefined,
         ) {
           yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
@@ -5199,13 +5251,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             decodedAudioBytes += audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
-          const loaded = nativeThreadId == null ? undefined : loadedConfig.get(nativeThreadId);
-          const retainedAudioBytes = loaded?.trimsAudio === false ? loaded.audioBytes : 0;
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
           if (
             oversizedAudio ||
             audioBytes > codexEncodedAudioBudget ||
-            retainedAudioBytes + decodedAudioBytes > codexDecodedAudioBudget
+            decodedAudioBytes > codexDecodedAudioBudget
           ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
@@ -9719,7 +9769,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An orphan turn can start, and the goal can end or change, at any point before the
             // request. So this reads both again after each wait and marks the request sent in the
             // same step as the last read.
-            let input = codexInput;
+            // After the load: a turn can be the first to load its thread.
+            const fitted = yield* fitRetainedAudio(threadId, codexInput);
+            let input = fitted;
             let restartObjective: string | undefined;
             let offered = false;
             while (true) {
@@ -9754,11 +9806,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               restartObjective = activeGoal?.objective;
               input =
                 activeGoal === undefined
-                  ? codexInput
-                  : yield* toCodexInput(
-                      withRestartGoalContext(turnInput.message, activeGoal),
-                      turnInput.modelSelection.model,
+                  ? fitted
+                  : yield* fitRetainedAudio(
                       threadId,
+                      yield* toCodexInput(
+                        withRestartGoalContext(turnInput.message, activeGoal),
+                        turnInput.modelSelection.model,
+                      ),
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -10064,7 +10118,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
-                    threadId,
                   )
                 : Effect.succeed([]),
             );
@@ -10365,6 +10418,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           mcpServerNames,
                           backgroundCompaction,
                           mcpSession !== undefined,
+                          true,
                         );
                       }),
                     ),
@@ -10619,7 +10673,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model, nativeThreadId),
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10629,11 +10683,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(
-                      turnInput.message,
-                      turnInput.modelSelection.model,
-                      nativeThreadId,
-                    )
+                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
               );
@@ -10698,11 +10748,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
-              const codexInput = yield* toCodexInput(
-                turnInput.message,
-                reroutedTurnModels.get(activeTurn.nativeTurnId) ??
-                  activeTurn.input.modelSelection.model,
+              const codexInput = yield* fitRetainedAudio(
                 threadId,
+                yield* toCodexInput(
+                  turnInput.message,
+                  reroutedTurnModels.get(activeTurn.nativeTurnId) ??
+                    activeTurn.input.modelSelection.model,
+                ),
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
@@ -11835,7 +11887,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               turnTokenUsageByThread.delete(threadId);
               // The reverted turns may have held the audio.
               const reverted = loadedConfig.get(threadId);
-              if (reverted !== undefined) reverted.audioBytes = 0;
+              if (reverted !== undefined) reverted.audioBytes = undefined;
               return {
                 providerThread: {
                   ...threadInput.providerThread,
