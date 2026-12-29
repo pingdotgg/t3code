@@ -300,7 +300,8 @@ internal class TableSegment(
     val trimmed = part.length - part.trimStart().length
     val start = Selection.getSelectionStart(part).takeIf { it >= 0 } ?: selection.selectionStart
     val end = Selection.getSelectionEnd(part).takeIf { it >= 0 } ?: selection.selectionEnd
-    val range = (start - trimmed).coerceIn(0, label.length) until (end - trimmed).coerceIn(0, label.length)
+    val range = (min(start, end) - trimmed).coerceIn(0, label.length) until
+      (max(start, end) - trimmed).coerceIn(0, label.length)
     return if (range.isEmpty()) null else cellStart + range.first..cellStart + range.last
   }
 
