@@ -131,6 +131,8 @@ export class EnvironmentRegistry extends Context.Service<
     readonly assertKnownAddress: (
       route: ConnectionRoute,
     ) => Effect.Effect<void, ConnectionBlockedError>;
+    /** Whether this device had the environment and removed it. */
+    readonly wasRemoved: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
@@ -1460,6 +1462,12 @@ export const make = Effect.gen(function* () {
     register,
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
+    wasRemoved: Effect.fn("EnvironmentRegistry.wasRemoved")((environmentId) =>
+      storage.listRemoved.pipe(
+        Effect.map((removed) => removed.includes(environmentId)),
+        Effect.orElseSucceed(() => false),
+      ),
+    ),
     reconcilePlatform,
     remove,
     removeRoute,

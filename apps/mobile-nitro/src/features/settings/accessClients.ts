@@ -62,7 +62,7 @@ export function useAccessClients(everywhere = false) {
     everywhere || selectedIds === null
       ? all
       : all.filter(({ environmentId }) => selectedIds.has(environmentId));
-  const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
+  const deviceKeys = useAtomValue(authEnvironment.deviceKeysAtom);
   const minuteMs = useNowMinuteMs();
   // Reads 0 while the page is covered or no link is counting down.
   const secondMs = useSecondClock(useIsFocused() && hasOpenAccessLinks(environments));
@@ -70,9 +70,9 @@ export function useAccessClients(everywhere = false) {
   useForgetEndedPairingLinks(nowMs);
   return {
     environments,
-    deviceKey,
+    deviceKeys,
     nowMs,
-    rows: buildAccessClientRows(environments, deviceKey, nowMs, m),
+    rows: buildAccessClientRows(environments, deviceKeys, nowMs, m),
   };
 }
 

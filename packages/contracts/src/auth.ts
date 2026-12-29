@@ -532,8 +532,8 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
      */
     bindToSessionKey: Schema.optionalKey(Schema.Literal(true)),
     /**
-     * Binds the code to this key instead, for a device whose session key may be on another device
-     * too. Hosts advertise `pairingKeyBinding`.
+     * Binds the code to this key instead, for a device that pairs with another key than the
+     * requesting session's. Hosts advertise `pairingKeyBinding`.
      */
     bindToKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
   }),

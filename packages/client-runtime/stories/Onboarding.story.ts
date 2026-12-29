@@ -45,12 +45,21 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         }),
         Onboarding.expectStorage(hostA, { routeCount: 2 }),
 
+        // Pairing again at a saved address, or after a removal, may change this device's key.
+        // A first pairing or another route must not.
+        Story.Client.pair(hostA, { pairingCode: "second-code" }),
+        Onboarding.expectPairings(["first", "first", "again"]),
+
         // Pure URL update preserves connectionId, label, environmentId, and existing credential.
         Onboarding.expectBearerUrlUpdate(hostA, {
           httpBaseUrl: "https://moved.example.test/some/path",
           expectedHttpBaseUrl: "https://moved.example.test/",
           expectedWsBaseUrl: "wss://moved.example.test/",
         }),
+
+        Story.Client.remove(hostA),
+        Story.Client.pair(hostA, { pairingCode: "after-removal" }),
+        Onboarding.expectPairings(["first", "first", "again", "again"]),
       );
     },
   );

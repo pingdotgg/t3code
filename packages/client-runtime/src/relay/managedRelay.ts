@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpMethod from "effect/http/HttpMethod";
@@ -53,6 +54,7 @@ import { msg } from "gt-i18n";
 import { NETWORK_BLOCKING_HINT, RELAY_TIMEOUT_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
+import type { DeviceKeys } from "../environmentAccess.ts";
 
 export interface ManagedRelayDpopProofInput {
   readonly method: HttpMethod.HttpMethod;
@@ -60,8 +62,11 @@ export interface ManagedRelayDpopProofInput {
   readonly accessToken?: string;
   /** A token this request sends outside the `authorization` header, signed with the key it names. */
   readonly boundToken?: string;
-  /** Starts a session no other device shares, so a key another device may hold is not used. */
-  readonly newPairing?: boolean;
+  /**
+   * Redeems a pairing code. "again" is for an environment this device had before: if another device
+   * may hold this one's key, it gets a separate key, which every later pairing uses too.
+   */
+  readonly pairing?: "first" | "again";
 }
 
 export class ManagedRelayDpopKeyLoadError extends Schema.TaggedError<ManagedRelayDpopKeyLoadError>()(
@@ -367,9 +372,10 @@ type RelayHttpRequestError =
 export class ManagedRelayDpopSigner extends Context.Service<
   ManagedRelayDpopSigner,
   {
+    /** The key T3 Connect knows this device by. It never changes. */
     readonly thumbprint: Effect.Effect<string, ManagedRelayDpopKeyLoadError>;
-    /** The key a `newPairing` proof is signed with. */
-    readonly pairingThumbprint: Effect.Effect<string, ManagedRelayDpopKeyLoadError>;
+    /** `thumbprint`, then the separate key for pairings once there is one. */
+    readonly deviceKeys: Stream.Stream<DeviceKeys, ManagedRelayDpopKeyLoadError>;
     readonly createProof: (
       input: ManagedRelayDpopProofInput,
     ) => Effect.Effect<string, ManagedRelayDpopProofCreationError>;

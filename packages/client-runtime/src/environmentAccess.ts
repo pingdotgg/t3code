@@ -181,6 +181,25 @@ export const isClientSessionLive = (
   session: Pick<AccessClientSession, "current" | "connected">,
 ): boolean => session.current || session.connected;
 
+/** This device's own keys: the one T3 Connect knows it by, then a separate one for pairings. */
+export type DeviceKeys = readonly [connect: string, pairing?: string];
+
+/**
+ * Which of this device's keys mean this device on an environment. Another device may hold the first
+ * one, so it means that device where this one's session uses the separate key. The environment only
+ * picks among keys this device has; its word for any other is never taken.
+ */
+export function ownKeysOn(
+  lists: Pick<EnvironmentAccessLists, "clientSessions"> | null,
+  deviceKeys: DeviceKeys | null,
+): ReadonlyArray<string> {
+  if (deviceKeys === null) return [];
+  const [connect, pairing] = deviceKeys;
+  if (pairing === undefined) return [connect];
+  const current = lists?.clientSessions.find((session) => session.current)?.proofKeyThumbprint;
+  return current === pairing ? [pairing] : [connect, pairing];
+}
+
 /**
  * Whether "revoke all others" has anything to revoke: another session, or an approved T3 Connect
  * device, which can sign in again without one. The server spares only the device whose key signed

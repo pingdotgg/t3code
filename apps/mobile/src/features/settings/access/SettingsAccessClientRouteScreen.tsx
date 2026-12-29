@@ -95,7 +95,7 @@ export function SettingsAccessClientRouteScreen({
 function Client({
   row,
   environments,
-  deviceKey,
+  deviceKeys,
   nowMs,
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const gt = useGT();
@@ -103,7 +103,7 @@ function Client({
   const navigation = useNavigation();
   /** The place being revoked, or "all". */
   const [busy, setBusy] = useState<string | null>(null);
-  const revocation = deviceRevocation(row, environments, deviceKey);
+  const revocation = deviceRevocation(row, environments, deviceKeys);
 
   const run = async (id: string, work: () => Promise<void>) => {
     setBusy(id);
@@ -134,7 +134,7 @@ function Client({
     const session = place.sessions[0]!;
     const { environmentId } = place.environment;
     void Dialog.confirm({
-      ...sessionRevocationCopy(place, deviceKey, formatDate, messages),
+      ...sessionRevocationCopy(place, deviceKeys, formatDate, messages),
       confirmText: gt`Revoke`,
       destructive: true,
       onConfirm: () =>

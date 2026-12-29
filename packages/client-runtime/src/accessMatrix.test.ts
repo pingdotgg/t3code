@@ -26,7 +26,7 @@ import {
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
-import { environmentAccessLists } from "./environmentAccess.ts";
+import { type DeviceKeys, environmentAccessLists } from "./environmentAccess.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
 
 const OWN = "own-key";
@@ -79,10 +79,10 @@ const environment = (
   }),
   ...overrides,
 });
-const rowsOf = (environments: AccessEnvironment[], deviceKey: string | null = OWN) =>
-  buildAccessClientRows(environments, deviceKey, NOW, mSource);
-const summary = (environments: AccessEnvironment[], deviceKey?: string | null) =>
-  rowsOf(environments, deviceKey).map(({ kind, places }) => [
+const rowsOf = (environments: AccessEnvironment[], deviceKeys: DeviceKeys | null = [OWN]) =>
+  buildAccessClientRows(environments, deviceKeys, NOW, mSource);
+const summary = (environments: AccessEnvironment[], deviceKeys?: DeviceKeys | null) =>
+  rowsOf(environments, deviceKeys).map(({ kind, places }) => [
     kind,
     places.map((place) => [
       place.environment.label,
@@ -130,6 +130,32 @@ describe("access clients", () => {
     ]);
   });
 
+  it("tells this device from another that holds its first key, once it paired with its own", () => {
+    const paired = environment(
+      "paired-again",
+      [session("mine", "separate", { current: true }), session("other-phone", OWN)],
+      {},
+    );
+    const earlier = environment("earlier", [session("mine-too", OWN, { current: true })], {}, [
+      OWN,
+    ]);
+    const keys = [OWN, "separate"] as const;
+    expect(summary([paired, earlier], keys)).toEqual([
+      [
+        "self",
+        [
+          ["paired-again", ["mine"]],
+          ["earlier", ["mine-too"]],
+        ],
+      ],
+      ["device", [["paired-again", ["other-phone"]]]],
+    ]);
+    const [, other] = rowsOf([paired, earlier], keys);
+    expect(
+      deviceRevocation(other!, [paired, earlier], keys)?.targets.map(({ label }) => label),
+    ).toEqual(["paired-again"]);
+  });
+
   it("shows a linked machine as one only for a session from that sign-in, and never joins them", () => {
     const client = { label: "T3 Code · cups", deviceType: "bot" as const };
     const environments = [
@@ -165,8 +191,8 @@ describe("access clients", () => {
       environment("orbit", [], { online: false, read: "pending", lists: null }),
     ];
     const [self, ipad] = rowsOf(environments);
-    expect(deviceRevocation(self!, environments, OWN)).toBeNull();
-    const revocation = deviceRevocation(ipad!, environments, OWN)!;
+    expect(deviceRevocation(self!, environments, [OWN])).toBeNull();
+    const revocation = deviceRevocation(ipad!, environments, [OWN])!;
     const names = (list: ReadonlyArray<AccessEnvironment>) => list.map(({ label }) => label);
     expect([revocation.targets, revocation.locked, revocation.unknown].map(names)).toEqual([
       ["mac"],
@@ -205,14 +231,14 @@ describe("access clients", () => {
       { ...linked, lists: { ...linked.lists!, pairingLinks: [link] } },
       environment("locked", [...own, session("a", "ipad")], { canWrite: false }),
     ];
-    expect(otherClientsTargets(environments, OWN).map(({ label }) => label)).toEqual(["linked"]);
+    expect(otherClientsTargets(environments, [OWN]).map(({ label }) => label)).toEqual(["linked"]);
   });
 
   it("keeps a device where a revoke got no answer until that environment answers", async () => {
     const mac = environment("mac", [session("a", "ipad")]);
     const vps = environment("vps", [session("b", "ipad")]);
     const [seen] = rowsOf([mac, vps]);
-    const outcome = await revokeDevice(deviceRevocation(seen!, [mac, vps], OWN)!, [mac, vps], {
+    const outcome = await revokeDevice(deviceRevocation(seen!, [mac, vps], [OWN])!, [mac, vps], {
       isConnected: () => true,
       canWrite: () => true,
       revoke: async (environmentId) =>
@@ -237,7 +263,7 @@ describe("access clients", () => {
     ];
     const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen)!;
     expect(kept.places.map((place) => place.environment.label)).toEqual(["vps"]);
-    const revocation = deviceRevocation(kept, frozen, OWN)!;
+    const revocation = deviceRevocation(kept, frozen, [OWN])!;
     expect([revocation.targets, revocation.locked]).toEqual([[], []]);
 
     const answered = [environment("mac", []), environment("vps", [])];
@@ -293,7 +319,7 @@ describe("access clients", () => {
       environment("mac", [session("a", "ipad")]),
     ];
     const ipad = rowsOf(environments).find(({ kind }) => kind === "device")!;
-    expect(deviceRevocation(ipad, environments, OWN)?.targets.map(({ label }) => label)).toEqual([
+    expect(deviceRevocation(ipad, environments, [OWN])?.targets.map(({ label }) => label)).toEqual([
       "mac",
     ]);
   });

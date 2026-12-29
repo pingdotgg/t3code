@@ -7,6 +7,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { DpopProof, ManagedRelay } from "@t3tools/client-runtime/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as Dpop from "./dpop";
@@ -55,50 +57,58 @@ const tokenFor = (thumbprint: string) =>
 const url = "https://environment.example.test/oauth/token";
 
 describe("managed relay DPoP signer", () => {
-  it.effect("pairs with a new key when another phone may hold the saved one", () =>
+  it.effect("pairs again with a separate key when another phone may hold the saved one", () =>
     Effect.gen(function* () {
       secureStore.clear();
       const older = yield* Dpop.generateDpopProofKeyPair();
+      const connect = yield* DpopProof.thumbprint(older.publicJwk);
       // Saved by a version that let iOS copy the key to a new phone.
       secureStore.set("t3code.cloud.dpop-proof-key", JSON.stringify(older.privateJwk));
-      const layer = () =>
-        ManagedRelayLayer.layer("https://relay.example.test").pipe(
-          Layer.provide(FetchHttpClient.layer),
+      const launch = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+        use.pipe(
+          Effect.provide(
+            ManagedRelayLayer.layer("https://relay.example.test").pipe(
+              Layer.provide(FetchHttpClient.layer),
+            ),
+          ),
         );
-      const olderToken = tokenFor(yield* DpopProof.thumbprint(older.publicJwk));
-      const signsOlderSessions = Effect.fnUntraced(function* () {
+      const signedBy = Effect.fnUntraced(function* (
+        input: Partial<ManagedRelay.ManagedRelayDpopProofInput>,
+      ) {
         const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-        const request = yield* signer.createProof({ method: "GET", url, accessToken: olderToken });
-        const renewal = yield* signer.createProof({ method: "POST", url, boundToken: olderToken });
-        assert.deepEqual([jwkOf(request), jwkOf(renewal)], [older.publicJwk, older.publicJwk]);
+        return yield* DpopProof.thumbprint(
+          jwkOf(yield* signer.createProof({ method: "POST", url, ...input })),
+        );
       });
 
-      const paired = yield* Effect.gen(function* () {
-        const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-        const first = jwkOf(yield* signer.createProof({ method: "POST", url, newPairing: true }));
-        const second = jwkOf(yield* signer.createProof({ method: "POST", url, newPairing: true }));
-        assert.notDeepEqual(first, older.publicJwk);
-        assert.deepEqual(second, first);
-        assert.equal(yield* signer.pairingThumbprint, yield* DpopProof.thumbprint(first));
-        const accessToken = tokenFor(yield* DpopProof.thumbprint(first));
-        assert.deepEqual(
-          jwkOf(yield* signer.createProof({ method: "GET", url, accessToken })),
-          first,
-        );
-        yield* signsOlderSessions();
-        return first;
-      }).pipe(Effect.provide(layer()));
+      const separate = yield* launch(
+        Effect.gen(function* () {
+          const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+          // A first pairing keeps the key, so a phone that shares nothing stays one client.
+          assert.equal(yield* signedBy({ pairing: "first" }), connect);
+          const paired = yield* signedBy({ pairing: "again" });
+          assert.notEqual(paired, connect);
+          assert.equal(yield* signedBy({ pairing: "again" }), paired);
+          assert.equal(yield* signer.thumbprint, connect);
+          assert.deepEqual(
+            yield* Stream.runHead(signer.deviceKeys),
+            Option.some([connect, paired] as const),
+          );
+          return paired;
+        }),
+      );
 
-      // The next launch signs both sessions, and pairs again with the same key.
-      yield* Effect.gen(function* () {
-        const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-        assert.equal(yield* signer.thumbprint, yield* DpopProof.thumbprint(paired));
-        yield* signsOlderSessions();
-        assert.deepEqual(
-          jwkOf(yield* signer.createProof({ method: "POST", url, newPairing: true })),
-          paired,
-        );
-      }).pipe(Effect.provide(layer()));
+      yield* launch(
+        Effect.gen(function* () {
+          const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+          assert.equal(yield* signer.thumbprint, connect);
+          assert.equal(yield* signedBy({}), connect);
+          assert.equal(yield* signedBy({ accessToken: tokenFor(connect) }), connect);
+          assert.equal(yield* signedBy({ accessToken: tokenFor(separate) }), separate);
+          assert.equal(yield* signedBy({ boundToken: tokenFor(separate) }), separate);
+          assert.equal(yield* signedBy({ pairing: "first" }), separate);
+        }),
+      );
     }).pipe(Effect.provide(Dpop.layer)),
   );
 

@@ -15,7 +15,10 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import type { DeviceKeys } from "../environmentAccess.ts";
 import {
   ManagedRelayDpopKeyLoadError,
   ManagedRelayDpopProofCreationError,
@@ -32,8 +35,8 @@ export class DpopProofError extends Schema.TaggedError<DpopProofError>()("DpopPr
 export interface DpopProofKey {
   readonly publicJwk: DpopPublicJwk;
   readonly sign: (signingInput: Uint8Array) => Effect.Effect<Uint8Array, DpopProofError>;
-  /** The key this one replaced, which older sessions are still bound to. */
-  readonly previous?: DpopProofKey | undefined;
+  /** The separate key for pairings, once there is one. */
+  readonly pairing?: DpopProofKey | undefined;
 }
 
 const utf8 = (value: string) => new TextEncoder().encode(value);
@@ -86,8 +89,8 @@ const boundThumbprint = (token: string) =>
 export const layerSigner = <E, R>(options: {
   readonly keyStore: ManagedRelayDpopKeyLoadError["keyStore"];
   readonly loadOrCreateKey: Effect.Effect<DpopProofKey, E, R>;
-  /** The key for new pairings, where the loaded key may be on another device too. */
-  readonly loadOrCreatePairingKey?: Effect.Effect<DpopProofKey, E, R>;
+  /** Creates the separate key for pairings, or null where no other device can hold the loaded key. */
+  readonly separatePairingKey?: Effect.Effect<DpopProofKey | null, E, R>;
 }) =>
   Layer.effect(
     ManagedRelayDpopSigner,
@@ -95,30 +98,35 @@ export const layerSigner = <E, R>(options: {
       const random = yield* SecureRandom.SecureRandom;
       const digest = yield* Digest.Digest;
       const context = yield* Effect.context<R>();
-      const known = new Map<string, DpopProofKey>();
-      const remember = Effect.fnUntraced(function* (key: DpopProofKey) {
-        const value = yield* thumbprint(key.publicJwk);
-        known.set(value, key);
-        return { key, thumbprint: value };
-      });
+      const pairingKey = yield* SubscriptionRef.make<DpopProofKey | undefined>(undefined);
+      const keepLoaded = {
+        capacity: 1,
+        timeToLive: (exit: Exit.Exit<unknown, unknown>) =>
+          Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+      };
       const keyCache = yield* Cache.makeWith(
-        (use: "session" | "pairing") =>
-          (use === "pairing"
-            ? (options.loadOrCreatePairingKey ?? options.loadOrCreateKey)
-            : options.loadOrCreateKey
-          ).pipe(
-            Effect.tap((key) => (key.previous ? remember(key.previous) : Effect.void)),
-            Effect.flatMap(remember),
+        () =>
+          options.loadOrCreateKey.pipe(
+            Effect.tap((key) => SubscriptionRef.set(pairingKey, key.pairing)),
+            Effect.flatMap((key) =>
+              thumbprint(key.publicJwk).pipe(Effect.map((value) => ({ key, thumbprint: value }))),
+            ),
             Effect.provideService(Digest.Digest, digest),
             Effect.provideContext(context),
           ),
-        {
-          capacity: 2,
-          timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-        },
+        keepLoaded,
       );
-      const loadKey = Cache.get(keyCache, "session");
-      const loadPairingKey = Effect.andThen(loadKey, Cache.get(keyCache, "pairing"));
+      const loadKey = Cache.get(keyCache, undefined);
+      const separateCache = yield* Cache.makeWith(
+        () =>
+          (options.separatePairingKey ?? Effect.succeed(null)).pipe(
+            Effect.tap((key) =>
+              key === null ? Effect.void : SubscriptionRef.set(pairingKey, key),
+            ),
+            Effect.provideContext(context),
+          ),
+        keepLoaded,
+      );
       return ManagedRelayDpopSigner.of({
         thumbprint: loadKey.pipe(
           Effect.map((loaded) => loaded.thumbprint),
@@ -127,21 +135,41 @@ export const layerSigner = <E, R>(options: {
           ),
           Effect.withSpan("managedRelayDpopSigner.loadThumbprint"),
         ),
-        pairingThumbprint: loadPairingKey.pipe(
-          Effect.map((loaded) => loaded.thumbprint),
-          Effect.mapError(
-            (cause) => new ManagedRelayDpopKeyLoadError({ keyStore: options.keyStore, cause }),
+        deviceKeys: Stream.unwrap(
+          loadKey.pipe(
+            Effect.map((loaded) =>
+              SubscriptionRef.changes(pairingKey).pipe(
+                Stream.mapEffect((key): Effect.Effect<DeviceKeys> =>
+                  key === undefined
+                    ? Effect.succeed([loaded.thumbprint])
+                    : thumbprint(key.publicJwk).pipe(
+                        Effect.map((value) => [loaded.thumbprint, value] as const),
+                        Effect.provideService(Digest.Digest, digest),
+                      ),
+                ),
+              ),
+            ),
+            Effect.mapError(
+              (cause) => new ManagedRelayDpopKeyLoadError({ keyStore: options.keyStore, cause }),
+            ),
           ),
         ),
         createProof: Effect.fn("managedRelayDpopSigner.createProof")(function* (input) {
           const creationError = (cause: unknown) =>
             new ManagedRelayDpopProofCreationError({ method: input.method, url: input.url, cause });
-          const loaded = yield* (input.newPairing === true ? loadPairingKey : loadKey).pipe(
-            Effect.mapError(creationError),
-          );
+          const loaded = yield* loadKey.pipe(Effect.mapError(creationError));
+          if (input.pairing === "again") {
+            yield* Cache.get(separateCache, undefined).pipe(Effect.mapError(creationError));
+          }
+          const separate = yield* SubscriptionRef.get(pairingKey);
           const token = input.boundToken ?? input.accessToken;
-          const bound = known.size > 1 && token !== undefined ? boundThumbprint(token) : undefined;
-          const key = (bound === undefined ? undefined : known.get(bound)) ?? loaded.key;
+          const bound =
+            separate === undefined || token === undefined ? undefined : boundThumbprint(token);
+          const key =
+            separate !== undefined &&
+            (input.pairing !== undefined || (bound !== undefined && bound !== loaded.thumbprint))
+              ? separate
+              : loaded.key;
           return yield* createProof({ ...input, key }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, random),
             Effect.provideService(Digest.Digest, digest),

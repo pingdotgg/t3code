@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ManagedRelay from "./managedRelay.ts";
@@ -20,7 +21,7 @@ function layerManagedRelayTest(
     ManagedRelay.ManagedRelayDpopSigner,
     ManagedRelay.ManagedRelayDpopSigner.of({
       thumbprint: Effect.succeed("client-thumbprint"),
-      pairingThumbprint: Effect.succeed("client-thumbprint"),
+      deviceKeys: Stream.succeed(["client-thumbprint"]),
       createProof: (input: ManagedRelay.ManagedRelayDpopProofInput) =>
         Effect.succeed(`proof:${input.url}`),
     }),

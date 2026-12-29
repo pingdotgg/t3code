@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -145,9 +146,25 @@ function differentMachineError(label: string) {
   });
 }
 
+/**
+ * Whether this device already paired with the environment at this address, or removed it. Only then
+ * may a pairing change this device's key: a new key makes it a second client to other devices.
+ */
+const pairedBefore = Effect.fnUntraced(function* (target: BearerConnectionTarget) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const { environmentId } = target;
+  const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+  if (saved === undefined) return yield* registry.wasRemoved(environmentId);
+  return connectionRoutes(saved).some(
+    (candidate) =>
+      connectionRouteId(candidate.target) === connectionRouteId(target) &&
+      !signsInThroughConnect(candidate),
+  );
+});
+
 const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
-)(function* (input: PairingConnectionInput, options?: { readonly codeBoundToSessionKey: boolean }) {
+)(function* (input: PairingConnectionInput, direct?: { readonly codeBoundToSessionKey: boolean }) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
@@ -194,7 +211,12 @@ const preparePairingRegistration = Effect.fn(
           .createProof({
             method: "POST",
             url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
-            newPairing: options?.codeBoundToSessionKey !== true,
+            ...(direct?.codeBoundToSessionKey === true
+              ? {}
+              : {
+                  pairing:
+                    direct === undefined && (yield* pairedBefore(route.target)) ? "again" : "first",
+                }),
           })
           .pipe(Effect.option)
       : Option.none<string>();
@@ -306,12 +328,16 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
           msg("Update T3 Code on this environment to pair directly."),
         );
       }
-      // This session's key may be on another phone too, so the code goes to the pairing key where
-      // the host can bind it.
+      // This device may pair with another key than T3 Connect uses, so the code is bound to that
+      // one where the host can.
       const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
       const pairingKey =
         prepared.descriptor?.capabilities.pairingKeyBinding === true && Option.isSome(signer)
-          ? yield* signer.value.pairingThumbprint.pipe(Effect.option)
+          ? yield* signer.value.deviceKeys.pipe(
+              Stream.runHead,
+              Effect.map(Option.map(([connect, pairing]) => pairing ?? connect)),
+              Effect.orElseSucceed(() => Option.none<string>()),
+            )
           : Option.none<string>();
       const code = yield* executeConnectedEnvironmentHttpRequest({
         group: "auth",

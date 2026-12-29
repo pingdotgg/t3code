@@ -26,6 +26,8 @@ import {
   type AccessClientSession,
   type AccessPairingLink,
   canRevokeOtherClients,
+  type DeviceKeys,
+  ownKeysOn,
   clientSessionName,
   type EnvironmentAccessLists,
   environmentAccessLists,
@@ -183,18 +185,22 @@ const lastConnectedMs = (session: AccessClientSession) =>
       : Date.parse(session.lastConnectedAt);
 
 /**
- * An environment's clients. Sessions are one client only when they share a device key. `deviceKey`
- * is this device's own; an environment's word for which key this device has is never taken.
+ * An environment's clients. Sessions are one client only when they share a device key.
+ * `deviceKeys` are this device's own, see `ownKeysOn`.
  */
-function environmentClients(environment: AccessEnvironment, deviceKey: string | null): Client[] {
+function environmentClients(
+  environment: AccessEnvironment,
+  deviceKeys: DeviceKeys | null,
+): Client[] {
   const { lists } = environment;
   if (lists === null) return [];
+  const ownKeys = ownKeysOn(lists, deviceKeys);
   const own: AccessClientSession[] = [];
   const byKey = new Map<string, AccessClientSession[]>();
   const clients: Client[] = [];
   for (const session of lists.clientSessions) {
     const key = session.proofKeyThumbprint;
-    if (session.current || (key !== undefined && key === deviceKey)) own.push(session);
+    if (session.current || (key !== undefined && ownKeys.includes(key))) own.push(session);
     else if (key === undefined) {
       clients.push({
         proofKey: null,
@@ -206,18 +212,18 @@ function environmentClients(environment: AccessEnvironment, deviceKey: string | 
   const approvals = new Map(
     lists.connectDevices?.map((device) => [device.proofKeyThumbprint, device]),
   );
-  const ownApproval = deviceKey === null ? undefined : approvals.get(deviceKey);
+  const ownApproval = ownKeys.map((key) => approvals.get(key)).find((device) => device);
   const recent = (sessions: ReadonlyArray<AccessClientSession>) =>
     [...sessions].sort((left, right) => lastConnectedMs(right) - lastConnectedMs(left) || 0);
   if (own.length > 0 || ownApproval !== undefined) {
     clients.push({
-      proofKey: deviceKey,
+      proofKey: ownKeys[0] ?? null,
       self: true,
       place: { environment, sessions: recent(own), approved: ownApproval ?? null },
     });
   }
   for (const key of new Set([...byKey.keys(), ...approvals.keys()])) {
-    if (key === deviceKey) continue;
+    if (ownKeys.includes(key)) continue;
     clients.push({
       proofKey: key,
       self: false,
@@ -433,7 +439,7 @@ export const deviceRowKey = (proofKeyThumbprint: string) => `device:${proofKeyTh
  */
 export function buildAccessClientRows(
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
+  deviceKeys: DeviceKeys | null,
   nowMs: number,
   resolve: M,
 ): AccessClientRow[] {
@@ -458,7 +464,7 @@ export function buildAccessClientRows(
     );
 
   for (const environment of columns) {
-    for (const { proofKey, self, place } of environmentClients(environment, deviceKey)) {
+    for (const { proofKey, self, place } of environmentClients(environment, deviceKeys)) {
       const kind = self ? "self" : proofKey === null ? "sessions" : "device";
       const key = self
         ? "self"
@@ -772,21 +778,17 @@ export interface DeviceRevocation {
 export function deviceRevocation(
   row: AccessClientRow,
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
+  deviceKeys: DeviceKeys | null,
 ): DeviceRevocation | null {
-  if (
-    row.kind !== "device" ||
-    row.proofKey === null ||
-    deviceKey === null ||
-    row.proofKey === deviceKey
-  ) {
-    return null;
-  }
+  const { kind, proofKey } = row;
+  if (kind !== "device" || proofKey === null || deviceKeys === null) return null;
+  const isSelf = ({ lists }: AccessEnvironment) => ownKeysOn(lists, deviceKeys).includes(proofKey);
   const holders = row.places
     .filter((place) => !isUnanswered(place))
     .map(({ environment }) => environment);
+  if (holders.some(isSelf)) return null;
   return {
-    proofKey: row.proofKey,
+    proofKey,
     name: row.name,
     targets: holders.filter(({ canWrite }) => canWrite),
     locked: holders.filter(({ canWrite }) => !canWrite),
@@ -913,7 +915,7 @@ function writeFailure(
 /** Shown before one session is revoked. */
 export function sessionRevocationCopy(
   { environment, sessions }: AccessPlace,
-  deviceKey: string | null,
+  deviceKeys: DeviceKeys | null,
   formatDate: (iso: string) => string,
   resolve: M,
 ): { readonly title: string; readonly message: string } {
@@ -927,7 +929,12 @@ export function sessionRevocationCopy(
       address === undefined
         ? resolve(msg`${{ name }}, paired ${{ date: paired }}.`)
         : resolve(msg`${{ name }} at ${{ address }}, paired ${{ date: paired }}.`),
-      revokeClientConsequence(session, deviceKey, environment.approvalRequired, resolve),
+      revokeClientConsequence(
+        session,
+        ownKeysOn(environment.lists, deviceKeys)[0] ?? null,
+        environment.approvalRequired,
+        resolve,
+      ),
     ].join("\n\n"),
   };
 }
@@ -1040,14 +1047,15 @@ export function clientPermissions(
 /** The environments where "revoke others" has something to revoke and this client may do it. */
 export const otherClientsTargets = (
   environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
+  deviceKeys: DeviceKeys | null,
 ) =>
   environments.filter(
     ({ online, canWrite, read, lists }) =>
       online &&
       canWrite &&
       read !== "pending" &&
-      (canRevokeOtherClients(lists, deviceKey) || (lists?.pairingLinks.length ?? 0) > 0),
+      (canRevokeOtherClients(lists, ownKeysOn(lists, deviceKeys)[0] ?? null) ||
+        (lists?.pairingLinks.length ?? 0) > 0),
   );
 
 /** Where "sign out all other clients" applies, for the line under it. */
