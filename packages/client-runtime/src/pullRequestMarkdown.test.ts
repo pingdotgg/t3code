@@ -616,6 +616,20 @@ describe("change request media urls", () => {
       video("clip.webm"),
       { kind: "table", rows: [[{ header: false, segments: [video("after.mp4")] }]] },
     ]);
+    // regression: a tag with no end tag of its own took the next video's, and all in between
+    for (const first of [
+      `<video src="${upload("first.mp4")}" />`,
+      `<video src="${upload("first.mp4")}">`,
+    ]) {
+      const second = '<video src="https://example.org/second.mp4"></video>';
+      expect(
+        splitPullRequestBody(`${first}\n\n## Testing\n\n${second}`, () => [], resolveUrl),
+      ).toMatchObject([
+        video("first.mp4"),
+        { kind: "markdown", text: "## Testing" },
+        { kind: "attachment", media: "video", url: "https://example.org/second.mp4" },
+      ]);
+    }
     const unsafe = '<video src="javascript:alert(1)"></video>';
     expect(splitPullRequestBody(unsafe, () => [], resolveUrl)).toMatchObject([
       { kind: "markdown", text: unsafe },

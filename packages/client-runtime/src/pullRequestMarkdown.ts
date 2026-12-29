@@ -91,6 +91,8 @@ function videoTagSource(html: string): string | undefined {
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
+const VIDEO_TAG_OPEN_PATTERN = /<video\b/iu;
+const VIDEO_TAG_SELF_CLOSED_PATTERN = /^\s*<video\b(?:[^<>"']|"[^"]*"|'[^']*')*\/>\s*$/iu;
 
 /** Bounded like `VIDEO_TAG_MAX_LINES`; room for a before/after table with several rows. */
 const TABLE_MAX_LINES = 64;
@@ -667,12 +669,18 @@ function splitBodyAt(
     }
     const lastCandidate = Math.min(index + VIDEO_TAG_MAX_LINES, lines.length) - 1;
     let cursor = index;
-    while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
-      cursor += 1;
+    // One embed per tag: `/>` ends it on its line, and so does another video opening before a
+    // close, which is that video's. Reading on would swallow the lines between and that video.
+    let alone = VIDEO_TAG_SELF_CLOSED_PATTERN.test(line);
+    while (!alone && cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
+      if (VIDEO_TAG_OPEN_PATTERN.test(lines[cursor + 1]!)) alone = true;
+      else cursor += 1;
     }
-    const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
-      : undefined;
+    if (alone) cursor = index;
+    const source =
+      alone || VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
+        ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
+        : undefined;
     const url = source === undefined ? undefined : (resolveUrl?.(source) ?? source);
     if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
