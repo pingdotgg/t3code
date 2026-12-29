@@ -45,3 +45,21 @@ jobs:
           name: DouDiZhu-Windows-x64-Setup
           path: games/doudizhu-windows/release/DouDiZhu-Setup-*.exe
           if-no-files-found: error
+
+      # 手动触发时把安装包发布为 GitHub 预发行版资产，浏览器可直接下载（重复运行会更新同一发行版）
+      - name: 发布安装包到 GitHub Release
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: doudizhu-v1.0.0
+          name: 斗地主 v1.0.0（Windows 64 位安装包）
+          prerelease: true
+          files: games/doudizhu-windows/release/DouDiZhu-Setup-*.exe
+          body: |
+            ## 斗地主 Windows 版 · 64 位安装包
+
+            双击 `DouDiZhu-Setup-1.0.0-x64.exe` 按向导安装（Windows 10/11 64 位），可选择安装目录，自动创建桌面与开始菜单快捷方式。
+
+            - 界面字体为微软雅黑；通过顶部滑块、A−/A+ 按钮、Ctrl＋/− 或窗口「设置」菜单可调节字体大小（75%–175%，自动记住）
+            - 三人对战两名 AI，含叫/抢地主、提示、倍数计分与累计积分
+            - 本安装包未做商业代码签名，遇 SmartScreen 提示时请点「更多信息 → 仍要运行」
