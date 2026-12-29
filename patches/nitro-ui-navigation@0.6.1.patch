@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..febf4e7e90a9162578fcfc84fea6a8c90a061e1e
+index 0000000000000000000000000000000000000000..9faadeb67e223d5b4612bafd897d3a049014e7b5
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,504 @@
+@@ -0,0 +1,511 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -849,6 +849,7 @@ index 0000000000000000000000000000000000000000..febf4e7e90a9162578fcfc84fea6a8c9
 +import android.widget.TextView
 +import androidx.core.view.ViewCompat
 +import androidx.core.view.WindowInsetsCompat
++import androidx.core.view.doOnNextLayout
 +import androidx.core.view.WindowInsetsControllerCompat
 +import androidx.fragment.app.FragmentActivity
 +import org.json.JSONObject
@@ -983,9 +984,12 @@ index 0000000000000000000000000000000000000000..febf4e7e90a9162578fcfc84fea6a8c9
 +  private const val SHEET_CORNER_DP = 36f
 +  private val sheetClosers = WeakHashMap<View, () -> Unit>()
 +
-+  /** What the X does that a sheet's first screen shows; [content] has the [SHEET_CONTENT_TAG]. */
-+  fun setSheetCloser(content: View, close: () -> Unit) {
-+    sheetClosers[content] = close
++  /**
++   * What the X does that a sheet's first screen shows; [content] has the [SHEET_CONTENT_TAG]. Clear it
++   * with the sheet's view: the callback holds the sheet, which holds [content], so the map never lets go.
++   */
++  fun setSheetCloser(content: View, close: (() -> Unit)?) {
++    if (close == null) sheetClosers.remove(content) else sheetClosers[content] = close
 +  }
 +
 +  internal fun sheetCloser(view: View): (() -> Unit)? {
@@ -1090,20 +1094,23 @@ index 0000000000000000000000000000000000000000..febf4e7e90a9162578fcfc84fea6a8c9
 +    }
 +  }
 +
-+  /** One flick down closes a sheet from any height, and a slow drag needs half of a short one. */
-+  fun easeSheetDismissal(behavior: BottomSheetBehavior<*>, tall: Boolean) {
++  /**
++   * One flick down closes a sheet from any height, and a slow drag needs half of its height. Call it
++   * once the sheet's height and state are set.
++   */
++  fun easeSheetDismissal(sheet: View, behavior: BottomSheetBehavior<*>) {
 +    behavior.isHideable = true
-+    behavior.hideFriction = 0.3f
-+    // Without it, a sheet open at its larger height stops at the smaller one first. At the smaller
-+    // one it would close on the slightest drag.
-+    behavior.skipCollapsed = tall && behavior.state == BottomSheetBehavior.STATE_EXPANDED
++    behavior.hideFriction = 0.5f
++    // An open sheet would stop at its lower height first, so that goes once it is open. Not with
++    // skipCollapsed: that closes it on the slightest drag down the page at its top.
++    behavior.skipCollapsed = false
++    if (behavior.state == BottomSheetBehavior.STATE_EXPANDED) {
++      sheet.doOnNextLayout { behavior.peekHeight = it.height }
++    }
 +    behavior.addBottomSheetCallback(
 +      object : BottomSheetBehavior.BottomSheetCallback() {
 +        override fun onStateChanged(bottomSheet: View, newState: Int) {
-+          // A sheet that shrank to its content is no longer tall.
-+          val isTall = tall && bottomSheet.height > (bottomSheet.parent as View).height * 0.6
-+          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.skipCollapsed = isTall
-+          if (newState == BottomSheetBehavior.STATE_COLLAPSED) behavior.skipCollapsed = false
++          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.peekHeight = bottomSheet.height
 +        }
 +
 +        override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
@@ -4108,7 +4115,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt b/android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt
-index b9f79185701b9cc09c73b2583cc67bf3dceda556..bf1f079985f4fa590b8aa5de0de4a3d7637b67e2 100644
+index b9f79185701b9cc09c73b2583cc67bf3dceda556..538904235f16809681a164f56d99a14e03e35b3e 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt
 @@ -2,14 +2,13 @@ package com.margelo.nitro.navigation
@@ -4183,7 +4190,7 @@ index b9f79185701b9cc09c73b2583cc67bf3dceda556..bf1f079985f4fa590b8aa5de0de4a3d7
 +    sheet.doOnNextLayout(AndroidNavigationChrome::styleSheetSurface)
      updateSheet()
      dialog.behavior.state = openingState()
-+    AndroidNavigationChrome.easeSheetDismissal(dialog.behavior, tall = screen.sheetDetents.last() > 0.6)
++    AndroidNavigationChrome.easeSheetDismissal(sheet, dialog.behavior)
    }
  
    /** Applies the screen's sheet heights, grabber and corners. */

@@ -257,7 +257,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           sheet.requestLayout()
           dialog.behavior.peekHeight = maxHeight
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-          AndroidNavigationChrome.easeSheetDismissal(dialog.behavior, tall = true)
+          AndroidNavigationChrome.easeSheetDismissal(sheet, dialog.behavior)
           AndroidNavigationChrome.styleSheetSurface(sheet)
           if (fitsContent) SheetContentFit(sheet, dialog.behavior, maxHeight, maxHeight)
         }
