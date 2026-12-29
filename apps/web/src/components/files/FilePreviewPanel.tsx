@@ -755,6 +755,28 @@ function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): 
     ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
 }
 
+interface TopFileLine {
+  readonly line: number;
+  /** The line's top relative to the viewport's, negative when the line starts above it. */
+  readonly top: number;
+}
+
+/** Heights of unmeasured wrapped rows are guesses, so only the line itself marks a position. */
+function readTopFileLine(
+  fileContainer: HTMLElement,
+  scrollContainer: HTMLElement,
+): TopFileLine | null {
+  const root = fileContainer.shadowRoot ?? fileContainer;
+  const viewportTop = scrollContainer.getBoundingClientRect().top;
+  for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > viewportTop) {
+      return { line: Number(row.dataset.line), top: rect.top - viewportTop };
+    }
+  }
+  return null;
+}
+
 const REVEAL_MAX_ATTEMPTS = 30;
 /** Hold the reveal target against late focus/restoration scroll resets. */
 const REVEAL_GUARD_FRAMES = 20;
@@ -767,14 +789,22 @@ interface FileRevealState {
   latestRequestId: number | null;
   /** The path's code view offset when it last unmounted, restored when it is shown again. */
   scrollTop: number;
+  topLine: TopFileLine | null;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
+  /** Set until the saved line is shown. */
+  lineRestore: {
+    /** Where the view was when input or a teardown stopped the restore. */
+    cancelledScrollTop: number | null;
+    readonly onDone: (result: "settled" | "cancelled") => void;
+  } | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
 
 const codeScrollPositions = createPositionMemory<{
   scrollTop: number;
+  topLine: TopFileLine | null;
   handledRequestId: number | null;
 }>();
 
@@ -798,8 +828,10 @@ function useFileLineReveal(
       handledRequestId: saved?.handledRequestId ?? null,
       latestRequestId: saved?.handledRequestId ?? null,
       scrollTop: saved?.scrollTop ?? 0,
+      topLine: saved?.topLine ?? null,
       scrollContainer: null,
       restoreFrameId: null,
+      lineRestore: null,
       revealedScrollTop: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
@@ -814,15 +846,23 @@ function useFileLineReveal(
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
+      state.lineRestore = null;
     };
 
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.restoreFrameId !== null;
+      const stoppedAt = state.lineRestore?.cancelledScrollTop;
+      const restorePending =
+        state.restoreFrameId !== null ||
+        stoppedAt === null ||
+        (stoppedAt !== undefined && stoppedAt === scrollContainer?.scrollTop);
       cancelPendingReveal();
-      if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
+      if (scrollContainer && !restorePending) {
+        state.scrollTop = scrollContainer.scrollTop;
+        state.topLine = readTopFileLine(fileContainer, scrollContainer);
+      }
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
@@ -830,6 +870,7 @@ function useFileLineReveal(
       }
       codeScrollPositions.set(positionKey, {
         scrollTop: state.scrollTop,
+        topLine: state.topLine,
         handledRequestId: state.handledRequestId,
       });
       state.revealedScrollTop = null;
@@ -844,6 +885,7 @@ function useFileLineReveal(
     if (!(instance instanceof VirtualizedFile)) return;
 
     if (state.latestRequestId !== revealRequestId) {
+      if (state.lineRestore) instance.cancelScroll(state.lineRestore.onDone);
       cancelPendingReveal();
       state.latestRequestId = revealRequestId;
       state.handledRequestId = null;
@@ -851,21 +893,49 @@ function useFileLineReveal(
 
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
       state.scrollContainer = scrollContainer;
-      const savedScrollTop = state.scrollTop;
+      const { scrollTop: savedScrollTop, topLine: savedLine } = state;
       // A pending line reveal owns the scroll position.
       if (
         savedScrollTop > 0 &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
+        const restoreLine = ({ line, top }: TopFileLine) => {
+          const onDone = (result: "settled" | "cancelled") => {
+            if (state.lineRestore?.onDone !== onDone) return;
+            if (result === "cancelled") {
+              state.lineRestore.cancelledScrollTop = scrollContainer.scrollTop;
+              return;
+            }
+            state.lineRestore = null;
+            const row = (fileContainer.shadowRoot ?? fileContainer).querySelector(
+              `[data-line="${line}"]`,
+            );
+            if (!row) return;
+            const viewportTop = scrollContainer.getBoundingClientRect().top;
+            scrollContainer.scrollTop += row.getBoundingClientRect().top - viewportTop - top;
+          };
+          state.lineRestore = { cancelledScrollTop: null, onDone };
+          instance.scrollToLine(line, "start", onDone);
+        };
+        // The viewer clamps a line past the end of a file still loading to the last one.
+        const hasLine = (line: number) => {
+          const position = instance.getLinePosition(line);
+          return (
+            position !== undefined &&
+            (line === 1 || position.top !== instance.getLinePosition(line - 1)?.top)
+          );
+        };
         const restoreScroll = (attempt: number) => {
           state.restoreFrameId = requestAnimationFrame(() => {
             state.restoreFrameId = null;
             if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
-            // Wait for the virtualizer to size the file so the offset is not clamped.
-            const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
+            // Wait for the virtualizer to size the file so the position is not clamped.
+            const fits = savedLine
+              ? hasLine(savedLine.line)
+              : scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
             if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-              scrollContainer.scrollTop = savedScrollTop;
+              if (savedLine) restoreLine(savedLine);
+              else scrollContainer.scrollTop = savedScrollTop;
               return;
             }
             restoreScroll(attempt + 1);
